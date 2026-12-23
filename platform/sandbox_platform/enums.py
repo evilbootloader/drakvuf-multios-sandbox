@@ -148,6 +148,9 @@ class RejectReason(StrEnum):
     # else and reporting success answers a different question than the one on
     # the report.
     NO_EGRESS = "no_egress"
+    # No registered host has a display card for analyses. A card that is there
+    # and in use is not this: that job waits in the queue.
+    NO_GPU = "no_gpu"
 
 class Visibility(StrEnum):
     """Who may read a finished analysis besides its owner. Authority: 0007.

@@ -48,12 +48,14 @@ import fcntl
 import logging
 import os
 import re
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from .naming import clone_name
+from .passthrough import Passthrough, PassthroughError
 from .proc import CommandError
 
 log = logging.getLogger("sandboxd.clone")
@@ -101,6 +103,8 @@ class CloneSpec:
     vg: str = "vg-root"
     bridge: str = "xenbr1"
     vif_script: str = "script=vif-openvswitch"
+    # A PCI device the clone gets before it runs (sandboxd/passthrough.py)
+    passthrough: Passthrough | None = None
     # `lv_size` was dropped 2026-08-29. Clones are thin snapshots now and
     # inherit the origin's size -- see argv_lvcreate.
 
@@ -122,6 +126,9 @@ _VIF = re.compile(r"^\s*vif\s*=")
 _DISK = re.compile(r"^\s*disk\s*=")
 _VIF_INNER = re.compile(r"\[\s*['\"](.+?)['\"]\s*\]")
 _DROP_VIF_OPTS = re.compile(r"^(?:bridge|script|backend)\s*=")
+# An IOMMU for the guest: any value but "disabled", which is also the default
+# of a config that names no device.
+_IOMMU = re.compile(r"""^\s*passthrough\s*=\s*['"]?(?!disabled)\w""", re.M)
 
 
 def rewrite_config(text: str, spec: CloneSpec) -> str:
@@ -212,6 +219,15 @@ def argv_xl_restore(clone_config: Path, saved_state: Path) -> list[str]:
     return ["xl", "restore", "-p", "-e", str(clone_config), str(saved_state)]
 
 
+MEMORY_TYPES = Path(__file__).resolve().parents[1] / "scripts" / "xen-memory-types.py"
+
+
+def argv_memory_types(domid: int) -> list[str]:
+    # A guest restored with an IOMMU has its memory uncached until this runs;
+    # the script says why.
+    return [sys.executable, str(MEMORY_TYPES), str(domid)]
+
+
 # --- the build -------------------------------------------------------------
 
 @contextmanager
@@ -296,6 +312,16 @@ class CloneBuilder:
                         f"xl restore reported success but no domain id came "
                         f"back for {name!r}",
                     )
+                if _IOMMU.search(config_path.read_text()):
+                    with _as_clone_error("memory-types"):
+                        self._run.run(argv_memory_types(domid), timeout=CMD_TIMEOUT,
+                                      what="memory types of the restored clone",
+                                      check=True)
+                if spec.passthrough is not None:
+                    try:
+                        spec.passthrough.attach(self._run, domid)
+                    except PassthroughError as exc:
+                        raise CloneError("passthrough", str(exc)) from exc
             except Exception:
                 # A half-built clone must not survive to block the next run for
                 # this vlan: the Perl builder's END block, made explicit.
@@ -457,6 +483,13 @@ class CloneBuilder:
                 "precheck",
                 f"saved memory image not found or unreadable: {spec.saved_state}",
                 "Expected <repo root>/state/<origin domain>.bak",
+            )
+        if spec.passthrough is not None and not _IOMMU.search(spec.config.read_text()):
+            raise CloneError(
+                "precheck",
+                f"{spec.config} has no `passthrough = \"enabled\"`: Xen gives "
+                f"the guest no IOMMU and refuses {spec.passthrough}",
+                "Build the template with GPU_PCI set: docs/runbooks/19-gpu-passthrough.md",
             )
         origin = self._run.run(argv_lvdisplay(spec, spec.origin),
                                timeout=CMD_TIMEOUT, what="lvdisplay of the origin LV")

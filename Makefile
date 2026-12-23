@@ -30,6 +30,23 @@ SANDBOXDIP ?= 192.168.1.6
 ANALYSIS_VM_PASS ?= malware
 ANALYSIS_VM_USER ?= user
 REPO_ROOT := $(shell pwd)
+# The display card a Windows analysis can ask for: the PCI functions Dom0's drivers must
+# leave alone, each with the slot it has in the guest. In Makefile.local, for the GTX 970
+# and its HDMI audio:  GPU_PCI := 01:00.0@4 01:00.1@5
+# Empty: this host offers none. docs/runbooks/19-gpu-passthrough.md
+GPU_PCI ?=
+# 1: the card's desktop is mirrored on an emulated display, which the screenshots and the
+# live console read. 0: no emulated display for a sample to find, and neither of those.
+GPU_VIDEO ?= 1
+GPU_NONE :=
+GPU_SPACE := $(GPU_NONE) $(GPU_NONE)
+GPU_COMMA := ,
+# (01:00.0)(01:00.1), 01:00.0@4,01:00.1@5 and '01:00.0@4', '01:00.1@5'
+GPU_HIDE := $(subst $(GPU_SPACE),,$(foreach f,$(GPU_PCI),($(firstword $(subst @, ,$(f))))))
+GPU_SETTING := $(subst $(GPU_SPACE),$(GPU_COMMA),$(strip $(GPU_PCI)))
+GPU_XL := $(subst $(GPU_SPACE),$(GPU_COMMA) ,$(foreach f,$(GPU_PCI),'$(f)'))
+# /etc/default/grub.d/xen.cfg, from its template
+XEN_GRUB = sed -e 's|@XEN_CMDLINE@|$(XEN_CMDLINE)|' -e 's|@DOM0_PCI_HIDE@|$(if $(GPU_PCI), xen-pciback.hide=$(GPU_HIDE))|' $(REPO_ROOT)/automation/xen-grub.cfg
 # Xen boot line, see docs/CURRENT-STATE.md §1.2
 XEN_CMDLINE := dom0_mem=8192M,max:8192M dom0_max_vcpus=8 dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit rdtsc-poc=1
 # Parallel vm_event processing deadlocks dom0 without it:
@@ -95,7 +112,7 @@ INSTALLERS_MIRROR_CA ?= /etc/sandboxd/tls/ca.crt
 INSTALLERS_MIRROR_DIR := /srv/vendor/win-installers
 INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
 
-.PHONY: xen web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets
+.PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets
 
 xen:
 	@echo "Building and installing Xen with the altp2m deadlock fix and RDTSC compensation, then reboot into it"
@@ -141,7 +158,7 @@ xen:
 	sudo apt install -y ./dist/xen*.deb; \
 	# The boot line and Xen as the default entry, in the file grub-mkconfig reads last \
 	sudo install -d /etc/default/grub.d; \
-	sed 's|@XEN_CMDLINE@|$(XEN_CMDLINE)|' $(REPO_ROOT)/automation/xen-grub.cfg | sudo tee /etc/default/grub.d/xen.cfg >/dev/null; \
+	$(XEN_GRUB) | sudo tee /etc/default/grub.d/xen.cfg >/dev/null; \
 	sudo sed -i '/^GRUB_CMDLINE_XEN_DEFAULT=/d' /etc/default/grub; \
 	echo "/usr/local/lib" | sudo tee /etc/ld.so.conf.d/xen.conf >/dev/null; \
 	sudo ldconfig; \
@@ -167,6 +184,21 @@ xen:
 	sudo grep -q "multiboot2.*altp2m=1" /boot/grub/grub.cfg || { echo "update-grub2 wrote no Xen entry"; exit 1; }; \
 	sudo grep -q "multiboot2.*rdtsc-poc=1" /boot/grub/grub.cfg || { echo "the Xen entry has no rdtsc-poc=1"; exit 1; }; \
 	echo "Xen installed, reboot to start it"
+
+# Dom0's half of GPU_PCI on a host that already runs Xen; `make xen` sets the same.
+gpu_host:
+	@set -e; \
+	test -n "$(GPU_PCI)" || { echo "GPU_PCI is empty: set it in Makefile.local (docs/runbooks/19-gpu-passthrough.md)" >&2; exit 1; }; \
+	CFG=/etc/default/grub.d/xen.cfg; \
+	grep -q '^GRUB_CMDLINE_LINUX_XEN_REPLACE_DEFAULT=".*"$$' $$CFG || { echo "$$CFG does not set Dom0's kernel line: make xen first" >&2; exit 1; }; \
+	install -m 0644 $(REPO_ROOT)/automation/xen-pciback.conf /etc/modprobe.d/xen-pciback.conf; \
+	grep -qx xen-pciback /etc/initramfs-tools/modules || echo xen-pciback >> /etc/initramfs-tools/modules; \
+	# Only this setting: the rest of the file is the boot line this host runs \
+	sed -i -E '/^GRUB_CMDLINE_LINUX_XEN_REPLACE_DEFAULT=/{s/ *xen-pciback\.hide=[^ "]*//g; s/"$$/ xen-pciback.hide=$(GPU_HIDE)"/}' $$CFG; \
+	update-initramfs -u; \
+	update-grub2; \
+	grep -qF 'xen-pciback.hide=$(GPU_HIDE)' /boot/grub/grub.cfg || { echo "update-grub2 wrote no xen-pciback.hide" >&2; exit 1; }; \
+	echo "Reboot if /proc/cmdline has no xen-pciback.hide=$(GPU_HIDE). Then xl pci-assignable-list prints: $(foreach f,$(GPU_PCI),0000:$(firstword $(subst @, ,$(f))))"
 
 web_vm:
 	@echo "Installing $(VM)..."
@@ -566,7 +598,7 @@ sandboxd:
 		- $$(xl list Domain-0 | awk 'NR == 2 { print $$3 }') \
 		- $$(sed -n 's/^memory *= *\([0-9]*\).*/\1/p' $(CFG)) - 2000 )); \
 	test "$$TOTAL_MIB" -gt 0; \
-	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" \
+	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@GPU_SETTING@|$(GPU_SETTING)|' \
 		-e 's|@REPO_ROOT@|$(REPO_ROOT)|g' -e 's|@ANALYSIS_VM_USER@|$(ANALYSIS_VM_USER)|g' \
 		$(REPO_ROOT)/automation/sandboxd.env.example > /etc/sandboxd/sandboxd.env.new); \
 	# The injection PIDs survive a re-run: setup_hooks_* wrote them, and a \
@@ -883,6 +915,7 @@ windows_analysis_vm: win_installers
 	"vnc = 1" \
 	"vnclisten = '127.0.0.1'" \
 	"vga = 'stdvga'" \
+	$(if $(GPU_PCI),"pci = [ $(GPU_XL) ]") \
 	"usb = 1" \
 	"usbdevice = 'tablet'" \
 	"audio = 1" \
@@ -992,6 +1025,11 @@ setup_hooks_windows:
 	echo "windows_analysis_sandbox is running with INJECTION_PID=$$INJECTION_PID and NETCFG_PID=$$NETCFG_PID recorded."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Do not restart the guest. Then, by hand:"; \
 	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg"
+
+# The template of the analyses that ask for the display card, beside windows_sandbox and from
+# the same golden image. After setup_hooks_windows, whose config it starts from.
+setup_hooks_windows_gpu:
+	GPU_VIDEO=$(GPU_VIDEO) $(REPO_ROOT)/scripts/windows-gpu-template.sh $(GPU_PCI)
 
 setup_hooks_ubuntu:
 	set -e; \

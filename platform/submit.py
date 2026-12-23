@@ -91,15 +91,15 @@ class Submitter:
                                verify=ssl_context(cacert))
 
     def create(self, target_os: str, filename: str, size: int,
-               **launch: str | None) -> dict:
+               **launch: str | bool | None) -> dict:
         """Reserve a job row and get an upload capability for it.
 
         `size_bytes` is a declaration, not a measurement, and the server treats
         it as one: it signs the policy with min(declared, server cap), so
         under-declaring shrinks your own allowance rather than raising it.
 
-        `launch` is `drop_location`, `drop_subdir` and `arguments`; a None is
-        left out, which the server reads as the guest's default.
+        `launch` is `drop_location`, `drop_subdir`, `arguments` and `use_gpu`;
+        a None is left out, which the server reads as the guest's default.
         """
         body = {"target_os": target_os, "filename": filename,
                 "size_bytes": size}
@@ -235,6 +235,9 @@ def main() -> int:
                     help="the sample's command line. Split into words like a "
                          "shell would (nothing expands) on Ubuntu and "
                          "Android; passed as typed on Windows")
+    ap.add_argument("--gpu", action="store_const", const=True,
+                    help="give the guest the analysis host's display card "
+                         "(Windows only; waits while another VM has it)")
     ap.add_argument("--access-token", metavar="JWT",
                     help="Cloudflare Access token for the tunnel path. Get one "
                          "with: cloudflared access token -app=<api url>")
@@ -254,7 +257,7 @@ def main() -> int:
                        args.declare_size or real,
                        drop_location=args.drop_location,
                        drop_subdir=args.drop_subdir,
-                       arguments=args.arguments)
+                       arguments=args.arguments, use_gpu=args.gpu)
     job_id = created["job_id"]
     print(f"created {job_id} for {args.file.name} ({real} bytes)")
 

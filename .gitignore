@@ -16,6 +16,8 @@ drakvuf.json
 # firmware files drawn from it. Unpublished, so no detection can name it.
 state/xen-identity.json
 state/firmware/
+# Written whole by scripts/windows-gpu-template.sh, with that identity in it
+misc/xen-vms/windows_gpu_sandbox.cfg
 
 # LibVMI/DRAKVUF kernel profiles: ~48MB and ~62MB of dwarf2json output,
 # regenerated per kernel build rather than authored. Tracked under misc/

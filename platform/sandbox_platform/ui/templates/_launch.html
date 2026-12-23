@@ -41,6 +41,24 @@
            placeholder="{{ launch.arguments_example }}">
   </label>
 
+  {# Windows only: no other guest has a driver for it. Shown when a host has
+     one, and says when it is taken, because the job then waits. #}
+  {% if gpu.offered and os == 'windows' %}
+  <label>
+    <input type="checkbox" name="use_gpu">
+    Use the real graphics card
+    {% if gpu.free %}<span class="state" data-state="completed">free</span>
+    {% else %}<span class="state" data-state="queued">in use</span>{% endif %}
+  </label>
+  <p class="note">
+    The guest gets the host's own graphics card instead of an emulated one, for
+    samples that check the adapter to tell a virtual machine. There is one card
+    and one analysis can have it at a time.
+    {% if not gpu.free %}A virtual machine has it now: this job will wait in the
+    queue until it is free, and other jobs will run meanwhile.{% endif %}
+  </p>
+  {% endif %}
+
   <p class="launch-preview">
     <span class="dim">Runs as</span>
     <code data-launch-preview>{{ launch.locations[0].path }}{{ launch.sep }}&lt;file name&gt;</code>

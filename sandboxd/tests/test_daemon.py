@@ -54,7 +54,7 @@ class FakeApi:
         self.reconciled = list(live_job_ids)
         return self.interrupted
 
-    def claim(self, *, free_mib, free_vlans, free_slots):
+    def claim(self, *, free_mib, free_vlans, free_slots, gpu_free=False):
         self.claims.append({"free_mib": free_mib, "free_vlans": free_vlans,
                             "free_slots": free_slots})
         if self.refuse_claim:
@@ -428,7 +428,7 @@ def test_an_unexpected_claim_error_does_not_end_the_daemon(
     afterwards is a daemon that is up and doing nothing.
     """
     class Bad(FakeApi):
-        def claim(self, *, free_mib, free_vlans, free_slots):
+        def claim(self, *, free_mib, free_vlans, free_slots, gpu_free=False):
             self.claims.append({"free_mib": free_mib, "free_vlans": free_vlans,
                                 "free_slots": free_slots})
             if len(self.claims) == 1:

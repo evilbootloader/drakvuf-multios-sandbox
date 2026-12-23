@@ -49,7 +49,9 @@
          * admission running, the host may have stopped offering it. */
         no_egress: "No analysis host offers the network option you chose. " +
                    "It may have been withdrawn since this page loaded — " +
-                   "reload and pick again."
+                   "reload and pick again.",
+        no_gpu: "No analysis host has a graphics card for analyses any more. " +
+                "Submit it again without one."
     };
 
     /* "Runs as <path> <arguments>": what the guest will be asked to run,
@@ -125,6 +127,11 @@
                 payload.drop_subdir = dropSubdir.value;
             }
             if (args && args.value.trim()) { payload.arguments = args.value; }
+            /* Only on the form of a guest that can have it, so its absence is
+             * not an unticked box: nothing is sent and the default applies. */
+            if (form.querySelector('input[name="use_gpu"]:checked')) {
+                payload.use_gpu = true;
+            }
             if (egress) {
                 payload.egress_mode = egress.dataset.mode;
                 /* `offline` names no exit; sending one is a 422 by design,

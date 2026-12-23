@@ -160,6 +160,10 @@ CLONE_BUDGET = 180.0        # lvcreate + xl restore, generous: a busy VG is slow
 # ticket TTL (`artifact_upload_ttl`, 1800 s) must stay above this, or a ticket
 # minted at the start of a slow batch expires inside the window.
 COLLECT_BUDGET = 900.0
+# From a clone's first instruction to its driver running the device passed
+# through to it. Dom0 2026-12-23: 2 s in the slot the golden image knows, 47 s
+# in another, where Windows installs the device again.
+PASSTHROUGH_BUDGET = 120.0
 FETCH_BUDGET = 300.0        # NEW: sample download from the object store
 CLEANUP_BUDGET = 60.0
 

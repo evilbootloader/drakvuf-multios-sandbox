@@ -158,7 +158,7 @@ def submit_view(request: Request) -> HTMLResponse:
         defaults=catalogue.defaults_for(first),
         budget=_budget(first),
         egress_offers=_egress_offers(),
-        launch=_launch(first),
+        launch=_launch(first), gpu=_gpu(),
     )
 
 
@@ -184,6 +184,14 @@ def _launch(os_: TargetOs) -> dict:
                               if not launch.SPLITS_ARGUMENTS[os_]
                               else "--verbose -o 'out file.txt'"),
     }
+
+
+def _gpu() -> dal.Gpu:
+    """Whether a submitter can ask for a display card, and whether it is free.
+    Read live, like the exits: a host that stops offering it is off the form
+    at the next page load."""
+    with connection() as conn:
+        return dal.gpu_status(conn)
 
 
 def _egress_offers() -> list[egress.Offer]:
@@ -263,7 +271,7 @@ def plugin_picker(request: Request,
                    defaults=catalogue.defaults_for(target_os),
                    budget=_budget(target_os),
                    # The Execution fieldset is per guest too; see _launch.html.
-                   launch=_launch(target_os), oob=True)
+                   launch=_launch(target_os), gpu=_gpu(), oob=True)
 
 
 _HEX = re.compile(r"\A[0-9a-f]{1,64}\Z")

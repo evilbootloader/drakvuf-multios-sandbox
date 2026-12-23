@@ -68,6 +68,8 @@ class Lease:
     second_run_of: UUID | None = None
     # Where its sample is, when another job's (objects.job_sample_key, 0016)
     sample_key: str | None = None
+    # Give its clone the host's display card (0017)
+    use_gpu: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,7 @@ def claim(
     *,
     worker_id: str,
     free_mib: int,
+    gpu_free: bool = False,
     lease_seconds: int = 120,
 ) -> ClaimResult:
     """Take the head of the queue if it fits, otherwise reserve for it.
@@ -107,7 +110,8 @@ def claim(
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             queries.CLAIM,
-            {"worker_id": worker_id, "lease": lease, "free_mib": free_mib},
+            {"worker_id": worker_id, "lease": lease, "free_mib": free_mib,
+             "gpu_free": gpu_free},
         )
         if row := cur.fetchone():
             return Lease(
@@ -132,11 +136,12 @@ def claim(
                 second_pass=row["second_pass"],
                 second_run_of=row["second_run_of"],
                 sample_key=row["sample_key"],
+                use_gpu=row["use_gpu"],
             )
 
         # Zero rows is ambiguous -- empty queue, or head does not fit -- so
         # ask which. Advisory only; see queries.RESERVATION.
-        cur.execute(queries.RESERVATION)
+        cur.execute(queries.RESERVATION, {"gpu_free": gpu_free})
         if row := cur.fetchone():
             return Reserved(blocking_job_id=row["blocking_job_id"],
                             need_mib=row["need_mib"])
@@ -246,6 +251,7 @@ def register_worker(
     total_slots: int,
     pipelines: dict[str, int],
     exits: list[dict] | None = None,
+    gpu: bool = False,
 ) -> None:
     """Record what an analysis host can afford, as the host reports it.
 
@@ -259,7 +265,7 @@ def register_worker(
     with conn.cursor() as cur:
         cur.execute(queries.UPSERT_WORKER, {
             "worker_id": worker_id, "total_mib": total_mib,
-            "total_vlans": total_vlans, "total_slots": total_slots,
+            "total_vlans": total_vlans, "total_slots": total_slots, "gpu": gpu,
         })
         for os_name, required_mib in pipelines.items():
             cur.execute(queries.UPSERT_PIPELINE, {
@@ -281,6 +287,23 @@ def register_worker(
                 "country": exit_.get("country"),
                 "caveats": Jsonb(exit_.get("caveats") or []),
             })
+
+
+def set_gpu_free(conn: psycopg.Connection, *, worker_id: str, gpu_free: bool) -> None:
+    """Record whether the display card of this host is free, as it just said."""
+    conn.execute(queries.SET_GPU_FREE, {"worker_id": worker_id, "gpu_free": gpu_free})
+
+
+@dataclass(frozen=True)
+class Gpu:
+    offered: bool    # some host has a card for analyses
+    free: bool       # and no VM has it now
+
+
+def gpu_status(conn: psycopg.Connection) -> Gpu:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(queries.GPU_STATUS)
+        return Gpu(**cur.fetchone())
 
 
 def offered_exits(conn: psycopg.Connection) -> list[dict]:

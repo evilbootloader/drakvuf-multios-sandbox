@@ -52,6 +52,7 @@ from pathlib import Path
 from . import config, egress, guests, proc, resources, sweep
 from .api import Idle, Lease, ProtocolError, Reserved, Unusable, WorkerAPI
 from .guests import TargetOs
+from .passthrough import PassthroughError
 from .resources import Exhausted, ResourceTable, required_mib
 from .runner import Runner
 from .stages import Analysis, Config
@@ -85,6 +86,9 @@ HOST_VALUE_VARS = (
     "SANDBOXD_INJECTION_PID_WINDOWS",
     "SANDBOXD_INJECTION_PID_ANDROID",
     "SANDBOXD_INJECTION_PID_WINDOWS_NETCFG",
+    "SANDBOXD_INJECTION_PID_WINDOWS_GPU",
+    "SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG",
+    "SANDBOXD_PASSTHROUGH_WINDOWS",
 )
 
 # What Xen prints when `xl debug-keys d` turned its RDTSC compensation on --
@@ -375,6 +379,11 @@ class Daemon:
         log.info("egress exits offered: %s",
                  ", ".join(f"{e.name} ({e.mode.value})" for e in self._cfg.exits))
 
+        # The display card: whether jobs can ask for it, and which one has it.
+        # Added to by the claim thread, taken from by the job's own.
+        self._gpu_offered = False
+        self._gpu_jobs: set[str] = set()
+
         self._runner = runner or Runner()
         self._api = api or WorkerAPI(
             settings.api, settings.token, settings.worker_id,
@@ -487,7 +496,8 @@ class Daemon:
                            total_vlans=len(self._s.vlans),
                            total_slots=self._s.total_slots,
                            pipelines=pipelines,
-                           exits=self._cfg.exits)
+                           exits=self._cfg.exits,
+                           gpu=self._offer_gpu())
 
         # Empty by construction: the sweep destroyed everything. Whatever the
         # platform thought this host held is marked interrupted, which is true.
@@ -522,6 +532,43 @@ class Daemon:
                 f"Read the README for setting up the VMS"
             )
         return out
+
+    def _offer_gpu(self) -> bool:
+        """Whether analyses on this host can ask for the display card.
+
+        Not a reason to withhold the guest: a job that does not ask runs from
+        the ordinary template. The card is taken back and reset here because a
+        daemon that died may have left it running (the sweep has destroyed the
+        domain)."""
+        device = self._cfg.passthrough
+        if device is None:
+            return False
+        gpu = self._cfg.for_gpu()
+        state = gpu.saved_state(TargetOs.WINDOWS)
+        if not state.is_file() or TargetOs.WINDOWS not in gpu.injection_pids:
+            log.error("not offering the display card: no saved state for it at %s "
+                      "(make setup_hooks_windows_gpu)", state)
+            return False
+        try:
+            device.give_back(self._runner)
+        except PassthroughError as exc:
+            # Offered all the same: a VM that has it now may give it back, and
+            # `_gpu_free` looks again at every claim.
+            log.warning("the display card is not free: %s", exc)
+        log.info("analyses can ask for the display card, %s", device)
+        self._gpu_offered = True
+        return True
+
+    def _gpu_free(self) -> bool:
+        """Whether a job that needs the card can be taken now.
+
+        Asked of Xen at every claim, so the card counts as in use whoever has
+        it: the golden VM or one started by hand, not only a clone. The jobs
+        this daemon has leased are counted separately, because one of them has
+        not attached it yet while it fetches its sample."""
+        if not self._gpu_offered or self._gpu_jobs:
+            return False
+        return self._cfg.passthrough.problem(self._runner) is None
 
     # -- the loop -----------------------------------------------------------
 
@@ -588,7 +635,7 @@ class Daemon:
             return None
 
         got = self._api.claim(free_mib=free.mib, free_vlans=free.vlans,
-                              free_slots=free.slots)
+                              free_slots=free.slots, gpu_free=self._gpu_free())
 
         if isinstance(got, Idle):
             return None
@@ -657,6 +704,8 @@ class Daemon:
             target=self._work, args=(got, held), daemon=False,
             name=f"job-{got.job_id[:8]}")
         self._workers.append(thread)
+        if got.use_gpu:
+            self._gpu_jobs.add(got.job_id)
         thread.start()
         return got
 
@@ -672,6 +721,7 @@ class Daemon:
         except Exception:  # noqa: BLE001 - a worker must not take the daemon down
             log.exception("job %s ended in an unhandled error", lease.job_id)
         finally:
+            self._gpu_jobs.discard(lease.job_id)
             # AFTER teardown, never before: the vlan IS the clone name, so
             # releasing early lets the next job begin cloning
             # `<origin>-<vlan>-clone` while this domain is still being

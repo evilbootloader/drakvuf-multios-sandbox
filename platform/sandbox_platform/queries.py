@@ -37,6 +37,13 @@ from __future__ import annotations
 # passing over it is correct rather than a starvation path. The lock is held
 # for the transaction, which is microseconds.
 #
+# The display card is the one fit test that DOES belong in the subquery. A job
+# that needs it is passed over while a VM has it, and the jobs behind it run:
+# they do not take what it is waiting for, so nothing starves it. Only a job
+# that has the card can keep another from it, and those are taken in order.
+# When it is free the job is the head again, and memory is reserved for it like
+# for any other.
+#
 # attempt is incremented here rather than by the caller so that a retry is
 # counted even if the worker dies before reporting anything.
 # --------------------------------------------------------------------------
@@ -66,6 +73,7 @@ UPDATE jobs
            FROM jobs
           WHERE state = 'queued'
             AND NOT cancel_requested
+            AND (%(gpu_free)s OR NOT use_gpu)
           ORDER BY queue_seq
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -81,7 +89,8 @@ UPDATE jobs
 RETURNING id, target_os, sha256, submitted_filename, required_mib,
           lease_expires_at, attempt, egress_mode, egress_exit, key_prefix,
           plugins::text[], timeout, disable_sysret,
-          drop_location, drop_subdir, arguments, second_pass, second_run_of, sample_key
+          drop_location, drop_subdir, arguments, second_pass, second_run_of, sample_key,
+          use_gpu
 """
 
 # --------------------------------------------------------------------------
@@ -101,6 +110,7 @@ SELECT id AS blocking_job_id, required_mib AS need_mib
   FROM jobs
  WHERE state = 'queued'
    AND NOT cancel_requested
+   AND (%(gpu_free)s OR NOT use_gpu)
  ORDER BY queue_seq
  LIMIT 1
 """
@@ -248,13 +258,35 @@ SELECT EXISTS (
 # recreate the two-files-free-to-disagree failure platform.env exists to
 # prevent, with no loud symptom when they drift.
 UPSERT_WORKER = """
-INSERT INTO workers (worker_id, total_mib, total_vlans, total_slots)
-VALUES (%(worker_id)s, %(total_mib)s, %(total_vlans)s, %(total_slots)s)
+INSERT INTO workers (worker_id, total_mib, total_vlans, total_slots, gpu)
+VALUES (%(worker_id)s, %(total_mib)s, %(total_vlans)s, %(total_slots)s, %(gpu)s)
 ON CONFLICT (worker_id) DO UPDATE
    SET total_mib    = EXCLUDED.total_mib,
        total_vlans  = EXCLUDED.total_vlans,
        total_slots  = EXCLUDED.total_slots,
+       gpu          = EXCLUDED.gpu,
+       gpu_free     = false,
        last_seen_at = now()
+"""
+
+# What the host said with this claim. Written when it changes and not at every
+# poll, which is one every few seconds.
+SET_GPU_FREE = """
+UPDATE workers SET gpu_free = %(gpu_free)s
+ WHERE worker_id = %(worker_id)s AND gpu_free <> %(gpu_free)s
+"""
+
+# Whether any host has a card for analyses, and whether one is free now. A job
+# that has just been leased counts before its host has polled again.
+GPU_STATUS = """
+SELECT count(*) > 0 AS offered,
+       coalesce(bool_or(w.gpu_free AND NOT EXISTS (
+           SELECT 1 FROM jobs j
+            WHERE j.lease_owner = w.worker_id AND j.use_gpu
+              AND j.state IN ('cloning', 'preparing', 'executing', 'collecting', 'cleaning')
+       )), false) AS free
+  FROM workers w
+ WHERE w.gpu
 """
 
 UPSERT_PIPELINE = """

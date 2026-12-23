@@ -109,6 +109,9 @@ class Lease:
     # memory gave -- its `hints.txt` artifact. None for every other job.
     second_run_of: str | None = None
     hints_url: str | None = None
+    # Give the clone the host's display card (sandboxd/passthrough.py). Only
+    # leased while the claim said `gpu_free`.
+    use_gpu: bool = False
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,7 @@ class WorkerAPI:
 
     def register_body(self, *, total_mib: int, total_vlans: int,
                       total_slots: int, pipelines: dict[str, int],
-                      exits: tuple = ()) -> dict:
+                      exits: tuple = (), gpu: bool = False) -> dict:
         return {
             "total_mib": total_mib,
             "total_vlans": total_vlans,
@@ -260,12 +263,15 @@ class WorkerAPI:
             "exits": [{"name": e.name, "mode": e.mode.value,
                        "country": e.country, "caveats": list(e.caveats)}
                       for e in exits],
+            # Whether an analysis here can ask for a display card. Whether it
+            # is free is said at every claim.
+            "gpu": gpu,
         }
 
     def claim_body(self, *, free_mib: int, free_vlans: int,
-                   free_slots: int) -> dict:
+                   free_slots: int, gpu_free: bool = False) -> dict:
         return {"free_mib": free_mib, "free_vlans": free_vlans,
-                "free_slots": free_slots}
+                "free_slots": free_slots, "gpu_free": gpu_free}
 
     def reconcile_body(self, live_job_ids: list[str]) -> dict:
         return {"live_job_ids": list(live_job_ids)}
@@ -273,11 +279,12 @@ class WorkerAPI:
     # -- calls --------------------------------------------------------------
 
     def register(self, *, total_mib: int, total_vlans: int, total_slots: int,
-                 pipelines: dict[str, int], exits: tuple = ()) -> None:
+                 pipelines: dict[str, int], exits: tuple = (),
+                 gpu: bool = False) -> None:
         """Announce what this host can afford. Upsert; safe on every restart."""
         self._post("/api/v1/worker/register", json=self.register_body(
             total_mib=total_mib, total_vlans=total_vlans,
-            total_slots=total_slots, pipelines=pipelines, exits=exits))
+            total_slots=total_slots, pipelines=pipelines, exits=exits, gpu=gpu))
 
     def reconcile(self, live_job_ids: list[str]) -> list[str]:
         """Tell the platform what is genuinely still running here.
@@ -295,11 +302,11 @@ class WorkerAPI:
         return [str(i) for i in r.json().get("interrupted", [])]
 
     def claim(self, *, free_mib: int, free_vlans: int,
-              free_slots: int) -> Lease | Reserved | Idle:
+              free_slots: int, gpu_free: bool = False) -> Lease | Reserved | Idle:
         r = self._post(
             "/api/v1/worker/claim",
             json=self.claim_body(free_mib=free_mib, free_vlans=free_vlans,
-                                 free_slots=free_slots),
+                                 free_slots=free_slots, gpu_free=gpu_free),
             timeout=CLAIM_TIMEOUT,
         )
         body = r.json()
@@ -383,6 +390,7 @@ class WorkerAPI:
                 second_pass=body.get("second_pass") is True,
                 second_run_of=body.get("second_run_of"),
                 hints_url=body.get("hints_url"),
+                use_gpu=body.get("use_gpu") is True,
             )
         if status == "reserved":
             return Reserved(blocking_job_id=str(body["blocking_job_id"]),

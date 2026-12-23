@@ -57,6 +57,7 @@
   <dt>Dropped in</dt><dd class="mono filename">{{ drop_dir }}</dd>
   <dt>Arguments</dt>
   <dd>{% if job.arguments %}<span class="mono">{{ job.arguments }}</span>{% else %}<span class="dim">none</span>{% endif %}</dd>
+  {% if job.use_gpu %}<dt>Graphics</dt><dd>the analysis host's own card</dd>{% endif %}
   {% if report %}
   <dt>Traced</dt>
   <dd><span class="mono">{{ report.info.started }}</span> → <span class="mono">{{ report.info.ended }}</span>

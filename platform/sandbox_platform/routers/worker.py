@@ -124,6 +124,8 @@ class RegisterRequest(BaseModel):
     # registers -- it simply offers nothing, and every job on it runs offline.
     # That is the correct reading of an old worker's silence.
     exits: list[EgressExit] = Field(default_factory=list, max_length=32)
+    # Whether an analysis on this host can ask for its display card (0017)
+    gpu: bool = False
 
 
 class ReconcileRequest(BaseModel):
@@ -144,6 +146,9 @@ class ClaimRequest(BaseModel):
     free_mib: int = Field(ge=0)
     free_vlans: int = Field(ge=0)
     free_slots: int = Field(ge=0)
+    # No VM on the host has its display card, by what Xen says there. False
+    # from a host without one, and jobs that need it are not leased to it.
+    gpu_free: bool = False
 
 
 class LeaseResponse(BaseModel):
@@ -203,6 +208,8 @@ class LeaseResponse(BaseModel):
     # the job is an ordinary one.
     second_run_of: UUID | None = None
     hints_url: str | None = None
+    # Its clone gets the host's display card. Leased only on a `gpu_free` claim.
+    use_gpu: bool = False
 
 
 class ReservedResponse(BaseModel):
@@ -308,6 +315,7 @@ def register(req: RegisterRequest, worker_id: WorkerAuth) -> None:
             exits=[{"name": e.name, "mode": e.mode.value,
                     "country": e.country, "caveats": e.caveats}
                    for e in req.exits],
+            gpu=req.gpu,
         )
 
 
@@ -354,6 +362,8 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
     """
     deadline = time.monotonic() + settings.claim_poll_seconds
     last: dal.ClaimResult = dal.Idle()
+    with connection() as conn:
+        dal.set_gpu_free(conn, worker_id=worker_id, gpu_free=req.gpu_free)
 
     while True:
         with connection() as conn:
@@ -361,6 +371,7 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 conn,
                 worker_id=worker_id,
                 free_mib=req.free_mib,
+                gpu_free=req.gpu_free,
                 lease_seconds=settings.lease_seconds,
             )
 
@@ -427,6 +438,7 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 second_pass=last.second_pass,
                 second_run_of=last.second_run_of,
                 hints_url=_hints_url(last.second_run_of),
+                use_gpu=last.use_gpu,
             )
 
         if time.monotonic() >= deadline:

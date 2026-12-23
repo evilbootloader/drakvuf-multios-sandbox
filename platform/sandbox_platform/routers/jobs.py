@@ -237,6 +237,10 @@ class CreateJobRequest(BaseModel):
     # what a packer unpacked (sandboxd/stagehints.py). Strict, because "0"
     # and "no" are true to a lax bool and this can double the job's time.
     second_pass: StrictBool = False
+    # Give the clone the analysis host's display card: for a sample that looks
+    # at the graphics adapter to tell a VM. The host has one, so the job waits
+    # while another has it. Strict for the reason above.
+    use_gpu: StrictBool = False
 
     # The second untrusted routing input (DRAFT-057), validated at this same
     # boundary and for the same reasons. Two fields rather than one because
@@ -297,6 +301,12 @@ class CreateJobRequest(BaseModel):
     @model_validator(mode="after")
     def _filename_suits_the_target(self) -> CreateJobRequest:
         _reject_unsafe_filename(self.filename, self.target_os)
+        return self
+
+    @model_validator(mode="after")
+    def _gpu_suits_the_target(self) -> CreateJobRequest:
+        if self.use_gpu and self.target_os is not TargetOs.WINDOWS:
+            raise ValueError("only a Windows guest has a driver for the display card")
         return self
 
     @model_validator(mode="after")
@@ -405,6 +415,10 @@ class JobDetail(JobSummary):
     # memory gave among artifacts the store still has.
     second_run_of: UUID | None = None
     second_run_available: bool = False
+    # It asked for the display card; and it is waiting for it, because a VM has
+    # it. No default on the first, for `egress_mode`'s reason.
+    use_gpu: bool
+    waiting_for_gpu: bool = False
     # Seconds the trace runs for, as asked (the second run's form starts there)
     timeout: int | None = None
 
@@ -623,15 +637,15 @@ def create_job(req: CreateJobRequest,
             """
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,
                               state, owner, egress_mode, egress_exit, plugins, timeout, disable_sysret, key_prefix,
-                              drop_location, drop_subdir, arguments, second_pass)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              drop_location, drop_subdir, arguments, second_pass, use_gpu)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (job_id, req.target_os.value, req.filename, req.size_bytes,
              JobState.RECEIVED.value, owner, egress_mode, egress_exit, req.plugins,
              req.timeout, req.disable_sysret, key_prefix,
              req.drop_location.value if req.drop_location else None,
-             req.drop_subdir, req.arguments, req.second_pass),
+             req.drop_subdir, req.arguments, req.second_pass, req.use_gpu),
         )
         job_id = cur.fetchone()[0]
 
@@ -676,7 +690,7 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT id, state, target_os, submitted_filename,"
-                "       egress_mode, egress_exit, key_prefix, sample_key FROM jobs"
+                "       egress_mode, egress_exit, key_prefix, sample_key, use_gpu FROM jobs"
                 f" WHERE id = %s AND {scope}",
                 (job_id, *scope_params),
             )
@@ -753,6 +767,12 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
                                       mode=job["egress_mode"]):
                 _reject(conn, job_id, RejectReason.NO_EGRESS)
                 return _detail(conn, job_id, identity)
+
+        # A card in use is a reason to wait and no card is a reason to refuse:
+        # without this the job would sit in the queue for good.
+        if job["use_gpu"] and not dal.gpu_status(conn).offered:
+            _reject(conn, job_id, RejectReason.NO_GPU)
+            return _detail(conn, job_id, identity)
 
         conn.execute(
             "UPDATE jobs SET state = %s, required_mib = ("
@@ -880,7 +900,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "      jobs.failure_stage, jobs.failure_reason, jobs.attempt, jobs.cancel_requested, "
             "      jobs.interacted, jobs.egress_mode, jobs.egress_exit, jobs.egress_applied, jobs.visibility, jobs.manifest, "
             "      jobs.plugins::text[], jobs.drop_location, jobs.drop_subdir, jobs.arguments, jobs.second_run_of, "
-            "      jobs.timeout, "
+            "      jobs.timeout, jobs.use_gpu, "
             "      jobs.malscore, jobs.malstatus, "
             # COALESCE, because since DRAFT-061 an identity provisioned by
             # `resolve_tenant` carries its address in `access_subject` and
@@ -941,6 +961,8 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
                 (JobState.QUEUED.value, row["queue_seq"]),
             )
             reserved_ahead = cur.fetchone()[0]
+    waiting_for_gpu = (row["state"] == JobState.QUEUED.value and row["use_gpu"]
+                       and not dal.gpu_status(conn).free)
 
     job_detail = JobDetail(
         **{k: row[k] for k in (
@@ -950,8 +972,9 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "interacted",
             "egress_mode", "egress_exit", "egress_applied", "visibility",
             "drop_location", "drop_subdir", "arguments", "malscore", "malstatus",
-            "second_run_of", "timeout",
+            "second_run_of", "timeout", "use_gpu",
         )},
+        waiting_for_gpu=waiting_for_gpu,
         second_run_available=(row["state"] == JobState.COMPLETED.value
                               and SECOND_RUN_HINTS in artifacts),
         # Not in the comprehension above, because this route reads `SELECT *`
@@ -1404,7 +1427,7 @@ def second_run(job_id: Annotated[UUID, Path()],
         cur.execute(
             "SELECT state, target_os, submitted_filename, size_bytes, sha256, key_prefix,"
             "       manifest, egress_mode, egress_exit, plugins::text[] AS plugins, timeout,"
-            "       disable_sysret, drop_location, drop_subdir, arguments, sample_key"
+            "       disable_sysret, drop_location, drop_subdir, arguments, sample_key, use_gpu"
             "  FROM jobs WHERE id = %s AND owner = %s", (job_id, owner))
         first = cur.fetchone()
         if first is None:
@@ -1445,14 +1468,15 @@ def second_run(job_id: Annotated[UUID, Path()],
             """
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,
                               state, owner, egress_mode, egress_exit, plugins, timeout, disable_sysret, key_prefix,
-                              drop_location, drop_subdir, arguments, second_run_of, sample_key)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::plugins[], %s, %s, %s, %s, %s, %s, %s, %s)
+                              drop_location, drop_subdir, arguments, second_run_of, sample_key, use_gpu)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::plugins[], %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (new_id, first["target_os"], first["submitted_filename"], first["size_bytes"],
              JobState.RECEIVED.value, owner, first["egress_mode"], first["egress_exit"],
              first["plugins"], (req.timeout if req and req.timeout else first["timeout"]),
              first["disable_sysret"], key_prefix,
-             first["drop_location"], first["drop_subdir"], first["arguments"], job_id, sample),
+             first["drop_location"], first["drop_subdir"], first["arguments"], job_id, sample,
+             first["use_gpu"]),
         )
     # The same admission an upload gets: the copy is hashed and typed again,
     # and capacity and the exit are checked as they are today, not as they

@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shutil
 import sys
 import threading
@@ -53,6 +54,7 @@ from . import config, egress, guests, samplehooks, screenshots, stagehooks, timi
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
 from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
+from .passthrough import Passthrough, configured
 from .proc import CommandError
 from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
                                    EXTRACTED_ZIP, IPT_DIR, IPT_ZIP, PROCDUMPS_DIR,
@@ -76,6 +78,9 @@ from .postprocessing import procdumps, report_facts
 # The cost is one small row UPDATE per beat per running job. With MAX_CLONES=2
 # that is twelve updates a minute, against a Postgres on the same container.
 log = logging.getLogger("sandboxd.stages")
+
+# A guest with no emulated display has nothing on its VNC
+_NO_VGA = re.compile(r"""^\s*vga\s*=\s*['"]none""", re.M)
 
 HEARTBEAT_INTERVAL = 10.0
 
@@ -357,6 +362,16 @@ class Config:
         }.items()
         if pid
     })
+    # The display card a Windows job can ask for, or None. One object, shared by
+    # every job: it holds the lock that makes a second one wait.
+    passthrough: Passthrough | None = field(default_factory=lambda: (
+        Passthrough(functions)
+        if (functions := configured("SANDBOXD_PASSTHROUGH_WINDOWS",
+                                    config.PASSTHROUGH_WINDOWS))
+        else None))
+    # Which of a guest's templates: `<os>_<template>` names its volume, its
+    # config and its saved state. `for_gpu` changes it.
+    template: str = "sandbox"
     # `lv_sizes` was dropped 2026-08-29 with CLONE_LV_SIZE. Clones are thin
     # snapshots and inherit the golden LV's size, so there is no per-OS
     # number left to hold -- see clone.argv_lvcreate.
@@ -379,7 +394,17 @@ class Config:
         default_factory=lambda: (egress.OFFLINE_EXIT,))
 
     def origin(self, os_: TargetOs) -> str:
-        return f"{os_.value}_sandbox"
+        return f"{os_.value}_{self.template}"
+
+    def for_gpu(self) -> Config:
+        """This configuration for a job that has the display card: its own
+        template, and the anchors read from that one's saved state. Windows
+        only, which is why no other guest has an anchor in it."""
+        pids = {TargetOs.WINDOWS: config.INJECTION_PID_WINDOWS_GPU}
+        netcfg = {TargetOs.WINDOWS: config.INJECTION_PID_WINDOWS_GPU_NETCFG}
+        return replace(self, template="gpu_sandbox",
+                       injection_pids={k: v for k, v in pids.items() if v},
+                       netcfg_pids={k: v for k, v in netcfg.items() if v})
 
     def domain_config(self, os_: TargetOs) -> Path:
         return self.repo_root / "misc" / "xen-vms" / f"{self.origin(os_)}.cfg"
@@ -412,6 +437,8 @@ class Analysis:
         self._postprocess_note: str | None = None
         # What a job that asked for a second pass got (`_stage_hints`)
         self._second_pass_note: str | None = None
+        # The passed-through device while this job holds it
+        self._device: Passthrough | None = None
 
     def run(self, lease, vlan: int) -> Outcome:
         """Drive one analysis and return its terminal outcome.
@@ -422,6 +449,8 @@ class Analysis:
         something this can report.
         """
         os_ = TargetOs(lease.target_os)
+        if getattr(lease, "use_gpu", False):
+            self._cfg = self._cfg.for_gpu()
         job_dir = self._cfg.results_dir / lease.job_id
         sample = self._cfg.staging_dir / lease.job_id / lease.submitted_filename
 
@@ -489,6 +518,7 @@ class Analysis:
                 for run_number in (1, 2):
                     clone, destroyed = None, False
                     try:
+                        self._take_device(lease, os_, beat)
                         clone = self._clone(os_, vlan, lease)
                         job = self._job(lease, os_, kind, clone, vlan, job_dir,
                                         sample, launch)
@@ -663,6 +693,7 @@ class Analysis:
             self._api.report_state(lease.job_id, "preparing",
                                    clone_domain=job.clone_domain, vlan=vlan,
                                    egress=applied)
+        self._await_device(job, beat)
         component = self._preconfig(job, beat)
 
         self._check(beat)
@@ -678,12 +709,72 @@ class Analysis:
             config=self._cfg.domain_config(os_),
             saved_state=self._cfg.saved_state(os_),
             vg=self._cfg.vg, bridge=self._cfg.bridge,
+            passthrough=self._device,
         )
         builder = CloneBuilder(self._runner,
                                config_dir=self._cfg.config_dir,
                                budget=timing.CLONE_BUDGET,
                                settle=self._cfg.waits.destroy_settle)
         return builder.build(spec)
+
+    def _take_device(self, lease, os_: TargetOs, beat: Heartbeat) -> None:
+        """Take the display card, for a job that asked for it.
+
+        The daemon leases one such job at a time, so waiting here is the
+        exception; it is before the clone so that a job that does wait holds
+        no domain. The heartbeat keeps the lease meanwhile."""
+        if not getattr(lease, "use_gpu", False):
+            return
+        device = self._cfg.passthrough
+        if device is None or os_ not in self._cfg.injection_pids:
+            raise CloneError(
+                "passthrough",
+                f"this host has no display card for {os_.value} analyses",
+                "docs/runbooks/19-gpu-passthrough.md sets one up; submitted "
+                "without it, the job runs")
+        if not device.lock.acquire(blocking=False):
+            log.info("waiting for %s: another analysis has it", device)
+            while not device.lock.acquire(timeout=1.0):
+                self._check(beat)
+        self._device = device
+
+    def _await_device(self, job: Job, beat: Heartbeat) -> None:
+        """Run the clone until its driver has the device.
+
+        A sample started before that reads the display Windows falls back to,
+        which is what the device is there to replace. Not getting there fails
+        the job rather than being noted on it: the report would look the same
+        as one made with the device. After the egress rules, because this is
+        the clone's first instruction."""
+        if self._device is None:
+            return
+        self._runner.run(["xl", "unpause", job.clone_domain], timeout=timing.CLEANUP_BUDGET,
+                         what="xl unpause", check=True)
+        began = time.monotonic()
+        while not self._device.started():
+            if time.monotonic() - began > timing.PASSTHROUGH_BUDGET:
+                raise CloneError(
+                    "passthrough",
+                    f"the guest's driver did not start {self._device} in "
+                    f"{timing.PASSTHROUGH_BUDGET:.0f}s")
+            self._sleep(0.5, beat)
+        log.info("job %s: the guest's driver has %s after %.0f s", job.job_id,
+                 self._device, time.monotonic() - began)
+
+    def _return_device(self) -> list[str]:
+        """Take the device back from a destroyed clone. Never raises."""
+        device, self._device = self._device, None
+        if device is None:
+            return []
+        try:
+            device.give_back(self._runner)
+        except Exception as exc:  # noqa: BLE001 - teardown never raises
+            # The next job's attach checks it again and fails with the reason.
+            log.error("%s did not come back: %s", device, exc)
+            return ["passthrough"]
+        finally:
+            device.lock.release()
+        return []
 
     def _resolve_exit(self, lease) -> Exit:
         """Match the name the job asked for against what this host declares.
@@ -1345,6 +1436,10 @@ class Analysis:
             # A launch that is not what the job asked for, said on the job.
             if caveat := guests.launch_caveat(job):
                 notes.append(caveat)
+            if (self._device is not None and self._screens is not None
+                    and _NO_VGA.search(self._cfg.domain_config(job.target_os).read_text())):
+                notes.append("the desktop was on the display card only: "
+                             "the screenshots cannot show it")
             self._trace_note = "; ".join(notes) or None
         finally:
             if stage_watcher is not None:
@@ -1633,7 +1728,7 @@ class Analysis:
                     problems.append(what)
             clone.config_path.unlink(missing_ok=True)
 
-        return problems
+        return problems + self._return_device()
 
     @staticmethod
     def _remove_staging(sample: Path) -> list[str]:

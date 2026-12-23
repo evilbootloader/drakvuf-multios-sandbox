@@ -1704,6 +1704,102 @@ started.
 **Fix.** The fork's `procdump2.h` passes the stop on to both parts
 (2026-11-15). Ubuntu traces get end-of-run dumps from then on too.
 
+### A Windows guest with `passthrough = "enabled"` takes minutes to do anything
+
+**Symptom.** Every vCPU busy for minutes after `xl create` or `xl restore`, four
+processes in `vmi-process-list` after three minutes of booting, `injector` says
+`Process not found` or its program never answers. The same state with
+`passthrough = "disabled"` is normal. With a device attached at `xl create` it
+is normal too.
+
+**Cause.** The guest's memory is uncached. Since Xen 4.21 `memory_type_changed()`
+does nothing for a domain that owns no device, while the types still follow the
+guest's MTRRs for any domain with an IOMMU, so pages mapped before the MTRRs are
+on stay uncached. Upstream's, not one of our patches.
+
+**Fix.** `scripts/xen-memory-types.py <domid>` has Xen work the types out again;
+seconds later the guest is itself. sandboxd runs it on every clone whose config
+has an IOMMU, `scripts/windows-gpu-template.sh` while it boots the template. By
+hand it is needed after any `xl create` or `xl restore` of such a guest.
+
+### `xl pci-attach` prints `Inappropriate ioctl for device`
+
+**Symptom.** `libxl__device_pci_reset: write to
+/sys/bus/pci/devices/0000:01:00.0/reset failed`, on attach and on destroy.
+
+**Cause.** libxl resets one function at a time and the GTX 970 has no reset of
+its own. The attach **worked** if the command exited 0 and `xl pci-list` shows
+the device.
+
+**Fix.** Nothing to fix. The card is reset through the port above it, `echo 1 >
+/sys/bus/pci/devices/0000:00:01.0/reset_subordinate`, which sandboxd does before
+and after every clone. Without it the next guest gets the card as the last one
+left it.
+
+### Xen logs `DMAR:[DMA Write] Request device [0000:01:00.0]` after an analysis
+
+**Symptom.** A few lines with `reason 02 - Present bit in context entry is
+clear`, when a clone that had the display card is destroyed.
+
+**Cause.** The card was still writing when its domain went away. The IOMMU
+refused the writes, which is what it is for. They stop at the reset.
+
+**When it is a problem.** If they do not stop: the card was not reset. Any
+domain holding it, or `xl pci-assignable-list` without it, says why.
+
+### An analysis with the display card has a black, blank or frozen screen
+
+**Symptom.** The screenshots are all one black 1920x1080 frame; or 640x480 of one
+colour; or the wallpaper and no window the sample opened.
+
+**Cause.** Two different ones.
+
+- *Black, 1920x1080.* The template was saved with its display turned off.
+  Windows does that after 5 minutes without input, and the template waits 20. A
+  click in the live console brings it back, which is how to tell. Since
+  2026-12-23 the template has no such timer (`misc/xen-vms/windows-no-idle.ps1`).
+- *The others.* The desktop is on the card, and VNC shows the emulated display.
+  Windows mirrors one on the other only for the pair of monitors it was told to.
+  Either the template was built with `GPU_VIDEO=0`, and the report says so, or
+  the monitor on the card is not the one it was built with, or is unplugged.
+
+**Fix.** Build the template again, with the monitor that is going to stay on the
+card (`docs/runbooks/19-gpu-passthrough.md` §3), and look at its screen before
+saving it.
+
+### `drakvuf exited 3`, "the sample was not seen to start", and a blue screen `CRITICAL_PROCESS_DIED`
+
+**Symptom.** About one job in twenty of the display card's template ends within
+seconds of DRAKVUF's start, `completed` and with nothing in it. The last
+screenshots are 640x480 and show the stop code; `trace.stderr` says `Guest … has
+shut down: reboot` and `Process startup failed`; the trace is one line,
+`PrematureBreak`. The next job from the same saved state works.
+
+**Cause: known in part.** `services.exe` died of an access violation: in all six
+crashed clones that were read before their teardown, `KiBugCheckData` was `0xEF`
+with its `_EPROCESS`, exit status `0xC0000005`. It is the process the network
+step injects into, seconds before. The injector takes over whichever of its
+threads runs next and gives back its general registers; nothing in `libinjector`
+saves the vector ones, so a thread that was interrupted rather than waiting gets
+others back. **That last sentence is the explanation that fits the code, not a
+proof.**
+
+Measured on Dom0, 2026-12-23, clones of each saved state through `sandboxd`:
+
+| Saved state | Crashed |
+|---|---|
+| `windows_gpu_sandbox`, clone with the card | 2 of 46 |
+| the same, without the card | 5 of 72 |
+| the same, with 12 s of running before the network step | 1 of 48 |
+| `windows_sandbox`, same load | 0 of 88 |
+
+So it is **not the card**, and it is not Windows' maintenance either: a state
+saved with that off crashed 3 times in 48. It goes with the saved state, and
+what in it is not known.
+
+**What to do.** Run the job again. KNOWN GAP: `sandboxd` does not do that by
+itself, and reports the job as `completed` with the two notes in the title.
+
 # The platform, TLS and the tunnel
 
 ### `Empty reply from server` from a listener that is running

@@ -118,6 +118,12 @@ make setup_hooks_windows               # guest DOWN first. Profiles, the sandbox
 #   Do not restart it (the PID is the running explorer.exe). Then, by hand:
 xl save windows_analysis_sandbox state/windows_sandbox.bak misc/xen-vms/windows_sandbox.cfg
 
+# Optional: a real display card for the Windows analyses that ask for it. GPU_PCI in Makefile.local;
+# docs/runbooks/19-gpu-passthrough.md has the whole procedure
+make gpu_host                          # Dom0 leaves the card alone. Reboot if it did not already
+make setup_hooks_windows_gpu           # guest DOWN first. A second template from the same golden image. Same 20 minutes, then by hand:
+xl save windows_analysis_gpu_sandbox state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg
+
 make ubuntu_analysis_vm                # autoinstall from the server ISO; the guest powers itself off when done. Watch it over VNC
 make modify_ubuntu                     # optional: boot it, check the desktop logs in; shut down from inside
 make setup_hooks_ubuntu                # guest DOWN first. linux.json from the debug kernel, the snapshot, boots it, anchor PID 1

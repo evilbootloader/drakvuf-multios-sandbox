@@ -502,6 +502,19 @@ INJECTION_PID_ANDROID = _env_int("SANDBOXD_INJECTION_PID_ANDROID", 1)
 #: `SANDBOXD_INJECTION_PID_` prefix so `make sandboxd` carries it over with them.
 INJECTION_PID_WINDOWS_NETCFG = _env_int("SANDBOXD_INJECTION_PID_WINDOWS_NETCFG", 1)
 
+#: The display card a Windows analysis can ask for (`Lease.use_gpu`), as
+#: `<bus>:<device>.<function>@<guest slot>` per function, comma-separated:
+#: `01:00.0@4,01:00.1@5` is the GTX 970 and its HDMI audio where the golden image
+#: installed them. Empty: this host offers none. Parsed by
+#: `passthrough.configured`; docs/architecture/gpu-passthrough.md.
+PASSTHROUGH_WINDOWS = os.environ.get("SANDBOXD_PASSTHROUGH_WINDOWS") or ""
+
+#: explorer.exe and services.exe in the state those analyses are restored from,
+#: `state/windows_gpu_sandbox.bak`, as the two above are in windows_sandbox.bak.
+#: `make setup_hooks_windows_gpu` writes all three. 0: there is no such state.
+INJECTION_PID_WINDOWS_GPU = _env_int("SANDBOXD_INJECTION_PID_WINDOWS_GPU", 0)
+INJECTION_PID_WINDOWS_GPU_NETCFG = _env_int("SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG", 0)
+
 #: The user the analysis guests run as; the staging path is its Desktop
 #: (guests.PATHS). `SANDBOXD_ANALYSIS_USERNAME` when set, rendered by
 #: `make sandboxd` from the Makefile's ANALYSIS_VM_USER.

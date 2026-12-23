@@ -296,16 +296,13 @@ on the reinstalled one too.
   them keeps the subsystem `1af4:1100`: the e1000, the IDE and USB
   controllers, the ISA bridge. The display adapter alone has a real card's
   since 2026-11-14.
-- **What the display adapter is called.** The IDs are a real card's; the
-  name is the driver's. Without the card's driver Windows shows
-  `Microsoft Basic Display Adapter`, which a sample can compare as easily as
-  a vendor ID, and the VGA BIOS's VBE strings are still SeaBIOS's. A real
-  card also has an HDMI audio function beside it, and this one has none.
-  Before anything is done about the name, read what the guest says:
-  `Get-CimInstance Win32_VideoController | Format-List Name,PNPDeviceID,VideoProcessor,AdapterCompatibility`
-  and `dxdiag /t` on the reinstalled Windows guest. **A Windows guest that
-  reaches Windows Update will be offered NVIDIA's driver for the ID**, and
-  what that driver does on a card that is not there has not been seen.
+- **What the display adapter is called.** The name is the driver's. Without the
+  card's driver Windows shows `Microsoft Basic Display Adapter`, which a sample
+  can compare as easily as a vendor ID; the goyim DLL did (December 2026). An
+  analysis that needs a real adapter can have the host's display card:
+  `gpu-passthrough.md`. The emulated card's IDs are QEMU's again since `161a109`,
+  which commented out what `xen-identity.py` wrote for them; the sentences above
+  about a real card's IDs describe the patch, not what a guest has today.
 - **Android** is unchanged: `viridian = 1` in its configs and DRAKVUF's `-s`.
   Changing its config means re-saving the Android state, which is not done
   without an explicit instruction.

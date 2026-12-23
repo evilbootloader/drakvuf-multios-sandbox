@@ -105,7 +105,9 @@
 #}
 {% if job.state.value == 'queued' %}
 <p class="note">
-  {% if job.reserved_ahead %}
+  {% if job.waiting_for_gpu %}
+    Waiting for the graphics card — a virtual machine on the analysis host has it.
+  {% elif job.reserved_ahead %}
     Waiting — another job is reserved ahead of this one.
   {% else %}
     Waiting for an analysis host to pick this up.
