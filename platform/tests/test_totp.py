@@ -37,7 +37,8 @@ def configured(monkeypatch):
         )
     monkeypatch.setattr(
         auth_router, "settings",
-        dataclasses.replace(settings, trusted_client_ip_header="X-Test-Client-IP"),
+        dataclasses.replace(settings, trusted_client_ip_header="X-Test-Client-IP",
+                            trusted_proxy_addresses=frozenset({"testclient"})),
     )
 
 

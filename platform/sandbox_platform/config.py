@@ -562,11 +562,20 @@ class Settings:
     # exactly like the verified-subject header**: whatever is named here must
     # be set by the proxy unconditionally on every request, because anything a
     # caller can set themselves turns the limiter into decoration -- rotate the
-    # header, reset the bucket.
+    # header, reset the bucket. The listener is on the LAN as well, so it is
+    # believed only from the proxy: `trusted_proxy_addresses`.
     #
     # Defaulting to empty is the conservative direction: a misconfiguration
     # makes the limit too coarse, never absent.
     trusted_client_ip_header: str = os.environ.get("TRUSTED_CLIENT_IP_HEADER", "")
+
+    # Where that header is believed from, beside this machine itself, on which
+    # cloudflared runs (`routers.auth._from_proxy`): addresses, separated by
+    # commas. Everybody else is counted by the address they connect from. Until
+    # 2026-12-24 every host on the LAN could name a new client in each request
+    # and was never limited (finding 07).
+    trusted_proxy_addresses: frozenset[str] = frozenset(
+        a.strip() for a in os.environ.get("TRUSTED_PROXY_ADDRESSES", "").split(",") if a.strip())
 
 
 

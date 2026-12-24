@@ -2617,6 +2617,21 @@ sudo -u postgres psql sandbox_platform -c \
   "UPDATE identities SET signup_attempts = 0 WHERE telegram_user_id = <their id>;"
 ```
 
+### Every user behind the tunnel gets `too many attempts` at once
+
+**Symptom.** Logins through the public name answer 429 for people who have not
+tried yet, and the API's log says `<address> sent CF-Connecting-IP and is not
+the proxy: ignored`.
+
+**Cause.** `TRUSTED_CLIENT_IP_HEADER` is believed only from the platform's own
+machine and from `TRUSTED_PROXY_ADDRESSES` (2026-12-24): before, any host on
+the LAN could send the header itself and was never limited. `cloudflared` runs
+on the platform DomU, so nothing has to be set. On another machine it is an
+ordinary client, and everybody behind it shares its five attempts.
+
+**Fix.** Name its address in `TRUSTED_PROXY_ADDRESSES` in
+`/etc/sandbox_platform/api.env` and restart `sandbox-api`.
+
 ---
 
 # Guest execution and samples

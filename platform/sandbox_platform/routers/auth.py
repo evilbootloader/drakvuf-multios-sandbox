@@ -14,7 +14,9 @@ work at once and a rollback stays a config change rather than a data decision.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+from functools import lru_cache
 
 from fastapi import (
     APIRouter,
@@ -100,15 +102,56 @@ def _client_ip(request: Request) -> str | None:
     share one bucket; `TRUSTED_CLIENT_IP_HEADER` names the header the proxy sets
     instead. Unset means fall back to the peer, which is right in development
     and for a directly-reachable deployment.
+
+    **And only from the proxy.** The same listener is reached from the LAN, by
+    whoever likes to put a new address into that header with every request, or
+    to leave it out, which was no bucket at all. They are counted by the peer.
+    So is a request of the proxy that names nobody: too coarse, never absent.
     """
+    peer = request.client.host if request.client else None
     header = settings.trusted_client_ip_header
-    if header:
-        # Only the first value: `X-Forwarded-For` accumulates a list, and
-        # everything after the proxy's own entry was supplied by whoever came
-        # before it.
-        raw = request.headers.get(header, "")
-        return raw.split(",")[0].strip() or None
-    return request.client.host if request.client else None
+    if header and (named := ",".join(request.headers.getlist(header))):
+        if _from_proxy(request, peer):
+            # The last value: `X-Forwarded-For` accumulates a list, each proxy
+            # adds the address it saw, and what stands before that came with
+            # the request.
+            return _one_client(named.rsplit(",", 1)[-1].strip() or peer)
+        _header_ignored(peer, header)
+    return _one_client(peer)
+
+
+def _from_proxy(request: Request, peer: str | None) -> bool:
+    """Whether the proxy sent this: a program on this machine, as cloudflared
+    is, or one of `trusted_proxy_addresses`.
+
+    A connection from this machine to an address of its own, loopback or not,
+    comes from that address, and no other host can hold a TCP connection as it.
+    """
+    here = request.scope.get("server")
+    return peer is not None and (peer in settings.trusted_proxy_addresses
+                                 or here is not None and peer == here[0])
+
+
+def _one_client(address: str | None) -> str | None:
+    """`address`, with every spelling of one client made the same: an IPv6
+    subscriber has a /64, and 2**64 buckets of five attempts are no limit."""
+    try:
+        ip = ipaddress.ip_address(address or "")
+    except ValueError:
+        return address[:64] if address else None
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
+
+
+@lru_cache(maxsize=256)
+def _header_ignored(peer: str | None, header: str) -> None:
+    """Said once per peer. For a proxy on another machine this is the one sign
+    that all its users share a single limit."""
+    log.warning("%s sent %s and is not the proxy: ignored, its attempts are counted as its own. If it is the"
+                " proxy, name it in TRUSTED_PROXY_ADDRESSES", peer, header)
 
 
 def _set_session_cookies(response: Response, access: str, refresh: str) -> None:

@@ -199,7 +199,9 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   live since the cut-over removed Access from in front of it. It stays unticked
   for two reasons: **nothing has driven a burst of failed logins at it on this
   host**, so its behaviour under load — and whether `TRUSTED_CLIENT_IP_HEADER`
-  picks the right bucket behind cloudflared — is unevidenced; and abuse
+  picks the right bucket behind cloudflared — is unevidenced (since 2026-12-24
+  the header counts only from the machine itself and from
+  `TRUSTED_PROXY_ADDRESSES`); and abuse
   controls on submission, which is where the compute is, are not started.
 - [ ] **Tenant isolation** — not started; depends on #40.
 - [ ] **Egress routing** (#42) — open. Whether analysis traffic goes offline,
