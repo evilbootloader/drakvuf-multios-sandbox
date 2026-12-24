@@ -46,6 +46,9 @@ HOOKS = Path(__file__).resolve().parents[3] / "data" / "hooks.txt"
 # argument itself, which for an output is the address of the caller's
 # variable.
 DEREFERENCING_TYPES = frozenset(("lpvoid*", "pulong", "pulonglong"))
+# The ones that print that address for a pointer; the rest print a number the
+# caller passed, or a text.
+ADDRESS_TYPES = frozenset(("lpvoid", "phkey", "lpdword", "pdword"))
 
 # Outputs capemon's hooks do not show mechanically: DRAKVUF's own spelling
 # of a parameter capemon logs under a computed name.
@@ -133,7 +136,10 @@ def settle_outputs(api: str, plugin: str, arguments: list, returned=()) -> list:
 
     Left alone: a value the sysret record supplied (`returned`, from a
     DRAKVUF that prints outputs at return), and an apimon argument whose
-    hook-list type dereferences it -- apimon formats at return."""
+    hook-list type dereferences it -- apimon formats at return. hooks.txt
+    types every output so (scripts/gen-cape-api-tables.py `retyped`); the
+    value the kernel's record of the call has goes under the freed name
+    (behaviour.py `_fold_resolved`)."""
     for arg in arguments:
         name = arg.get("name")
         if isinstance(name, str) and name.startswith("*"):
@@ -142,17 +148,16 @@ def settle_outputs(api: str, plugin: str, arguments: list, returned=()) -> list:
     names = _outputs().get(canonical(api))
     if not names:
         return arguments
+    if plugin not in ("apimon", "syscall"):
+        return arguments
     types = _hook_types().get(canonical(api), {}) if plugin == "apimon" else {}
-    """
     for arg in arguments:
         name = arg.get("name")
         if name not in names or name in returned:
             continue
-        if plugin == "apimon" and types.get(name) in DEREFERENCING_TYPES:
+        if plugin == "apimon" and types.get(name, "lpvoid") not in ADDRESS_TYPES:
             continue
-        if plugin in ("apimon", "syscall"):
-            arg["name"] = f"{name}_ptr"
-    """
+        arg["name"] = f"{name}_ptr"
     return arguments
 
 

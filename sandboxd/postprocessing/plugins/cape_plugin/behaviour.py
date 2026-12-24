@@ -1458,7 +1458,7 @@ class ParseProcessLog(list):
             "syscall": syscall_name,
             "status": True if status is None else status,
             "return": return_value,
-            "arguments": cape_aliases(syscall_name, settle_outputs(syscall_name, mtype, arguments)),
+            "arguments": cape_aliases(syscall_name, arguments),
             "repeated": 0,
         }
 
@@ -1492,6 +1492,19 @@ class ParseProcessLog(list):
                 have.add(name)
                 call["arguments"].append({"name": name, "value": _cape_value(value)})
 
+        def returned(name, value):
+            """An output as the kernel read it when the call returned: over
+            what the API printed, which is the caller's own variable read
+            later, and the only one where that is an address."""
+            if value is None:
+                return
+            for arg in call["arguments"]:
+                if arg["name"] == name:
+                    arg["value"] = _cape_value(value)
+                    return
+            add(name, value)
+
+        api = canonical(call.get("api") or call.get("syscall") or "")
         if plugin == "filetracer":
             filename = rec.get("FileName")
             # The service filetracer saw: Summary's file classification is by
@@ -1522,6 +1535,8 @@ class ParseProcessLog(list):
                     add(arg["name"], arg["value"])
             add("HandleName", filename)
             add("FileName", filename)
+            if api in ("NtCreateFile", "NtOpenFile"):
+                returned("FileHandle", rec.get("FileHandle"))
         elif plugin == "regmon":
             # `FullName` and the data are derived from these in _cape_names,
             # once every record of the call is in.
@@ -1531,11 +1546,17 @@ class ParseProcessLog(list):
             for name in ("NewName", "FileName"):
                 add(name, rec.get(name))
         elif plugin == "procmon":
-            # The handle NtOpenProcess gave: procmon prints it under the
-            # name of the argument it was written through, which the call
-            # already has as that pointer (_cape_names' process handles)
+            # The handle NtOpenProcess gave (_cape_names' process handles)
             if rec.get("Method") == "NtOpenProcess":
                 call["opened_handle"] = rec.get("ProcessHandle")
+                if api == "NtOpenProcess":
+                    returned("ProcessHandle", rec.get("ProcessHandle"))
+            # The two handles a creation returned, which capemon logs under
+            # these names whether they were outputs of their own
+            # (NtCreateUserProcess) or inside a PROCESS_INFORMATION
+            if api in _PROCESS_CREATION_APIS:
+                returned("ProcessHandle", rec.get("NewProcessHandle"))
+                returned("ThreadHandle", rec.get("NewThreadHandle"))
             for arg in self._record_arguments(rec):
                 value = arg["value"]
                 if (arg["name"] == "CommandLine" and isinstance(value, str)
@@ -2124,10 +2145,10 @@ class Summary:
         """Whether a key-creating call wrote: RegCreateKeyEx opens a key
         that exists, and is how most code opens one to read (KEY_READ,
         0x20019: 7 of WScript's "written" keys, 2026-11-12). CAPE counts the
-        call when its disposition says the key was created; DRAKVUF prints
-        that out value as the address it is written to, so where no
-        disposition is known the access asked for decides -- a key opened
-        for writing counts, as the intent it is. A call with neither (the
+        call when its disposition says the key was created. Where none is
+        known (0: the caller passed no pointer for it; an address, in a
+        trace from before hooks.txt read it) the access asked for decides
+        -- a key opened for writing counts, as the intent it is. A call with neither (the
         16-bit RegCreateKey) asks for everything."""
         disposition = _parse_int(self._arg(call, "Disposition", "lpdwDisposition"))
         if disposition in (1, 2):
@@ -3047,8 +3068,13 @@ class Enhanced:
         if item:
             args = _load_args(call)
             if call["api"] in ("RegCreateKeyExA", "RegCreateKeyExW"):
-                disposition = args.get("Disposition")
-                if disposition is not None and _parse_int(disposition) != 1:
+                # An existing key was opened, or nothing says (NULL passed for
+                # the disposition) and the key was asked for to read only:
+                # as Summary._key_written
+                disposition = _parse_int(args.get("Disposition"))
+                access = _parse_int(args.get("Access", args.get("samDesired")))
+                if disposition == 2 or (disposition != Summary.REG_CREATED_NEW_KEY and access is not None
+                                        and not access & Summary._KEY_WRITE_ACCESS):
                     return None
             self.eid += 1
 

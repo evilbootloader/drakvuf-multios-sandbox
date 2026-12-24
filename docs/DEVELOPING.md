@@ -423,6 +423,13 @@ sixteen APIs had been edited in the file, and the next run would have lost
 them. `sandboxd/tests/test_cape_argument_names.py` fails when a hooked API
 gets a parameter whose CAPE name nothing produces.
 
+The same command types `hooks.txt`'s **outputs**. The generators above give a
+pointer the type `lpvoid`, which makes apimon print the address of the
+caller's variable; an output needs `lpvoid*`, `pulong` or `pulonglong`, which
+print what the call wrote there. A signature that follows a handle compares
+the two calls' values, so with the address it never matches. Run it after
+every regeneration of `hooks.txt`; `--check` says whether that was forgotten.
+
 **vivisect is not a separate install.** The static pass over memory dumps runs
 capa's vivisect backend, and vivisect
 is a core dependency of `flare-capa`, so the `pip install` above brings it

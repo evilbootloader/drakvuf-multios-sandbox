@@ -52,6 +52,11 @@ Where the two spell a parameter differently (`StartRoutine` in phnt,
 match and the argument would silently have no CAPE name: hooks.txt's
 parameters are therefore also paired with capemon's BY POSITION, when both
 prototypes have the same number of them (`_by_position`).
+
+**Output types in hooks.txt.** The same reading says which arguments are
+outputs, and `retyped` gives those the hook-list type that makes apimon read
+them at return. So this runs after gen-hook-lists*.py, which types a
+pointer `lpvoid`.
 """
 from __future__ import annotations
 
@@ -76,6 +81,7 @@ _spec = importlib.util.spec_from_file_location("_api_tables", CAPE / "api_tables
 _api_tables = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_api_tables)
 canonical = _api_tables.canonical
+EXTRA_OUTPUTS = _api_tables.EXTRA_OUTPUTS
 
 # capemon's spellings, plus what the other sources call the same thing.
 RENAME = {
@@ -245,6 +251,34 @@ def _by_position(hooked, prototypes, logged, names, outputs) -> None:
                 names.setdefault(api, {}).setdefault(mine, cape)
             if letter in _LOQ_DEREF:
                 outputs[api].setdefault(mine, _LOQ_DEREF[letter])
+
+
+# An INPUT of capemon's that it reads through: the option's value, four bytes
+# of it when it is that long. apimon's `lpvoid` prints where it is.
+_NOT_AN_OUTPUT = {("InternetSetOption", "lpBuffer")}
+# A DWORD capemon logs with its pointer format; eight bytes of it are not one
+_DWORD_OUTPUTS = {"lpType", "Type"}
+_THROUGH_POINTER = {"ptr": "lpvoid*", "u32": "pulong", "u64": "pulonglong"}
+
+
+def retyped(hooks: Path, outputs) -> str:
+    """hooks.txt with every output argument typed so that apimon reads it
+    through its pointer when the call returns: the handle that was opened,
+    not the address of the caller's variable. On every line that hooks the
+    API: `api_tables._hook_types` knows a type by the API's name alone. A
+    line printed at the hook (`no-retval`) has no output yet."""
+    lines = []
+    for line in hooks.read_text().splitlines():
+        fields = line.split(",")
+        if not line.startswith("#") and len(fields) > 3 and "no-retval" not in fields[2:4]:
+            api = canonical(fields[1])
+            for i, field in enumerate(fields[3:], 3):
+                name, sep, kind = field.partition(":")
+                width = outputs.get(api, {}).get(name)
+                if width and kind in _PRINTED_AS_ADDRESS and (api, name) not in _NOT_AN_OUTPUT:
+                    fields[i] = f"{name}:{_THROUGH_POINTER['u32' if name in _DWORD_OUTPUTS else width]}"
+        lines.append(",".join(fields))
+    return "\n".join(lines) + "\n"
 
 
 def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
@@ -537,7 +571,7 @@ def main() -> int:
     ap.add_argument("--win32json", type=Path, help="marlersoft/win32json checkout")
     ap.add_argument("--phnt", type=Path, help="winsiderss/phnt checkout")
     ap.add_argument("--arguments-only", action="store_true",
-                    help="only the tables read from capemon: argument names and outputs")
+                    help="only what is read from capemon: argument names, outputs and hooks.txt's output types")
     ap.add_argument("--hooks", type=Path, default=HOOKS)
     ap.add_argument("--check", action="store_true", help="exit 1 if the table is stale")
     ap.add_argument("--report", action="store_true", help="print coverage per source")
@@ -553,6 +587,11 @@ def main() -> int:
         OUT_ARGS: json.dumps({**head, "arguments": arguments}, indent=1, sort_keys=False) + "\n",
         OUT_OUTPUTS: json.dumps({**head, "outputs": api_outputs}, indent=1) + "\n",
     }
+    every_output = {api: dict(names) for api, names in api_outputs.items()}
+    for api, names in EXTRA_OUTPUTS.items():
+        for name in names:
+            every_output.setdefault(api, {}).setdefault(name, "u32" if name.startswith("Old") else "ptr")
+    outputs[args.hooks] = retyped(args.hooks, every_output)
     if not args.arguments_only:
         doc, by_layer = build(args)
         outputs[OUT] = json.dumps(doc, indent=1, sort_keys=False) + "\n"
