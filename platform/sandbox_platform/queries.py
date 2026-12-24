@@ -227,6 +227,25 @@ SELECT coalesce(sum(size_bytes), 0)::bigint
 """
 
 # --------------------------------------------------------------------------
+# UNFINISHED -- a tenant's jobs that will still be charged, and the seconds
+# they may take: what each asked for, or what it has taken already if that is
+# more. GREATEST passes over the NULL of a job that has not started.
+#
+# `cancelled`, `rejected` and `interrupted` are not in it, so that time comes
+# back at once. A cancelled job that is still being torn down is.
+# --------------------------------------------------------------------------
+UNFINISHED = """
+SELECT count(*),
+       coalesce(sum(greatest(
+           (timeout + %(overhead)s) * CASE WHEN second_pass THEN 2 ELSE 1 END,
+           extract(epoch FROM now() - started_at))), 0)::bigint
+  FROM jobs
+ WHERE owner = %(owner)s
+   AND charged_seconds IS NULL
+   AND state <> ALL(%(ended)s)
+"""
+
+# --------------------------------------------------------------------------
 # UNADMITTED -- ended jobs whose upload, if there was one, nobody ever read.
 #
 # No sha256 means admission never hashed it: abandoned, cancelled before

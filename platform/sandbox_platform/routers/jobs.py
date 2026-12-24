@@ -531,6 +531,39 @@ def _resolve_egress(conn, req: CreateJobRequest) -> tuple[str, str | None]:
     return req.egress_mode.value, (named[0] if named else None)
 
 
+def _time_for_run(conn, owner: str) -> None:
+    """402 unless this tenant's balance covers more than its unfinished jobs.
+
+    A job is charged when it ends, so the balance alone says nothing about the
+    ones on their way: with one second left, everything submitted before the
+    first of them ended was admitted, up to 20 minutes each and ahead of every
+    later tenant in the queue (finding 09 of 2026-12-24). A tenant may still
+    overdraw, by one job, as 0008 says: something has to be left for it, not
+    all it may take.
+
+    This is the ONLY gate. Nothing stops a job already running from taking a
+    balance negative, which is deliberate, because refusing mid-analysis would
+    destroy host time already spent.
+
+    Takes the tenant's row lock, held to the end of the caller's transaction,
+    which must be the one that inserts the job: requests arriving together are
+    counted one after the other.
+    """
+    row = conn.execute("SELECT balance_seconds FROM tenants WHERE owner = %s FOR UPDATE", (owner,)).fetchone()
+    balance = row[0] if row else 0
+    unfinished, seconds = conn.execute(queries.UNFINISHED, {
+        "owner": owner, "overhead": settings.run_overhead_seconds,
+        "ended": [s.value for s in TERMINAL_STATES]}).fetchone()
+    # At or below zero, not below: a balance of exactly nothing buys nothing
+    if balance - seconds > 0:
+        return
+    detail = f"account has {balance} analysis seconds remaining"
+    if unfinished:
+        detail += (f", and its {unfinished} unfinished job{'s' if unfinished > 1 else ''} may take {seconds};"
+                   " submit again when one has ended, or cancel one")
+    raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, detail)
+
+
 def _room_for_sample(conn, owner: str, size: int) -> None:
     """Refuse a sample when this tenant already has too much stored unrun.
 
@@ -566,39 +599,19 @@ def create_job(req: CreateJobRequest,
     NULL since migration 0008, so a caller without an identity is refused with
     a 403 rather than a constraint violation. See `auth.required_identity`.
     """
-    # The same upsert `routers.account.get_balance` uses, and it has to be the
-    # same shape: the UI asks for a balance on page load while a headless
-    # client submits without ever asking, so on a first visit these two race
-    # by construction. Test-then-insert loses that race.
+    # One statement, as in `routers.account.get_balance`: the UI asks for a
+    # balance on page load while a headless client submits without ever
+    # asking, so on a first visit these two race by construction.
+    # Test-then-insert loses that race.
     #
     # **Its own transaction, separate from the job INSERT below, on purpose.**
-    # A 402 raised here still leaves the tenant row committed, which is what
+    # A 402 raised there still leaves the tenant row committed, which is what
     # should happen: the row is a fact about who has reached the platform, not
     # part of the submission, and creating it again on the next attempt would
     # be the same INSERT with the same result. Rolling it back would mean a
     # refused submitter has no balance to be shown why they were refused.
-    with connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO tenants (owner) VALUES (%s)
-            ON CONFLICT (owner) DO UPDATE SET owner = EXCLUDED.owner
-            RETURNING balance_seconds
-            """,
-            (owner,),
-        )
-        balance_seconds = cur.fetchone()[0]
-
-    # At or below zero, not below: a balance of exactly nothing buys nothing.
-    #
-    # This is the ONLY gate. Nothing stops a job already running from taking a
-    # balance negative -- the charge lands when it finishes and no per-job cap
-    # exists -- which is deliberate, because refusing mid-analysis would
-    # destroy host time already spent. See the tenants comment in 0008.
-    if balance_seconds <= 0:
-        raise HTTPException(
-            status.HTTP_402_PAYMENT_REQUIRED,
-            f"account has {balance_seconds} analysis seconds remaining",
-        )
+    with connection() as conn:
+        conn.execute("INSERT INTO tenants (owner) VALUES (%s) ON CONFLICT (owner) DO NOTHING", (owner,))
 
     if req.size_bytes > settings.max_sample_bytes:
         raise HTTPException(
@@ -654,6 +667,7 @@ def create_job(req: CreateJobRequest,
         log.error("identity unusable as a key prefix: %s", exc)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     with connection() as conn, conn.cursor() as cur:
+        _time_for_run(conn, owner)
         _room_for_sample(conn, owner, req.size_bytes)
         egress_mode, egress_exit = _resolve_egress(conn, req)
         cur.execute(
@@ -1468,7 +1482,7 @@ def second_run(job_id: Annotated[UUID, Path()],
 
     409 for a job that did not complete or left no lines (there is nothing a
     second run would add), 410 when retention has taken the sample or the
-    lines, 402 with no balance left. Admission then runs as for an upload,
+    lines, 402 with no balance left (`_time_for_run`). Admission then runs as for an upload,
     so the new job may come back `rejected` (no capacity, no such exit any
     more) with the reason on it.
     """
@@ -1481,8 +1495,6 @@ def second_run(job_id: Annotated[UUID, Path()],
         first = cur.fetchone()
         if first is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
-        balance = conn.execute(
-            "SELECT balance_seconds FROM tenants WHERE owner = %s", (owner,)).fetchone()
 
     names = {a.name for a in manifest_schema.parse(first["manifest"]).artifacts}
     if first["state"] != JobState.COMPLETED.value or SECOND_RUN_HINTS not in names:
@@ -1490,11 +1502,6 @@ def second_run(job_id: Annotated[UUID, Path()],
             status.HTTP_409_CONFLICT,
             "a second run is made from a completed job whose memory showed "
             f"functions its file did not have ({SECOND_RUN_HINTS} among its artifacts)",
-        )
-    if balance is None or balance[0] <= 0:
-        raise HTTPException(
-            status.HTTP_402_PAYMENT_REQUIRED,
-            f"account has {balance[0] if balance else 0} analysis seconds remaining",
         )
 
     # A second run of a second run runs the same object again
@@ -1513,6 +1520,7 @@ def second_run(job_id: Annotated[UUID, Path()],
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     with connection() as conn:
+        _time_for_run(conn, owner)
         conn.execute(
             """
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,

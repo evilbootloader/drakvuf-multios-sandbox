@@ -2585,6 +2585,20 @@ stored report keeps its data: that job's `swapper/0` still shows "child of"
 
 Hit on 2026-11-03, job `4d8c1c25`.
 
+### A submission is refused with 402 although the balance is positive
+
+**Symptom.** `account has 900 analysis seconds remaining, and its 3 unfinished
+jobs may take 3780; submit again when one has ended, or cancel one`.
+
+**Cause.** Working as intended since 2026-12-24. A job is charged when it ends,
+so until then it is counted at the trace it asked for plus
+`RUN_OVERHEAD_SECONDS`, twice for a second pass. Before, one second of balance
+bought any number of jobs submitted at once. A submission whose upload never
+came counts too, until it is cancelled or abandoned (20 minutes).
+
+**Fix.** Wait or cancel; or give the account more seconds:
+`UPDATE tenants SET balance_seconds = ...` (runbook 16).
+
 ---
 
 # Guest execution and samples

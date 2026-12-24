@@ -620,6 +620,12 @@ and are recorded because the shape of each answer matters:
   `tenants`, drawn down when a job reaches a terminal state having had a
   clone. It bounds analysis time, not storage: many small fast-failing jobs
   still write artifacts, which is the residual DRAFT-041 watches.
+  A submission, and "Run again", is refused (402) when the balance does not
+  cover more than the owner's unfinished jobs, each counted at the trace it
+  asked for plus `RUN_OVERHEAD_SECONDS` (60), twice for a second pass
+  (2026-12-24, `routers/jobs.py::_time_for_run`). Until then only finished jobs
+  counted, and one second bought any number of 20-minute runs. An account may
+  still overdraw by one job, and by what its jobs take beyond the estimate.
 
 One boundary the same migration moved: **`jobs.owner` is NOT NULL**, so there
 is no longer an ownerless shared pool. The `owner IS NULL` arm of

@@ -224,7 +224,7 @@
       .then(function (r) {
         if (!r.ok) {
           throw new Error(
-            r.status === 402 ? "no analysis time left"
+            r.status === 402 ? "no analysis time left beside your unfinished jobs"
               : r.status === 422 ? "seconds out of range"
               : r.status === 410 ? "the sample is no longer stored — submit it again"
               : r.status === 409 ? "nothing to run again with"

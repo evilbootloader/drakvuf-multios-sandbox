@@ -262,6 +262,15 @@ class Settings:
         "MAX_UNRUN_SAMPLE_BYTES", 20 * 1024 * 1024 * 1024
     )
 
+    # What a run is charged for beside its trace, in seconds, as an estimate:
+    # the clock goes from the claim to the last report, so the clone, the
+    # sample's start, the postprocessing and the upload are in it. Used only
+    # to count jobs that have not been charged yet against the balance
+    # (`routers.jobs._time_for_run`); what is charged is measured. An ordinary
+    # short run comes to about this much. 0 would let a tenant queue thousands
+    # of one-second traces that take a minute each.
+    run_overhead_seconds: int = _int("RUN_OVERHEAD_SECONDS", 60)
+
     # Ceiling on a SINGLE uploaded artifact, bound into the presigned POST
     # policy the same way max_sample_bytes is (issue #37).
     #

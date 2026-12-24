@@ -152,8 +152,9 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   balance** rather than a rolling window: a `tenants` row per Access identity,
   3600 s granted on first contact, drawn down by
   `worker._charge_for_runtime` when a job reaches a terminal state having had
-  a clone. 402 at admission when it is spent. `platform/tests/test_quota.py`
-  is sixteen tests.
+  a clone. 402 at admission when it is spent, or when the owner's unfinished
+  jobs may spend it (2026-12-24). `platform/tests/test_quota.py` and
+  `test_unfinished_jobs.py`.
 
   **A job the platform lost track of is not charged.** `REAP` and `RECONCILE`
   fire because Dom0 crashed, restarted or lost its link, and the platform
