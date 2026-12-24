@@ -51,7 +51,7 @@ from ...process_tree import on_disk
 from .abstracts import Processing
 from .filetype import sniff
 from .incomplete import note
-from .pcap import MAX_ENTRIES, read_pcap
+from .pcap import MAX_ENTRIES, MORE, Bounded, read_pcap, zone
 from . import service_transfers
 
 log = logging.getLogger(__name__)
@@ -600,7 +600,7 @@ class Network(_Module):
         return owner if isinstance(owner, int) and not isinstance(owner, bool) else rec.get("PID")
 
     def run(self):
-        tcp, udp, seen = [], [], set()
+        seen = Bounded(MAX_ENTRIES)
         hosts: Dict[str, set] = defaultdict(set)
         # Addresses and names only the guest's other processes used: what
         # the wire has of them is not the sample's (_drop_background)
@@ -630,19 +630,16 @@ class Network(_Module):
                     "source": "behavior",
                 }
                 key = (proto[:3].upper(), entry["src"], entry["sport"], ip, entry["dport"], entry["process_id"])
-                if key in seen:
-                    continue
-                if len(seen) >= MAX_ENTRIES:
-                    note(self.results, "connections the guest's kernel reported", "there are more than are listed",
-                         MAX_ENTRIES)
-                    continue
-                seen.add(key)
-                (udp if proto.upper().startswith("UDP") else tcp).append(entry)
-                hosts[ip].add(entry["dport"])
+                seen.entry(key, lambda: entry, ip)
+        if seen.dropped:
+            note(self.results, "connections the guest's kernel reported", MORE, MAX_ENTRIES)
+        tcp = [entry for key, entry in seen.items() if key[0] != "UDP"]
+        udp = [entry for key, entry in seen.items() if key[0] == "UDP"]
+        for entry in seen.values():
+            hosts[entry["dst"]].add(entry["dport"])
 
         nmap = (self.results.get("behavior") or {}).get("network_map") or {}
-        dns, domains = [], []
-        asked = set()
+        asked = Bounded(MAX_ENTRIES)        # a name -> its entry of `dns`
         # What the resolver answered, as the process saw it (getaddrinfo's
         # and DnsQuery's results, NetworkMap's dns_answers)
         answered = {item["domain"].lower(): item.get("answers") or [] for item in nmap.get("dns_answers", [])}
@@ -654,17 +651,11 @@ class Network(_Module):
                 return
             except ValueError:
                 pass
-            if not name or name.lower() in asked:
+            if not name:
                 return
-            if len(asked) >= MAX_ENTRIES:
-                note(self.results, "names the processes asked for", "there are more than are listed", MAX_ENTRIES)
-                return
-            asked.add(name.lower())
-            addresses = answered.get(name.lower(), [])
-            answers = [{"type": "AAAA" if ":" in a else "A", "data": a} for a in addresses]
-            dns.append({"request": name, "type": "A", "answers": answers, "first_seen": ts,
-                        "process_id": pid, "process_name": process_name, "source": "behavior"})
-            domains.append({"domain": name, "ip": addresses[0] if addresses else ""})
+            asked.entry(name.lower(), lambda: {
+                "request": name, "type": "A", "first_seen": ts, "process_id": pid, "process_name": process_name, "source": "behavior",
+                "answers": [{"type": "AAAA" if ":" in a else "A", "data": a} for a in answered.get(name.lower(), [])]}, zone(name))
 
         # socketmon's DnsQuery_* records (Windows): the name asked of the
         # resolver, by the process that asked.
@@ -678,6 +669,10 @@ class Network(_Module):
             add_dns(item["domain"], first.get("ts_epoch"),
                     (first.get("process") or {}).get("process_id"),
                     (first.get("process") or {}).get("process_name"))
+        if asked.dropped:
+            note(self.results, "names the processes asked for", MORE, MAX_ENTRIES)
+        dns = list(asked.values())
+        domains = [{"domain": d["request"], "ip": d["answers"][0]["data"] if d["answers"] else ""} for d in dns]
         http = [{"uri": r.get("url"), "host": r.get("host") or "", "method": r.get("method") or "",
                  "port": 0, "path": "", "data": "", "body": "", "user-agent": r.get("user_agent") or "",
                  "version": "", "count": 1,
@@ -719,7 +714,7 @@ class Network(_Module):
         # A peer the sample reached through a service alone is on this list
         # by the service's own records: the wire's other entries of the
         # address may be anybody's
-        self._drop_background(net, others - direct - own, other_names - asked, {e["host"] for e in carried})
+        self._drop_background(net, others - direct - own, other_names - asked.keys(), {e["host"] for e in carried})
         wire_dns = {d["request"].lower(): d for d in net["dns"]}
         for entry in dns:
             seen = wire_dns.get(entry["request"].lower())

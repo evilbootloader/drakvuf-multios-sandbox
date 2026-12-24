@@ -78,7 +78,7 @@ def read(path: Path) -> tuple:
 def test_what_comes_after_two_million_packets_is_in_the_report(tmp_path):
     path = write(tmp_path / "c.pcap", *[ping()] * 5, tcp(C2, 4444), junk=2_000_100)
     net, cut = read(path)
-    assert len(net["icmp"]) == 5 and [f["dst"] for f in net["tcp"]] == [C2] and cut == []
+    assert [e["count"] for e in net["icmp"]] == [5] and [f["dst"] for f in net["tcp"]] == [C2] and cut == []
     assert net["pcap_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -121,13 +121,15 @@ def test_a_scan_of_one_hosts_ports_does_not_hide_the_next_host(tmp_path, few):
     assert "ports of the capture's hosts" in [c["what"] for c in cut]
 
 
-def test_pings_and_answers_past_what_is_listed_are_said(tmp_path):
+def test_pings_and_answers_past_what_is_listed_are_said(tmp_path, monkeypatch):
     addresses = [f"198.51.{i >> 8}.{i & 255}" for i in range(400)]
-    frames = [ping()] * 1005 + [query("many.example")] + [answer("many.example", *addresses[i:i + 40]) for i in range(0, 400, 40)]
+    frames = [ping(a) for a in addresses for _ in range(3)] + [ping(f"203.0.113.{i}") for i in range(5)]
+    frames += [query("many.example")] + [answer("many.example", *addresses[i:i + 40]) for i in range(0, 400, 40)]
+    monkeypatch.setattr(pcap, "MAX_ICMP", 400)
     net, cut = read(write(tmp_path / "c.pcap", *frames))
-    assert len(net["icmp"]) == 1000 and len(net["dns"][0]["answers"]) == 256
+    assert len(net["icmp"]) == 400 and len(net["dns"][0]["answers"]) == 256
     assert {(c["what"], c["limit"], c["count"]) for c in cut} == {
-        ("ICMP messages of the capture", 1000, 5), ("DNS answers of the capture", 256, None)}
+        ("ICMP messages of the capture", 400, 15), ("DNS answers of the capture", 256, None)}
 
 
 def test_a_message_of_endless_names_costs_nothing(tmp_path):
