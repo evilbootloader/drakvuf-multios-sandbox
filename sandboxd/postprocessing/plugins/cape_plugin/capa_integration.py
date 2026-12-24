@@ -305,16 +305,21 @@ class _ThreadIndex:
                     yield n, call
 
 
-def capa_inputs(results: dict, pids: Optional[Iterable[int]] = None) -> Tuple[dict, dict]:
-    """The report capa's CAPE extractor validates, limited to `pids` (None:
-    every process), and `{(pid, ppid): _ThreadIndex}` for the processes whose
-    calls stay in their log. Their report entry lists threads and no calls;
-    a process whose `calls` is a plain list (a test) is copied in whole."""
-    wanted = set(pids) if pids is not None else None
-    processes, sources = [], {}
+def capa_inputs(results: dict, seqids: Optional[Iterable[int]] = None) -> Tuple[dict, list]:
+    """The report capa's CAPE extractor validates, limited to `seqids` (None:
+    every process), and for each process of it, in order, the _ThreadIndex of
+    the log its calls stay in. Its report entry then lists threads and no
+    calls; a process whose `calls` is a plain list (a test) is copied in whole
+    and has None.
+
+    By process, never by PID: the guest gives a PID out again, and a child of
+    the sample's with the PID the launch's PING had was not looked at, nor were
+    the calls of the first of two children with one PID (until 2026-12-24)."""
+    wanted = set(seqids) if seqids is not None else None
+    processes, sources = [], []
     for proc in results["behavior"]["processes"]:
         pid = _int(proc.get("process_id"))
-        if pid is None or pid <= 0 or (wanted is not None and pid not in wanted):
+        if pid is None or pid <= 0 or (wanted is not None and proc.get("seqid") not in wanted):
             continue
         ppid = max(_int(proc.get("parent_id")) or 0, 0)
         entry = {
@@ -326,10 +331,10 @@ def capa_inputs(results: dict, pids: Optional[Iterable[int]] = None) -> Tuple[di
             "calls": [],
         }
         calls = proc["calls"]
+        index = None
         if hasattr(calls, "call_from_line") and getattr(calls, "_log_path", None):
             index = _ThreadIndex(calls)
             entry["threads"] = sorted(index.offsets)
-            sources[(pid, ppid)] = index
         else:
             threads = set()
             for call in calls:
@@ -342,6 +347,7 @@ def capa_inputs(results: dict, pids: Optional[Iterable[int]] = None) -> Tuple[di
                 calls.reset()
             entry["threads"] = sorted(threads)
         processes.append(entry)
+        sources.append(index)
 
     target = dict(results.get("target", {}).get("file", {}))
     # The guest's type string, not the sample's: see cape_analysis._target.
@@ -360,12 +366,11 @@ def capa_inputs(results: dict, pids: Optional[Iterable[int]] = None) -> Tuple[di
     return report, sources
 
 
-def capa_report(results: dict, pids: Optional[Iterable[int]] = None) -> dict:
+def capa_report(results: dict, seqids: Optional[Iterable[int]] = None) -> dict:
     """capa_inputs' report with every process's calls in it: what capa's
     stock `CapeExtractor.from_report` takes. Tests and one-off use only."""
-    report, sources = capa_inputs(results, pids)
-    for proc in report["behavior"]["processes"]:
-        index = sources.get((proc["process_id"], proc["parent_id"]))
+    report, sources = capa_inputs(results, seqids)
+    for proc, index in zip(report["behavior"]["processes"], sources):
         if index is not None:
             proc["calls"] = [_capa_call(call, tid) for tid in proc["threads"]
                              for _, call in index.calls(tid)]
@@ -378,6 +383,8 @@ if HAVE_FLARE_CAPA:
         per-process log when capa asks for them (`_ThreadIndex`)."""
 
         def __init__(self, report, sources):
+            """`sources`: _ThreadIndex by the id() of the report's Process,
+            which is what capa's handle of it holds. The report keeps them."""
             super().__init__(report)
             self._sources = sources
             # Calls read from the logs, and those of them handed to capa (REPEAT_CAP)
@@ -385,7 +392,7 @@ if HAVE_FLARE_CAPA:
             self.calls_fed = 0
 
         def get_calls(self, ph, th):
-            source = self._sources.get((ph.address.pid, ph.address.ppid))
+            source = self._sources.get(id(ph.inner))
             if source is None:
                 yield from super().get_calls(ph, th)
                 return
@@ -407,11 +414,11 @@ if HAVE_FLARE_CAPA:
                     yield CallHandle(address=DynamicCallAddress(thread=th.address, id=index), inner=call)
 
         @classmethod
-        def from_inputs(cls, report: dict, sources: dict) -> "StreamingCapeExtractor":
+        def from_inputs(cls, report: dict, sources: list) -> "StreamingCapeExtractor":
             cr = CapeReport.model_validate(report)
             if not cr.behavior.processes:
                 raise EmptyReportError("no processes to analyse")
-            return cls(cr, sources)
+            return cls(cr, {id(p): s for p, s in zip(cr.behavior.processes, sources) if s is not None})
 
 
 class _SummaryDoc:
@@ -456,7 +463,7 @@ class _SummaryDoc:
         )
 
 
-def flare_capa_details(results: dict, rules_path=None, pids: Optional[Iterable[int]] = None,
+def flare_capa_details(results: dict, rules_path=None, seqids: Optional[Iterable[int]] = None,
                        disable_progress: bool = True, status: Optional[dict] = None) -> Dict[str, Any]:
     """capa's capabilities over `results["behavior"]`, rendered as CAPE's
     `capa_summary`. {} when capa is missing, the report is empty, or capa
@@ -482,7 +489,7 @@ def flare_capa_details(results: dict, rules_path=None, pids: Optional[Iterable[i
     try:
         rules = _rules(str(rules_path))
         try:
-            extractor = StreamingCapeExtractor.from_inputs(*capa_inputs(results, pids))
+            extractor = StreamingCapeExtractor.from_inputs(*capa_inputs(results, seqids))
         except ValidationError as e:
             log.warning("CAPA ValidationError %s", e)
             return failed(f"ValidationError: {e}")

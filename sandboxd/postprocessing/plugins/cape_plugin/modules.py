@@ -47,6 +47,7 @@ from urllib.parse import urlparse
 from ....guests import TargetOs
 from ...drakvuf_records import read_record
 from ...procdumps import dumped
+from ...process_tree import on_disk
 from .abstracts import Processing
 from .filetype import sniff
 from .incomplete import note
@@ -248,15 +249,26 @@ class _Module(Processing):
     def _in_scope(self, pid, ts=None) -> bool:
         return getattr(self.options, "scope", "sample") == "all" or self._sample_only(pid, ts)
 
-    def _sample_only(self, pid, ts=None) -> bool:
+    def _sample_only(self, pid, ts=None, program=None) -> bool:
         """The sample's, whatever `scope` says: what the dumps and the
         dropped files list. Every process's are in the aux logs, the guest's
         services' included, and the report -- and the page that renders it
         -- is the malware's, not the guest's (operator, 2026-11-11). `ts`: when
-        it happened, for a process the sample took over while it ran."""
+        it happened, for a process the sample took over while it ran, and for
+        a PID that was somebody else's before or after; `program` tells those
+        apart where the record has no time (a dropped file's sidecar)."""
         pids = getattr(self.options, "sample_pids", None)
         if pids is not None and pid not in pids:
             return False
+        shared = (getattr(self.options, "shared_pids", None) or {}).get(pid)
+        if shared and ts is not None:
+            at = float(ts or 0)
+            _, since, _ = next((p for p in reversed(shared) if p[0] <= at), shared[0])
+            return since is not None and at >= since
+        if shared:
+            # A program none of them ran says nothing: it stays
+            by = [since for _, since, ran in shared if program and ran == on_disk(program)]
+            return not by or any(since is not None for since in by)
         since = (getattr(self.options, "taken_over", None) or {}).get(pid)
         return since is None or ts is None or float(ts or 0) >= since
 
@@ -320,7 +332,7 @@ class Dropped(_Module):
         info = self._files()
         by_hash: Dict[str, dict] = {}
         for src in self._sources(directory):
-            if not self._sample_only(src["pid"], src.get("ts")):
+            if not self._sample_only(src["pid"], src.get("ts"), src["process_path"]):
                 continue
             entry = info.describe(src["file"])
             if src["reason"] == self.INCOMPLETE:
@@ -467,7 +479,7 @@ class ProcDump(_Module):
             # Filed under the process that was dumped, not the one whose
             # thread finished the dump (procdumps.dumped)
             pid, image = dumped(meta)
-            if not data.exists() or not self._sample_only(pid):
+            if not data.exists() or not self._sample_only(pid, program=image):
                 continue
             compressed = str(meta.get("Compression") or "none").lower() not in ("none", "")
             entry = info.describe(data) if not compressed else {

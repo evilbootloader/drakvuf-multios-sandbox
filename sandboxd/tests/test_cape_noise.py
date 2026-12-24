@@ -374,7 +374,7 @@ def test_the_shell_of_the_launch_taken_over_is_scored_and_given_to_capa(tmp_path
     seen = {}
     monkeypatch.setattr(behaviour_module, "HAVE_FLARE_CAPA", True)
     monkeypatch.setattr(behaviour_module, "flare_capa_details",
-                        lambda results, rules_path, pids, status: seen.update(pids=set(pids)) or {})
+                        lambda results, rules_path, seqids, status: seen.update(seqids=set(seqids)) or {})
     results = run(tmp_path, *launched(
         opened(0x20, 130, "0x1d0", 100, tid=1),
         *service(0x21, 130, "NtSetContextThread", ThreadHandle="0x1d0", Context="0x2000"),
@@ -384,7 +384,7 @@ def test_the_shell_of_the_launch_taken_over_is_scored_and_given_to_capa(tmp_path
     assert launchers(results) == [110, 120]
     written = " ".join(results["behavior"]["summary"]["write_keys"])
     assert "InTheShell" in written and "ByTheShell" not in written
-    assert seen["pids"] == {100, 130}
+    assert sorted(p["process_id"] for p in results["behavior"]["processes"] if p["seqid"] in seen["seqids"]) == [100, 130]
 
 
 def test_the_shell_creating_the_sample_is_a_creation_not_an_injection(tmp_path):
@@ -548,7 +548,7 @@ def test_capa_is_fed_a_bounded_number_of_identical_calls(tmp_path):
                       stat(0x900, "/proc/2/exe"), os_=TargetOs.UBUNTU)
     results = {"behavior": {"processes": procs},
                "target": {"file": {"type": cape_analysis.TARGET_FILE_TYPE[TargetOs.UBUNTU]}}}
-    extractor = ci.StreamingCapeExtractor.from_inputs(*ci.capa_inputs(results, {100}))
+    extractor = ci.StreamingCapeExtractor.from_inputs(*ci.capa_inputs(results, {p["seqid"] for p in procs}))
     [ph] = extractor.get_processes()
     [th] = extractor.get_threads(ph)
     fed = list(extractor.get_calls(ph, th))
@@ -583,7 +583,7 @@ def test_a_capa_run_that_did_not_finish_says_so(tmp_path, monkeypatch):
     summary = ci.flare_capa_details(
         {"behavior": {"processes": procs},
          "target": {"file": {"type": cape_analysis.TARGET_FILE_TYPE[TargetOs.UBUNTU]}}},
-        rules_path=tmp_path, pids={100}, status=status)
+        rules_path=tmp_path, seqids={p["seqid"] for p in procs}, status=status)
     assert summary == {}
     assert status["completed"] is False and status["error"].startswith("MemoryError")
 

@@ -503,7 +503,8 @@ def test_the_capa_report_is_one_capas_cape_model_accepts(tmp_path):
          "DllBase": "0x1000"})
     results = {"behavior": {"processes": procs},
                "target": {"file": {"type": cape_analysis.TARGET_FILE_TYPE[TargetOs.WINDOWS]}}}
-    report = CapeReport.model_validate(capa_integration.capa_report(results, {100}))
+    report = CapeReport.model_validate(capa_integration.capa_report(
+        results, {p["seqid"] for p in procs if p["process_id"] == 100}))
     proc = report.behavior.processes[0]
     assert proc.threads == [9]
     assert [c.api for c in proc.calls] == ["NtCreateFile"] and proc.calls[0].return_ == 0

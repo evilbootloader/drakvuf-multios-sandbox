@@ -41,8 +41,9 @@ class CapeOptions:
     file_activities: bool = True
     capa: bool = True
     capa_rules: Optional[str] = None
-    # The PIDs capa looks at (the sample's processes); None is every process.
-    capa_pids: Optional[Set[int]] = None
+    # The seqids capa looks at (the sample's processes); None is every process.
+    # Not PIDs: the guest gives those out again within a trace.
+    capa_seqids: Optional[Set[int]] = None
     # For cape_plugin/modules.py: which processes' files, dumps and
     # connections are the sample's; the YARA rules; Falco's config section,
     # the clone's VLAN and the plugins the trace has records of.
@@ -50,6 +51,8 @@ class CapeOptions:
     sample_pids: Optional[Set[int]] = None
     # PID -> since when it is the sample's (SplitResult.taken_over)
     taken_over: Optional[Dict[int, float]] = None
+    # PID -> the processes that had it (SplitResult.shared_pids)
+    shared_pids: Optional[Dict[int, list]] = None
     # Seqids of the processes of sandboxd's own launch of the sample
     # (SplitResult.launcher): left out of the behaviour by mark_launcher.
     launcher: Optional[Set[int]] = None
@@ -3704,8 +3707,8 @@ class BehaviorAnalysis(Processing):
         if launcher:
             log.info("launcher processes, left out of the behaviour: %s",
                      ", ".join(f"{p['process_name']} ({p['process_id']})" for p in launcher))
-            if self.options.capa_pids is not None:
-                self.options.capa_pids = set(self.options.capa_pids) - {p["process_id"] for p in launcher}
+            if self.options.capa_seqids is not None:
+                self.options.capa_seqids = set(self.options.capa_seqids) - {p["seqid"] for p in launcher}
 
         linux = self.platform != TargetOs.WINDOWS
         Summary.system_device = next(
@@ -3774,7 +3777,7 @@ class BehaviorAnalysis(Processing):
                 self.results["capa_summary"] = flare_capa_details(
                     results={"behavior": behavior, **self.results},
                     rules_path=self.options.capa_rules,
-                    pids=self.options.capa_pids,
+                    seqids=self.options.capa_seqids,
                     status=status,
                 )
             except Exception as e:

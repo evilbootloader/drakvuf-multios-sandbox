@@ -1712,6 +1712,21 @@ class SplitResult:
             out[p.pid] = min(p.sample_since or 0.0, out.get(p.pid, float("inf")))
         return {pid: since for pid, since in out.items() if since}
 
+    @property
+    def shared_pids(self) -> Dict[int, List[Tuple[float, Optional[float], str]]]:
+        """PID -> (start, since when it is the sample's or None, program) of
+        each process that had it, in order: of the PIDs the guest gave out
+        again whose processes are not all the sample's, for the readers whose
+        records hold a PID and nothing better (modules._Module)."""
+        wanted = self.sample_pids
+        had: Dict[int, List[Tuple[float, Optional[float], str]]] = {}
+        for p in self.tree.processes:
+            if p.pid in wanted:
+                since = (p.sample_since or 0.0) if p.seqid in self.sample else None
+                had.setdefault(p.pid, []).append((p.ts_from or 0.0, since, on_disk(p.procname)))
+        return {pid: sorted(ps, key=lambda p: p[0]) for pid, ps in had.items()
+                if len(ps) > 1 and any(since != 0.0 for _, since, _ in ps)}
+
 
 def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                      scope: str = "sample", kernel_syscalls: bool = False,
