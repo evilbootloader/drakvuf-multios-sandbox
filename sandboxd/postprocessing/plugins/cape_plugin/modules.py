@@ -781,7 +781,7 @@ class Network(_Module):
         for entry in others:
             if "note" in entry:
                 note(self.results, f"a transfer by the {entry['service']} service to {entry['dst']}:{entry['dport']}",
-                     f"{entry['note']}; it is listed under network.services, not as the sample's")
+                     f"{entry['note']}; it is listed under the connections by Windows services (network.services), not as the sample's")
         return [e for e in found if "asked_by" in e]
 
     def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset()) -> None:

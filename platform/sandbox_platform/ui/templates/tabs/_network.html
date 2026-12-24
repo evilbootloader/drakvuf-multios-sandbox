@@ -5,7 +5,9 @@
   capture itself shows. From CAPE's network map, which reads every plugin
   with network data. The capture's last rows are the ones no process is
   credited with (`Report.unattributed`): a sample can use a gap in the
-  instrumentation, and that must not read as silence.
+  instrumentation, and that must not read as silence. After it, what Windows'
+  services connected to (`Report.services`): a program can have one connect
+  for it, and the trace does not always show who asked.
 
   **Each detection opens its own timeline in place** (operator, 2026-11-14):
   the rows of the whole timeline naming its address, name or host -- the
@@ -182,6 +184,39 @@
 {% if others.more %}<p class="sub">Unattributed and not listed: {% for k, n in others.more.items() %}{{ '{:,}'.format(n) }} {{ k }}{% if not loop.last %} · {% endif %}{% endfor %}. The first and the last ones are; capture.pcap has all.</p>{% endif %}
 {% if others.names %}<p class="sub">Unattributed, names asked for on the wire: {% for n in others.names %}<span class="mono break">{{ n }}</span>{% if not loop.last %} · {% endif %}{% endfor %}.</p>{% endif %}
 {% if others.spread %}<p class="sub">Unattributed, to multicast and broadcast addresses: {% for r in others.spread[:20] %}<span class="mono">{{ r.to }}</span>{% if r.count > 1 %} × {{ '{:,}'.format(r.count) }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% if others.spread | length > 20 %} · and {{ '{:,}'.format(others.spread | length - 20) }} more{% endif %}.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if report.services %}
+<section class="section">
+{{ head('Connections by Windows services', report.services_total, 'Made by Windows\' own services while the sample ran. A program can have a service download or connect for it, and the trace does not always show who asked: these can be the guest\'s own or the sample\'s.') }}
+<div class="table-wrap">
+<table class="grid">
+  <thead><tr><th>Service</th><th class="fill">To</th><th>Host</th><th>Times</th><th></th></tr></thead>
+  <tbody>
+  {% for s in report.services %}
+  {% set id = 'svc-' ~ loop.index0 %}
+  <tr class="xr" data-x="{{ id }}"><td class="nowrap">{{ s.service or 'not known' }} <span class="dim">(PID {{ s.process_id if s.process_id is not none else '?' }})</span>
+        {%- if s.note %} <span class="chip" data-kind="followed">may be the sample's</span>{% endif %}</td>
+      <td class="mono break">{{ s.dst }}:{{ s.dport if s.dport is not none else '?' }} <span class="dim">{{ port_name(s.dport) }}</span></td>
+      <td class="mono break">{{ s.host }}</td><td class="mono">{{ '{:,}'.format(s.count) if s.count is not none else '' }}</td>
+      <td>{{ toggle(id) }}</td></tr>
+  {% call xrow(id, 5, s.service or 'a service') %}
+  <dl class="kv">
+    {% if s.note %}<dt>Whose it is</dt><dd>{% if s.service == 'BITS' %}Not known. The sample used BITS, Windows' download service, and nothing in the trace says which program this download was for.{% else %}{{ s.note }}{% endif %}</dd>{% endif %}
+    {% if s.requests %}<dt>Requests</dt><dd>{% for r in s.requests %}<div class="mono break"><b>{{ r.method }}</b> {{ r.uri }}</div>{% endfor %}
+      {%- if s.requests_more %}<div class="dim">and {{ '{:,}'.format(s.requests_more) }} more, in cape_results.json</div>{% endif %}</dd>
+    {% else %}<dt>Requests</dt><dd class="dim">none could be read: the connection is encrypted, or is not HTTP</dd>{% endif %}
+    {% if s.user_agent %}<dt>User agent</dt><dd class="mono break">{{ s.user_agent }}</dd>{% endif %}
+    {% if report.t(s.time) is not none %}<dt>First seen</dt><dd class="mono">{{ report.t(s.time) | secs }}</dd>{% endif %}
+    <dt>Protocol</dt><dd class="mono">{{ s.protocol | upper }}</dd>
+  </dl>
+  {% endcall %}
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if report.services_total > report.services | length %}<p class="sub">{{ '{:,}'.format(report.services_total - report.services | length) }} more are in cape_results.json, under network.services.</p>{% endif %}
 </section>
 {% endif %}
 

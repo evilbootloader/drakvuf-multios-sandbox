@@ -18,6 +18,13 @@
 
 <dl class="kv">
   <dt>Image</dt><dd class="filename">{{ process.module_path or process.process_name }}</dd>
+  {#- What its creator called it, where Windows ran another file (sandboxd's
+      process_tree.name_by_kernel): the sample's word, against the kernel's #}
+  {% if process.claimed_path is not none %}<dt>Started as</dt>
+  <dd>{% if process.claimed_path %}<span class="filename">{{ process.claimed_path }}</span>
+      <div class="dim">The name its parent process gave. Windows ran the file above, so this name and the command line may be a disguise.</div>
+      {%- else %}no name
+      <div class="dim">Its parent process gave none, or had wiped it when it was read. Windows ran the file above.</div>{% endif %}</dd>{% endif %}
   {% if process.command_line %}<dt>Command line</dt><dd><pre class="cmdline">{{ process.command_line }}</pre></dd>{% endif %}
   <dt>Parent</dt>
   <dd>{% if process.parent_seqid in report.by_seqid %}{{ proc(seqid=process.parent_seqid) }}

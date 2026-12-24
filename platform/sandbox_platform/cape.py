@@ -72,6 +72,11 @@ MAX_REASON = 300
 #: there are and which come first, so they are the first half and the last.
 MAX_UNATTRIBUTED = 100
 
+#: Connections of Windows' services the Network tab lists, and requests of
+#: one: through them a sample chooses how many there are.
+MAX_SERVICES = 200
+MAX_SERVICE_REQUESTS = 20
+
 
 class _Lenient(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -95,6 +100,11 @@ def _count(value: object) -> int | None:
 
 #: A text of the sample's shown in a line: cut there, "" for anything else.
 Line = Annotated[str, BeforeValidator(_line)]
+
+#: The same where "" says something and nothing (None) says something else.
+MaybeLine = Annotated[str | None, BeforeValidator(lambda value: _line(value) if isinstance(value, str) else None)]
+#: A number, None for anything else
+MaybeCount = Annotated[int | None, BeforeValidator(_count)]
 
 #: Why YARA did not look at an entry: sandboxd's `scan_error`. Never a reason
 #: to drop the entry, whatever is in it.
@@ -151,11 +161,21 @@ class Process(_Lenient):
     exit_code_str: str | None = None
     killed_by: int | None = None
     call_count: int = 0
+    #: The program its creator said it was, where Windows ran another file;
+    #: "" when the creator gave no name or had wiped it. None: the same file.
+    claimed_path: MaybeLine = None
 
     @property
     def basename(self) -> str:
         name = self.process_name or self.module_path
         return name.replace("\\", "/").rsplit("/", 1)[-1] or name
+
+    @property
+    def claimed_name(self) -> str:
+        """`claimed_path`'s file name, short enough for the tree's line."""
+        path = self.claimed_path or ""
+        name = path.replace("\\", "/").rsplit("/", 1)[-1] or path
+        return name if len(name) <= 60 else name[:59] + "…"
 
     @property
     def command_line(self) -> str:
@@ -375,6 +395,38 @@ class Network(_Lenient):
     udp: list[Flow] = Field(default_factory=list)
     dns: list[DnsRecord] = Field(default_factory=list)
     http: list[PcapHttp] = Field(default_factory=list)
+
+
+class ServiceRequest(_Lenient):
+    method: Line = ""
+    uri: Line = ""
+
+
+class ServiceTransfer(_Lenient):
+    """One of `network.services`: a connection a Windows service made while
+    the sample ran, which nothing in the trace says the sample asked for."""
+    service: Line = ""
+    process_id: MaybeCount = None
+    protocol: Line = ""
+    dst: Line = ""
+    dport: MaybeCount = None
+    time: Any = None
+    host: Line = ""
+    user_agent: Line = ""
+    count: MaybeCount = None
+    requests: list[ServiceRequest] = Field(default_factory=list)
+    requests_more: int = 0
+    #: The sample used the service, so this may be its transfer
+    note: Line = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _few_requests(cls, data):
+        if not isinstance(data, dict):
+            return data
+        asked = data.get("requests")
+        asked = [r for r in asked if isinstance(r, dict)] if isinstance(asked, list) else []
+        return {**data, "requests": asked[:MAX_SERVICE_REQUESTS], "requests_more": max(0, len(asked) - MAX_SERVICE_REQUESTS)}
 
 
 class YaraHit(_Lenient):
@@ -940,6 +992,10 @@ class Report:
         self.network_map = self._cut_network_map(everyones)
         self.network = self._cut_network(
             self._one(Network, document.get("network") or {}, "network"), everyones)
+        # The ones that may be the sample's first: others must not push them out
+        services = document["network"].get("services") if isinstance(document.get("network"), dict) else None
+        found = sorted(self._many(ServiceTransfer, services, "network.services"), key=lambda s: not s.note)
+        self.services, self.services_total = found[:MAX_SERVICES], len(found)
         self.dropped = [d for d in (d.written_by(mine) for d in self._many(Dropped, document.get("dropped"), "dropped"))
                         if d is not None]
         self.procdump = [d for d in self._many(ProcDump, document.get("procdump"), "procdump")
@@ -1277,7 +1333,7 @@ class Report:
             filled.add("summary")
         nm = self.network_map
         if (nm.endpoint_map or nm.listeners or nm.unix_sockets or nm.dns_intents
-                or nm.http_requests or self.unattributed.rows
+                or nm.http_requests or self.unattributed.rows or any(s.note for s in self.services)
                 or any(f.process_id is not None for f in (*self.network.tcp, *self.network.udp))):
             filled.add("network")
         if self.dropped:
