@@ -427,6 +427,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             "nodes_added": s.nodes_added, "bad_utf8": s.bad_utf8, "bad_json": s.bad_json,
             # Records a raw newline in a value had cut over several lines
             "joined": s.joined,
+            "names_unresolved": s.names_unresolved,
             # Processes made the sample's by a sample process making them
             # run code (trace_split.follow_transfers), and how
             "followed": split.followed,
@@ -443,6 +444,12 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             "roots": sorted(split.roots),
             "sample": sorted(split.sample),
         }
+        if s.names_unresolved:
+            incomplete.note(
+                results, "the directory of some files the sample named",
+                "named relative to a directory the trace does not show; they are listed as the sample gave them, "
+                "without a leading /, and no signature or rule takes them for a full path",
+                count=s.names_unresolved)
         for seqid, count in s.before_takeover.items():
             p = split.tree.processes[seqid]
             if not p.started_for_sample:

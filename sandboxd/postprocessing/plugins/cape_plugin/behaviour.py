@@ -146,7 +146,7 @@ _COMMON_KEYS = frozenset((
     "Method", "EventUID", "ThreadName", "Module", "vCPU", "VCPU", "CR3", "Syscall",
     "NArgs", "PreviousMode", "FromModule", "FromParentModule", "Ret", "Info",
     "Event", "Caller", "ParentCaller", "ReturnValue", "Arguments", "Library", "CLSID", "Outputs",
-    "Resolved", "Kernel",
+    "Resolved", "Kernel", "Paths",
     # Where a Windows syscall was made from (syscall_origin)
     "Bitness", "FromModuleCopy", "FromParentModuleCopy", "StubSyscall", "ParentCallTarget",
     "ParentCallTargetModule",
@@ -564,9 +564,6 @@ class ParseProcessLog(list):
         # process handle -> PID, from NtOpenProcess/OpenProcess and the
         # process creations (_cape_names), until closed
         self._process_handles = {}
-        # Linux: the working directory, for the relative paths filetracer
-        # prints as the syscall was given them (_linux_paths)
-        self._cwd = None
 
         if path_exists(log_path) and os.stat(log_path).st_size > 0:
             self.parse_first_and_reset()
@@ -686,7 +683,6 @@ class ParseProcessLog(list):
         self.api_pointer = 0
         self._service_handles = {}
         self._process_handles = {}
-        self._cwd = None
 
     def compare_calls(self, a, b):
         """Compare two calls for equality. Same implementation as before netlog.
@@ -1186,47 +1182,7 @@ class ParseProcessLog(list):
             if not isinstance(arg.get("value"), str):
                 arg["value"] = _cape_value(arg.get("value"))
         self._cape_names(call)
-        if self.platform != TargetOs.WINDOWS:
-            self._linux_paths(call)
         self._raw_values(call)
-
-    # A process's working directory when its log ends, by (log directory,
-    # seqid): what a fork starts in. Logs are read parent first (seqids are
-    # in creation order), and a directory holds one analysis.
-    _LAST_CWD = {}
-    _PWD = re.compile(r"(?:\A|\s)PWD=(/\S*)")
-
-    def _linux_paths(self, call):
-        """Linux filetracer prints a path as the syscall was given it, so
-        `rm sshd` in /tmp is `sshd`: make `filename`, and a rename's or a
-        link's `newname`, absolute -- against the directory the process is
-        in: its parent's when it forked, the PWD of its exec, its chdirs.
-        The arguments stay as passed."""
-        key = (os.path.dirname(self._log_path), self.identity.get("seqid"))
-        if self._cwd is None:
-            self._cwd = self._LAST_CWD.get((key[0], self.identity.get("parent_seqid")))
-        name = call.get("syscall") or call.get("api")
-        if name == "do_execveat_common":
-            found = self._PWD.search(_call_argument(call, "Environment") or "")
-            if found:
-                self._cwd = found.group(1)
-        elif name == "chdir" and call.get("status") is not False:
-            path = _call_argument(call, "path") or _call_argument(call, "filename")
-            if isinstance(path, str) and path:
-                self._cwd = self._absolute(path)
-        if self._cwd:
-            self._LAST_CWD[key] = self._cwd
-        for field in ("filename", "newname"):
-            if isinstance(call.get(field), str) and call[field]:
-                call[field] = self._absolute(call[field])
-
-    def _absolute(self, path):
-        if not path.startswith("/"):
-            if not self._cwd:
-                return path
-            path = f"{self._cwd}/{path}"
-        # normpath keeps a leading `//`, which POSIX lets mean something else
-        return os.path.normpath(path).replace("//", "/", 1)
 
     @staticmethod
     def _raw_values(call):
@@ -1493,6 +1449,10 @@ class ParseProcessLog(list):
         # apimon's record of the same call (trace_split._CallMerger).
         if isinstance(dec.get("Caller"), str):
             call["caller"] = dec["Caller"]
+        # Linux: `filename` and `newname`, the files the call's names are
+        # (linux_paths, by way of trace_split); the arguments stay as passed.
+        # A name relative to a directory nobody saw stays relative.
+        call.update(dec.get("Paths") or {})
         for resolved in dec.get("Resolved") or ():
             self._fold_resolved(call, resolved)
         return call
@@ -1537,6 +1497,7 @@ class ParseProcessLog(list):
                 for arg in call["arguments"]:
                     if arg["name"] == "newpath":
                         arg["value"] = rec["newpath"]
+            call.update(rec.get("Paths") or {})
             for arg in symbolic_to_hex(self._record_arguments(rec)):
                 if arg["name"] not in ("FileHandle", "ObjectAttributes", "Syscall"):
                     add(arg["name"], arg["value"])
@@ -1784,6 +1745,7 @@ class ParseProcessLog(list):
         # As in _fold_resolved: a Linux rename's or link's new path
         if isinstance(dec.get("newpath"), str):
             call["newname"] = dec["newpath"]
+        call.update(dec.get("Paths") or {})
         return call
 
     def _parse_socketmon(self, row):

@@ -454,9 +454,15 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   (`compare_calls`).
 - **`status` is real** for `Nt*`/`Zw*`/`Ldr*` API calls, nt syscalls and
   libc's `-1`.
-- **Linux summary and enhanced events**: relative paths resolved against the
-  tracked working directory; rename's shape; failed calls; deleted logs under
-  `/var/log`.
+- **Linux summary and enhanced events**: rename's shape; failed calls; deleted
+  logs under `/var/log`. A relative name is made absolute by one rule,
+  `sandboxd/postprocessing/linux_paths.py`, for the Summary, the signatures and
+  the Falco rules: the directory the kernel had at that call (filetracer's
+  `Cwd`), else the one followed through `chdir`, `fchdir`, the descriptors and
+  the clones. Never the `PWD` of an exec, which the sample chooses. Where the
+  trace does not say the directory, the name stays relative, no rule takes it
+  for a full path, and the report counts it (`trace_split.names_unresolved`
+  and its "not complete" box).
 - **Fork children inherit the parent's name** (`sandboxd/postprocessing/process_tree.py`).
 - **Exit codes only for processes that exited.**
 - **PE entry point as an RVA** (`static.py`), as the sections' addresses

@@ -234,7 +234,8 @@ def test_a_rename_is_a_move_whichever_end_filetracer_names(tmp_path):
                 ImagePathName="/tmp/s", CommandLine="/tmp/s", Environment="PWD=/tmp")
     enhanced = behaviour(
         tmp_path, inject(100), exec_,
-        ftrace(0x10, 100, "renameat2", "jva", newpath="sshd"),                   # hooked at the syscall
+        # Hooked at the syscall. Cwd is what the kernel had; the exec's PWD is the program's word and says nothing
+        ftrace(0x10, 100, "renameat2", "jva", newpath="sshd", olddirfd="-100", newdirfd="-100", Cwd="/tmp"),
         ftrace(0x11, 100, "rename", "/home/u/.x/run", old_name="/tmp/dl.bin"),   # hooked at the VFS function
         os_=TargetOs.UBUNTU)["enhanced"]
     assert [e["data"] for e in enhanced if e["event"] == "move"] == [

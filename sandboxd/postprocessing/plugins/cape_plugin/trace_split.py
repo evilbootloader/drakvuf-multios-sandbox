@@ -40,6 +40,7 @@ import orjson
 
 from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
+from ...linux_paths import Paths, number
 from ...process_tree import Process, ProcessTree, split_commandline, split_linux_commandline, tree_from_log
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
@@ -128,6 +129,8 @@ class SplitStats:
     syscalls_paired: int = 0
     syscalls_unpaired: int = 0
     kernel_syscalls_dropped: int = 0
+    # Linux: names relative to a directory the trace does not say (linux_paths)
+    names_unresolved: int = 0
     processes: int = 0
 
 
@@ -1450,7 +1453,9 @@ class _CallMerger:
 
     Linux: filetracer hooks the syscall entry and shares its EventUID; it is
     held until the syscall of that EventUID and attached to it, and libmon's
-    record takes the syscall by `api_kernel.LIBC_SERVICES`."""
+    record takes the syscall by `api_kernel.LIBC_SERVICES`. Each record that
+    names a file gets `Paths`, the names as linux_paths resolves them: here
+    alone every process's calls pass in the order they were made."""
 
     # Kernel-side records remembered per thread, for a wrapper to look back
     # through. CreateProcessInternalW issues its NtCreateUserProcess some
@@ -1463,6 +1468,7 @@ class _CallMerger:
         self.stats = stats
         self.recent: Dict[tuple, deque] = {}                    # thread -> kernel-side records
         self.entry: Dict[tuple, Tuple[Process, dict]] = {}      # Linux filetracer
+        self.paths = Paths()
 
     def _remember(self, rec: dict) -> None:
         key = (rec.get("PID"), rec.get("TID"))
@@ -1470,6 +1476,39 @@ class _CallMerger:
         if recent is None:
             recent = self.recent[key] = deque(maxlen=self.RECENT)
         recent.append(rec)
+
+    # -- Linux: which file a name is (linux_paths) --------------------------------
+
+    @staticmethod
+    def _readings(rec: dict) -> Tuple[Optional[str], dict, dict]:
+        """(call, the syscall plugin's record of it, filetracer's); {} for a
+        reading there is none of."""
+        if rec.get("Plugin") == "filetracer":
+            call = rec.get("Syscall")       # none when hooked at a VFS function, whose paths are the kernel's
+            return call if isinstance(call, str) else None, {}, rec
+        return rec.get("Method"), rec, next(
+            (r for r in rec.get("Resolved") or () if r.get("Plugin") == "filetracer"), {})
+
+    def _entered(self, rec: dict) -> None:
+        call, args, kernel = self._readings(rec)
+        if isinstance(call, str):
+            files = self.paths.entered(rec.get("PID"), rec.get("TID"), call, args, kernel)
+            if files:
+                # On filetracer's record where there is one: an API's copy of
+                # it (_kernel_view) has them too
+                (kernel or rec)["Paths"] = files
+
+    def _returned(self, rec: dict) -> None:
+        call, args, kernel = self._readings(rec)
+        if isinstance(call, str):
+            self.paths.returned(rec.get("PID"), rec.get("TID"), call, args, number(args.get("Ret"), 64),
+                                (kernel or rec).get("Paths") or {}, kernel)
+
+    def _alone(self, entry: Tuple[Process, dict]) -> Tuple[Process, dict]:
+        """A filetracer record with no syscall record to join."""
+        self._entered(entry[1])
+        self._returned(entry[1])
+        return entry
 
     def _attach(self, rec: dict) -> None:
         """Give API record `rec` its kernel-side records, as `Kernel`."""
@@ -1525,7 +1564,7 @@ class _CallMerger:
                 previous = self.entry.pop(key, None)
                 if previous is not None:
                     self._remember(previous[1])
-                    yield previous
+                    yield self._alone(previous)
                 self.entry[key] = (proc, rec)
                 return
             if plugin == "syscall":
@@ -1536,7 +1575,14 @@ class _CallMerger:
                         self.stats.merged["filetracer"] += 1
                     else:
                         self._remember(previous[1])
-                        yield previous
+                        yield self._alone(previous)
+                self._entered(rec)
+            elif plugin == "procmon":
+                self.paths.procmon(rec)
+                if rec.get("Method") == "do_execveat_common":
+                    cwd = self.paths.cwd(rec.get("PID"), rec.get("TID"))
+                    if cwd:
+                        rec["Paths"] = {"cwd": cwd}     # of the command line's relative names
         elif plugin in ("filetracer", "regmon", "procmon"):
             stack = self.pairer.pending.get(key)
             # Not into a kernel-mode syscall that will be dropped: the
@@ -1554,10 +1600,13 @@ class _CallMerger:
         for p, r in self.pairer.feed(proc, rec):
             if r.get("Plugin") == "syscall":
                 self._remember(r)
+                if self.linux:
+                    self._returned(r)
             yield p, r
 
     def flush(self) -> Iterator[Tuple[Process, dict]]:
-        yield from self.entry.values()
+        for entry in self.entry.values():
+            yield self._alone(entry)
         self.entry.clear()
         yield from self.pairer.flush()
 
@@ -1771,6 +1820,7 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                 writers.write(p, r)
         for p, r in merger.flush():
             writers.write(p, r)
+        stats.names_unresolved = merger.paths.unknown
     finally:
         writers.close()
 
