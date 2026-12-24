@@ -69,16 +69,16 @@ both ways: the variable would have been printed had it been set.
 |---|---|---|
 | `evt.type`, `evt.num`, `evt.time` | the record | -- |
 | `evt.rawres`, `evt.res`, `evt.failed` | sysret; libmon's return value without sysret | no return was recorded |
-| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`). A path is the file the kernel took it for: joined with filetracer's `Cwd`, the `dirfd`'s entry or `proc.cwd`, and normalised -- a symlink's `target` alone stays as given. Symbolic links inside a path are not followed | the argument was not printed; for a hard link's `oldpath`, also when it is relative and its directory is unknown (elsewhere the text is then kept) |
+| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`). A path is the file the kernel took it for, as `sandboxd/postprocessing/linux_paths.py` says it for the signatures and the Summary too -- a symlink's `target` alone stays as given. Symbolic links inside a path are not followed | the argument was not printed; for a hard link's `oldpath`, also when it is relative and its directory is unknown (elsewhere the text is then kept) |
 | `evt.is_open_read/write/create` | the open flags | -- |
 | `proc.name` | the thread's `comm`; after an exec, the basename of the file executed | -- |
 | `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace |
 | `proc.exepath` | the exec's `ImagePathName` | as above |
 | `proc.p*`, `proc.a*[n]` | the process table | the parent was not seen |
 | `proc.env`, `proc.env[NAME]` | the exec's `Environment` | NAME is not on procmon's list |
-| `proc.cwd` | the exec's `PWD`, then `chdir`/`fchdir` | never seen |
+| `proc.cwd` | the thread's: the last `Cwd` filetracer or procmon printed of it, then `chdir`/`fchdir`, and its parent's at the clone. Never the exec's `PWD`, which the sample chooses | never seen |
 | `user.uid`, `user.name` | `UserId`; names from `FALCO_PROFILES` (Debian's static base-passwd uids, and the golden image's 1000) | a uid not in that map |
-| `fd.*` (files) | the fd table: opens, `dup*`, `fcntl`, `close`, inherited on clone, `O_CLOEXEC` dropped on exec | a descriptor opened before the trace |
+| `fd.*` (files) | the fd table: opens, `dup*`, `fcntl`, `close`, inherited on clone, `O_CLOEXEC` dropped on exec | a descriptor opened before the trace; its name, also when it was opened by a relative one from a directory not known |
 | `fd.sip`, `fd.sport`, `fd.l4proto`, ... | unixsocketmon | unixsocketmon did not run |
 | `container.id`, `container.name` | always `host` | -- |
 | `container.*`, `k8s.*` | always None | -- |

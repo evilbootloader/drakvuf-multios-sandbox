@@ -181,10 +181,10 @@ class Guest:
     def opendir(self, name, dirfd=AT_FDCWD, on=None, **how):
         return self.openat(name, O_DIRECTORY, dirfd, on, **how)
 
-    def chdir(self, name, on=None):
+    def chdir(self, name, on=None, tid=None):
         on = on or self.pid
         cwd = self._from_cwd(on, (name, AT_FDCWD))
-        self.syscall("chdir", 0, on, dict(name=name, cwd=cwd), path=name)
+        self.syscall("chdir", 0, on, dict(name=name, cwd=cwd), tid, path=name)
         self.fs[on].pwd = self.at(name, on=on)
 
     def fchdir(self, fd, on=None):

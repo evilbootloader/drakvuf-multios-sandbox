@@ -279,12 +279,17 @@ def test_without_sysret_libcs_return_value_decides(tmp_path):
 
 
 def test_a_relative_path_resolves_against_the_working_directory(tmp_path):
+    """The kernel's, which filetracer prints. The PWD of the exec is text the sample chose: alone it decides nothing."""
     procmon = shell_and_cat()
     procmon[-1] = execve(0x21, 101, 100, "/usr/bin/cat", "cat shadow", env="PWD=/etc")
     d = job(tmp_path, procmon=procmon,
             syscalls=[syscall(0x30, 101, 100, "openat", 257, dirfd="0xffffff9c",
                               pathname="shadow", flags="0x0", mode="0x0")],
             sysrets=[sysret(0x31, 101, 100, "openat", 257, 3)])
+    result, _ = evaluate(d, [OPEN_SHADOW])
+    assert result.alerts == [] and [o.undetermined for o in result.outcomes.values()] == [1]
+    jsonl(d / "filetracer.log", [{**common("filetracer", 101, 100, 0x30), "Method": "do_syscall_64",
+                                  "Syscall": "openat", "FileName": "shadow", "Cwd": "/etc", "dirfd": "-100"}])
     result, _ = evaluate(d, [OPEN_SHADOW])
     assert len(result.alerts) == 1
 

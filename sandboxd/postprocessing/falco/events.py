@@ -13,7 +13,10 @@ machine:
 - `syscall.log` gives each call's arguments at entry, and `sysret.log` its
   result, paired by thread and syscall number.
 - `filetracer.log` writes a second reading of the same path under the same
-  `EventUID`; it wins, because the syscall plugin's reading is sometimes wrong.
+  `EventUID`; it wins, because the syscall plugin's reading is sometimes wrong,
+  and it has the directory a relative one starts in. Which file a name is, and
+  a process's working directory, are `..linux_paths`' to say, for this as for
+  the signatures and the Summary.
 - `libmon.log` gives library calls, which are events of their own source, and
   -- only when sysret is off -- the result of the syscall a libc wrapper made.
 
@@ -26,7 +29,6 @@ from __future__ import annotations
 import heapq
 import logging
 import pathlib
-import posixpath
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -36,6 +38,7 @@ import orjson
 
 from ..drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
 from ..forkmap import ForkMap
+from ..linux_paths import STATE_CALLS, Paths
 from . import linux
 from .condition import UNKNOWN
 
@@ -111,8 +114,7 @@ class FdTable:
 
 
 class Proc:
-    __slots__ = ("pid", "ppid", "comm", "exepath", "exe", "args", "env",
-                 "cwd", "cwd_seen", "uid", "pgid", "start", "memfd", "fds", "exec_seen")
+    __slots__ = ("pid", "ppid", "comm", "exepath", "exe", "args", "env", "uid", "pgid", "start", "memfd", "fds", "exec_seen")
 
     def __init__(self, pid: int, ppid, comm=UNKNOWN, exepath=UNKNOWN, uid=UNKNOWN) -> None:
         self.pid = pid
@@ -122,10 +124,6 @@ class Proc:
         self.exe = UNKNOWN            # argv[0]
         self.args = UNKNOWN           # argv[1:], space-joined, as Falco's proc.args
         self.env = UNKNOWN            # dict of the variables procmon printed
-        self.cwd = UNKNOWN
-        # True once a chdir or fchdir in the trace set `cwd`. Until then it
-        # is the PWD of the last exec, which the next exec's PWD replaces.
-        self.cwd_seen = False
         self.uid = uid
         self.pgid = UNKNOWN
         self.start = UNKNOWN
@@ -145,10 +143,10 @@ class Proc:
 
 class Event:
     __slots__ = ("source", "type", "num", "time", "tid", "pid", "proc", "procs",
-                 "comm", "uid", "rawres", "args", "fd", "fdnum", "api", "buffer")
+                 "cwd", "comm", "uid", "rawres", "args", "fd", "fdnum", "api", "buffer")
 
     def __init__(self, source: str, type_: str, num: int, time: float, tid, pid: int,
-                 proc: Proc, procs: Dict[int, Proc]) -> None:
+                 proc: Proc, procs: Dict[int, Proc], cwd: Optional[str]) -> None:
         self.source = source
         self.type = type_
         self.num = num
@@ -157,6 +155,7 @@ class Event:
         self.pid = pid
         self.proc = proc
         self.procs = procs
+        self.cwd = UNKNOWN if cwd is None else cwd      # the thread's, which may have its own
         self.comm = proc.comm
         self.uid = proc.uid
         self.rawres = UNKNOWN
@@ -232,11 +231,6 @@ def parse_libmon_arguments(args: Iterable[str]) -> Tuple[Dict[str, object], List
     return by_name, by_pos
 
 
-def _normalise(path: str) -> str:
-    out = posixpath.normpath(path)
-    return "/" + out.lstrip("/") if out.startswith("//") else out
-
-
 def _basename(path: object) -> object:
     if not isinstance(path, str) or not path:
         return UNKNOWN
@@ -290,6 +284,8 @@ class _Pending:
     comm: object
     user: object
     args: Dict[str, object]
+    files: Dict[str, str]           # which files its names are (linux_paths)
+    kernel: Optional[dict]          # filetracer's record of the call
     # A unixsocketmon record of this call: its socket's endpoints
     endpoints: Optional[dict] = None
 
@@ -418,6 +414,7 @@ class Trace:
         self.libmon_emit = libmon_types
         self.scope = scope
         self.procs: Dict[int, Proc] = {}
+        self.paths = Paths()
         self.pending: Dict[object, _Pending] = {}
         self.exec_type: Dict[object, str] = {}
         self.stats = TraceStats()
@@ -440,7 +437,7 @@ class Trace:
         return self.scope is None or rec.get("PID") in self.scope
 
     def _wanted_syscall(self, t: object) -> bool:
-        return (t in linux.STATE_EVENTS or self.syscall_emit is None
+        return (t in linux.STATE_EVENTS or t in STATE_CALLS or self.syscall_emit is None
                 or t in self.syscall_emit)
 
     def _sources(self) -> List[Tuple[str, pathlib.Path, object, Optional[int]]]:
@@ -460,7 +457,7 @@ class Trace:
             return (self.libmon_emit is None or m in self.libmon_emit or m in backfill)
 
         def keep_filetracer(r: dict) -> bool:
-            return self._in_scope(r) and r.get("Syscall") in linux.FILETRACER_PATH_ARG
+            return self._in_scope(r) and self._wanted_syscall(r.get("Syscall"))
 
         return [
             ("procmon", self.dir / "procmon.log", lambda r: True, None),
@@ -551,6 +548,7 @@ class Trace:
 
     def _procmon(self, rec: dict) -> Iterator[Event]:
         method = rec.get("Method")
+        self.paths.procmon(rec)
         if "RunningProcess" in rec:
             pid, name = rec.get("PID"), rec.get("RunningProcess")
             if isinstance(pid, int) and pid not in self.procs:
@@ -581,8 +579,6 @@ class Trace:
         child.ppid = parent.pid
         if child.start is UNKNOWN:
             child.start = ts
-        if child.cwd is UNKNOWN:
-            child.cwd = parent.cwd
         if not child.exec_seen:
             for slot in ("exe", "args", "env", "pgid", "memfd"):
                 if getattr(child, slot) is UNKNOWN:
@@ -607,8 +603,6 @@ class Trace:
         proc.exepath = image if isinstance(image, str) and image else UNKNOWN
         env = rec.get("Environment")
         proc.env = parse_environment(env) if isinstance(env, str) else {}
-        if not proc.cwd_seen and "PWD" in proc.env:
-            proc.cwd = proc.env["PWD"]
         euid = rec.get("euid", rec.get("UserId"))
         proc.uid = _uid(euid)
         proc.pgid = rec.get("PGID", UNKNOWN)
@@ -623,8 +617,8 @@ class Trace:
         # sample's execs are events.
         if not self._in_scope(rec):
             return
-        ev = Event("syscall", exec_type, _event_uid(rec),
-                   float(rec.get("TimeStamp") or 0), tid, proc.pid, proc, self.procs)
+        ev = Event("syscall", exec_type, _event_uid(rec), float(rec.get("TimeStamp") or 0), tid, proc.pid, proc, self.procs,
+                   self.paths.cwd(proc.pid, tid))
         ev.rawres = 0
         self._count(ev)
         yield ev
@@ -646,17 +640,18 @@ class Trace:
         # `pop`: the reading belongs to this one syscall and is not needed
         # again, so it leaves the window as soon as it has been used.
         ft = self.filetracer.pop(uid, None)
-        if ft is not None and ft.get("Syscall") == t:
+        if ft is not None and ft.get("Syscall") != t:
+            ft = None
+        files = self.paths.entered(proc.pid, tid, t, args, ft)
+        if ft is not None:
             target = linux.FILETRACER_PATH_ARG.get(t)
             if target and isinstance(ft.get("FileName"), str):
                 args[target] = ft["FileName"]
             if isinstance(ft.get("newpath"), str) and "newpath" in args:
                 args["newpath"] = ft["newpath"]
-            if str(ft.get("Cwd") or "").startswith("/"):
-                args[_KERNELS_CWD] = ft["Cwd"]
         p = _Pending(t, rec.get("Syscall"), uid, float(rec.get("TimeStamp") or 0), tid,
                      proc.pid, proc, rec.get("ThreadName") or proc.comm,
-                     _uid(rec.get("UserId")), args)
+                     _uid(rec.get("UserId")), args, files, ft)
         if (self.sysret or (self.stats.libmon and t in linux.LIBC_EQUIVALENTS)
                 or (self.socket_endpoints and t in _SOCKET_CALLS)):
             self.pending[tid] = p
@@ -691,7 +686,7 @@ class Trace:
             return
         proc = self._proc_for(rec)
         ev = Event("libmon", name, _event_uid(rec), float(rec.get("TimeStamp") or 0),
-                   tid, proc.pid, proc, self.procs)
+                   tid, proc.pid, proc, self.procs, self.paths.cwd(proc.pid, tid))
         ev.uid = _uid(rec.get("UserId", proc.uid))
         ev.rawres = ret if ret is not None else UNKNOWN
         ev.api = {
@@ -715,19 +710,17 @@ class Trace:
 
     # -- results and state ----------------------------------------------------
 
-    def _render(self, t: str, raw: Dict[str, object], proc: Proc) -> Tuple[Dict[str, object], Dict[str, int]]:
+    def _render(self, t: str, raw: Dict[str, object], files: Dict[str, str]) -> Tuple[Dict[str, object], Dict[str, int]]:
         rendered: Dict[str, object] = {}
         ints: Dict[str, int] = {}
-        dirfd = None        # of the path that follows it, as in every *at call
         for falco_name, drak_name, kind in linux.EVENT_ARGS.get(t, ()):
             value = raw.get(drak_name)
-            of, dirfd = dirfd, falco_name if kind == "fd" else None
             if value is None:
                 rendered[falco_name] = UNKNOWN
                 continue
             if kind == "path":
                 value = value if isinstance(value, str) else str(value)
-                rendered[falco_name] = self._path_argument(t, falco_name, value, ints.get(of), raw, proc)
+                rendered[falco_name] = self._path_argument(t, drak_name, value, files)
                 continue
             n = linux.parse_int(value, 32 if kind in ("fd", "oflags", "mode", "af", "socktype", "uid", "nsflags") else 64)
             if n is None:
@@ -754,50 +747,33 @@ class Trace:
                 rendered[falco_name] = n
         return rendered, ints
 
-    def _path_argument(self, t: str, name: str, value: str, dirfd, raw: Dict[str, object], proc: Proc) -> object:
+    @staticmethod
+    def _path_argument(t: str, name: str, value: str, files: Dict[str, str]) -> object:
         """A path argument as the file the kernel took it for, which is how
         Falco renders one: `../etc/shadow` hard-linked from /tmp is
-        /etc/shadow. A relative path starts at the directory filetracer read
-        from the kernel (`Cwd`), else at the descriptor's or the process's;
-        where neither is known the text stays, for the rules on how a name
-        ends, but a hard link's source is unknown: the rule on that one
-        compares whole paths."""
+        /etc/shadow. Where the directory is not known the text stays, for the
+        rules on how a name ends, but a hard link's source is unknown: the
+        rule on that one compares whole paths."""
         if name == "target" or t == "memfd_create":     # text to the kernel, not looked up
             return value
-        if not value.startswith("/") and value and dirfd in (None, linux.AT_FDCWD) and _KERNELS_CWD in raw:
-            return _normalise(posixpath.join(str(raw[_KERNELS_CWD]), value))
-        found = self._resolve(proc, dirfd, value)
-        return value if found is UNKNOWN and not (t in ("link", "linkat") and name == "oldpath") else found
-
-    def _resolve(self, proc: Proc, dirfd, path) -> object:
-        if not isinstance(path, str):
-            return UNKNOWN
-        if path.startswith("/"):
-            return _normalise(path)
-        if dirfd is None or dirfd == linux.AT_FDCWD:
-            base = proc.cwd
-        else:
-            info = proc.fds.get(dirfd)
-            base = info.name if isinstance(info, FdInfo) else UNKNOWN
-        if not isinstance(base, str):
-            return UNKNOWN
-        return _normalise(posixpath.join(base, path)) if path else base
+        path = files.get("newname" if name in ("newpath", "linkpath") else "filename", value)
+        return UNKNOWN if not path.startswith("/") and t in ("link", "linkat") and name == "oldpath" else path
 
     def _finish(self, p: _Pending, res) -> Iterator[Event]:
         if res is UNKNOWN:
             self.stats.unpaired += 1 if self.sysret else 0
         t, proc = p.type, p.proc
-        args, ints = self._render(t, p.args, proc)
+        args, ints = self._render(t, p.args, p.files)
         fds = proc.fds
         ok = res is UNKNOWN or (isinstance(res, int) and res >= 0)
         fd_info, fd_num = None, None
+        self.paths.returned(p.pid, p.tid, t, p.args, res if isinstance(res, int) else None, p.files, p.kernel)
 
         if t in ("open", "openat", "creat"):
             flags = ints.get("flags", 0o1101 if t == "creat" else 0)
-            dirfd = ints.get("dirfd") if t == "openat" else None
-            raw_path = p.args.get("pathname")
+            raw_path, path = p.args.get("pathname"), p.files.get("filename", "")
             directory = bool(flags & linux.O_DIRECTORY)
-            fd_info = FdInfo(name=self._resolve(proc, dirfd, raw_path),
+            fd_info = FdInfo(name=path if path.startswith("/") else UNKNOWN,
                              nameraw=raw_path if isinstance(raw_path, str) else UNKNOWN,
                              typechar="d" if directory else "f",
                              type_="directory" if directory else "file",
@@ -852,16 +828,7 @@ class Trace:
             fd_info, fd_num = fds.get(ints.get("fd")), ints.get("fd")
             if ok:
                 fds.pop(ints.get("fd"))
-        elif t == "chdir":
-            if ok:
-                proc.cwd = self._resolve(proc, None, p.args.get("path"))
-                proc.cwd_seen = True
-        elif t == "fchdir":
-            info = fds.get(ints.get("fd"))
-            if ok:
-                proc.cwd = info.name if isinstance(info, FdInfo) else UNKNOWN
-                proc.cwd_seen = True
-        else:
+        elif t not in ("chdir", "fchdir"):
             which = linux.EVENT_FD.get(t)
             if which:
                 n = ints.get(which)
@@ -879,7 +846,7 @@ class Trace:
 
         if self.syscall_emit is not None and t not in self.syscall_emit:
             return
-        ev = Event("syscall", t, p.uid, p.time, p.tid, p.pid, proc, self.procs)
+        ev = Event("syscall", t, p.uid, p.time, p.tid, p.pid, proc, self.procs, self.paths.cwd(p.pid, p.tid))
         ev.comm = p.comm
         ev.uid = p.user if p.user is not UNKNOWN else proc.uid
         ev.rawres = res
@@ -897,8 +864,6 @@ class Trace:
 # The calls unixsocketmon reports endpoints for, by thread, while they run
 _SOCKET_CALLS = frozenset({"connect", "sendto", "sendmsg"})
 
-# filetracer's `Cwd` among a call's arguments: under no name a call has
-_KERNELS_CWD = "*cwd"
 # Keys every syscall record carries that are not the call's arguments
 _COMMON_KEYS = frozenset({
     "Plugin", "TimeStamp", "PID", "PPID", "TID", "UserId", "ProcessName",

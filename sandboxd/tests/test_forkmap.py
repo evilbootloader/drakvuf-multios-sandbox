@@ -80,7 +80,7 @@ def test_open_files_times_forks_are_not_held(tmp_path, fresh_loader):  # noqa: F
 
 @needs_tree
 def test_the_signatures_share_one_table(tmp_path, fresh_loader):  # noqa: F811
-    """Ninety tables of the same files were 20 KB for each file opened."""
+    """A table for each of them was 20 KB for each file opened."""
     from sandboxd.postprocessing.plugins.cape_plugin import plugins
     seen = []
 
@@ -93,7 +93,7 @@ def test_the_signatures_share_one_table(tmp_path, fresh_loader):  # noqa: F811
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(cape_analysis, "RunSignatures", Keep)
         _shell_over_a_socket(3, 2).run(tmp_path)
-    assert len(seen) > 50
+    assert len(seen) > 15       # the ones that ask what a descriptor is
     assert len({id(s.fds.fds) for s in seen}) == 1
 
 

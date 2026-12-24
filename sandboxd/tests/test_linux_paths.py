@@ -115,13 +115,7 @@ def test_a_symlinks_target_is_text(tmp_path):
     assert "/etc/passwd" not in listed
 
 
-# --- the calls filetracer prints no name for: the state it left says where they start --------------------------------
-
-def bare(g, call, name, on=None, **args):
-    """A call that only the syscall plugin has a record of."""
-    g.syscall(call, 0, on, None, None, **args)
-    return name
-
+# --- the rule itself: where a name starts when its own record does not say ---------------------------------------------
 
 @pytest.mark.parametrize("how", ("chdir", "fchdir", "said-before", "clone", "thread", "unshare", "failed-chdir"))
 def test_the_state_follows_the_calls_that_change_it(how):

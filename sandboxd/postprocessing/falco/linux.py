@@ -214,8 +214,9 @@ FILETRACER_PATH_ARG = {
     "renameat2": "oldpath", "link": "oldpath", "linkat": "oldpath",
 }
 
-# Events that change the state the fields read (the fd table, the working
-# directory) and are read even when no rule asks for them.
+# Events that change the state the fields read (the fd table) and are read even
+# when no rule asks for them; those that change where a name starts are
+# linux_paths.STATE_CALLS.
 STATE_EVENTS = frozenset({
     "open", "openat", "creat", "close", "dup", "dup2", "dup3", "fcntl",
     "chdir", "fchdir", "socket", "accept", "accept4", "memfd_create",

@@ -124,7 +124,7 @@ def _duration(ev: Event):
 
 
 def _cwd(ev: Event):
-    cwd = ev.proc.cwd
+    cwd = ev.cwd
     if not isinstance(cwd, str):
         return UNKNOWN
     return cwd if cwd.endswith("/") else cwd + "/"
