@@ -457,6 +457,10 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                     results, f"what {PureWindowsPath(p.procname).name} (PID {p.pid}) did before the sample was in it",
                     "taken for the guest's own and left out: trace_split.followed says when and how the sample took it over",
                     count=count)
+        if split.tree.unread:
+            incomplete.note(results, "the process tree",
+                            "procmon records that could not be read were left out: a process, its end or its "
+                            "command line can be missing", count=split.tree.unread)
         app = _package(analysis_dir, context.target_os)
         if app and not any(f"the application {app} " in f["how"] for f in split.followed):
             incomplete.note(results, f"what the application {app} did",

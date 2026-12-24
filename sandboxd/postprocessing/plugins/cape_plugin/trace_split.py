@@ -663,10 +663,7 @@ class _LinuxEvidence:
             return
         if isinstance(rec.get("PID"), int) and isinstance(rec.get("FileName"), str):
             command = rec.get("CommandLine")
-            try:
-                args = split_linux_commandline(command) if command not in (None, "(null)") else []
-            except UnicodeDecodeError:
-                args = []
+            args = split_linux_commandline(command) if command not in (None, "(null)") else []
             self.execs.append((rec["PID"], float(rec.get("TimeStamp") or 0), rec["FileName"], args))
 
     @staticmethod

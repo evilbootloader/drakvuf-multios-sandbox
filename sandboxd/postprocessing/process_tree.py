@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 import mslex
 
 from ..guests import TargetOs
+from .drakvuf_records import unescape_glib
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,8 @@ class ProcessTree:
         self.unidentified: Dict[Tuple[int, Optional[int]], List[Dict[str, Any]]] = {}
         # PID -> a process Windows procmon saw created, until its first record
         self.unnamed: Dict[int, Process] = {}
+        # procmon records no parser here could apply: left out, and said
+        self.unread = 0
 
     def add_process(
         self,
@@ -194,8 +197,10 @@ def parse_running_process_entry(pstree: ProcessTree, entry: Dict[str, Any]) -> N
 
 
 def split_commandline(cmdline: str) -> [str]:
-    # Procmon plugin performs extra cmdline encoding.
-    cmdline = cmdline.encode().decode("unicode_escape")
+    # Windows procmon g_strescape's it (win.cpp). Not Python's unicode_escape:
+    # that one reads the octal of each UTF-8 byte as a character of its own
+    # and has escapes g_strescape never writes.
+    cmdline = unescape_glib(cmdline)
     try:
         return mslex.split(cmdline, check=False, like_cmd=False)
     except Exception:
@@ -365,10 +370,9 @@ def parse_mm_terminate_process(pstree: ProcessTree, entry: Dict[str, Any]):
     if killer_pid is not None:
         killer = pstree.get_process(killer_pid)
         if killer is None:
-            # Upstream warned and then dereferenced `killer` anyway, and
-            # tree_from_log re-raises anything that is not a JSON error -- so
-            # one NtTerminateProcess from a PID procmon never saw took the
-            # whole process tree, and every plugin behind it, with it.
+            # Upstream warned and then dereferenced `killer` anyway: one
+            # NtTerminateProcess from a PID procmon never saw took the whole
+            # process tree, and every plugin behind it, with it.
             logger.warning(
                 f"Process not found at the NtTerminateProcess call time (PID: {killer_pid})"
             )
@@ -415,14 +419,14 @@ def parse_unknown_process_entry(pstree: ProcessTree, entry: Dict[str, Any]) -> N
 
 
 def split_linux_commandline(cmdline: str) -> List[str]:
-    # The same fmt::Estr double escape as Windows' (split_commandline), then
     # argv joined with single spaces and no quoting -- so this is the exact
     # inverse, short of an argument that itself held a space, which nothing
     # can recover. Not shlex: a lone quote is ordinary in an argument and a
-    # parse error there.
-    if not cmdline:
-        return []
-    return cmdline.encode().decode("unicode_escape").split(" ")
+    # parse error there. And nothing left to unescape: Linux procmon prints it
+    # with fmt::Estr alone (linux.cpp), one JSON escape, which json.loads has
+    # undone. A second one raised on `C:\Users`, `\N` or `PS1='\u@\h'`, and
+    # with it went the whole report (2026-12-24).
+    return cmdline.split(" ") if cmdline else []
 
 
 def parse_do_execveat_common(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
@@ -430,8 +434,9 @@ def parse_do_execveat_common(pstree: ProcessTree, entry: Dict[str, Any]) -> None
     process_ppid = entry["PPID"]
     # FileName is bprm->filename, the path execve was given -- for a script,
     # the script. ImagePathName, and the ProcessName every later line for this
-    # PID carries, is the interpreter.
-    procname = entry["FileName"]
+    # PID carries, is the interpreter. DRAKVUF leaves FileName out where it
+    # could not read it.
+    procname = entry.get("FileName") or entry["ImagePathName"]
     args = split_linux_commandline(entry["CommandLine"])
 
     process = pstree.get_process(process_pid)
@@ -599,9 +604,15 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
         except json.JSONDecodeError as e:
             logger.warning(f"Line cannot be parsed as JSON\n{e}")
             continue
-        except Exception as e:
-            logger.warning(f"Failed to process {entry}")
-            raise e
+        except MemoryError:
+            raise       # the child's limit, which postprocess.py answers
+        except Exception:
+            # One record is one record. Re-raised, it took the tree with it,
+            # and every module behind the tree. What the record holds is the
+            # guest's, so only the first is logged with its traceback.
+            if not pstree.unread:
+                logger.exception(f"procmon record not applied to the process tree: {line[:500]}")
+            pstree.unread += 1
     return pstree
 
 
