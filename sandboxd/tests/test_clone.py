@@ -14,6 +14,8 @@ rather than a plausible one.
 
 from __future__ import annotations
 
+import json
+import struct
 import sys
 from pathlib import Path
 
@@ -319,6 +321,111 @@ def test_each_failure_names_its_stage(tmp_path):
     assert exc.value.stage == "precheck"
     assert "saved memory image" in str(exc.value)
     assert not r.ran(("lvcreate",))
+
+
+# --- the template against its saved state ----------------------------------
+
+#: What `make setup_hooks_ubuntu` writes on a host: git's file plus the host's
+#: hardware identity.
+TEMPLATE = """\
+name = 'ubuntu_analysis_sandbox'
+maxmem = 8192
+memory = 8192
+vcpus = 4
+maxvcpus = 4
+vnc = 1
+vga = 'stdvga'
+viridian = 1
+vif = [ 'type=ioemu,model=e1000,mac=68:05:CA:00:00:01,script=vif-openvswitch,bridge=xenbr1' ]
+disk = ['phy:/dev/vg-root/ubuntu_sandbox,hda,w' ]
+xen_platform_pci = 0
+device_model_args_hvm = [ '-global', 'ide-hd.model=Some SSD', '-global', 'ide-hd.serial=S1' ]
+"""
+
+#: The config `xl save` stores for it, in libxl's own JSON.
+SAVED = {
+    "c_info": {"type": "hvm", "name": "ubuntu_analysis_sandbox"},
+    "b_info": {
+        "max_vcpus": 4, "max_memkb": 8388608,
+        "extra_hvm": ["-global", "ide-hd.model=Some SSD", "-global", "ide-hd.serial=S1"],
+        "type.hvm": {"viridian": "True", "vga": {"kind": "std"}, "xen_platform_pci": "False"},
+    },
+    "nics": [{"devid": 0, "mac": "68:05:ca:00:00:01"}],
+}
+
+
+def saved_state(path: Path, config: dict) -> Path:
+    """An `xl save` file as far as the config: the header read off Dom0's
+    ubuntu_sandbox.bak, 2026-12-23."""
+    body = json.dumps(config).encode() + b"\0"
+    path.write_bytes(b"Xen saved domain, xl format\n \0 \r"
+                     + struct.pack("<IIII", 0x01020304, 3, 0, len(body) + 4)
+                     + struct.pack("<I", len(body)) + body + b"guest memory")
+    return path
+
+
+def test_the_template_the_state_was_saved_with_is_accepted(tmp_path):
+    s = spec(tmp_path)
+    s.config.write_text(TEMPLATE)
+    saved_state(s.saved_state, SAVED)
+    assert C.template_differences(TEMPLATE, C.saved_config(s.saved_state)) == []
+
+    runner = ready(FakeRunner(), s.name, s.origin)
+    runner.script(("xl", "domid", s.name), stdout="7\n")
+    assert C.CloneBuilder(runner, lock_dir=tmp_path, config_dir=tmp_path).build(s).domid == 7
+
+
+def test_gits_plain_config_is_refused_before_anything_is_created(tmp_path):
+    """Dom0, 2026-12-23: `git checkout .` replaced the host's configs, and jobs
+    ran with no display and no network and reported `completed`."""
+    s = spec(tmp_path)          # misc/ubuntu_sandbox.cfg, as git has it
+    saved_state(s.saved_state, SAVED)
+    runner = ready(FakeRunner(), s.name, s.origin)
+    with pytest.raises(C.CloneError) as exc:
+        C.CloneBuilder(runner, lock_dir=tmp_path, config_dir=tmp_path).build(s)
+    assert exc.value.stage == "precheck"
+    assert "xen_platform_pci is 1, saved with 0" in str(exc.value)
+    assert not runner.ran(("lvcreate",)) and not runner.ran(("xl", "restore"))
+
+
+@pytest.mark.parametrize("line, replacement, named", [
+    ("viridian = 1", "viridian = 0", "viridian"),
+    ("xen_platform_pci = 0\n", "", "xen_platform_pci"),
+    ("vga = 'stdvga'", "vga = 'cirrus'", "vga"),
+    ("maxmem = 8192", "maxmem = 4096", "maxmem"),
+    ("maxvcpus = 4", "maxvcpus = 2", "maxvcpus"),
+    ("ide-hd.serial=S1", "ide-hd.serial=S2", "device_model_args_hvm"),
+    ("mac=68:05:CA:00:00:01,", "", "mac"),
+    ("vnc = 1", "vnc = 1\npassthrough = \"enabled\"", "passthrough"),
+    ("vnc = 1", "vnc = 1\nvideoram = 16", "videoram"),
+])
+def test_each_setting_that_changes_the_machine_is_named(line, replacement, named):
+    assert line in TEMPLATE
+    found = C.template_differences(TEMPLATE.replace(line, replacement), SAVED)
+    assert [phrase.split()[0] for phrase in found] == [named]
+
+
+def test_what_a_clone_may_differ_in_is_not_a_difference():
+    """The clone's own name, bridge and disk, the console, comments, and a MAC
+    xl made up because the template never had one."""
+    text = (TEMPLATE.replace("xenbr1", "xenbr1.3").replace("vnc = 1", "vnc = 0")
+            .replace("ubuntu_sandbox,hda", "ubuntu_sandbox-3-clone,hda")
+            .replace("viridian = 1", "viridian = 1   # Hyper-V's leaves"))
+    assert C.template_differences(text, SAVED) == []
+
+    generated = {**SAVED, "nics": [{"mac": "00:16:3e:11:22:33"}]}
+    assert C.template_differences(TEMPLATE.replace("mac=68:05:CA:00:00:01,", ""), generated) == []
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"saved memory image", b"Xen saved domain, xl format\n \0 \r",
+    b"Xen saved domain, xl format\n \0 \r" + struct.pack("<IIIII", 0x01020304, 3, 0, 8, 4) + b"{no}",
+    b"Xen saved domain, xl format\n \0 \r" + struct.pack("<IIIII", 0x01020304, 3, 0, 0, 1 << 31),
+])
+def test_a_state_with_no_readable_config_is_left_to_xl(tmp_path, content):
+    path = tmp_path / "x.bak"
+    path.write_bytes(content)
+    assert C.saved_config(path) is None
 
 
 def test_nothing_is_created_before_the_prechecks_pass(tmp_path):

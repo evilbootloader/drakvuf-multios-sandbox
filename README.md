@@ -117,18 +117,21 @@ make setup_hooks_windows               # guest DOWN first. Profiles, the sandbox
 #   Leave it running AT LEAST 20 MINUTES: every clone restores with this uptime, and a two-minute uptime is a sandbox tell.
 #   Do not restart it (the PID is the running explorer.exe). Then, by hand:
 xl save windows_analysis_sandbox state/windows_sandbox.bak misc/xen-vms/windows_sandbox.cfg
+cp misc/xen-vms/windows_sandbox.cfg state/    # git tracks a plain version of this file, and a checkout puts that one back
 
 # Optional: a real display card for the Windows analyses that ask for it. GPU_PCI in Makefile.local;
 # docs/runbooks/19-gpu-passthrough.md has the whole procedure
 make gpu_host                          # Dom0 leaves the card alone. Reboot if it did not already
 make setup_hooks_windows_gpu           # guest DOWN first. A second template from the same golden image. Same 20 minutes, then by hand:
 xl save windows_analysis_gpu_sandbox state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg
+cp misc/xen-vms/windows_gpu_sandbox.cfg state/
 
 make ubuntu_analysis_vm                # autoinstall from the server ISO; the guest powers itself off when done. Watch it over VNC
 make modify_ubuntu                     # optional: boot it, check the desktop logs in; shut down from inside
 make setup_hooks_ubuntu                # guest DOWN first. linux.json from the debug kernel, the snapshot, boots it, anchor PID 1
 #   Same 20 minutes, then by hand:
 xl save ubuntu_analysis_sandbox state/ubuntu_sandbox.bak misc/xen-vms/ubuntu_sandbox.cfg
+cp misc/xen-vms/ubuntu_sandbox.cfg state/
 
 # DOM0 (Xen), as root, in tmux: the daemon runs in the foreground and has no systemd unit
 set -a; . /etc/sandboxd/sandboxd.env; set +a

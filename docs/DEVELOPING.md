@@ -315,6 +315,13 @@ environment `/etc/sandboxd/sandboxd.env` at mode 600.
 cd /root/drakvuf-multios-sandbox && git pull --ff-only && git log --oneline -1
 ```
 
+**Never `git checkout .`, `git stash` or `git reset --hard` here.** The four
+configs in `misc/xen-vms/` show as modified because `make` wrote this host's
+hardware identity into them, and git's versions do not fit the saved states:
+every Ubuntu and ordinary Windows job then has no display and no network, and
+since 2026-12-23 `sandboxd` refuses it (`docs/TROUBLESHOOTING.md`). If a pull is
+refused over another file, check out that file by name.
+
 **`git pull` does not touch submodules**, and since 2026-09-26 this repository
 has one: `drakvuf/`, the engine from our own fork. A pull that moves the pin
 leaves the working tree at the old commit, and a *fresh* checkout leaves

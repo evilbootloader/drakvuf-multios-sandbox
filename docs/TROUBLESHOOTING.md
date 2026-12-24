@@ -960,6 +960,61 @@ value immediately after the last `xl save`:
 sudo lvs -o +data_percent vg-root/ubuntu_sandbox
 ```
 
+### The console says `Guest has not initialized the display (yet)`, and the job is `completed`
+
+**Symptom.** Every screenshot of an Ubuntu or ordinary Windows job, and its live
+console, is that one line on black, 640x480. `capture.pcap` is 24 bytes, a
+header and no packet. The job runs its full time and ends `completed`. Jobs with
+the display card are fine. Since the check described below, the job fails
+instead: `… is not the config ubuntu_sandbox.bak was saved with: …`.
+
+**Cause.** The template in `misc/xen-vms/` is not the one the saved state was
+made with. `make` writes those files for the host, git tracks a plain version of
+them, and `git checkout .`, `git stash` or `git reset --hard` puts the plain one
+back. That happened on 2026-12-23 at 19:45, to clear local changes that were in
+the way of a pull. `windows_gpu_sandbox.cfg` is ignored by git and survived.
+
+One setting of it is enough. Four throwaway clones of the same saved state, 25 s
+after the restore:
+
+| Config | Display |
+|---|---|
+| git's | 640x480, the placeholder |
+| the host's | 1680x1050, the desktop |
+| the host's without `xen_platform_pci = 0` | 640x480, the placeholder |
+| git's plus `xen_platform_pci = 0` | 1680x1050, the desktop |
+
+The likely reason, not traced: the setting decides whether QEMU has one more PCI
+device, and the saved devices then do not land where they were. `xl restore`
+exits 0 and QEMU's log is the same line for line, so neither says so.
+
+**Fix.** Put the host's file back. There is a copy beside each saved state:
+
+```bash
+# DOM0
+cd /root/drakvuf-multios-sandbox && cp state/ubuntu_sandbox.cfg state/windows_sandbox.cfg misc/xen-vms/
+```
+
+A running clone has its own copy of the config and is not affected. Without
+that copy, Ubuntu's is git's file with these changes:
+
+```bash
+# DOM0
+cfg=misc/xen-vms/ubuntu_sandbox.cfg
+mac=$(python3 scripts/xen-identity.py mac ubuntu)
+sed -i "s/^viridian = 0/viridian = 1/; s/^shadow_memory = 32/shadow_memory = 128/; s/model=e1000,/model=e1000,mac=$mac,/" $cfg
+python3 scripts/xen-identity.py xl-cfg state/firmware >> $cfg
+```
+
+For Windows, read what the state was saved with, the JSON at the start of the
+file: `head -c 8000 state/windows_sandbox.bak | strings`.
+
+**Run the affected jobs again.** They have no network traffic, so what the
+sample does after reaching a server is missing from them.
+
+`sandboxd/clone.py::template_differences` compares the two before each clone and
+refuses the job when they differ, naming every setting.
+
 ### `preconfig-*.sh` does not build a template — it runs at analysis time
 
 **Symptom.** Following "copy golden → apply preconfig → boot → save state" and
@@ -2129,7 +2184,9 @@ marked as read only"* — the deploy key is intentionally read-only.
 
 **Fix.** The deployment is a **consumer** of the repository, not a place to
 commit from. Inspect and discard local changes there rather than merging around
-them.
+them, one file at a time by name. **On Dom0 four files are not to be discarded**:
+the configs in `misc/xen-vms/`, which `make` wrote for that host. Without them
+no job has a display ("Guest has not initialized the display", above).
 
 ### `git reset --hard origin/master` on Dom0 refused: a cfg is `not uptodate`
 
@@ -2183,8 +2240,8 @@ reset that follows — a mixed reset and a checkout, because `reset --hard`
 would also have deleted `.venv-sandboxd/` and `misc/iso/cidata/user-data`,
 tracked only by Dom0's local commits — and then puts Dom0's copies of the two
 clone templates back: the saved states of 2026-11-02 were made with them, and
-a clone restored under the tracked `shadow_memory = 32`, without the identity
-lines, is an experiment nobody has run. The two files then show as modified,
+a clone restored under the tracked ones, without the identity lines, has no
+display and no network (seen 2026-12-23). The two files then show as modified,
 and that is the honest state. Do not set the bit again, and **do not commit
 them**: the identity is per deployment and unpublished by design
 (`docs/architecture/guest-identity.md`), and these two files are the only

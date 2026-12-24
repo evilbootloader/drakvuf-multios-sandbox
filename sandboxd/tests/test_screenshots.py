@@ -494,3 +494,14 @@ def test_capture_outlasts_the_longest_trace_a_job_may_ask_for():
 
     assert config.SCREENSHOT_MAX_FRAMES * config.SCREENSHOT_INTERVAL >= MAX_TRACE_TIMEOUT + 300
     assert config.SCREENSHOT_MAX_FRAMES < MAX_ARTIFACTS
+
+
+def test_the_byte_cap_is_not_what_ends_a_full_hd_strip():
+    """Job 3fe7e7dd, 2026-12-23: 1920x1080 frames of up to 1,810,534 bytes met
+    the cap at tick 162 of 676. The frame cap is the one meant to end a strip.
+    The other bound is the job's result budget: frames take a quarter at most."""
+    from sandbox_platform.config import settings
+    from sandboxd import config
+
+    assert config.SCREENSHOT_MAX_BYTES >= config.SCREENSHOT_MAX_FRAMES * 1_810_534
+    assert config.SCREENSHOT_MAX_BYTES <= settings.max_job_result_bytes // 4

@@ -45,9 +45,11 @@ the measurement is recorded at `DESTROY_SETTLE_SECONDS` below.
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import os
 import re
+import struct
 import sys
 import time
 from contextlib import contextmanager
@@ -177,6 +179,100 @@ def rewrite_config(text: str, spec: CloneSpec) -> str:
         out.append(line)
 
     return "\n".join(out) + "\n"
+
+
+# --- the template against its saved state -----------------------------------
+#
+# `xl restore` builds QEMU from the clone's config and then loads the saved
+# devices into it. The two have to describe the same machine, and nothing in
+# `xl` or QEMU says when they do not: on 2026-12-23 a `git checkout .` on Dom0
+# put git's plain configs back over the ones `make` had written for that host,
+# and every Ubuntu and ordinary Windows job after it restored, ran with no
+# display and an empty network capture, and reported `completed`. The saved
+# state carries the config it was made from, so the comparison needs nothing
+# else. `xen_platform_pci` is the one that did it, measured one at a time; the
+# others are compared because any of them means this is not the file.
+
+_SAVE_MAGIC = b"Xen saved domain, xl format\n \0 \r"
+_SAVE_HEADER = struct.Struct("<32sIIII")  # magic, byte order, mandatory, optional, length
+_SAVE_BYTE_ORDER = 0x01020304
+_SAVE_JSON = 1 << 0
+_SAVE_CONFIG_MAX = 1 << 20
+_XEN_OUI = "00:16:3e"
+_VGA = {"stdvga": "std"}
+
+
+def saved_config(path: Path) -> dict | None:
+    """The config in an `xl save` file's header, or None if it has none that
+    can be read. None is not an error here: `xl restore` judges the file."""
+    try:
+        with path.open("rb") as state:
+            head = state.read(_SAVE_HEADER.size + 4)
+            if len(head) < _SAVE_HEADER.size + 4:
+                return None
+            magic, order, mandatory, _, _ = _SAVE_HEADER.unpack_from(head)
+            length = int.from_bytes(head[-4:], "little")
+            if (magic != _SAVE_MAGIC or order != _SAVE_BYTE_ORDER
+                    or not mandatory & _SAVE_JSON or length > _SAVE_CONFIG_MAX):
+                return None
+            config = json.loads(state.read(length).rstrip(b"\0"))
+    except (OSError, ValueError):
+        return None
+    return config if isinstance(config, dict) else None
+
+
+def _setting(text: str, key: str) -> str | None:
+    """The last `key = value` of an xl config, unquoted. Scalars only."""
+    found = re.findall(rf"""^\s*{key}\s*=\s*['"]?([^'"#\[\n]*?)['"]?\s*(?:#.*)?$""",
+                       text, re.M)
+    return found[-1] if found and found[-1] else None
+
+
+def template_differences(text: str, saved: dict) -> list[str]:
+    """What the template says about the virtual hardware that the saved state
+    does not, one phrase each. Only settings that change the machine: the name,
+    the bridge and the disk are the clone's own, and `vnc` may differ."""
+    build = saved.get("b_info") or {}
+    hvm = build.get("type.hvm") or {}
+
+    def number(key: str, unit: int = 1) -> int | None:
+        value = _setting(text, key)
+        return int(value, 0) * unit if value and value.isdigit() else None
+
+    vif = re.search(r"^\s*vif\s*=.*?\bmac=([0-9A-Fa-f:]{17})", text, re.M)
+    arguments = re.search(r"^\s*device_model_args_hvm\s*=\s*\[(.*?)\]", text, re.M | re.S)
+    vga = _setting(text, "vga")
+    passthrough = _setting(text, "passthrough")
+    pairs = [
+        ("maxmem", number("maxmem", 1024) or number("memory", 1024), build.get("max_memkb")),
+        ("maxvcpus", number("maxvcpus") or number("vcpus"), build.get("max_vcpus")),
+        ("videoram", number("videoram", 1024), build.get("video_memkb")),
+        ("mmio_hole", number("mmio_hole", 1024), hvm.get("mmio_hole_memkb")),
+        ("vga", _VGA.get(vga, vga), (hvm.get("vga") or {}).get("kind")),
+        ("viridian", number("viridian") or 0, int(hvm.get("viridian") == "True")),
+        ("xen_platform_pci", 1 if number("xen_platform_pci") is None else number("xen_platform_pci"),
+         int(hvm.get("xen_platform_pci") != "False")),
+        ("passthrough", None if passthrough == "disabled" else passthrough,
+         (saved.get("c_info") or {}).get("passthrough")),
+        ("device_model_args_hvm",
+         re.findall(r"""'([^']*)'|"([^"]*)\"""", arguments.group(1)) if arguments else [],
+         build.get("extra_hvm") or []),
+    ]
+    # A template with no `mac=` has always been restored with a new one, so a
+    # generated address in the state is no difference.
+    macs = [str(nic.get("mac", "")).lower() for nic in saved.get("nics") or []]
+    if macs and not macs[0].startswith(_XEN_OUI):
+        pairs.append(("mac", vif.group(1).lower() if vif else None, macs[0]))
+
+    out = []
+    for key, template, state in pairs:
+        if key == "device_model_args_hvm":
+            template = [single or double for single, double in template]
+            if template != state:
+                out.append(f"{key} has {len(template)} arguments that are not the saved {len(state)}")
+        elif template != state:
+            out.append(f"{key} is {template}, saved with {state}")
+    return out
 
 
 # --- argv builders, also pure ----------------------------------------------
@@ -490,6 +586,18 @@ class CloneBuilder:
                 f"{spec.config} has no `passthrough = \"enabled\"`: Xen gives "
                 f"the guest no IOMMU and refuses {spec.passthrough}",
                 "Build the template with GPU_PCI set: docs/runbooks/19-gpu-passthrough.md",
+            )
+        saved = saved_config(spec.saved_state)
+        differences = template_differences(spec.config.read_text(), saved) if saved else []
+        if differences:
+            raise CloneError(
+                "precheck",
+                f"{spec.config} is not the config {spec.saved_state.name} was "
+                f"saved with: {'; '.join(differences)}",
+                "The clone would run with no display and no network. `git checkout` puts git's "
+                "version of this file back; the one `make` wrote belongs in "
+                f"{spec.saved_state.with_suffix('.cfg')}. docs/TROUBLESHOOTING.md, "
+                "\"Guest has not initialized the display\"",
             )
         origin = self._run.run(argv_lvdisplay(spec, spec.origin),
                                timeout=CMD_TIMEOUT, what="lvdisplay of the origin LV")

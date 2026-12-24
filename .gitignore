@@ -16,6 +16,8 @@ drakvuf.json
 # firmware files drawn from it. Unpublished, so no detection can name it.
 state/xen-identity.json
 state/firmware/
+# The config each saved state was made with, kept beside it. Same identity.
+state/*.cfg
 # Written whole by scripts/windows-gpu-template.sh, with that identity in it
 misc/xen-vms/windows_gpu_sandbox.cfg
 

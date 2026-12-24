@@ -34,6 +34,16 @@ was kept deliberately.
 names it in the error — everything checkable without creating state is
 checked first, so a missing image costs nothing and says what it is.
 
+## The config beside it
+
+`state/<origin>.cfg` is a copy of `misc/xen-vms/<origin>.cfg` as it was when
+the image was saved. A clone needs both to describe the same machine, and git
+tracks a plain version of the file in `misc/xen-vms/` that lacks this host's
+hardware identity: any `git checkout` of it breaks every clone. `sandboxd`
+compares the template with the config inside the image before each clone and
+refuses the job when they differ; copying this file back is the repair.
+Not tracked, like everything else here: it carries the identity.
+
 ## Producing one
 
 Out-of-band, once per sandbox template, and **not** part of an analysis

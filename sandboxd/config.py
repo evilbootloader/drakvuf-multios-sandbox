@@ -251,10 +251,13 @@ TRACE_TIMEOUT_MAX = 1200
 #: artifact cap, behind every other artifact (stages._collect).
 SCREENSHOT_MAX_FRAMES = 750
 
-#: Bytes of PNG per job before capture stops. A desktop frame is tens to
-#: hundreds of KiB; this bounds a guest drawing noise so frames can never be
-#: what pushes a job over its 8 GiB result budget, where a 413 would fail it.
-SCREENSHOT_MAX_BYTES = 256 * 2**20
+#: Bytes of PNG per job before capture stops: every tick of the longest run at
+#: 1920x1080, where a desktop with a wallpaper is 1.6 to 1.8 MB a frame. It was
+#: 256 MiB until 2026-12-23, when a 22-minute job's strip ended after five and a
+#: half. It bounds a guest drawing noise, so that frames are not what pushes a
+#: job over its 8 GiB result budget, where a 413 would fail it: the largest job
+#: so far had 5.2 GiB with its frames.
+SCREENSHOT_MAX_BYTES = 1536 * 2**20
 
 #: MiB the postprocessing child may allocate -- `RLIMIT_DATA`, set by
 #: `sandboxd/postprocessing/__main__.py` before it imports a plugin. 0 removes

@@ -1024,7 +1024,8 @@ setup_hooks_windows:
 	# must not be restarted between now and the save. \
 	echo "windows_analysis_sandbox is running with INJECTION_PID=$$INJECTION_PID and NETCFG_PID=$$NETCFG_PID recorded."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Do not restart the guest. Then, by hand:"; \
-	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg"
+	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg"; \
+	echo "  cp $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg $(REPO_ROOT)/state/"
 
 # The template of the analyses that ask for the display card, beside windows_sandbox and from
 # the same golden image. After setup_hooks_windows, whose config it starts from.
@@ -1089,4 +1090,5 @@ setup_hooks_ubuntu:
 	# Ubuntu anchors on PID 1, so nothing else needs the domain running. \
 	echo "ubuntu_analysis_sandbox is running."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Then, by hand:"; \
-	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg"
+	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg"; \
+	echo "  cp $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg $(REPO_ROOT)/state/"
