@@ -31,6 +31,10 @@ from ...process_tree import on_disk
 # What the shell runs in itself rather than starts: for these the shell of the
 # launch is the sample.
 SHELL_SCRIPTS = (".bat", ".cmd")
+# What Windows starts for a console program, and what hands the sample to the
+# running shell (guests._EXPLORER)
+CONSOLE_HOST = "C:\\Windows\\System32\\conhost.exe"
+HANDOFF_IMAGE = "C:\\Windows\\explorer.exe"
 
 
 def command_words(command) -> list:
@@ -59,6 +63,11 @@ def _name(path) -> str:
     return str(path or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
 
 
+def _is(process: Mapping, image: str) -> bool:
+    """Whether `process` runs the Windows file `image`, in any of its spellings."""
+    return on_disk(str(process.get("module_path") or "")) == on_disk(image)
+
+
 def launch_seqids(processes: Iterable[Mapping], shell: Optional[str], delay: Optional[str],
                   sample_name: Optional[str], shells: Set[int]) -> Set[int]:
     """Seqids of the launch's processes among `processes` (mappings with
@@ -67,26 +76,34 @@ def launch_seqids(processes: Iterable[Mapping], shell: Optional[str], delay: Opt
     One of `shells` -- the seqids of the processes DRAKVUF was told to start
     `shell` in -- is a launcher when it started the wait; then so are the wait
     and the shell's console host. A script the shell runs in itself (.bat,
-    .cmd) is the sample in that same process, which then is not one."""
+    .cmd) is the sample in that same process, which then is not one.
+
+    **By the whole path, and by the place in the launch.** The staged sample is
+    the shell's child too, under the name it was submitted with, and so is
+    everything a script starts: a payload called conhost.exe was the launch's
+    until 2026-12-24. A path alone does not tell either, for Windows' own
+    conhost.exe runs what it is given and a script waits with the same ping.
+    So: the console host is there before the wait (it was in every recorded
+    trace), the wait is the first one, and the hand-off is the one thing the
+    shell starts after it."""
     words = command_words(delay)
     if not shell or not words:
         return set()
     processes = [p for p in processes if p.get("seqid") is not None]
     found: Set[int] = set()
     for root in processes:
-        if root["seqid"] not in shells or on_disk(str(root.get("module_path") or "")) != on_disk(shell):
+        if root["seqid"] not in shells or not _is(root, shell):
             continue
-        children = [p for p in processes if p.get("parent_seqid") == root["seqid"]]
-        waits = [p for p in children
-                 if command_words(p.get("command_line"))[1:] == words[1:]
-                 and _name(p.get("module_path")) == _name(words[0])]
-        if not waits:
+        children = sorted((p for p in processes if p.get("parent_seqid") == root["seqid"]), key=lambda p: p["seqid"])
+        at = next((i for i, p in enumerate(children) if _is(p, words[0])
+                   and command_words(p.get("command_line"))[1:] == words[1:]), None)
+        if at is None:
             continue
-        found.update(p["seqid"] for p in waits)
-        found.update(p["seqid"] for p in children
-                     if str(p.get("process_name") or "").lower() == "conhost.exe")
-        found.update(p["seqid"] for p in children
-                     if is_handoff(p.get("module_path"), quoted_words(p.get("command_line"))))
-        if not str(sample_name or "").lower().endswith(SHELL_SCRIPTS):
-            found.add(root["seqid"])
+        found.add(children[at]["seqid"])
+        found.update(p["seqid"] for p in [p for p in children[:at] if _is(p, CONSOLE_HOST)][:1])
+        if str(sample_name or "").lower().endswith(SHELL_SCRIPTS):
+            continue        # the shell is the sample, and all it starts from here on
+        found.add(root["seqid"])
+        found.update(p["seqid"] for p in children[at + 1:at + 2] if _is(p, HANDOFF_IMAGE)
+                     and is_handoff(p.get("module_path"), quoted_words(p.get("command_line"))))
     return found

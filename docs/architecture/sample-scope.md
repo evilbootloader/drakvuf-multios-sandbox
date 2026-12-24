@@ -180,7 +180,14 @@ The rules, in `cape_plugin/launch.py` (one definition, read by
    the wait.** A job launched directly (a name `guests._CMD_UNSAFE` refused)
    marks nothing, whatever the file is called: until 2026-12-24 the rule
    compared names, and a sample submitted as `cmd.exe` could be the launch.
-2. **Then so are the wait and the shell's `conhost.exe`.**
+2. **Then so are the wait and the shell's `conhost.exe`, and the
+   `explorer.exe` of the hand-off** — each by its whole path (`System32`, or
+   `C:\Windows\explorer.exe`) *and* by its place: the console host is there
+   before the wait, the wait is the shell's first, the hand-off is the one
+   process started right after it, and never by a `.bat` or `.cmd`. By name
+   alone a sample submitted as `conhost.exe` with a command line, or a payload
+   a script dropped under that name, was the launch and was not scored (until
+   2026-12-24).
 3. **The root `cmd.exe` stays the sample for a `.bat` or `.cmd`** — the shell
    runs those in itself, so that process *is* the sample. Its wait and its
    console host are still marked.
@@ -202,9 +209,11 @@ forked by the process that becomes the sample, so any sample whose last exec was
 a `sh` was left out of its own report (the trace of 2026-12-04, `sleep` PID 3998
 under the sample's 3993).
 
-**Unverified:** that a live trace's `conhost.exe` is the shell's child and
-its `PING` command line reads as `guests.py` wrote it — both were true of the
-three recorded Windows traces.
+**Unverified:** that every live trace's `conhost.exe` is the shell's child and
+is there before the wait, and that its `PING` command line reads as `guests.py`
+wrote it — all were true of the recorded Windows traces (in those of 2026-12-04
+the console host is already in procmon's list of running processes). Where one
+is not, that process is scored as the sample's; nothing of the sample is lost.
 
 ---
 
