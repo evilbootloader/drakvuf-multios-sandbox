@@ -237,8 +237,8 @@ def test_a_code_cannot_be_used_twice(client, conn, sent):
 
 def test_an_address_already_in_use_is_refused_like_a_bad_code(
         client, conn, sent):
-    """One refusal for both, so signup cannot be used to test whether an
-    address is registered."""
+    """One refusal for both, so nobody without a code learns whether an address
+    is registered. With one: `test_signup_attempts.py`."""
     _, first_code = _start(client, conn, sent)
     email = _addr()
     _post(client, "signup", {"email": email, "password": PASSWORD,

@@ -508,6 +508,12 @@ class Settings:
     # signup permits stops with it rather than continuing silently.
     registration_open: bool = _bool("REGISTRATION_OPEN", False)
 
+    # Signups one Telegram account may try with a good code. Each tells whether
+    # an address is registered -- it works, or it does not -- so this is how
+    # many addresses an account can ask about (finding 08 of 2026-12-24). At
+    # one, somebody whose address is taken asks the operator; the bot says so.
+    max_signup_attempts: int = _int("MAX_SIGNUP_ATTEMPTS", 1)
+
     # **Does an unauthenticated caller on this listener mean infrastructure?**
     #
     # OFF by default, and that default is the security property. Until

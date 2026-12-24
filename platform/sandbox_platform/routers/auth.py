@@ -503,9 +503,21 @@ def signup(payload: SignupRequest, request: Request) -> None:
 
         if not throttled:
             owner = telegram.redeem_code(conn, payload.code, "telegram_linking")
-            if owner is None:
+            # **What follows tells the holder of a good code whether the address
+            # is registered**, by working or not, and /start hands out codes for
+            # nothing. So it is one answer per Telegram account, not per code
+            # (finding 08 of 2026-12-24). Counted in the outer transaction: a
+            # refusal below keeps the count. One UPDATE, so that two codes at
+            # the same moment are not two answers.
+            if owner is None or conn.execute(
+                    "UPDATE identities SET signup_attempts = signup_attempts + 1"
+                    " WHERE id = %s AND email IS NULL AND signup_attempts < %s"
+                    " RETURNING id", (owner, settings.max_signup_attempts)).fetchone() is None:
                 bad_code = True
             else:
+              # Before the address is looked at: with no hash slot free this is
+              # a 503, for a taken address too, and undoes the count.
+              hashed = credentials.hash_password(payload.password)
               # A SAVEPOINT, because claiming the address can raise
               # `UniqueViolation` -- `WHERE email IS NULL` guards against this
               # identity having signed up already, but not against ANOTHER
@@ -537,7 +549,7 @@ def signup(payload: SignupRequest, request: Request) -> None:
                           cur.execute(
                               "INSERT INTO tenant_credentials (owner,"
                               " hashed_password) VALUES (%s, %s)",
-                              (owner, credentials.hash_password(payload.password)),
+                              (owner, hashed),
                           )
                           # The opening grant. `ON CONFLICT DO NOTHING` because
                           # `create_job` and the balance endpoint both create this
@@ -549,16 +561,16 @@ def signup(payload: SignupRequest, request: Request) -> None:
                               (owner,),
                           )
               except psycopg.errors.UniqueViolation:
-                # The address belongs to someone else. Indistinguishable from a
-                # bad code below, so signup cannot be used to test whether an
-                # address is registered.
+                # The address belongs to someone else. Answered like a bad code,
+                # which hides it from whoever has none. Whoever has one gets
+                # this answer once, see above.
                 conflict = True
 
     if throttled:
         raise throttle.RateLimited("too many attempts")
     if bad_code or conflict:
-        # One refusal for both, so a caller cannot use signup to test whether an
-        # address is already registered.
+        # One refusal for all of them: a bad code, a Telegram account that has
+        # had its answer, an address that is registered.
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "that code is not valid, or has already been used",

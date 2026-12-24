@@ -147,8 +147,12 @@ def redeem_code(conn, code: str, purpose: str) -> str | None:
     return str(row[0]) if row else None
 
 
-def handle_start(conn, telegram_user_id: int) -> str:
-    """Link a Telegram account to an identity and return a signup code.
+def handle_start(conn, telegram_user_id: int) -> str | None:
+    """Link a Telegram account to an identity and return a signup code, or
+    None when this account has used up its signup.
+
+    That is a convenience: an old code is good for 15 minutes, so what counts
+    is where it is spent (`routers.auth.signup`).
 
     Idempotent on the Telegram id, which `identities.telegram_user_id UNIQUE`
     enforces: pressing /start twice returns a second code for the same identity
@@ -168,13 +172,13 @@ def handle_start(conn, telegram_user_id: int) -> str:
             VALUES (%s, now())
             ON CONFLICT (telegram_user_id)
             DO UPDATE SET telegram_verified_at = now()
-            RETURNING id
+            RETURNING id, email IS NOT NULL OR signup_attempts >= %s
             """,
-            (telegram_user_id,),
+            (telegram_user_id, settings.max_signup_attempts),
         )
-        owner = str(cur.fetchone()[0])
+        owner, used = cur.fetchone()
 
-    return mint_code(conn, owner, "telegram_linking")
+    return None if used else mint_code(conn, str(owner), "telegram_linking")
 
 
 def handle_update(conn, update: dict) -> None:
@@ -205,6 +209,15 @@ def handle_update(conn, update: dict) -> None:
         return
 
     code = handle_start(conn, int(sender))
+    if code is None:
+        # The same words whether that signup worked or not: "it was refused"
+        # would answer what the route's refusal leaves open
+        send_message(
+            int(sender),
+            "This Telegram account has already been used to sign up. If you have "
+            "no account from it, ask the operator.",
+        )
+        return
     send_message(
         int(sender),
         "Your sandbox signup code:\n\n"

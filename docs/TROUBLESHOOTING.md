@@ -2599,6 +2599,24 @@ came counts too, until it is cancelled or abandoned (20 minutes).
 **Fix.** Wait or cancel; or give the account more seconds:
 `UPDATE tenants SET balance_seconds = ...` (runbook 16).
 
+### The Telegram bot says `This Telegram account has already been used to sign up`
+
+**Symptom.** Somebody without an account presses /start and gets no code, or
+their signup is refused with `that code is not valid, or has already been used`
+although the code is new.
+
+**Cause.** A Telegram account may try one signup (`MAX_SIGNUP_ATTEMPTS`,
+2026-12-24), because each tells it whether an address is registered. The
+address they tried was taken, by themselves perhaps.
+
+**Fix.** Make the account with `create_user.py`, or let them try again:
+
+```sh
+# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
+sudo -u postgres psql sandbox_platform -c \
+  "UPDATE identities SET signup_attempts = 0 WHERE telegram_user_id = <their id>;"
+```
+
 ---
 
 # Guest execution and samples
