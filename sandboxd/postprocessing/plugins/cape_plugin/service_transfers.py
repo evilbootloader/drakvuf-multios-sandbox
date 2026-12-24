@@ -21,10 +21,10 @@ import ipaddress
 import re
 from pathlib import PureWindowsPath
 from typing import Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urlparse
 
 from ...process_tree import Process
 from .network_map import _bare_host, parse_http_request, remote_hosts
+from .network_utils import _host_from_url
 
 BITS, WEBCLIENT, SMB = "BITS", "WebClient", "SMB redirector"
 # How a service names itself in the requests it makes, for the ones whose
@@ -76,7 +76,7 @@ def _asked(behavior: dict) -> Dict[str, List[Tuple[str, int, str]]]:
                 out.setdefault(host, []).append(("", pid_of.get(str(key)), command))
             if _BITS_COMMAND.search(command):
                 for url in _URL.findall(command):
-                    host = (urlparse(url).hostname or "").lower()
+                    host = (_host_from_url(url) or "").lower()
                     if host:
                         out.setdefault(host, []).append((BITS, pid_of.get(str(key)), command))
     return out

@@ -17,6 +17,7 @@ from packaging.version import Version
 
 from . import cape_compat
 from .cape_compat import CUCKOO_VERSION, add_family_detection, mapTTP
+from .incomplete import module_failed, raised
 from .scoring import calc_scoring
 from .abstracts import Auxiliary, Feed, LibVirtMachinery, Machinery, Processing, Report, Signature
 
@@ -289,6 +290,7 @@ class RunProcessing:
             current = module(self.results)
         except Exception as e:
             log.exception('Failed to load the processing module "%s": %s', module, e)
+            module_failed(self.results, module.key, e)
             return
 
         # Extract the module name.
@@ -347,6 +349,7 @@ class RunProcessing:
             return {current.key: data}
         except Exception as e:
             log.exception('Failed to run the processing module "%s": %s', current.__class__.__name__, e)
+            module_failed(self.results, module.key, e)
         """
         except CuckooDependencyError as e:
             log.warning('The processing module "%s" has missing dependencies: %s', current.__class__.__name__, e)
@@ -360,6 +363,8 @@ class RunProcessing:
         """Run all processing modules and all signatures.
         @return: processing results.
         """
+        # Always there, empty when every module ran
+        self.results["statistics"].setdefault("processing_failures", [])
 
         # Used for cases where we need to add time of execution between modules
         self.results["temp_processing_stats"] = {}
@@ -683,13 +688,8 @@ class RunSignatures:
         """A signature whose `run` or `on_complete` raised did not say "no
         match": it said nothing. Into `statistics.signature_failures`, beside
         the on_call failures, with where it stopped."""
-        tb = error.__traceback__
-        while tb is not None and tb.tb_next:
-            tb = tb.tb_next
-        where = f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}" if tb is not None else ""
         self.results["statistics"].setdefault("signature_failures", []).append(
-            {"name": signature.name, "error": type(error).__name__, "stage": stage,
-             "message": str(error)[:200], "where": where})
+            {"name": signature.name, "stage": stage, **raised(error)})
 
     def run(self, test_signature: str = False):
         """Run evented signatures.

@@ -24,6 +24,7 @@ from .api_kernel import (
 )
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
+from .incomplete import module_failed
 from .api_tables import category as api_category
 from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
@@ -3913,7 +3914,7 @@ class BehaviorAnalysis(Processing):
         # count: a handler that cannot read DRAKVUF's version of some call
         # fails on every such call, and upstream's per-call log.exception
         # turned that into one traceback per call.
-        failures = Counter()
+        failures, first = Counter(), {}
         if enabled_instances:
             # Iterate calls and tell interested signatures about them
             for process in behavior["processes"]:
@@ -3932,18 +3933,21 @@ class BehaviorAnalysis(Processing):
                             key = (instance.key, type(e).__name__)
                             if not failures[key]:
                                 log.exception('Failure in partial behavior "%s"', instance.key)
+                                first[key] = e
                             failures[key] += 1
                 # Reset the iterator so reporting modules can read the calls again
                 with suppress(AttributeError):
                     process["calls"].reset()
         for (key, exc), count in failures.items():
             log.warning('Partial behavior "%s" raised %s on %d calls', key, exc, count)
+            module_failed(self.results, f"behavior.{key}", first[key, exc], calls=count)
 
         for instance in instances:
             try:
                 behavior[instance.key] = instance.run()
             except Exception as e:
                 log.exception('Failed to run partial behavior class "%s" due to "%s"', instance.key, e)
+                module_failed(self.results, f"behavior.{instance.key}", e)
 
         for instance in instances:
             if isinstance(instance, Summary):

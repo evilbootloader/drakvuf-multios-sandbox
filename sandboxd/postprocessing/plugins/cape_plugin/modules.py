@@ -562,6 +562,21 @@ class MemDumps(_Module):
 
 # -- network ------------------------------------------------------------------
 
+def _path_and_port(url: str) -> Tuple[str, int]:
+    """Of a URL as a process gave it, which may be none: urllib raises for a
+    bracket without its other half (`http://[a/`) when it splits the URL, and
+    for a port that is no number or over 65535 when it is asked for the port.
+    Then the path is `/` and the port the scheme's."""
+    path, port = "", None
+    try:
+        parsed = urlparse(url)
+        path = parsed.path
+        port = parsed.port
+    except ValueError:
+        pass
+    return path or "/", port or (443 if url[:6].lower() == "https:" else 80)
+
+
 class Network(_Module):
     """What the guest's own instrumentation saw of the network, in the keys
     of CAPE's `network`: `tcp`/`udp` connections, `hosts`, `domains`, `dns`,
@@ -674,9 +689,7 @@ class Network(_Module):
             if item.get("ip") and any(self._in_scope(p.get("process_id")) for p in item.get("pinfo", [])):
                 hosts[item["ip"]].add(item.get("port") or 0)
         for request in http:
-            parsed = urlparse(request["uri"] or "")
-            request["path"] = parsed.path or "/"
-            request["port"] = parsed.port or (443 if parsed.scheme == "https" else 80)
+            request["path"], request["port"] = _path_and_port(request["uri"] or "")
 
         direct = set(hosts)
         names_of = {p.get("process_id"): p.get("process_name") for p in
@@ -699,7 +712,7 @@ class Network(_Module):
                 {**{k: entry[k] for k in ("src", "sport", "dst", "dport", "time")}, **by})
             hosts[entry["dst"]].add(entry["dport"])
             http += [{"uri": q["uri"], "host": entry["host"], "method": q["method"], "port": entry["dport"],
-                      "path": urlparse(q["uri"]).path or "/", "data": "", "body": "",
+                      "path": _path_and_port(q["uri"])[0], "data": "", "body": "",
                       "user-agent": entry["user_agent"], "version": "", "count": 1, **by} for q in entry["requests"]]
         # A peer the sample reached through a service alone is on this list
         # by the service's own records: the wire's other entries of the
