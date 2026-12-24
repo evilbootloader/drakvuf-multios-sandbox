@@ -12,11 +12,14 @@ an argument against adding capability here casually.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
@@ -136,40 +139,81 @@ class BodyLimit:
 
     The connection ends with the refusal: kept open, the server would read the
     rest of the body to find the next request behind it.
+
+    **Bytes are not all it costs.** FastAPI decodes the body before it runs a
+    dependency, too, and 64 KiB of lists in lists are 3 MiB of objects. So a
+    body over `SMALL` is handed on only while fewer than `max_large_bodies` of
+    them are being worked on; the rest wait here, as bytes. A worker's has its
+    credential checked first and places of its own, so that nobody without one
+    can hold up the report of a finished run.
     """
+
+    #: A body up to this many bytes never waits: 180 KiB decoded, at worst.
+    SMALL = 4096
+    #: Bodies of workers at a time: each may be `max_worker_body`.
+    WORKERS = 2
 
     def __init__(self, app):
         self.app = app
+        self._loop = None
+
+    def _places(self, worker: bool) -> asyncio.Semaphore:
+        # A semaphore belongs to the loop it was first waited on. The service
+        # has one loop for its whole life; the tests make one after another.
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self._anyone = asyncio.Semaphore(settings.max_large_bodies)
+            self._workers = asyncio.Semaphore(self.WORKERS)
+        return self._workers if worker else self._anyone
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
-        limit, declared = settings.max_request_body, int(headers.get("content-length", 0))
-        if declared > limit and scope["path"].startswith("/api/v1/worker/"):
+        limit, declared, worker = settings.max_request_body, int(headers.get("content-length", 0)), False
+        if declared > self.SMALL and scope["path"].startswith("/api/v1/worker/"):
             try:
                 await run_in_threadpool(auth.authenticated_worker, headers.get("authorization"))
             except HTTPException as exc:
                 refusal = JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                                        headers={**(exc.headers or {}), "Connection": "close"})
                 return await refusal(scope, receive, send)
-            limit = settings.max_worker_body
+            limit, worker = settings.max_worker_body, True
         too_large = HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"a request body may have {limit} bytes",
                                   headers={"Connection": "close"})
         if declared > limit:
             refusal = JSONResponse({"detail": too_large.detail}, status_code=too_large.status_code,
                                    headers=too_large.headers)
             return await refusal(scope, receive, send)
-        read = 0
+        read, place, answering = 0, None, False
 
         async def counted():
-            nonlocal read
+            nonlocal read, place
             message = await receive()
             read += len(message.get("body", b""))
             if read > limit:
                 raise too_large
+            # With its last piece, so that a slow sender holds no place. Not
+            # once the answer has begun: whatever reads then, an event stream
+            # looking whether its client is still there, decodes nothing and
+            # may go on for an hour.
+            if (read > self.SMALL and place is None and not answering
+                    and message["type"] == "http.request" and not message.get("more_body")):
+                places = self._places(worker)
+                await places.acquire()
+                place = places
             return message
-        await self.app(scope, counted, send)
+
+        async def watched(message):
+            nonlocal answering
+            answering = True
+            await send(message)
+        try:
+            await self.app(scope, counted, watched)
+        finally:
+            if place is not None:
+                place.release()
 
 
 class PrivateByDefault:
@@ -210,6 +254,22 @@ app.add_middleware(BodyLimit)
 app.add_middleware(PrivateByDefault)     # the last added is the outermost: refusals too
 
 
+#: Problems named in one 422. A list of 16,000 wrong entries has as many.
+MAX_PROBLEMS = 20
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid_request(request, exc: RequestValidationError):
+    """FastAPI's 422 without `input`, which is what the caller sent.
+
+    That was the whole body when a field was missing, encoded again on the
+    event loop, and the password when it was the password that was too long.
+    """
+    return JSONResponse(
+        {"detail": [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()[:MAX_PROBLEMS]]},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+
 # Nothing was decided about the job: whoever asked may ask again.
 @app.exception_handler(objects.Unavailable)
 def _store_unavailable(request, exc):
@@ -237,6 +297,32 @@ def _invalid_credentials(request, exc):
         {"detail": "invalid credentials"},
         status_code=status.HTTP_401_UNAUTHORIZED,
     )
+
+
+def _letting_go(handler):
+    """`handler`, after which the exception no longer holds what it passed through.
+
+    A traceback holds every frame, the route's among them, and that one the
+    decoded body. The frame that waited for the worker thread, or the one that
+    made the exception, holds the exception in turn: a circle, which only the
+    garbage collector takes apart, whenever it next looks at old objects. A
+    refused body stayed in memory until then.
+    """
+    async def answer(request, exc):
+        try:
+            if inspect.iscoroutinefunction(handler):
+                return await handler(request, exc)
+            return await run_in_threadpool(handler, request, exc)
+        finally:
+            seen = exc
+            while seen is not None and seen.__traceback__ is not None:
+                seen.__traceback__ = None
+                seen = seen.__cause__ or seen.__context__
+    return answer
+
+
+# After the last handler above, FastAPI's own for HTTPException included.
+app.exception_handlers = {kind: _letting_go(handler) for kind, handler in app.exception_handlers.items()}
 
 
 app.include_router(jobs.router)

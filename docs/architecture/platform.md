@@ -421,6 +421,15 @@ artifacts), only with a declared length and only once its credential has been
 looked up. A frame of the live console is at most 1 MiB (`--ws-max-size` in the
 unit). Settings: `MAX_REQUEST_BODY_BYTES`, `MAX_WORKER_BODY_BYTES`.
 
+**And so has what the bodies become.** FastAPI also decodes before it checks,
+and 64 KiB of nested lists are 3 MiB of objects: 200 such requests without an
+account took 600 MiB. So of the bodies over 4 KiB, 16 are worked on at a time
+(`MAX_LARGE_BODIES`) and the rest wait as bytes; a login or a click is far
+smaller and never waits. A refusal does not keep the body either
+(`app._letting_go`), and a 422 names the field without repeating the input.
+`logout` and `refresh` read no body: what a client sends them is thrown away as
+it arrives, for `REQUEST_TIMEOUT` seconds at most.
+
 Cancellation splits on whether a clone exists:
 
 - **`received` / `admitted` / `queued`** — a single `UPDATE` to `cancelled`.

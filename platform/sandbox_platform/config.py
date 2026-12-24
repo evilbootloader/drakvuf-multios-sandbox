@@ -169,6 +169,12 @@ class Settings:
     # a browser sends is a submission: under 8 KiB of names and arguments.
     # Every connection there may be, each with a full one, is 64 MiB.
     max_request_body: int = _int("MAX_REQUEST_BODY_BYTES", 64 * 1024)
+    # How many bodies over 4 KiB are decoded at a time, for all callers that
+    # are not a worker with a checked credential. Decoded, 64 KiB of nested
+    # lists are 3 MiB, so this is 48 MiB at worst, where the 1,024 connections
+    # had 3 GiB. The others wait: a login or a click is far under 4 KiB and
+    # never does.
+    max_large_bodies: int = _int("MAX_LARGE_BODIES", 16)
     # The same for a worker, whose credential is checked before the first
     # byte is read. /complete lists every artifact: 1,024 names of 718 bytes,
     # three times that if all of it is escaped, and their digests are 2.3 MiB.
