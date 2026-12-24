@@ -175,9 +175,11 @@ Scoring them scores sandboxd.
 The rules, in `cape_plugin/launch.py` (one definition, read by
 `trace_split.follow_transfers` and `behaviour.mark_launcher`):
 
-1. **A root is a launcher only when it is the launch's shell *and* started
-   the wait.** A sample that happens to be `cmd.exe`, or a job launched
-   directly (a name `guests._CMD_UNSAFE` refused), marks nothing.
+1. **A process is a launcher only when DRAKVUF was told to start the launch's
+   shell in it (the `inject` record's file, by its whole path) *and* it started
+   the wait.** A job launched directly (a name `guests._CMD_UNSAFE` refused)
+   marks nothing, whatever the file is called: until 2026-12-24 the rule
+   compared names, and a sample submitted as `cmd.exe` could be the launch.
 2. **Then so are the wait and the shell's `conhost.exe`.**
 3. **The root `cmd.exe` stays the sample for a `.bat` or `.cmd`** — the shell
    runs those in itself, so that process *is* the sample. Its wait and its
@@ -193,7 +195,12 @@ The switch is `skip_launcher` in `CapeConfigSection`
 them as the sample, as before 2026-11-12.
 
 **Linux has no launcher.** The shell `exec`s the sample, so the injected pid
-*is* the sample (`launch_seqids` returns nothing without a wait child).
+*is* the sample: `GuestPaths.shell_stays` is false for Ubuntu and Android and no
+process of theirs is ever looked at. It used to rest on "no wait child", which
+the sample can supply. It did not even have to: the launch's own `sleep 5` is
+forked by the process that becomes the sample, so any sample whose last exec was
+a `sh` was left out of its own report (the trace of 2026-12-04, `sleep` PID 3998
+under the sample's 3993).
 
 **Unverified:** that a live trace's `conhost.exe` is the shell's child and
 its `PING` command line reads as `guests.py` wrote it — both were true of the

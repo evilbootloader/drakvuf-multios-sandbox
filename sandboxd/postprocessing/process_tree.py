@@ -261,7 +261,7 @@ _SYSTEM_ROOT = re.compile(r"\A\\systemroot(?=\\)")
 _WOW64 = re.compile(r"\A\\windows\\(?:syswow64|sysnative)(?=\\)")
 
 
-def _on_disk(path: str) -> str:
+def on_disk(path: str) -> str:
     """A Windows path without its volume, one spelling for every form in which
     the same file is named by CreateProcess and by the kernel."""
     path = _VOLUME.sub("", path.strip(' "').replace("/", "\\").lower())
@@ -282,7 +282,7 @@ def name_by_kernel(process: Process, entry: Dict[str, Any]) -> None:
     process.image = image
     if process.procname == "Unnamed":
         process.procname = image
-    elif _on_disk(process.procname) != _on_disk(image):
+    elif on_disk(process.procname) != on_disk(image):
         process.claimed, process.procname = process.procname, image
 
 

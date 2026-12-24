@@ -41,7 +41,9 @@ import orjson
 from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf
 from ...linux_paths import OPENS, Paths, named_by, number, open_flags
-from ...process_tree import Process, ProcessTree, split_commandline, split_linux_commandline, tree_from_log
+from ...process_tree import (
+    Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
+)
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
@@ -195,6 +197,8 @@ class TracePrelude:
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
     # The package an APK job started (Android)
     package: Optional[str] = None
+    # Injected PID -> the file DRAKVUF was told to start there (`-e`)
+    injected_files: Dict[int, str] = field(default_factory=dict)
 
 
 # How one process makes another run its code: from then on the other runs
@@ -841,6 +845,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
     code. procmon lines go to `tree_from_log` in file order, exactly as
     `build_process_tree` fed it procmon.log."""
     injected: List[Tuple[int, float]] = []
+    injected_files: Dict[int, str] = {}
     transfers: List[Tuple[int, float, int, str]] = []
     has_sysret = False
     evidence = _EVIDENCE[os_]() if os_ in _EVIDENCE else None
@@ -875,6 +880,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                     pid = rec.get("InjectedPid")
                     if rec.get("Status") == "Success" and isinstance(pid, int) and pid > 0:
                         injected.append((pid, float(rec.get("TimeStamp") or 0)))
+                        injected_files[pid] = str(rec.get("ProcessName") or "")
                 elif hint and plugin in (b"ptracemon", b"memdump"):
                     rec, _ = read_record(line)
                     if rec is None:
@@ -884,7 +890,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                         transfers.append((found[0], float(rec.get("TimeStamp") or 0), found[1], found[2]))
 
     tree = tree_from_log(procmon_lines(), os_)
-    prelude = TracePrelude(tree, injected, has_sysret, transfers, package=package)
+    prelude = TracePrelude(tree, injected, has_sysret, transfers, package=package, injected_files=injected_files)
     if evidence is not None:
         evidence.finish(trace, prelude, workers)
         prelude.transfers += evidence.transfers
@@ -1698,7 +1704,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
 
     `launch` is (shell, delay, sample name) of sandboxd's own launch
     (launch.launch_seqids), when its processes are not to count as the
-    sample: they then make no control transfer of the sample's."""
+    sample: they then make no control transfer of the sample's. None for a
+    guest whose launch leaves no shell behind (GuestPaths.shell_stays)."""
     if scope not in ("sample", "all"):
         raise ValueError(f"scope must be 'sample' or 'all', not {scope!r}")
     trace = analysis_dir / TRACE_LOG
@@ -1715,12 +1722,17 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     sample = descendants(prelude.tree.processes[s] for s in found)
     if not prelude.injected:
         log.warning("%s has no successful inject record: no sample processes", trace)
+    # The injected processes that are the launch's shell, by what DRAKVUF was
+    # told to start. A sample started directly (guests._CMD_UNSAFE) is not one,
+    # whatever it is called.
+    shells = {s for s in found if launch and launch[0]
+              and on_disk(prelude.injected_files.get(prelude.tree.processes[s].pid, "")) == on_disk(launch[0])}
     launcher = launch_seqids(
         ({"seqid": p.seqid, "parent_seqid": p.parent.seqid if p.parent is not None else None,
           "module_path": h["ModulePath"], "process_name": h["ProcessName"],
           "command_line": h["CommandLine"]}
          for p, h in ((p, _header(p, os_)) for p in (prelude.tree.processes[s] for s in sorted(sample)))),
-        *launch) if launch else set()
+        *launch, shells) if shells else set()
     launch_processes = set(launcher)
     unresolved: List[Tuple[int, float, str]] = []
     # A process the sample made run code runs the sample's: the sample's too

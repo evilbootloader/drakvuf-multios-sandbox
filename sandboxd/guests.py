@@ -541,6 +541,11 @@ class GuestPaths:
 
     `sep` joins a subfolder and the sample's name onto a location.
     `reserved_names` matches folder names the guest cannot create.
+
+    `shell_stays` says whether the shell of a delayed launch goes on as a
+    process of its own, with the sample beneath it. True only where there is
+    no exec: elsewhere the injected process BECOMES the sample, and everything
+    it is or starts later is the sample's (cape_plugin/launch.py).
     """
 
     staging_dir: str
@@ -552,6 +557,7 @@ class GuestPaths:
     mkdir: str | None = None
     sep: str = "/"
     reserved_names: re.Pattern | None = None
+    shell_stays: bool = False
 
 
 # Names Windows maps to devices in every directory, with any extension:
@@ -632,7 +638,8 @@ PATHS = {
         delay=f"C:\\Windows\\System32\\PING.EXE -n {LAUNCH_DELAY} 127.0.0.1 >nul",
         splits_arguments=False,
         sep="\\",
-        reserved_names=_WINDOWS_DEVICE),
+        reserved_names=_WINDOWS_DEVICE,
+        shell_stays=True),
 }
 
 

@@ -75,7 +75,8 @@ class CapeConfigSection(BaseModel):
     # what that one starts afterwards. "all": every process on the guest.
     scope: Literal["sample", "all"] = "sample"
     # Leave sandboxd's own launch out of the behaviour, the signatures and
-    # capa: on Windows the injected cmd.exe, its console host and the PING it
+    # capa, on a guest where it stays a process (GuestPaths.shell_stays): on
+    # Windows the injected cmd.exe, its console host and the PING it
     # waits with (behaviour.mark_launcher). They stay in the process tree
     # and the call log. Off: they are scored as the sample, as before
     # 2026-11-12.

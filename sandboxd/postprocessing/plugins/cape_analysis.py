@@ -409,7 +409,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         split = split_by_process(analysis_dir, logs, context.target_os,
                                  scope=cfg.scope, kernel_syscalls=cfg.kernel_syscalls,
                                  launch=(paths.shell, paths.delay, sample.name if sample is not None else None)
-                                 if cfg.skip_launcher else None,
+                                 if cfg.skip_launcher and paths.shell_stays else None,
                                  after_prelude=compress, package=_package(analysis_dir, context.target_os))
         s = split.stats
         log.info("trace split: %d processes (%d in the sample), %d lines, records %s, "

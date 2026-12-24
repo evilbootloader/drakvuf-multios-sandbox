@@ -1,6 +1,12 @@
 """Which processes are sandboxd's own launch of the sample, not the sample.
 
-Where the guest has no exec, the sample is started by an injected shell that
+**Told by what sandboxd ran, not by what a process looks like.** Everything a
+process shows can be the sample's choice: its name, its last exec, the names
+and the command lines of its children. Until 2026-12-24 a root that ended as
+`sh` with a `sleep 5` beneath it was the launch on every guest, and so was a
+Linux sample that did just that.
+
+Where the guest has no exec (GuestPaths.shell_stays), the sample is started by an injected shell that
 first waits for the plugins to arm (guests._windows_launch: `cmd.exe /c
 PING.EXE -n 5 127.0.0.1 >nul & "sample"`), so the trace's root is that
 shell, with its console host and the wait beside the sample.
@@ -19,6 +25,8 @@ from __future__ import annotations
 
 import re
 from typing import Iterable, Mapping, Optional, Set
+
+from ...process_tree import on_disk
 
 # What the shell runs in itself rather than starts: for these the shell of the
 # launch is the sample.
@@ -52,22 +60,21 @@ def _name(path) -> str:
 
 
 def launch_seqids(processes: Iterable[Mapping], shell: Optional[str], delay: Optional[str],
-                  sample_name: Optional[str]) -> Set[int]:
+                  sample_name: Optional[str], shells: Set[int]) -> Set[int]:
     """Seqids of the launch's processes among `processes` (mappings with
     `seqid`, `parent_seqid`, `module_path`, `process_name`, `command_line`).
 
-    A root -- a process whose parent is not among them -- is a launcher when
-    it is the launch's shell AND started the wait; then so are the wait and
-    the shell's console host. A script the shell runs in itself (.bat, .cmd)
-    is the sample in that same process, which then is not one."""
+    One of `shells` -- the seqids of the processes DRAKVUF was told to start
+    `shell` in -- is a launcher when it started the wait; then so are the wait
+    and the shell's console host. A script the shell runs in itself (.bat,
+    .cmd) is the sample in that same process, which then is not one."""
     words = command_words(delay)
     if not shell or not words:
         return set()
     processes = [p for p in processes if p.get("seqid") is not None]
-    seqids = {p["seqid"] for p in processes}
     found: Set[int] = set()
     for root in processes:
-        if root.get("parent_seqid") in seqids or _name(root.get("module_path")) != _name(shell):
+        if root["seqid"] not in shells or on_disk(str(root.get("module_path") or "")) != on_disk(shell):
             continue
         children = [p for p in processes if p.get("parent_seqid") == root["seqid"]]
         waits = [p for p in children
