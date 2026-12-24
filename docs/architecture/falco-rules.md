@@ -55,7 +55,11 @@ process whose parent the trace never saw. So:
   **UNKNOWN** (this trace cannot say);
 - `and`, `or` and `not` follow Kleene's logic;
 - only a definite True is an alert. An UNKNOWN is counted against the rule as
-  undetermined, with the fields that made it so (`falco-rules.json`).
+  undetermined, with the fields that made it so (`falco-rules.json`);
+- an alert is one rule in one process, with its number of matches. The bound
+  (`falco.max_alerts`) is on those, and the first process of every rule that
+  matched is always listed, so a loop of one rule cannot push another out. What
+  is left out is counted, and the report's `incomplete` says so.
 
 A field with several values (`proc.aname`, `fd.ip`, `proc.env`) is true when
 any value matches. One whose values are known to be partial -- an ancestry

@@ -382,3 +382,19 @@ def test_a_package_named_as_a_file_of_the_samples(tmp_path, fresh_loader, cmdlin
     runs(trace, 200, "/usr/bin/dpkg", cmdline)
     unpacks(trace, 200, CRON)
     assert says(run(trace, tmp_path), CRON) == []
+
+
+def test_a_script_that_installs_and_removes_its_own_small_package(tmp_path, fresh_loader):
+    """cd to a directory of its own, write hello.deb, `sudo dpkg -i hello.deb`, `dpkg -r hello`: one signature, once."""
+    trace = Trace(image=SAMPLE)
+    trace.syscall("chdir", path="/tmp/pkg.a1B2")
+    writes(trace, "hello.deb")
+    for pid, words in ((200, "-i hello.deb"), (300, "-r hello")):
+        runs(trace, pid, "/usr/bin/sudo", f"sudo -n dpkg {words}")
+        runs(trace, pid + 1, "/usr/bin/dpkg", f"dpkg {words}", by=pid, env="PWD=/tmp/pkg.a1B2")
+        unpacks(trace, pid + 1, "/var/lib/dpkg/status")
+        if pid == 200:
+            unpacks(trace, pid + 1, "/usr/bin/hello", "/usr/share/man/man1/hello.1.gz", "/var/lib/dpkg/info/hello.list")
+    signatures = run(trace, tmp_path)
+    assert says(signatures, "/usr/bin/hello") == [STEERED] and signatures[STEERED]["severity"] == 2
+    assert because(signatures) == ["it wrote /tmp/pkg.a1B2/hello.deb"]
