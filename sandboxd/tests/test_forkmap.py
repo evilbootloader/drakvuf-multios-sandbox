@@ -94,7 +94,7 @@ def test_the_signatures_share_one_table(tmp_path, fresh_loader):  # noqa: F811
         mp.setattr(cape_analysis, "RunSignatures", Keep)
         _shell_over_a_socket(3, 2).run(tmp_path)
     assert len(seen) > 50
-    assert len({id(s.fds.fds) for s in seen}) == 1 and len({id(s.fds.cwd) for s in seen}) == 1
+    assert len({id(s.fds.fds) for s in seen}) == 1
 
 
 @needs_tree

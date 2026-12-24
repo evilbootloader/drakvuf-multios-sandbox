@@ -1573,6 +1573,8 @@ class ParseProcessLog(list):
         linux = self.platform != TargetOs.WINDOWS
 
         return {
+            # Linux: `cwd`, where an exec's relative words start (linux_paths)
+            **(dec.get("Paths") or {}),
             "timestamp": timestamp,
             "thread_id": thread_id,
             "plugin": mtype,
