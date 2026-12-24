@@ -74,6 +74,7 @@ CAPE = ROOT / "sandboxd" / "postprocessing" / "plugins" / "cape_plugin"
 OUT = CAPE / "data" / "api_categories.json"
 OUT_ARGS = CAPE / "data" / "api_arguments.json"
 OUT_OUTPUTS = CAPE / "data" / "api_outputs.json"
+OUT_FORMATS = CAPE / "data" / "api_formats.json"
 HOOKS = ROOT / "sandboxd" / "data" / "hooks.txt"
 GENERATED = "scripts/gen-cape-api-tables.py -- do not edit by hand; re-run it"
 
@@ -203,6 +204,14 @@ _HAND_ARGUMENTS = {
     "WinHttpOpen": {"pszAgentW": "UserAgent", "pszProxyW": "ProxyName", "pszProxyBypassW": "ProxyBypass"},
     "WinHttpSendRequest": {"lpszHeaders": "Headers"},
 }
+# How capemon writes a number (log.c, `loq`): `h` goes out tagged as hex and is
+# shown as eight digits, `i` and `l` go out bare and are shown in decimal, `l`
+# as wide as a pointer. Pointers (`p`, `x`) are left as apimon prints them.
+_LOQ_FORMATS = {"h": "hex", "H": "hex", "i": "int", "I": "int", "l": "long", "L": "long"}
+# As capemon's NtOpenProcess has them; and a field of a structure, which
+# apimon resolves under the same name.
+_HAND_FORMATS = {"OpenProcess": {"DesiredAccess": "hex", "ProcessId": "int"},
+                 "ShellExecuteEx": {"Show": "int"}}
 # Paired by position and yet not the same thing: `nfds`, which Windows
 # ignores, is what capemon's select logs as `socket`.
 _NOT_THE_SAME = {("select", "nfds")}
@@ -281,10 +290,17 @@ def retyped(hooks: Path, outputs) -> str:
     return "\n".join(lines) + "\n"
 
 
-def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-    """`{canonical api: {parameter: CAPE's name}}`, where they differ, and
-    `{canonical api: {name: width}}` for the output arguments -- under the
-    parameter's name and under CAPE's."""
+def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict, dict, dict]:
+    """`{canonical api: {parameter: CAPE's name}}`, where they differ;
+    `{canonical api: {name: width}}` for the output arguments, under the
+    parameter's name and under CAPE's; and `{canonical api: {CAPE's name:
+    "hex" | "int" | "long"}}` for the numbers. Only where the number logged
+    is the parameter's (or what it points to, or a local of its name): a
+    number capemon computes is not the one apimon prints."""
+    formats: dict[str, dict[str, str]] = {api: dict(names) for api, names in _HAND_FORMATS.items()}
+    # A window class is a name or an atom: a text that looks like a number
+    # must not be rewritten as one
+    texts: set[tuple[str, str]] = set()
     out: dict[str, dict[str, str]] = {}
     prototypes: dict[str, list[list[str]]] = {}
     logged: dict[str, dict[str, tuple[str, str]]] = {}
@@ -321,6 +337,14 @@ def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict[str, dict[str, s
                         outs.setdefault(name, _LOQ_DEREF[ch])
                         if is_param:
                             outs.setdefault(expr, _LOQ_DEREF[ch])
+                    if ch not in _LOQ_NUMBERS:
+                        texts.add((canonical(api), name))
+                    # `*pNumArgs` logged as `i` is what the pointer points to,
+                    # and apimon prints the pointer
+                    behind = ch not in _LOQ_DEREF and exprs[-1].strip().startswith("*")
+                    if ch in _LOQ_FORMATS and not behind and (
+                            is_param or (name in params and re.fullmatch(r"\w+", expr))):
+                        formats.setdefault(canonical(api), {}).setdefault(name, _LOQ_FORMATS[ch])
                     if is_param:
                         logged.setdefault(canonical(api), {}).setdefault(expr, (name, ch))
                         if expr != name:
@@ -329,7 +353,9 @@ def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict[str, dict[str, s
         out.setdefault(api, {}).update(more)
     _by_position(hooked_parameters(hooks), prototypes, logged, out, outputs)
     return ({api: names for api, names in sorted(out.items()) if names},
-            {api: dict(sorted(o.items())) for api, o in sorted(outputs.items())})
+            {api: dict(sorted(o.items())) for api, o in sorted(outputs.items())},
+            {api: numbers for api, f in sorted(formats.items())
+             if (numbers := {name: kind for name, kind in sorted(f.items()) if (api, name) not in texts})})
 
 
 # -- 2. Cuckoo monitor ---------------------------------------------------------
@@ -571,7 +597,7 @@ def main() -> int:
     ap.add_argument("--win32json", type=Path, help="marlersoft/win32json checkout")
     ap.add_argument("--phnt", type=Path, help="winsiderss/phnt checkout")
     ap.add_argument("--arguments-only", action="store_true",
-                    help="only what is read from capemon: argument names, outputs and hooks.txt's output types")
+                    help="only what is read from capemon: argument names, number formats, outputs and hooks.txt's output types")
     ap.add_argument("--hooks", type=Path, default=HOOKS)
     ap.add_argument("--check", action="store_true", help="exit 1 if the table is stale")
     ap.add_argument("--report", action="store_true", help="print coverage per source")
@@ -581,11 +607,12 @@ def main() -> int:
             if getattr(args, name) is None:
                 ap.error(f"--{name.replace('_', '-')} is required, except with --arguments-only")
 
-    arguments, api_outputs = capemon_arguments(args.capemon, args.hooks)
+    arguments, api_outputs, formats = capemon_arguments(args.capemon, args.hooks)
     head = {"_generated": GENERATED, "sources": {"capemon": rev(args.capemon)}}
     outputs = {
         OUT_ARGS: json.dumps({**head, "arguments": arguments}, indent=1, sort_keys=False) + "\n",
         OUT_OUTPUTS: json.dumps({**head, "outputs": api_outputs}, indent=1) + "\n",
+        OUT_FORMATS: json.dumps({**head, "formats": formats}, indent=1) + "\n",
     }
     every_output = {api: dict(names) for api, names in api_outputs.items()}
     for api, names in EXTRA_OUTPUTS.items():

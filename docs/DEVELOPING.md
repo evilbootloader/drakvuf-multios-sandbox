@@ -430,6 +430,22 @@ print what the call wrote there. A signature that follows a handle compares
 the two calls' values, so with the address it never matches. Run it after
 every regeneration of `hooks.txt`; `--check` says whether that was forgotten.
 
+And it writes `api_formats.json`, how capemon spells each **number**: eight
+hex digits (`0x00000040`) for one it logs as `h`, decimal for `i`. apimon
+prints the fewest hex digits for all. `api_tables.cape_numbers` respells them
+once, when a call is finished, so a signature taken from upstream works as it
+is: do not write `int(x, 16)` into one for an argument capemon logs in
+decimal (fifteen had been edited so, and went back with this). The
+prototype's name keeps what DRAKVUF printed; pointers are not padded.
+
+**A signature that starts to match has to be read first.** Two of upstream's
+habits make ordinary programs match here. A signature that remembers which
+file a handle is open on relies on NtClose, which apimon does not report: the
+number comes back for another file, so drop the old entry when a call returns
+the number, and prefer the name the using call itself has (`HandleName`). And
+a path that is excluded with `r"\\device\\"` (doubled backslashes in a raw
+string) is not excluded.
+
 **vivisect is not a separate install.** The static pass over memory dumps runs
 capa's vivisect backend, and vivisect
 is a core dependency of `flare-capa`, so the `pip install` above brings it

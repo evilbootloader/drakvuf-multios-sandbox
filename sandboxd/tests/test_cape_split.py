@@ -791,7 +791,7 @@ def test_enhanced_adds_what_the_windows_kernel_saw_once_and_not_over_the_api(tmp
         "HKEY_USERS\\S-1-5-21\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\x"]
     assert [e[2]["file"] for e in got if e[1] == "library"] == ["evil.dll"]
     service = [e for e in got if e[1] == "service"]
-    assert service == [("modify", "service", {"service": "WinDefend", "controlcode": "0x1", "action": "stop"})]
+    assert service == [("modify", "service", {"service": "WinDefend", "controlcode": "1", "action": "stop"})]
     # In time order, numbered
     assert [e["eid"] for e in enhanced] == list(range(1, len(enhanced) + 1))
     assert [float(e["timestamp"]) for e in enhanced] == sorted(float(e["timestamp"]) for e in enhanced)
@@ -932,7 +932,8 @@ def test_capemons_ip_and_port_are_beside_the_address(tmp_path):
     calls = list(processes(tmp_path, *BASE, api(0x10, 100, "connect", s="0x1a4",
                                                   name='0x5ffd00:"203.0.113.7:443"', namelen="0x10"))[0]["calls"])
     args = by_name(calls[0])
-    assert (args["socket"], args["ip"], args["port"]) == ("0x1a4", "203.0.113.7", "443")
+    # capemon logs a socket as an integer; what DRAKVUF printed stays under `s`
+    assert (args["socket"], args["s"], args["ip"], args["port"]) == ("420", "0x1a4", "203.0.113.7", "443")
 
 
 def test_a_wininet_request_is_followed_from_session_to_send(tmp_path):

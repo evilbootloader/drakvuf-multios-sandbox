@@ -102,6 +102,22 @@ def flags_to_int(text: str, table: Dict[str, int], enumeration: bool = False) ->
     return value
 
 
+# What a file's access mask is named by; not the masks of several rights
+_ACCESS_NAMES = {name: bits for name, bits in {**FILE_ACCESS, **GENERIC_ACCESS}.items()
+                 if bits and not name.endswith("_RIGHTS_ALL")}
+
+
+def file_access_names(value) -> Optional[str]:
+    """An access mask given as a number, by name, as filetracer prints it and
+    CAPE's `pretty_value` has it: a signature that looks for `WRITE` in it
+    has only the number otherwise."""
+    try:
+        mask = int(value, 0)
+    except (TypeError, ValueError):
+        return None
+    return " | ".join(name for name, bits in _ACCESS_NAMES.items() if mask & bits == bits) or None
+
+
 def symbolic_to_hex(arguments: list) -> list:
     """filetracer's `{name, value}` arguments with each symbolic flag
     replaced by its hex value, the text kept as `pretty_value`."""

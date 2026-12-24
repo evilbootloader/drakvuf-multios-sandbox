@@ -38,6 +38,7 @@ from typing import Dict
 TABLE = Path(__file__).with_name("data") / "api_categories.json"
 ARGUMENTS = Path(__file__).with_name("data") / "api_arguments.json"
 OUTPUTS = Path(__file__).with_name("data") / "api_outputs.json"
+FORMATS = Path(__file__).with_name("data") / "api_formats.json"
 # sandboxd/data/hooks.txt: what apimon was told to print for each argument.
 HOOKS = Path(__file__).resolve().parents[3] / "data" / "hooks.txt"
 
@@ -98,6 +99,14 @@ def _outputs() -> Dict[str, frozenset]:
     for api, names in EXTRA_OUTPUTS.items():
         out.setdefault(api, set()).update(names)
     return {api: frozenset(names) for api, names in out.items()}
+
+
+@lru_cache(maxsize=1)
+def _formats() -> Dict[str, Dict[str, str]]:
+    try:
+        return json.loads(FORMATS.read_text())["formats"]
+    except FileNotFoundError:
+        return {}
 
 
 @lru_cache(maxsize=1)
@@ -205,6 +214,40 @@ def cape_aliases(api: str, arguments: list) -> list:
             have.add(cape)
             extra.append({"name": cape, "value": a.get("value")})
     return arguments + extra if extra else arguments
+
+
+def cape_numbers(api: str, arguments: list) -> list:
+    """Every number capemon logs, in capemon's spelling. DRAKVUF prints a
+    number in the fewest hex digits (`0x40`, `0x1e`); a signature compares
+    text, and capemon's is `0x00000040` for an argument it logs as hex and
+    `30` for one it logs as an integer (`data/api_formats.json`, from its
+    source). `raw_value` is what CAPE keeps there: the text of a hex one, the
+    number of an integer.
+
+    Under capemon's names only: the prototype's name, where it is another one
+    (`flNewProtect`), keeps what DRAKVUF printed. Pointers, handles and sizes
+    capemon logs as pointers stay as printed too: a signature compares them
+    with each other or with a call's return value, which is printed the same
+    way, or parses them as hex."""
+    formats = _formats().get(canonical(api))
+    if not formats:
+        return arguments
+    for arg in arguments:
+        kind = formats.get(arg.get("name"))
+        value = arg.get("value")
+        if kind is None or not isinstance(value, str):
+            continue
+        try:
+            number = int(value, 0)
+        except ValueError:
+            continue    # a text: a name capemon logs one way or the other
+        if number >= 0 and kind != "long":
+            number &= 0xFFFFFFFF
+        if kind == "hex":
+            arg["value"] = arg["raw_value"] = f"0x{number & 0xFFFFFFFF:08x}"
+        else:
+            arg["value"], arg["raw_value"] = str(number), number
+    return arguments
 
 
 # win32k.sys's services, issued from user32/gdi32/win32u: windowing and

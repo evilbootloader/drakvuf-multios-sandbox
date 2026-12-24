@@ -1,0 +1,852 @@
+{
+ "_generated": "scripts/gen-cape-api-tables.py -- do not edit by hand; re-run it",
+ "sources": {
+  "capemon": "0803997"
+ },
+ "formats": {
+  "AmsiScanBuffer": {
+   "Length": "int"
+  },
+  "BCryptDecrypt": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "BCryptEncrypt": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "BCryptImportKey": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "BCryptImportKeyPair": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "ChangeWindowMessageFilter": {
+   "dwFlag": "int",
+   "message": "int"
+  },
+  "CoCreateInstance": {
+   "ClsContext": "hex"
+  },
+  "CoCreateInstanceEx": {
+   "ClsContext": "hex"
+  },
+  "CoGetClassObject": {
+   "ClsContext": "hex"
+  },
+  "CoInternetSetFeatureEnabled": {
+   "Enable": "int",
+   "FeatureEntry": "int",
+   "Flags": "hex"
+  },
+  "ConnectEx": {
+   "socket": "int"
+  },
+  "ControlService": {
+   "ControlCode": "int"
+  },
+  "CopyFileEx": {
+   "CopyFlags": "int"
+  },
+  "CreateProcess": {
+   "CreationFlags": "hex"
+  },
+  "CreateProcessInternal": {
+   "CreationFlags": "hex"
+  },
+  "CreateProcessWithLogon": {
+   "CreationFlags": "hex",
+   "LogonFlags": "hex"
+  },
+  "CreateProcessWithToken": {
+   "CreationFlags": "hex",
+   "LogonFlags": "hex"
+  },
+  "CreateRemoteThread": {
+   "CreationFlags": "hex",
+   "ThreadId": "int"
+  },
+  "CreateRemoteThreadEx": {
+   "CreationFlags": "hex",
+   "ThreadId": "int"
+  },
+  "CreateService": {
+   "DesiredAccess": "hex",
+   "ErrorControl": "int",
+   "ServiceType": "int",
+   "StartType": "int"
+  },
+  "CreateThread": {
+   "CreationFlags": "hex",
+   "ThreadId": "int"
+  },
+  "CreateTimerQueueTimer": {
+   "Callback": "hex",
+   "DueTime": "int",
+   "Flags": "int",
+   "Parameter": "hex",
+   "Period": "int"
+  },
+  "CreateToolhelp32Snapshot": {
+   "Flags": "hex",
+   "ProcessId": "int"
+  },
+  "CreateWindowEx": {
+   "Height": "int",
+   "Style": "hex",
+   "Width": "int",
+   "x": "int",
+   "y": "int"
+  },
+  "CryptAcquireContext": {
+   "Flags": "hex"
+  },
+  "CryptCreateHash": {
+   "Algid": "hex"
+  },
+  "CryptDecodeObjectEx": {
+   "CertEncodingType": "hex",
+   "Flags": "hex"
+  },
+  "CryptDecrypt": {
+   "Final": "int"
+  },
+  "CryptDeriveKey": {
+   "Algid": "hex"
+  },
+  "CryptDuplicateKey": {
+   "Flags": "hex"
+  },
+  "CryptEncrypt": {
+   "Final": "int"
+  },
+  "CryptEnumProviders": {
+   "Index": "int"
+  },
+  "CryptExportKey": {
+   "BlobType": "int",
+   "Flags": "hex"
+  },
+  "CryptGenKey": {
+   "Algid": "hex"
+  },
+  "CryptHashData": {
+   "Length": "int"
+  },
+  "CryptHashSessionKey": {
+   "Flags": "hex"
+  },
+  "CryptImportKey": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "CryptImportPublicKeyInfo": {
+   "CertEncodingType": "hex"
+  },
+  "CryptProtectMemory": {
+   "Flags": "int"
+  },
+  "CryptUnprotectMemory": {
+   "Flags": "int"
+  },
+  "DeviceIoControl": {
+   "IoControlCode": "hex"
+  },
+  "DnsQuery_A": {
+   "Options": "hex",
+   "Type": "int"
+  },
+  "DnsQuery_UTF8": {
+   "Options": "hex",
+   "Type": "int"
+  },
+  "DnsQuery_W": {
+   "Options": "hex",
+   "Type": "int"
+  },
+  "DownloadFile": {
+   "Flag": "int"
+  },
+  "EnableTrace": {
+   "Enable": "int",
+   "EnableFlag": "int",
+   "EnableLevel": "int"
+  },
+  "EnableTraceEx": {
+   "EnableProperty": "int",
+   "Enabled": "int",
+   "Level": "int"
+  },
+  "EnableTraceEx2": {
+   "Level": "int",
+   "Timeout": "int"
+  },
+  "EnumCalendarInfo": {
+   "CalType": "hex",
+   "Calendar": "hex",
+   "Locale": "hex"
+  },
+  "EnumDisplayDevices": {
+   "DevNum": "int"
+  },
+  "EnumResourceTypesEx": {
+   "Flags": "hex",
+   "LangId": "hex"
+  },
+  "EnumTimeFormats": {
+   "Flags": "hex",
+   "Locale": "hex"
+  },
+  "EventAccessControl": {
+   "Allow_OR_Deny": "int",
+   "Operation": "int",
+   "Rights": "hex"
+  },
+  "ExitWindowsEx": {
+   "Flags": "hex",
+   "Reason": "int"
+  },
+  "FindFirstChangeNotification": {
+   "NotifyFilter": "hex",
+   "WatchSubtree": "int"
+  },
+  "FindResourceEx": {
+   "Language": "hex"
+  },
+  "FlsFree": {
+   "Index": "int"
+  },
+  "FlsGetValue": {
+   "Index": "int"
+  },
+  "FlsSetValue": {
+   "Index": "int"
+  },
+  "GetAsyncKeyState": {
+   "KeyCode": "int"
+  },
+  "GetClipboardData": {
+   "Format": "int"
+  },
+  "GetSystemMetrics": {
+   "SystemMetricIndex": "int"
+  },
+  "GetVolumeInformationByHandle": {
+   "VolumeSerial": "hex"
+  },
+  "GetWriteWatch": {
+   "Count": "long",
+   "Flags": "int",
+   "RegionSize": "hex"
+  },
+  "HeapCreate": {
+   "InitialSize": "hex",
+   "MaximumSize": "hex",
+   "Options": "int"
+  },
+  "HttpAddRequestHeaders": {
+   "Modifiers": "hex"
+  },
+  "HttpOpenRequest": {
+   "Flags": "hex"
+  },
+  "HttpQueryInfo": {
+   "InfoLevel": "hex"
+  },
+  "HttpSendRequestEx": {
+   "Flags": "hex"
+  },
+  "IcmpSendEcho": {
+   "Milliseconds": "int"
+  },
+  "IcmpSendEcho2": {
+   "Milliseconds": "int"
+  },
+  "InitiateShutdown": {
+   "GracePeriod": "int",
+   "Reason": "hex",
+   "ShutdownFlags": "hex"
+  },
+  "InitiateSystemShutdown": {
+   "ForceAppsClosed": "int",
+   "RebootAfterShutdown": "int",
+   "Timeout": "int"
+  },
+  "InitiateSystemShutdownEx": {
+   "ForceAppsClosed": "int",
+   "Reason": "hex",
+   "RebootAfterShutdown": "int",
+   "Timeout": "int"
+  },
+  "InternetConnect": {
+   "Flags": "hex",
+   "ServerPort": "int",
+   "Service": "int"
+  },
+  "InternetOpen": {
+   "AccessType": "hex",
+   "Flags": "hex"
+  },
+  "InternetOpenUrl": {
+   "Flags": "hex"
+  },
+  "InternetReadFile": {
+   "BytesRead": "int"
+  },
+  "InternetSetOption": {
+   "Option": "hex"
+  },
+  "LdrGetProcedureAddress": {
+   "Ordinal": "int"
+  },
+  "LdrGetProcedureAddressForCaller": {
+   "Ordinal": "int"
+  },
+  "LdrLoadDll": {
+   "Flags": "hex"
+  },
+  "LdrpCallInitRoutine": {
+   "Reason": "int"
+  },
+  "LoadLibraryEx": {
+   "dwFlags": "hex"
+  },
+  "LocalAlloc": {
+   "Bytes": "int",
+   "Flags": "int"
+  },
+  "MoveFileWithProgress": {
+   "Flags": "hex"
+  },
+  "MoveFileWithProgressTransacted": {
+   "Flags": "hex",
+   "TransactionHandle": "hex"
+  },
+  "MsgWaitForMultipleObjectsEx": {
+   "Milliseconds": "int"
+  },
+  "NCryptDecrypt": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "NCryptEncrypt": {
+   "Flags": "hex",
+   "Length": "int"
+  },
+  "NCryptImportKey": {
+   "Flags": "hex"
+  },
+  "NetGetJoinInformation": {
+   "JoinStatus": "int"
+  },
+  "NetUserGetInfo": {
+   "Level": "int"
+  },
+  "NetUserGetLocalGroups": {
+   "Level": "int"
+  },
+  "NtAdjustPrivilegesToken": {
+   "DisableAllPrivileges": "int",
+   "TokenHandle": "hex"
+  },
+  "NtAlertResumeThread": {
+   "SuspendCount": "int"
+  },
+  "NtAllocateVirtualMemory": {
+   "Protection": "hex"
+  },
+  "NtAllocateVirtualMemoryEx": {
+   "Protection": "hex"
+  },
+  "NtAssociateWaitCompletionPacket": {
+   "AlreadySignaled": "int",
+   "IoStatus": "hex",
+   "IoStatusInformation": "long"
+  },
+  "NtCommitTransaction": {
+   "Wait": "int"
+  },
+  "NtCreateDirectoryObject": {
+   "DesiredAccess": "hex"
+  },
+  "NtCreateEvent": {
+   "EventType": "int",
+   "InitialState": "int"
+  },
+  "NtCreateFile": {
+   "CreateDisposition": "int",
+   "DesiredAccess": "hex",
+   "FileAttributes": "hex",
+   "ShareAccess": "int"
+  },
+  "NtCreateKey": {
+   "DesiredAccess": "hex",
+   "Disposition": "int"
+  },
+  "NtCreateMutant": {
+   "InitialOwner": "int"
+  },
+  "NtCreateNamedPipeFile": {
+   "DesiredAccess": "hex",
+   "ShareAccess": "int"
+  },
+  "NtCreateProcess": {
+   "DesiredAccess": "hex"
+  },
+  "NtCreateProcessEx": {
+   "DesiredAccess": "hex",
+   "Flags": "hex",
+   "SectionHandle": "hex"
+  },
+  "NtCreateSection": {
+   "DesiredAccess": "hex"
+  },
+  "NtCreateThread": {
+   "CreateSuspended": "int"
+  },
+  "NtCreateThreadEx": {
+   "CreateFlags": "hex"
+  },
+  "NtCreateTransaction": {
+   "CreateOptions": "hex",
+   "DesiredAccess": "hex",
+   "IsolationFlags": "hex",
+   "IsolationLevel": "hex",
+   "Timeout": "int"
+  },
+  "NtCreateUserProcess": {
+   "ProcessDesiredAccess": "hex",
+   "ThreadDesiredAccess": "hex"
+  },
+  "NtDeleteAtom": {
+   "Atom": "hex"
+  },
+  "NtDeviceIoControlFile": {
+   "IoControlCode": "hex"
+  },
+  "NtDuplicateObject": {
+   "Options": "hex"
+  },
+  "NtEnumerateKey": {
+   "Index": "int"
+  },
+  "NtEnumerateValueKey": {
+   "Index": "int",
+   "KeyValueInformationClass": "int"
+  },
+  "NtFreeVirtualMemory": {
+   "FreeType": "hex"
+  },
+  "NtLoadKey2": {
+   "Flags": "int"
+  },
+  "NtLoadKeyEx": {
+   "Flags": "hex"
+  },
+  "NtMapViewOfSection": {
+   "Win32Protect": "hex"
+  },
+  "NtMapViewOfSectionEx": {
+   "Win32Protect": "hex"
+  },
+  "NtOpenDirectoryObject": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenFile": {
+   "DesiredAccess": "hex",
+   "ShareAccess": "int"
+  },
+  "NtOpenKey": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenKeyEx": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenProcess": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenProcessToken": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenThread": {
+   "DesiredAccess": "hex"
+  },
+  "NtOpenTransaction": {
+   "DesiredAccess": "hex"
+  },
+  "NtPowerInformation": {
+   "InformationLevel": "int"
+  },
+  "NtProtectVirtualMemory": {
+   "NewAccessProtection": "hex",
+   "OldAccessProtection": "hex"
+  },
+  "NtQueryDefaultUILanguage": {
+   "DefaultUILanguageId": "hex"
+  },
+  "NtQueryDirectoryFile": {
+   "FileInformationClass": "int"
+  },
+  "NtQueryInformationAtom": {
+   "Atom": "hex"
+  },
+  "NtQueryInformationFile": {
+   "FileInformationClass": "int"
+  },
+  "NtQueryInformationProcess": {
+   "ProcessInformationClass": "int"
+  },
+  "NtQueryInformationThread": {
+   "ThreadInformationClass": "int"
+  },
+  "NtQueryInformationToken": {
+   "TokenInformationClass": "int"
+  },
+  "NtQueryInstallUILanguage": {
+   "InstallUILanguageId": "hex"
+  },
+  "NtQueryKey": {
+   "KeyInformationClass": "long"
+  },
+  "NtQuerySystemInformation": {
+   "SystemInformationClass": "int"
+  },
+  "NtQueryVolumeInformationFile": {
+   "FsInformationClass": "int"
+  },
+  "NtRaiseHardError": {
+   "ErrorStatus": "hex",
+   "ResponseOptions": "int"
+  },
+  "NtReadFile": {
+   "Length": "long"
+  },
+  "NtReadVirtualMemory": {
+   "Size": "hex"
+  },
+  "NtReleaseMutant": {
+   "Handle": "hex"
+  },
+  "NtResumeThread": {
+   "SuspendCount": "int"
+  },
+  "NtRollbackTransaction": {
+   "Wait": "int"
+  },
+  "NtSaveKeyEx": {
+   "Format": "int"
+  },
+  "NtSetInformationFile": {
+   "FileInformationClass": "int"
+  },
+  "NtSetInformationProcess": {
+   "ProcessInformationClass": "int"
+  },
+  "NtSetInformationThread": {
+   "ThreadInformationClass": "int"
+  },
+  "NtSetIoCompletion": {
+   "IoStatus": "hex",
+   "IoStatusInformation": "long"
+  },
+  "NtSetIoCompletionEx": {
+   "IoStatus": "hex",
+   "IoStatusInformation": "long"
+  },
+  "NtSetSystemPowerState": {
+   "Flags": "hex",
+   "MinSystemState": "int",
+   "SystemAction": "int"
+  },
+  "NtSetValueKey": {
+   "BufferLength": "int",
+   "Type": "int"
+  },
+  "NtShutdownSystem": {
+   "Action": "int"
+  },
+  "NtSuspendThread": {
+   "SuspendCount": "int"
+  },
+  "NtTerminateProcess": {
+   "ExitCode": "hex"
+  },
+  "NtTerminateThread": {
+   "ExitStatus": "hex"
+  },
+  "NtUnmapViewOfSectionEx": {
+   "Flags": "int"
+  },
+  "NtWriteFile": {
+   "Length": "long"
+  },
+  "OpenProcess": {
+   "DesiredAccess": "hex",
+   "ProcessId": "int"
+  },
+  "OpenSCManager": {
+   "DesiredAccess": "hex"
+  },
+  "OpenService": {
+   "DesiredAccess": "hex"
+  },
+  "PostMessage": {
+   "Message": "hex"
+  },
+  "PostThreadMessage": {
+   "Message": "int",
+   "ThreadId": "int"
+  },
+  "ReadProcessMemory": {
+   "Size": "hex"
+  },
+  "RegCreateKeyEx": {
+   "Access": "hex",
+   "Disposition": "int"
+  },
+  "RegDeleteKeyEx": {
+   "Access": "hex"
+  },
+  "RegEnumKey": {
+   "Index": "int"
+  },
+  "RegEnumKeyEx": {
+   "Index": "int"
+  },
+  "RegEnumValue": {
+   "DataLength": "int",
+   "Index": "int",
+   "Type": "int"
+  },
+  "RegNotifyChangeKeyValue": {
+   "Asynchronous": "int",
+   "NotifyFilter": "hex",
+   "WatchSubtree": "int"
+  },
+  "RegQueryInfoKey": {
+   "MaxClassLength": "int",
+   "MaxSubKeyLength": "int",
+   "MaxValueLength": "int",
+   "MaxValueNameLength": "int",
+   "SubKeyCount": "int",
+   "ValueCount": "int"
+  },
+  "RegQueryValueEx": {
+   "DataLength": "int"
+  },
+  "RegSetValueEx": {
+   "BufferLength": "int",
+   "Type": "int"
+  },
+  "RtlAddVectoredExceptionHandler": {
+   "First": "int"
+  },
+  "RtlCreateUserProcess": {
+   "ObjectAttributes": "hex"
+  },
+  "RtlCreateUserThread": {
+   "CreateSuspended": "int"
+  },
+  "RtlMoveMemory": {
+   "Length": "int"
+  },
+  "SHGetFileInfo": {
+   "Flags": "hex"
+  },
+  "SHGetFolderPath": {
+   "Folder": "hex"
+  },
+  "SHGetKnownFolderPath": {
+   "Flags": "hex"
+  },
+  "ScriptIsComplex": {
+   "cInChars": "int",
+   "dwFlags": "int"
+  },
+  "SendMessage": {
+   "Message": "hex"
+  },
+  "SendNotifyMessage": {
+   "Message": "hex"
+  },
+  "SetClipboardData": {
+   "Format": "int"
+  },
+  "SetErrorMode": {
+   "Mode": "hex"
+  },
+  "SetWindowLong": {
+   "Index": "int"
+  },
+  "SetWindowLongPtr": {
+   "Index": "int"
+  },
+  "SetWindowsHookEx": {
+   "HookIdentifier": "int",
+   "ThreadId": "int"
+  },
+  "SetupDiGetDeviceRegistryProperty": {
+   "Property": "int"
+  },
+  "ShellExecuteEx": {
+   "Show": "int"
+  },
+  "SslDecryptPacket": {
+   "BufferSize": "int"
+  },
+  "SslEncryptPacket": {
+   "BufferSize": "int"
+  },
+  "StrCmpNICW": {
+   "nChar": "int"
+  },
+  "SystemFunction040": {
+   "MemorySize": "int",
+   "OptionFlags": "int"
+  },
+  "SystemFunction041": {
+   "MemorySize": "int",
+   "OptionFlags": "int"
+  },
+  "SystemParametersInfo": {
+   "Action": "hex",
+   "uiParam": "hex"
+  },
+  "TpSetTimer": {
+   "Period": "int",
+   "WindowLength": "int"
+  },
+  "TpSetTimerEx": {
+   "Period": "int"
+  },
+  "TransmitFile": {
+   "NumberOfBytesPerSend": "int",
+   "NumberOfBytesToWrite": "int",
+   "socket": "int"
+  },
+  "UpdateProcThreadAttribute": {
+   "Attribute": "long",
+   "Value": "long"
+  },
+  "VirtualFreeEx": {
+   "FreeType": "hex"
+  },
+  "VirtualProtectEx": {
+   "OldProtection": "hex",
+   "Protection": "hex"
+  },
+  "WNetGetProviderName": {
+   "NetType": "int"
+  },
+  "WNetUseConnection": {
+   "Flags": "hex"
+  },
+  "WSAAccept": {
+   "socket": "int"
+  },
+  "WSAConnect": {
+   "socket": "int"
+  },
+  "WSARecv": {
+   "NumberOfBytesReceived": "int",
+   "socket": "int"
+  },
+  "WSARecvFrom": {
+   "NumberOfBytesReceived": "int",
+   "socket": "int"
+  },
+  "WSASend": {
+   "Socket": "int"
+  },
+  "WSASendTo": {
+   "socket": "int"
+  },
+  "WSASocket": {
+   "af": "int",
+   "protocol": "int",
+   "type": "int"
+  },
+  "WSAStartup": {
+   "VersionRequested": "hex"
+  },
+  "WTGetSignatureInfo": {
+   "InfoFlags": "hex",
+   "hFile": "hex"
+  },
+  "WinExec": {
+   "CmdShow": "int"
+  },
+  "WinHttpConnect": {
+   "ServerPort": "int"
+  },
+  "WinHttpOpen": {
+   "AccessType": "hex",
+   "Flags": "hex"
+  },
+  "WinHttpOpenRequest": {
+   "Flags": "hex"
+  },
+  "WinHttpSetOption": {
+   "Option": "hex"
+  },
+  "WinHttpSetTimeouts": {
+   "ConnectTimeout": "int",
+   "ReceiveTimeout": "int",
+   "ResolveTimeout": "int",
+   "SendTimeout": "int"
+  },
+  "accept": {
+   "socket": "int"
+  },
+  "bind": {
+   "socket": "int"
+  },
+  "closesocket": {
+   "socket": "int"
+  },
+  "connect": {
+   "socket": "int"
+  },
+  "ioctlsocket": {
+   "socket": "int"
+  },
+  "listen": {
+   "socket": "int"
+  },
+  "recv": {
+   "socket": "int"
+  },
+  "recvfrom": {
+   "socket": "int"
+  },
+  "select": {
+   "socket": "int"
+  },
+  "send": {
+   "socket": "int"
+  },
+  "sendto": {
+   "socket": "int"
+  },
+  "setsockopt": {
+   "socket": "int"
+  },
+  "shutdown": {
+   "how": "int",
+   "socket": "int"
+  },
+  "socket": {
+   "af": "int",
+   "protocol": "int",
+   "type": "int"
+  },
+  "srand": {
+   "seed": "hex"
+  },
+  "timeSetEvent": {
+   "Delay": "int"
+  }
+ }
+}

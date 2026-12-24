@@ -22,8 +22,8 @@ from .capa_integration import HAVE_FLARE_CAPA, flare_capa_details
 from .api_kernel import (
     KEY_FILLERS, KEY_MOVES, KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name,
 )
-from .api_tables import canonical, cape_aliases, returned_as_argument, settle_outputs
-from .flags import CREATE_OPTIONS, DESIRED_ACCESS, flags_to_int, symbolic_to_hex
+from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
+from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
 from .api_tables import category as api_category
 from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
@@ -1191,19 +1191,31 @@ class ParseProcessLog(list):
         """What every call gets once parsed, whichever plugin it came from:
         its values as text (capemon logs every value as text, and signatures
         rely on it: `int(value, 16)`, `value.lower()`, `"x" in value`), the
-        names capemon computes (`_cape_names`), and `raw_value`."""
+        names capemon computes (`_cape_names`), its spelling of a number
+        (`cape_numbers`, after everything here that reads one), and
+        `raw_value`."""
         for arg in call["arguments"]:
             if not isinstance(arg.get("value"), str):
                 arg["value"] = _cape_value(arg.get("value"))
         self._cape_names(call)
+        if self.platform == TargetOs.WINDOWS:
+            api = call.get("api") or call.get("syscall") or ""
+            cape_numbers(api, call["arguments"])
+            if canonical(api) in ("NtCreateFile", "NtOpenFile"):
+                for arg in call["arguments"]:
+                    if arg["name"] == "DesiredAccess" and not arg.get("pretty_value"):
+                        names = file_access_names(arg["value"])
+                        if names:
+                            arg["pretty_value"] = names
         self._raw_values(call)
 
     @staticmethod
     def _raw_values(call):
         """`raw_value` beside each `value`, which is what a signature's
-        `get_raw_argument` reads (`int(raw, 16)` on an information class or
-        a set of flags). CAPE keeps the value before its pretty-printing
-        there; DRAKVUF's are never pretty-printed, so it is the value."""
+        `get_raw_argument` reads. CAPE keeps the value before its
+        pretty-printing there; DRAKVUF's are never pretty-printed, so it is
+        the value, except for an integer (`cape_numbers`), whose raw value
+        is the number."""
         for arg in call["arguments"]:
             arg.setdefault("raw_value", arg["value"])
 
@@ -1375,14 +1387,6 @@ class ParseProcessLog(list):
 
         if self.platform == TargetOs.WINDOWS:
             self._process_ids(call, name, by_name, put)
-
-        if name == "ShellExecuteEx":
-            # apimon prints the SHELLEXECUTEINFO's nShow in decimal
-            # (apimon.cpp, ShellExecuteExW_hook); every other number of a
-            # record is hex, and signatures read it as one.
-            show = by_name.get("Show")
-            if show is not None and str(show["value"]).lstrip("-").isdigit():
-                show["value"] = hex(int(show["value"]) & 0xFFFFFFFF)
 
     def _process_ids(self, call, name, by_name, put):
         """capemon's `ProcessId` on a call given a process handle: the PID
@@ -3056,7 +3060,7 @@ class Enhanced:
         def _get_service_action(control_code):
             """@see: http://msdn.microsoft.com/en-us/library/windows/desktop/ms682108%28v=vs.85%29.aspx"""
             codes = {1: "stop", 2: "pause", 3: "continue", 4: "info"}
-            # Hex text, as every number of a call is: int() of it raised
+            # Text, in capemon's spelling or DRAKVUF's
             control_code = _parse_int(control_code)
             if control_code is None:
                 return None
