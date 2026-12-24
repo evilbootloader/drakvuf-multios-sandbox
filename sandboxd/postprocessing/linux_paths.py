@@ -54,6 +54,7 @@ _NAMING = frozenset((
     "unlink", "rmdir", "mkdir", "chmod", "readlink", "chdir", "unlinkat", "mkdirat", "fchmodat", "faccessat",
     "readlinkat", "rename", "link", "renameat", "renameat2", "linkat"))
 _SYMLINKS = frozenset(("symlink", "symlinkat"))
+_MOUNTS = frozenset(("mount", "move_mount"))
 OPENS = frozenset(("open", "openat", "openat2", "creat"))
 _DUPS = frozenset(("dup", "dup2", "dup3"))
 _FCNTLS = frozenset(("fcntl", "fcntl64"))
@@ -193,7 +194,8 @@ class Paths:
 
     def entered(self, pid, tid, call: str, args: dict, kernel: Optional[dict] = None) -> Dict[str, str]:
         """{"filename": ..., "newname": ...}: the files a call names, absolute
-        where it is known what they are relative to. `args` is the syscall
+        where it is known what they are relative to; of a mount `cwd`, where a
+        relative mount point starts. `args` is the syscall
         plugin's record, `kernel` filetracer's of the same call; one of them
         may be missing."""
         task = self._task(pid, tid)
@@ -223,6 +225,10 @@ class Paths:
             name = name if _plausible(name) else ""
         if name:
             out["newname"] = self._file(task, name, goes_by("newdirfd"), args, kernel)
+        if call in _MOUNTS:
+            start = self._start(task, goes_by("to_dfd"), args, kernel)
+            if start:
+                out["cwd"] = start      # of the mount point; as an exec's
         return out
 
     def _start(self, task: _Task, which: str, args: dict, kernel: dict) -> Optional[str]:
