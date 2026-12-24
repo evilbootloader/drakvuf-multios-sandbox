@@ -77,6 +77,8 @@ MAX_ELF_BYTES = 256 << 20
 MAX_STRINGS = 2000
 MAX_STRING_CHARS = 300
 MAX_IOCS = 500
+# Seconds of processor time to look for them: a gigabyte of prose takes about that (2026-12-24)
+MAX_IOC_SECONDS = 120
 MAX_ARCHIVE_ENTRIES = 1000
 # zipfile takes 8.7 bytes of memory for each byte of a ZIP's directory: 560 MiB
 # of the child's 3 GiB. 64 MiB of directory is half a million members.
@@ -390,17 +392,21 @@ _UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
 _IOCS = (
     ("url", re.compile(r"\b(?:https?|ftp|wss?)://[^\s\"'<>]{4,}", re.I)),
     ("ip", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?\b")),
-    ("email", re.compile(r"\b[\w.+-]{2,}@[\w-]+(?:\.[\w-]+)+\b")),
+    # Read from the start of its run only: with `\b` for a start, a megabyte of
+    # `a.a.a.` in a sample was gone over again from every dot, for half an hour
+    ("email", re.compile(r"(?<![\w.+-])[.+-]*+([\w.+-]{2,}+@[\w-]+(?:\.[\w-]+)+)\b")),
     ("registry", re.compile(r"\b(?:HKEY_[A-Z_]+|HKLM|HKCU|HKCR)\\[^\s\"']+", re.I)),
     ("path", re.compile(r"(?:\b[A-Za-z]:\\|%[A-Za-z]+%\\)[^\s\"'<>|*?]{3,}")),
     ("path", re.compile(r"(?<![\w/])/(?:bin|sbin|etc|tmp|usr|var|dev|proc|home|root|opt|lib|data|system)/[^\s\"'<>]*")),
 )
 
 
-def _strings(view) -> tuple[list[str], int, list[dict]]:
+def _strings(view, results: dict) -> tuple[list[str], int, list[dict]]:
     """The printable runs of a file, ASCII and UTF-16LE, in file order: the
-    first MAX_STRINGS, the total, and the indicators among all of them."""
+    first MAX_STRINGS, the total, and the indicators among all of them, as
+    far as MAX_IOC_SECONDS go."""
     out, total, iocs, seen = [], 0, [], set()
+    until = time.process_time() + MAX_IOC_SECONDS
 
     def take(text: str) -> None:
         nonlocal total
@@ -409,9 +415,13 @@ def _strings(view) -> tuple[list[str], int, list[dict]]:
             out.append(text[:MAX_STRING_CHARS])
         if len(iocs) < MAX_IOCS:
             for kind, pattern in _IOCS:
+                if time.process_time() > until:
+                    note(results, "indicators (URLs, addresses, paths) in the sample's strings",
+                         "looking for them was ended for its time (seconds)", MAX_IOC_SECONDS)
+                    break
                 for m in pattern.finditer(text):
                     # A closing bracket or quote is the text around it
-                    key = (kind, m.group(0).rstrip(")]}>,;.'\"")[:MAX_STRING_CHARS])
+                    key = (kind, m.group(m.lastindex or 0).rstrip(")]}>,;.'\"")[:MAX_STRING_CHARS])
                     if key not in seen and len(iocs) < MAX_IOCS:
                         seen.add(key)
                         iocs.append({"kind": kind, "value": key[1]})
@@ -481,7 +491,7 @@ def file_static(path: Path, results: dict | None = None) -> dict:
                 counts.update(chunk)
             if size:
                 with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as view:
-                    strings, total, iocs = _strings(view)
+                    strings, total, iocs = _strings(view, {} if results is None else results)
                     head = view[:MAX_TEXT_CHARS * 4]
             else:
                 strings, total, iocs, head = [], 0, [], b""
