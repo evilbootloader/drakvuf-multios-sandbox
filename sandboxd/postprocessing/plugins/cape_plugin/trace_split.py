@@ -53,6 +53,9 @@ log = logging.getLogger(__name__)
 
 TRACE_LOG = "trace.log"
 
+# The calls Windows procmon reports a new process at
+CREATIONS = ("NtCreateUserProcess", "NtCreateProcessEx")
+
 # The plugins `behaviour.JsonParser` turns into calls, with the order of two
 # records under one EventUID -- falco's (`falco/events.py::_KIND_RANK`): a
 # filetracer reading of a path precedes the syscall it belongs to, procmon's
@@ -193,7 +196,8 @@ class TracePrelude:
     # broker started from a command the requester named (_WindowsEvidence)
     started_for: List[Tuple[int, float, float, int, str]] = field(default_factory=list)
     # (PID, TimeStamp, call): a thread started through a process handle the
-    # trace never saw opened -- a transfer nobody can follow
+    # trace never saw opened -- a transfer nobody can follow -- and a creation
+    # that names no process (CREATIONS)
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
     # The package an APK job started (Android)
     package: Optional[str] = None
@@ -895,6 +899,9 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
         evidence.finish(trace, prelude, workers)
         prelude.transfers += evidence.transfers
         prelude.started_for, prelude.unresolved = evidence.started_for, evidence.unresolved
+    # Creations whose process never said who it is (process_tree.identified)
+    prelude.unresolved += [(entry["PID"], float(entry["TimeStamp"]), entry["Method"])
+                           for entries in tree.unidentified.values() for entry in entries]
     return prelude
 
 
@@ -1017,19 +1024,23 @@ def _started_from(root: Process, ts: float) -> Dict[int, float]:
     and everything under those, each from its start: a child started before
     the transfer never ran the sample's code."""
     out = {root.seqid: ts}
-    todo = [c for c in root.children if (c.ts_from or 0) >= ts]
+    todo = [c for c in (*root.children, *root.created) if (c.ts_from or 0) >= ts]
     while todo:
         p = todo.pop()
         if p.seqid in out:
             continue
         out[p.seqid] = max(ts, p.ts_from or 0)
-        todo.extend(p.children)
+        todo += p.children
+        todo += p.created
     return out
 
 
 def descendants(roots: Iterable[Process]) -> Set[int]:
     """Seqids of `roots` and everything under them, by the tree's own edges:
-    a reused PID is a different node and does not drag its namesake in."""
+    a reused PID is a different node and does not drag its namesake in. What
+    one of them created is under it too, whatever parent it gave the child
+    (Process.creator): a payload started with explorer.exe for its parent left
+    the report, and all it did with it (2026-12-24)."""
     out: Set[int] = set()
     todo = list(roots)
     while todo:
@@ -1037,8 +1048,16 @@ def descendants(roots: Iterable[Process]) -> Set[int]:
         if p.seqid in out:
             continue
         out.add(p.seqid)
-        todo.extend(p.children)
+        todo += p.children
+        todo += p.created
     return out
+
+
+def _parent_in(sample: Set[int], p: Process) -> Optional[Process]:
+    """The process `p` is shown and judged under: a sample process that
+    created it, else its parent. The parent alone would put a child the sample
+    made under the launch's shell, or under one the report does not have."""
+    return p.creator if p.creator is not None and p.creator.seqid in sample else p.parent
 
 
 # -- pass 2 -------------------------------------------------------------------
@@ -1585,7 +1604,7 @@ class _CallMerger:
         yield from self.pairer.flush()
 
 
-def _header(proc: Process, os_: TargetOs) -> dict:
+def _header(proc: Process, os_: TargetOs, parent: Optional[Process]) -> dict:
     windows = os_ == TargetOs.WINDOWS
     name = PureWindowsPath(proc.procname).name if windows else posixpath.basename(proc.procname)
     try:
@@ -1595,9 +1614,10 @@ def _header(proc: Process, os_: TargetOs) -> dict:
     return {
         "Plugin": "__process__",
         "Seqid": proc.seqid,
-        # The tree's own parent, which a reused PID cannot confuse: what the
-        # report's process tree links by (behaviour.ProcessTree)
-        "ParentSeqid": proc.parent.seqid if proc.parent is not None else None,
+        # The tree's own parent (_parent_in), which a reused PID cannot confuse:
+        # what the report's process tree links by (behaviour.ProcessTree).
+        # `PPID` stays the one Windows shows, the parent its creator named.
+        "ParentSeqid": parent.seqid if parent is not None else None,
         "PID": proc.pid,
         "PPID": proc.ppid,
         "ProcessName": name or proc.procname,
@@ -1621,9 +1641,10 @@ def _header(proc: Process, os_: TargetOs) -> dict:
 class _Writers:
     """`<out>/<seqid>.log`, header first, with at most MAX_OPEN_FILES open."""
 
-    def __init__(self, out_dir: Path, os_: TargetOs):
+    def __init__(self, out_dir: Path, os_: TargetOs, sample: Set[int]):
         self.out_dir = out_dir
         self.os_ = os_
+        self.sample = sample
         self.open: "OrderedDict[int, object]" = OrderedDict()
         self.started: Set[int] = set()
         # Retain headroom for trace, aux logs, compression, and plugin fds.
@@ -1643,7 +1664,7 @@ class _Writers:
             f = (self.out_dir / f"{proc.seqid}.log").open("ab")
             if proc.seqid not in self.started:
                 self.started.add(proc.seqid)
-                f.write(_compact(_header(proc, self.os_)) + b"\n")
+                f.write(_compact(_header(proc, self.os_, _parent_in(self.sample, proc))) + b"\n")
             self.open[proc.seqid] = f
         else:
             self.open.move_to_end(proc.seqid)
@@ -1674,7 +1695,8 @@ class SplitResult:
     launcher: Set[int] = field(default_factory=set)
     launcher_followed: Set[int] = field(default_factory=set)
     # Threads the sample started through a process handle the trace never
-    # saw opened: (PID, TimeStamp, call), transfers nobody could follow
+    # saw opened, and processes it created that no record names: (PID,
+    # TimeStamp, call), transfers nobody could follow
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
 
     @property
@@ -1728,10 +1750,10 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     shells = {s for s in found if launch and launch[0]
               and on_disk(prelude.injected_files.get(prelude.tree.processes[s].pid, "")) == on_disk(launch[0])}
     launcher = launch_seqids(
-        ({"seqid": p.seqid, "parent_seqid": p.parent.seqid if p.parent is not None else None,
-          "module_path": h["ModulePath"], "process_name": h["ProcessName"],
-          "command_line": h["CommandLine"]}
-         for p, h in ((p, _header(p, os_)) for p in (prelude.tree.processes[s] for s in sorted(sample)))),
+        ({"seqid": p.seqid, "parent_seqid": h["ParentSeqid"], "module_path": h["ModulePath"],
+          "process_name": h["ProcessName"], "command_line": h["CommandLine"]}
+         for p, h in ((p, _header(p, os_, _parent_in(sample, p)))
+                      for p in (prelude.tree.processes[s] for s in sorted(sample)))),
         *launch, shells) if shells else set()
     launch_processes = set(launcher)
     unresolved: List[Tuple[int, float, str]] = []
@@ -1744,7 +1766,7 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     pairer = _SyscallPairer(prelude.has_sysret, nested=os_ == TargetOs.WINDOWS,
                             keep_kernel=kernel_syscalls, stats=stats)
     merger = _CallMerger(pairer, linux=os_ != TargetOs.WINDOWS, stats=stats)
-    writers = _Writers(out_dir, os_)
+    writers = _Writers(out_dir, os_, sample)
     # What procmon saw created, by the creation's EventUID
     created = {p.evtid_from: p for p in prelude.tree.processes if p.image}
 

@@ -39,6 +39,7 @@ from .cape_plugin.service_transfers import hosts_of
 from .cape_plugin.shorten import shortened
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
+from .cape_plugin.trace_split import CREATIONS
 from .plugin_base import CapeConfigSection, PostprocessContext
 
 log = logging.getLogger(__name__)
@@ -435,7 +436,8 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             # among those: the sample's since it took them over, by seqid
             "launcher_followed": sorted(split.launcher_followed),
             # Threads the sample started through a process handle the trace
-            # never saw opened: targets nobody could follow
+            # never saw opened, and creations that name no process: targets
+            # nobody could follow
             "transfers_unresolved": [{"pid": pid, "time": ts, "call": call}
                                      for pid, ts, call in split.unresolved],
             # The sample, by seqid: the injected processes the tree knew, and
@@ -457,6 +459,12 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                     results, f"what {PureWindowsPath(p.procname).name} (PID {p.pid}) did before the sample was in it",
                     "taken for the guest's own and left out: trace_split.followed says when and how the sample took it over",
                     count=count)
+        unnamed = sum(call in CREATIONS for _, _, call in split.unresolved)
+        if unnamed:
+            incomplete.note(results, "processes the sample created",
+                            "the record of the creation names no process, for the handles it returned were changed "
+                            "before they were read, and none was seen starting under the sample: what such a process "
+                            "did is not here", count=unnamed)
         if split.tree.unread:
             incomplete.note(results, "the process tree",
                             "procmon records that could not be read were left out: a process, its end or its "

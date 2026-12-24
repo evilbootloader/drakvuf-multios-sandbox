@@ -40,6 +40,17 @@ class Process:
     started_for_sample: bool = False
     parent: Optional["Process"] = None
     children: List["Process"] = field(default_factory=list)
+    # Windows: the process whose own record of the creation this is, and its
+    # other end. Nothing moves these. The parent is what the creator NAMED
+    # (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, NtCreateProcessEx's ParentProcess)
+    # and what every record of the child then carries as its PPID.
+    creator: Optional["Process"] = field(default=None, repr=False, compare=False)
+    created: List["Process"] = field(default_factory=list, repr=False, compare=False)
+
+    def created_by(self, creator: Optional["Process"]) -> None:
+        if creator is not None and creator is not self:
+            self.creator = creator
+            creator.created.append(self)
 
     def __str__(self) -> str:
         return f"{pathlib.PureWindowsPath(self.procname).name}(pid={self.pid}, seq={self.seqid}) {self.args}"
@@ -90,6 +101,8 @@ class ProcessTree:
         # Windows creations whose record does not say which process they made
         # (`unidentified_creation`)
         self.unidentified: Dict[Tuple[int, Optional[int]], List[Dict[str, Any]]] = {}
+        # NewTid -> its key above
+        self.unidentified_thread: Dict[int, Tuple[int, Optional[int]]] = {}
         # PID -> a process Windows procmon saw created, until its first record
         self.unnamed: Dict[int, Process] = {}
         # procmon records no parser here could apply: left out, and said
@@ -227,27 +240,36 @@ def unidentified_creation(pstree: ProcessTree, entry: Dict[str, Any]) -> bool:
     tid = entry.get("NewTid")
     key = (entry["PID"], tid if tid not in (0, entry.get("TID")) else None)
     pstree.unidentified.setdefault(key, []).append(entry)
+    if key[1] is not None:
+        pstree.unidentified_thread[key[1]] = key
     return True
 
 
 def identified(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
     """Add the process of an unidentified creation when `entry` is a record of
     it: made by the thread the creation started (NewTid), in a process whose
-    parent is the creator; where NewTid was wiped too, by a process of that
-    parent that nothing else accounts for."""
+    parent is the creator, or in a process nobody knows yet where the creator
+    named another parent; where NewTid was wiped too, by a process of that
+    parent that nothing else accounts for. What is wiped and given another
+    parent stays here: nothing in the trace says which process it is."""
     pid, ppid = entry.get("PID"), entry.get("PPID")
-    key = (ppid, entry.get("TID"))
-    if key not in pstree.unidentified:
-        key = (ppid, None)
-        if key not in pstree.unidentified:
-            return
     known = pstree.get_process(pid)
     running = known is not None and known.ts_to is None
+    key = (ppid, entry.get("TID"))
+    if key not in pstree.unidentified:
+        # A running process is never taken for the new one by its thread
+        # alone: a handle of explorer.exe's thread would name explorer.exe
+        key = pstree.unidentified_thread.get(entry.get("TID")) if not running else None
+        if key is None or key[0] == pid:
+            key = (ppid, None)
+        if key not in pstree.unidentified:
+            return
     if pid == ppid or running and (key[1] is None or known.ppid == ppid):
         return
     created = pstree.unidentified[key].pop(0)
     if not pstree.unidentified[key]:
         del pstree.unidentified[key]
+        pstree.unidentified_thread.pop(key[1], None)
     if running:         # the PID's former process, whose end was not seen
         known.ts_to, known.evtid_to = float(created["TimeStamp"]), int(created["EventUID"], 16) - 1
     METHOD_PARSERS[TargetOs.WINDOWS][created["Method"]](pstree, {**created, "NewPid": pid})
@@ -312,6 +334,7 @@ def parse_nt_create_user_process_entry(
         parent=parent,
         args=split_commandline(entry["CommandLine"]) if entry["CommandLine"] else [],
     )
+    pstree.unnamed[process_pid].created_by(parent)
 
 
 def parse_nt_create_process_ex_entry(
@@ -338,6 +361,7 @@ def parse_nt_create_process_ex_entry(
         procname="Unnamed",
         parent=parent,
     )
+    pstree.unnamed[process_pid].created_by(parent)
 
 
 def parse_mm_clean_process_address_space_entry(
@@ -541,8 +565,10 @@ METHOD_PARSERS: Dict[TargetOs, Dict[str, Callable[[ProcessTree, Dict[str, Any]],
 }
 
 # Whether a line naming another PPID for a live process moves it under that
-# parent. On Windows a process's PPID does not change by itself, so a new one
-# is a rebind to show. On Linux it changes when the parent exits and init (or
+# parent. On Windows a process's PPID does not change by itself: one that is
+# not its creator's is the parent the creator named -- AppInfo the program that
+# asked for an elevated one, a sample whatever hides its payload. The tree shows
+# it, and `Process.creator` keeps who made it. On Linux it changes when the parent exits and init (or
 # a subreaper) adopts the orphan -- the fork-and-exit every daemonizing bot and
 # miner starts with -- or for a CLONE_PARENT child. There the tree keeps the
 # process under the one kernel_clone saw create it, so the sample's daemon

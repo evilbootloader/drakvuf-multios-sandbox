@@ -289,6 +289,20 @@ whole. The price: where the sample was in the process earlier, by a way that
 is no transfer here (a window hook, a callback table), that stretch is not
 shown.
 
+**A child is its creator's, whatever parent it was given.** A Windows creator
+names its child's parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, or
+`NtCreateProcessEx`'s `ParentProcess`), and every record of the child carries
+that name as its PPID. procmon's record of the creation is the creator's own, so
+`process_tree.py` keeps both (`Process.creator` beside `parent`) and a process is
+the sample's by either: the PPID can add one — AppInfo's `svchost.exe` starts an
+elevated program and names the one that asked — and never take one out. Until
+2026-12-24 it did: a payload started with `explorer.exe` for its parent was in no
+part of the report. `parent_id` is still the PID Windows shows; `parent_seqid`,
+which the process tree links by, is the creator where that one is the sample's.
+A creation whose returned handles were overwritten names its process by the
+thread it started; with both handles gone and another parent named, nothing does,
+and the report's `incomplete` says how many.
+
 **A write or a section mapping alone never counts.** `NtWriteVirtualMemory`
 and `NtResumeThread` on another process are every process creation, and an
 executable section mapped into another process is csrss's and svchost's daily
