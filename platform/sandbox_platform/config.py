@@ -139,6 +139,41 @@ class Settings:
     # ANALYSIS_VM_USER, the same value `make sandboxd` writes there.
     analysis_username: str = os.environ.get("ANALYSIS_USERNAME", "user")
 
+    # --- the listener (server.py; finding 24 of 2026-12-24) ----------------
+    #
+    # One process serves browsers and Dom0's heartbeats, so what one caller
+    # can hold open is what every running job's lease depends on.
+    #
+    # Open connections, all callers together. A TLS connection costs 313 KiB
+    # before it has said anything, so this is 320 MiB at worst on a 4 GiB
+    # DomU. Ordinary use is a few dozen: cloudflared's, one per open job
+    # page, and Dom0's. **Below the unit's LimitNOFILE by a wide margin on
+    # purpose** (Makefile): accept() may take a whole backlog (2048) before
+    # any of it is counted, and downloads and the database need descriptors.
+    max_connections: int = _int("MAX_CONNECTIONS", 1024)
+    # Seconds for a TLS handshake, for one whole request to arrive (every
+    # body this API takes is JSON; samples and artifacts go to the store),
+    # and for a client to read any of an answer that is waiting for it.
+    tls_handshake_timeout: float = float(os.environ.get("TLS_HANDSHAKE_TIMEOUT", 10))
+    request_timeout: float = float(os.environ.get("REQUEST_TIMEOUT", 30))
+    write_timeout: float = float(os.environ.get("WRITE_TIMEOUT", 120))
+    # Event streams: one per open page of a job that has not finished. Past
+    # the first number the caller gets a 429, past the second anyone gets a
+    # 503, and the page falls back to asking every 15 s (job.js). A quarter
+    # of `max_connections`, so three quarters are left for everything else.
+    max_event_streams_per_tenant: int = _int("MAX_EVENT_STREAMS_PER_TENANT", 32)
+    max_event_streams: int = _int("MAX_EVENT_STREAMS", 256)
+    # Bytes of one request's body (app.BodyLimit). FastAPI reads it whole
+    # before it runs a dependency, so before anybody has logged in; there was
+    # no limit, and a few connections could fill the DomU's memory. The largest
+    # a browser sends is a submission: under 8 KiB of names and arguments.
+    # Every connection there may be, each with a full one, is 64 MiB.
+    max_request_body: int = _int("MAX_REQUEST_BODY_BYTES", 64 * 1024)
+    # The same for a worker, whose credential is checked before the first
+    # byte is read. /complete lists every artifact: 1,024 names of 718 bytes,
+    # three times that if all of it is escaped, and their digests are 2.3 MiB.
+    max_worker_body: int = _int("MAX_WORKER_BODY_BYTES", 4 * 1024 * 1024)
+
     # --- live console (DRAFT-056) -----------------------------------------
     #
     # OFF by default. This is the feature that lets a human drive a running
@@ -207,6 +242,19 @@ class Settings:
     # 2026-09-18 it briefly read 2 MiB, the three limits in this section
     # having been rotated by hand, which would have refused the 12 MB sample.
     max_sample_bytes: int = _int("MAX_SAMPLE_BYTES", 1024 * 1024 * 1024)
+
+    # What one tenant may have reserved or stored in samples that never ran,
+    # together (finding 29 of 2026-12-24). A run is paid for in analysis
+    # seconds; a sample that never runs costs its owner nothing, and the store
+    # is one bucket for everybody: one account could fill it, after which no
+    # sample and no result of anybody's was accepted. Declared sizes, like
+    # `max_job_result_bytes` below and for the same reason.
+    #
+    # 20 GiB is twenty samples of the largest size waiting at once, and 5 % of
+    # the Makefile's 400 GiB quota. 0 disables it.
+    max_unrun_sample_bytes: int = _int(
+        "MAX_UNRUN_SAMPLE_BYTES", 20 * 1024 * 1024 * 1024
+    )
 
     # Ceiling on a SINGLE uploaded artifact, bound into the presigned POST
     # policy the same way max_sample_bytes is (issue #37).
@@ -302,6 +350,11 @@ class Settings:
     # measured boundary rather than the boundary itself: a client that starts
     # its upload at second 899 is still mid-request when the policy expires.
     abandon_margin: int = _int("ABANDON_MARGIN_SECONDS", 300)
+
+    # Seconds after which the sweep empties an upload that was never admitted
+    # (`maintenance.expire_uploads`). A day, so that a question the next
+    # morning still finds it, and far past any upload that began in time.
+    upload_kept: int = _int("UNADMITTED_UPLOAD_KEPT_SECONDS", 24 * 3600)
 
     # --- browser identity -------------------------------------------------
     #

@@ -46,10 +46,10 @@ import signal
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, egress, guests, proc, resources, sweep
+from . import config, disk, egress, guests, proc, resources, sweep
 from .api import Idle, Lease, ProtocolError, Reserved, Unusable, WorkerAPI
 from .guests import TargetOs
 from .passthrough import PassthroughError
@@ -162,6 +162,12 @@ class Settings:
     # kill behind it; 0 removes the limit.
     postprocess_max_mib: int = config.POSTPROCESS_MAX_MIB
 
+    # SANDBOXD_TRACE_MAX_MIB, _CAPTURE_MAX_MIB, _JOB_MAX_MIB: what one run may
+    # write. SANDBOXD_MIN_FREE_MIB, _MIN_FREE_POOL_MIB: without them no job is claimed.
+    # SANDBOXD_KEPT_MAX_MIB, _KEPT_MAX_DAYS: the results that stay here. 0
+    # removes one. `config.TRACE_MAX_MIB` and its neighbours have the reasons.
+    disk: disk.Limits = field(default_factory=disk.Limits)
+
     @classmethod
     def from_env(cls, env=None) -> Settings:
         env = env if env is not None else os.environ
@@ -207,7 +213,23 @@ class Settings:
         postprocess_max_mib = int(env.get("SANDBOXD_POSTPROCESS_MAX_MIB",
                                           str(config.POSTPROCESS_MAX_MIB)))
 
+        def number(name: str, default: int) -> int:
+            value = int(env.get(name) or default)
+            if value < 0:
+                raise SystemExit(f"sandboxd: {name}={value} is negative; 0 is no limit")
+            return value
+
+        limits = disk.Limits(
+            trace=number("SANDBOXD_TRACE_MAX_MIB", config.TRACE_MAX_MIB) << 20,
+            capture=number("SANDBOXD_CAPTURE_MAX_MIB", config.CAPTURE_MAX_MIB) << 20,
+            job=number("SANDBOXD_JOB_MAX_MIB", config.JOB_MAX_MIB) << 20,
+            free=number("SANDBOXD_MIN_FREE_MIB", config.MIN_FREE_MIB) << 20,
+            pool=number("SANDBOXD_MIN_FREE_POOL_MIB", config.MIN_FREE_POOL_MIB) << 20,
+            kept=number("SANDBOXD_KEPT_MAX_MIB", config.KEPT_RESULTS_MAX_MIB) << 20,
+            kept_days=number("SANDBOXD_KEPT_MAX_DAYS", config.KEPT_RESULTS_MAX_DAYS))
+
         return cls(
+            disk=limits,
             api=env["SANDBOXD_API"],
             token=env["WORKER_TOKEN"],
             worker_id=env.get("SANDBOXD_WORKER_ID", os.uname().nodename),
@@ -403,6 +425,9 @@ class Daemon:
         if settings.keep_results:
             log.info("results directories are kept after upload "
                      "(SANDBOXD_KEEP_RESULTS)")
+        self._cfg.disk = settings.disk
+        self._results = disk.Results(self._cfg.results_dir, settings.disk,
+                                     lambda: disk.pool_free(self._runner, self._cfg.vg))
         self._cfg.postprocess_max_mib = settings.postprocess_max_mib
         if settings.postprocess_max_mib <= 0:
             # WARNING: this is the switch back to the shape that got the
@@ -437,6 +462,11 @@ class Daemon:
         if dmesg.ok and RDTSC_ENABLED_MARKER in dmesg.stdout:
             log.info("RDTSC compensation is on (%s)", RDTSC_ENABLED_MARKER)
             return
+        if dmesg.truncated:
+            log.warning("whether the RDTSC compensation is on is not known: `xl dmesg` "
+                        "is longer than what is kept of a command's output, and %r "
+                        "is not in that part", RDTSC_ENABLED_MARKER)
+            return
         log.warning(
             "the Xen boot line has %s but `xl dmesg` has no %r: the "
             "compensation is OFF and every guest's RDTSC is answered with the "
@@ -455,6 +485,9 @@ class Daemon:
                              # is already gone is still found and killed.
                              vlans=self._s.vlans)
         log.info("%s", report.summary())
+        # No job runs yet: what is there belongs to runs that ended, or that
+        # a stop of the daemon interrupted, which nothing resumes
+        self._results.reclaim()
         self._check_rdtsc_compensation()
 
         table = ResourceTable(total_mib=self._s.total_mib,
@@ -631,7 +664,7 @@ class Daemon:
     def _claim_once(self, table: ResourceTable):
         """One turn. **The only place that acquires.**"""
         free = table.free()
-        if free.vlans < 1 or free.slots < 1:
+        if free.vlans < 1 or free.slots < 1 or not self._results.room():
             return None
 
         got = self._api.claim(free_mib=free.mib, free_vlans=free.vlans,
@@ -706,6 +739,7 @@ class Daemon:
         self._workers.append(thread)
         if got.use_gpu:
             self._gpu_jobs.add(got.job_id)
+        self._results.hold(got.job_id)
         thread.start()
         return got
 
@@ -722,6 +756,8 @@ class Daemon:
             log.exception("job %s ended in an unhandled error", lease.job_id)
         finally:
             self._gpu_jobs.discard(lease.job_id)
+            # Uploaded by now, or it never will be
+            self._results.release(lease.job_id)
             # AFTER teardown, never before: the vlan IS the clone name, so
             # releasing early lets the next job begin cloning
             # `<origin>-<vlan>-clone` while this domain is still being
@@ -759,6 +795,7 @@ class Daemon:
                         "-- the startup sweep is what reclaims it.",
                         held.vlan, lease.job_id,
                         cleanup_status or "never reported")
+            self._results.reclaim()
 
     # -- shutdown -----------------------------------------------------------
 

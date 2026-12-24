@@ -1321,6 +1321,53 @@ def test_the_cap_drops_frames_before_the_trace(tmp_path):
     assert {"syscall.log.gz", "trace.stderr"} <= set(api.uploaded)
 
 
+ONCE_PER_RUN = ["calls.jsonl.gz", "capture.pcap", "screenshots.json", "timeline.jsonl.gz", "timeline_index.json",
+                "trace.log.gz", "trace.stderr"]
+
+
+def test_the_samples_dumps_do_not_push_out_what_a_run_writes_once(tmp_path):
+    """507 processes that end were 1014 files under procdumps/, which sorts
+    before the timeline and the trace (2026-12-24)."""
+    job_dir = tmp_path / "results" / "job"
+    pids = range(2000, 2600)
+    _procdumps(job_dir, *((f"procdump.{i}", pid) for i, pid in enumerate(pids)))
+    _report(job_dir, [(i + 1, pid) for i, pid in enumerate(pids)], sample=[i + 1 for i in range(len(pids))])
+    (job_dir / "screenshots").mkdir()
+    (job_dir / "screenshots" / "000.png").write_bytes(b"x")
+    for name in ONCE_PER_RUN:
+        (job_dir / name).write_bytes(b"x")
+
+    api = FakeApi()
+    manifest = S.Analysis(api, runner_ready(), config(tmp_path))._collect(FakeLease(), job_dir).manifest
+    assert {"cape_results.json", *ONCE_PER_RUN} <= set(api.uploaded)
+    assert len(api.uploaded) == S.MAX_ARTIFACTS and manifest["truncated"] is True
+    assert "185 of 1209 files not uploaded (procdumps: 184, screenshots: 1)" in manifest["notes"]
+
+
+def test_a_run_over_the_result_budget_leaves_its_report_and_not_a_failed_job(tmp_path):
+    class Budget(FakeApi):
+        """The platform's: a request is granted whole or not at all."""
+        left = 100
+
+        def artifact_tickets(self, job_id, sizes):
+            if sum(sizes.values()) > self.left:
+                raise getattr(A, "TooLarge", A.ProtocolError)("refused with 413: job would exceed its result budget")
+            self.left -= sum(sizes.values())
+            return super().artifact_tickets(job_id, sizes)
+
+    job_dir = tmp_path / "results" / "job"
+    _procdumps(job_dir)
+    for i, size in enumerate((40, 90, 20)):
+        (job_dir / "procdumps" / f"procdump.{i}").write_bytes(b"x" * size)
+    for name in ONCE_PER_RUN:
+        (job_dir / name).write_bytes(b"x")
+    api = Budget()
+    outcome = S.Analysis(api, runner_ready(), config(tmp_path))._collect(FakeLease(), job_dir)
+    assert outcome.state == "completed" and outcome.manifest["truncated"] is True
+    assert api.uploaded == [*ONCE_PER_RUN, "procdumps/procdump.0", "procdumps/procdump.2"]
+    assert "1 of 10 files not uploaded (procdumps: 1)" in outcome.manifest["notes"]
+
+
 def test_the_index_is_declared_as_a_document(tmp_path):
     """result-schema.md §4.2: a capability document is named in `documents`
     and must also be among the uploaded artifacts."""

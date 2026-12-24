@@ -242,8 +242,17 @@ def _revoke_egress(runner, vlans, bridge: str, report: SweepReport) -> None:
 
 # --- finding -----------------------------------------------------------------
 
+def _refuse_a_part(result) -> None:
+    """A list with its middle missing says a clone is gone when it is not, and
+    its VLAN would be handed out. The daemon does not start on that."""
+    if result.truncated:
+        raise RuntimeError(f"{' '.join(result.argv)} printed more than is kept of a "
+                           f"command's output: which clones are left is not known")
+
+
 def _clone_domains(runner, report: SweepReport | None) -> list[str]:
     result = runner.run(argv_xl_list(), timeout=CMD_TIMEOUT, what="xl list")
+    _refuse_a_part(result)
     if not result.ok:
         # Cannot enumerate, so cannot safely destroy. Returning nothing is the
         # only correct answer: guessing at names would mean acting on a view of
@@ -257,6 +266,7 @@ def _clone_domains(runner, report: SweepReport | None) -> list[str]:
 
 def _clone_lvs(runner, vg: str, report: SweepReport | None) -> list[str]:
     result = runner.run(argv_lvs(vg), timeout=CMD_TIMEOUT, what="lvs")
+    _refuse_a_part(result)
     if not result.ok:
         return []
     found = [n for n in parse_lvs(result.stdout) if is_clone(n)]

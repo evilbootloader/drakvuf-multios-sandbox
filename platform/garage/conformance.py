@@ -334,6 +334,11 @@ def withheld(w: Walk, front, bucket: str, key: str, base: str,
             raw("PUT", f"/{bucket}/probe-copy",
                 {"x-amz-copy-source": f"/{bucket}/{key}"}))
     w.check("POST ?delete (multi-object delete)", 403, raw("POST", f"/{bucket}?delete"))
+    # An S3-coded 403 here is the STORE's: the front let the spelling through,
+    # and a request signed with the API's key would have deleted
+    r = httpx.post(f"{base}/{bucket}?%64elete=", verify=httpx_verify(ca))
+    w.check("POST ?%64elete= (the same, percent-encoded)", "403 from the front",
+            f"{r.status_code} from the {'store' if '<Code>' in r.text else 'front'}")
     w.check("POST ?uploads (multipart init)", 403,
             raw("POST", f"/{bucket}/probe-mpu?uploads"))
     w.check("GET / (ListBuckets, unsigned)", 403, raw("GET", "/"))

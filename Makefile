@@ -456,12 +456,17 @@ web_sandbox:
 	"EnvironmentFile=/etc/sandbox_platform/api.env" \
 	"ExecStart=/opt/platform/src/platform/.venv/bin/python -m uvicorn \\" \
 	"    sandbox_platform.app:app \\" \
+	"    --loop sandbox_platform.server:new_loop \\" \
+	"    --http sandbox_platform.server:Protocol \\" \
+	"    --ws-max-size 1048576 \\" \
 	"    --host $(VMIP) --port 8000 \\" \
 	"    --ssl-certfile /etc/sandbox_platform/tls/sandbox_web.crt \\" \
 	"    --ssl-keyfile  /etc/sandbox_platform/tls/sandbox_web.key \\" \
 	"    --ssl-ca-certs /etc/sandbox_platform/tls/ca.crt" \
 	"Restart=on-failure" \
 	"RestartSec=5" \
+	"# The two flags above bound the connections (platform/sandbox_platform/server.py)." \
+	"LimitNOFILE=8192" \
 	"" \
 	"# The service reads a sample only as a stream and writes none." \
 	"ProtectSystem=strict" \
@@ -545,8 +550,11 @@ sandboxd:
 	# psmisc for `fuser` (2026-11-04): the evasion searches refuse to start \
 	# unless they can see whether sandboxd holds /run/lock/sandboxd.lock, and \
 	# no target installed it -- the first search stopped on that. \
-	apt-get install -y tor python3-pip python3-venv psmisc; \
+	# conntrack (2026-12-24) for the end of a job's network, sandboxd/egress.py argv_revoke \
+	apt-get install -y tor python3-pip python3-venv psmisc conntrack; \
 	install -m 0644 $(REPO_ROOT)/automation/torrc /etc/tor/torrc; \
+	install -D -m 0644 $(REPO_ROOT)/automation/tor-limits.conf /etc/systemd/system/tor@default.service.d/drakvuf.conf; \
+	systemctl daemon-reload; \
 	python3 -m venv /opt/fakenet-ng; \
 	/opt/fakenet-ng/bin/pip install --require-hashes -r $(REPO_ROOT)/automation/fakenet-requirements.txt; \
 	# Reinstalled before patching, every time: patch --forward skips a file it finds partly patched \
@@ -572,15 +580,28 @@ sandboxd:
 	systemctl restart tor fakenet; \
 	systemctl is-active tor fakenet; \
 	mkdir /etc/sandboxd/tls -p; \
-	scp $(VMIP):/etc/sandbox_platform/tls/ca.crt /etc/sandboxd/tls/; \
-	scp $(VMIP):/etc/sandbox_platform/tls/dom0-lab.crt /etc/sandboxd/tls/; \
-	scp $(VMIP):/etc/sandbox_platform/tls/dom0-lab.key /etc/sandboxd/tls/; \
+	# Each by its own name: into a directory, the other side could name the file \
+	scp $(VMIP):/etc/sandbox_platform/tls/ca.crt /etc/sandboxd/tls/ca.crt; \
+	scp $(VMIP):/etc/sandbox_platform/tls/dom0-lab.crt /etc/sandboxd/tls/dom0-lab.crt; \
+	scp $(VMIP):/etc/sandbox_platform/tls/dom0-lab.key /etc/sandboxd/tls/dom0-lab.key; \
 	cd $(REPO_ROOT); \
 	python3 -m venv .venv-sandboxd; \
 	.venv-sandboxd/bin/pip install --require-hashes -r sandboxd/requirements.txt; \
 	# Dom0's lvm2 must never parse a clone volume: automation/lvmlocal.conf, \
 	# appended once (its first line is the marker) and validated. \
-	grep -q 'DRAKVUF clone volumes' /etc/lvm/lvmlocal.conf 2>/dev/null || sudo tee -a /etc/lvm/lvmlocal.conf < $(REPO_ROOT)/automation/lvmlocal.conf >/dev/null; \
+	# The block of 2026-11-03, which did not keep them out, is replaced. A \
+	# filter that hides vg-root would leave Dom0 without its root at the next \
+	# boot, so the old file comes back if vg-root is not found with it. \
+	if ! grep -q 'DRAKVUF volumes, allowlist' /etc/lvm/lvmlocal.conf 2>/dev/null; then \
+		sudo touch /etc/lvm/lvmlocal.conf; \
+		sudo cp -p /etc/lvm/lvmlocal.conf /etc/lvm/lvmlocal.conf.before-allowlist; \
+		sudo sed -i -e '/^# DRAKVUF clone volumes/,/^}/{/^}/!d; s/^}//}' -e '$$a\' /etc/lvm/lvmlocal.conf; \
+		sudo tee -a /etc/lvm/lvmlocal.conf < $(REPO_ROOT)/automation/lvmlocal.conf >/dev/null; \
+		if ! sudo vgs vg-root >/dev/null; then \
+			sudo cp -p /etc/lvm/lvmlocal.conf.before-allowlist /etc/lvm/lvmlocal.conf; \
+			echo 'automation/lvmlocal.conf hides vg-root on this host: old file restored, see its comment'; exit 1; \
+		fi; \
+	fi; \
 	sudo lvmconfig --validate; \
 	sudo lvmconfig devices/global_filter; \
 	# sandboxd's environment, from automation/sandboxd.env.example. REPLACED, not
@@ -588,7 +609,14 @@ sandboxd:
 	# token is this host's own, rotated on the platform; written under umask 077
 	# so it is never readable by anyone else, even for a moment.
 	TOKEN=$$(ssh $(VMIP) 'sudo -u platform DATABASE_URL=postgresql:///sandbox_platform /opt/platform/src/platform/.venv/bin/python /opt/platform/src/platform/create_worker.py dom0-1 --rotate;' | grep -Eo 'WORKER_TOKEN=.*' | cut -d= -f2-); \
-	test -n "$$TOKEN"; \
+	# What the platform VM prints is the text of a less trusted machine. Below \
+	# it is part of sed's program, and then of a file that root's shell sources: \
+	# until 2026-12-24 `x$$(command)` in it ran here. So nothing passes but the \
+	# shape create_worker.py makes, secrets.token_urlsafe(32). \
+	case "$$TOKEN" in *[!A-Za-z0-9_-]*) TOKEN=;; esac; \
+	if [ "$${#TOKEN}" -ne 43 ]; then \
+		echo 'the platform VM printed no worker token of the known shape: sandboxd.env was not written. Look at that VM before running this again' >&2; exit 1; \
+	fi; \
 	# From the totals, not from free_memory at this moment (review L-6): \
 	# the host's RAM less Dom0's fixed allocation (dom0_mem=...,max:), less \
 	# the platform's (its cfg), less 2000 MiB for Xen's own use. The free \
@@ -604,7 +632,7 @@ sandboxd:
 	# The injection PIDs survive a re-run: setup_hooks_* wrote them, and a \
 	# daemon without them injects into PID 1 on Windows, which does not exist. \
 	# The prefix also carries SANDBOXD_INJECTION_PID_WINDOWS_NETCFG. \
-	grep -E '^SANDBOXD_INJECTION_PID_' /etc/sandboxd/sandboxd.env >> /etc/sandboxd/sandboxd.env.new 2>/dev/null || true; \
+	grep -E '^SANDBOXD_INJECTION_PID_[A-Z_]+=[0-9]+$$' /etc/sandboxd/sandboxd.env >> /etc/sandboxd/sandboxd.env.new 2>/dev/null || true; \
 	if grep -n '@[A-Z_]*@' /etc/sandboxd/sandboxd.env.new; then \
 		echo 'sandboxd.env: unrendered placeholder' >&2; exit 1; \
 	fi; \

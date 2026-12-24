@@ -9,7 +9,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Optional, Set
+from typing import Dict, Optional, Set
 
 import orjson
 
@@ -46,17 +46,25 @@ class CapeOptions:
     # the clone's VLAN and the plugins the trace has records of.
     scope: str = "sample"
     sample_pids: Optional[Set[int]] = None
+    # PID -> since when it is the sample's (SplitResult.taken_over)
+    taken_over: Optional[Dict[int, float]] = None
     # Seqids of the processes of sandboxd's own launch of the sample
     # (SplitResult.launcher): left out of the behaviour by mark_launcher.
     launcher: Optional[Set[int]] = None
     yara_rules: Optional[str] = None
     # CAPE's family rules (the community checkout's data/yara/CAPE): `cape_yara`
     cape_yara_rules: Optional[str] = None
+    # The job's one modules.Scans, which all of its files' scans share
+    scans: Optional[object] = None
     falco: Optional[object] = None
     vlan: Optional[int] = None
     trace_plugins: Optional[Set[str]] = None
     # NetworkMap's NetworkFilter arguments (CapeConfigSection's network_*)
     network_filter: Optional[dict] = None
+    # For Network's `services`: the guest's service hosts
+    # (service_transfers.hosts_of), and when the sample started
+    service_hosts: Optional[list] = None
+    sample_since: Optional[float] = None
 
 
 # -- from CAPEv2 lib/cuckoo/common/{path_utils,utils,replace_patterns_utils}.py
@@ -804,6 +812,13 @@ class ParseProcessLog(list):
             "exit_code_str": header.get("ExitCodeStr") if isinstance(header.get("ExitCodeStr"), str) else None,
             "killed_by": number("KilledBy"),
         }
+        # Only of a process that ran before the sample took it over
+        if header.get("SampleSince") is not None:
+            self.identity["sample_since"] = number("SampleSince")
+        # Only where the creator named another file than the one that runs:
+        # `module_path` is the kernel's, this and the command line the creator's
+        if isinstance(header.get("ClaimedPath"), str):
+            self.identity["claimed_path"] = header["ClaimedPath"]
 
     def log_thread(self, context, pid):
         pass
@@ -2488,7 +2503,7 @@ class Summary:
         # `status` None: the syscall never returned in the trace; procmon,
         # which reports only what happened, saw the process all the same.
         name = call.get("syscall") or call.get("api")
-        if name not in ("NtCreateUserProcess", "do_execveat_common") or call["status"] is False:
+        if name not in ("NtCreateUserProcess", "NtCreateProcessEx", "do_execveat_common") or call["status"] is False:
             return
         # Already unescaped where the procmon record was parsed or folded
         # (drakvuf_records.unescape_glib).
@@ -2497,6 +2512,11 @@ class Summary:
         if cmdline:
             self._add(self.executed_commands, cmdline)
             self._service_commands(cmdline)
+        # The program that runs, where the record names none (a process made
+        # from a section) or another one (trace_split.split_by_process)
+        image = self._dos_name(self.get_argument(call, "KernelImagePath") or "")
+        if image:
+            self._add(self.executed_commands, image)
 
     def _handle_mutex(self, call, process):
         """The mutex's name: capemon's `MutexName` (ParseProcessLog._cape_names
@@ -2572,8 +2592,10 @@ class Summary:
 
     # Check, need to read ObjectAttributes
     def _handle_NtCreateProcess(self, call, process):
+        # The address of an OBJECT_ATTRIBUTES that names nothing, 0x0 of none:
+        # _handle_procmon has the program
         cmdline = self.get_argument(call, "FileName")
-        if cmdline:
+        if cmdline and not _ADDRESS.match(cmdline):
             self._add(self.executed_commands, cmdline)
 
     def _handle_MoveFile(self, call, process):
@@ -2959,6 +2981,10 @@ class Enhanced:
             # ApplicationName, or only in the command line
             if item["event"] == "execute" and event["data"].get("file") is None:
                 event["data"]["file"] = args.get("ApplicationName") or args.get("CommandLine")
+            # An address names no program (NtCreateProcessEx's
+            # ObjectAttributes): the kernel's record of the call does
+            if item["event"] == "execute" and _ADDRESS.match(str(event["data"].get("file") or "")):
+                return None
 
             # The file Windows opens, not the string it was given: the
             # call's own argument keeps it as passed.
@@ -3047,11 +3073,12 @@ class Enhanced:
         if "filetracer" in sources:
             out.extend(self._file_events(call))
         name = canonical(call.get("syscall") or call.get("api") or "")
-        if "procmon" in sources and name in ("NtCreateUserProcess", "do_execveat_common") \
+        if "procmon" in sources and name in ("NtCreateUserProcess", "NtCreateProcessEx", "do_execveat_common") \
                 and call.get("status") is not False:
             command = _call_argument(call, "CommandLine") or _call_argument(call, "ImagePathName")
-            if isinstance(command, str) and command.strip():
-                out.append(("execute", "file", {"file": command.strip()}))
+            for ran in (command, Summary._dos_name(_call_argument(call, "KernelImagePath") or "")):
+                if isinstance(ran, str) and ran.strip():
+                    out.append(("execute", "file", {"file": ran.strip()}))
         if "regmon" in sources and name in self._REGISTRY_EVENTS:
             full = _call_argument(call, "FullName")
             if isinstance(full, str) and full.startswith(("HKEY_", "\\")):

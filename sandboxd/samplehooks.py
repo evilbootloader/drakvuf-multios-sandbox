@@ -62,9 +62,11 @@ import shutil
 import subprocess
 import struct
 import sys
+import time
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
 DATA = Path(__file__).resolve().parent / "data"
 FLIRT_DIR = DATA / "flirt"
@@ -81,9 +83,17 @@ RUST_HOOKS = DATA / "rust_hooks.txt"
 #: tail bytes after that.
 MAX_CANDIDATES = 400_000
 MATCH_BYTES = 0x8000
-#: Symbols taken from a symbol table: a program with more is not helped by
-#: a list of them.
+#: Symbols read, over all the symbol tables a file names: a program with more
+#: is not helped by a list of them.
 MAX_SYMBOLS = 200_000
+#: What reading a file's section headers and symbols may cost, whatever they
+#: claim: a step is a header, a symbol, or 64 bytes of a name. A 98 KB file
+#: that named one table 400 times held this child to its budget (2026-12-24).
+MAX_ELF_STEPS = MAX_SYMBOLS + 65_536
+MAX_ELF_SECONDS = 30
+#: Executable ranges of a program: Linux loads none with more than 64 KiB of
+#: program headers, 1,170 of them. (All of them hold the file twice at most.)
+MAX_CODE_RANGES = 1200
 #: Lines added to the hook list for one sample.
 MAX_HOOKS = 512
 
@@ -128,6 +138,20 @@ class Image:
     relocated: set = field(default_factory=set)
     #: How far from `base` a running PE image reaches (its SizeOfImage)
     extent: int = 0
+    #: What of the program was not read, and so may have functions that were
+    #: not looked for; "" for all of it
+    cut: str = ""
+    _held: int = field(default=0, repr=False)       # bytes of `code` from add_code
+
+    def add_code(self, address: int, start: int, size: int, data: bytes) -> None:
+        """An executable range of the file `data`. Headers that name the same
+        bytes again and again are no program's, and each would be a copy."""
+        size = max(0, min(size, len(data) - start))
+        if len(self.code) >= MAX_CODE_RANGES or self._held + size > 2 * len(data):
+            self.cut = "more or larger executable ranges than a program has"
+            return
+        self._held += size
+        self.code.append((address, start, data[start:start + size]))
 
 
 # --- reading the program -----------------------------------------------------
@@ -151,7 +175,6 @@ def toolchain(data: bytes) -> str:
 
 def read_elf(path: Path, data: bytes) -> Optional[Image]:
     from elftools.elf.elffile import ELFFile
-    from elftools.elf.sections import SymbolTableSection
 
     with path.open("rb") as f:
         elf = ELFFile(f)
@@ -161,7 +184,10 @@ def read_elf(path: Path, data: bytes) -> Optional[Image]:
         dynamic = False
         image.base = None
         phoff = elf["e_phoff"]
-        for segment in elf.iter_segments():
+        for n, segment in enumerate(elf.iter_segments()):
+            if n > 0xFFFF:
+                image.cut = "more program headers than are read"
+                break
             kind = segment["p_type"]
             # As load_elf_binary() works AT_PHDR out
             if (kind == "PT_LOAD" and image.base is None
@@ -170,19 +196,49 @@ def read_elf(path: Path, data: bytes) -> Optional[Image]:
             if kind in ("PT_INTERP", "PT_DYNAMIC"):
                 dynamic = True
             if kind == "PT_LOAD" and segment["p_flags"] & 1 and segment["p_filesz"]:
-                start, size = segment["p_offset"], segment["p_filesz"]
-                image.code.append((segment["p_vaddr"], start, data[start:start + size]))
+                image.add_code(segment["p_vaddr"], segment["p_offset"], segment["p_filesz"], data)
         image.static = not dynamic
-        for section in elf.iter_sections():
-            if isinstance(section, SymbolTableSection) and section.name == ".symtab":
-                image.stripped = False
-                for n, symbol in enumerate(section.iter_symbols()):
-                    if n >= MAX_SYMBOLS:
-                        break
-                    if (symbol["st_info"]["type"] == "STT_FUNC" and symbol["st_value"]
-                            and symbol["st_shndx"] != "SHN_UNDEF" and symbol.name):
-                        image.symbols.setdefault(symbol.name, symbol["st_value"])
+        try:
+            _read_symbols(elf, image)
+        except Exception as exc:  # noqa: BLE001 - the program runs without its section headers
+            image.cut = f"its symbol table could not be read ({type(exc).__name__})"
     return image
+
+
+def _read_symbols(elf, image: Image) -> None:
+    from elftools.elf.sections import SymbolTableSection
+
+    steps, until, tables = MAX_ELF_STEPS, time.process_time() + MAX_ELF_SECONDS, set()
+
+    def spend(name: str) -> bool:
+        nonlocal steps
+        steps -= 1 + len(name) // 64
+        if steps < 0 or time.process_time() > until:
+            image.cut = f"more section headers and symbols than are read ({MAX_SYMBOLS} symbols)"
+            return False
+        return True
+
+    left = MAX_SYMBOLS
+    for section in elf.iter_sections():
+        if not spend(section.name):
+            return
+        if not isinstance(section, SymbolTableSection) or section.name != ".symtab":
+            continue
+        image.stripped = False
+        table = (section["sh_offset"], section["sh_size"])
+        if table in tables:
+            continue        # the same symbols under another header
+        tables.add(table)
+        for symbol in section.iter_symbols():
+            left -= 1
+            if left < 0:
+                image.cut = f"more than {MAX_SYMBOLS} symbols"
+                return
+            if not spend(symbol.name):
+                return
+            if (symbol["st_info"]["type"] == "STT_FUNC" and symbol["st_value"]
+                    and symbol["st_shndx"] != "SHN_UNDEF" and symbol.name):
+                image.symbols.setdefault(symbol.name, symbol["st_value"])
 
 
 def read_pe(path: Path, data: bytes) -> Optional[Image]:
@@ -199,8 +255,7 @@ def read_pe(path: Path, data: bytes) -> Optional[Image]:
                       entry=base + pe.OPTIONAL_HEADER.AddressOfEntryPoint)
         for section in pe.sections:
             if section.Characteristics & 0x20000000 and section.SizeOfRawData:     # MEM_EXECUTE
-                start = section.PointerToRawData
-                image.code.append((base + section.VirtualAddress, start, data[start:start + section.SizeOfRawData]))
+                image.add_code(base + section.VirtualAddress, section.PointerToRawData, section.SizeOfRawData, data)
         # A PE's own symbols are its imports, which apimon hooks where they
         # live. What is linked into it has no name left.
         image.static = True
@@ -256,6 +311,8 @@ _GO_TABLES = {b"\xfb\xff\xff\xff": "1.2", b"\xfa\xff\xff\xff": "1.16",
               b"\xf0\xff\xff\xff": "1.18", b"\xf1\xff\xff\xff": "1.20"}
 _GO_VERSION = re.compile(rb"go1\.\d{1,3}(?:\.\d{1,3}|rc\d{1,2}|beta\d{1,2})?")
 MAX_GO_FUNCTIONS = 2_000_000
+#: Tables that begin as one and are then not: each can be read to its end
+MAX_GO_TABLES = 4
 
 
 def go_version(data: bytes) -> str:
@@ -274,6 +331,24 @@ def go_version(data: bytes) -> str:
     return max(count, key=count.get).decode() if count else ""
 
 
+def _inside(spans: list) -> Callable[[int], bool]:
+    """Whether an address is in one of `spans`, found without a look at each:
+    how many there are is the sample's to say."""
+    starts: list = []
+    ends: list = []
+    for a, b in sorted(spans):
+        if ends and a <= ends[-1]:
+            ends[-1] = max(ends[-1], b)
+        else:
+            starts.append(a)
+            ends.append(b)
+
+    def inside(address: int) -> bool:
+        i = bisect_right(starts, address)
+        return i > 0 and address < ends[i - 1]
+    return inside
+
+
 def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[dict]:
     """address -> name from the table at `at`, None for bytes that only look
     like one."""
@@ -289,6 +364,7 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
         end = data.find(b"\0", start, start + 512)
         return data[start:end].decode("utf-8", "replace") if end > start else ""
 
+    inside_code = _inside(spans)
     count = header(0)
     if not 0 < count <= MAX_GO_FUNCTIONS:
         return None
@@ -303,7 +379,7 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
         # runtime.text, which a position-independent program may have left
         # to a relocation: the code's start then
         text, names, table = header(2), at + header(3), at + header(7)
-        if not any(a <= text < b for a, b in spans):
+        if not inside_code(text):
             text = min((a for a, _ in spans), default=0)
         records = table
     found: dict = {}
@@ -317,7 +393,7 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
             entry += text
             name_offset = struct.unpack_from("<i", data, records + offset + 4)[0]
         name = name_at(names + name_offset) if name_offset >= 0 else ""
-        if name and any(a <= entry < b for a, b in spans):
+        if name and inside_code(entry):
             inside += 1
             found.setdefault(entry, name)
         # a table is believed when its first functions are code with names
@@ -328,6 +404,7 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
 
 def from_gopclntab(image: Image, data: bytes) -> list:
     spans = [(va, va + len(code)) for va, _, code in image.code]
+    torn = 0
     for magic, layout in _GO_TABLES.items():
         at = data.find(magic)
         while at != -1:
@@ -335,6 +412,10 @@ def from_gopclntab(image: Image, data: bytes) -> list:
                 found = _go_functions(data, at, layout, spans)
             except (struct.error, IndexError):
                 found = None
+                torn += 1
+            if torn >= MAX_GO_TABLES:
+                image.cut = "more torn Go function tables than are read"
+                return []
             if found:
                 image.go_table = layout
                 image.go_version = go_version(data)
@@ -363,8 +444,9 @@ def call_targets(image: Image) -> list:
     executable code, and the entry point. A byte E8 that is no call gives a
     target that is no function, which no signature then matches."""
     spans = [(va, va + len(code)) for va, _, code in image.code]
+    inside = _inside(spans)
     found = set()
-    if any(a <= image.entry < b for a, b in spans):
+    if inside(image.entry):
         found.add(image.entry)
     mask = (1 << image.bits) - 1
     for va, _, code in image.code:
@@ -374,7 +456,7 @@ def call_targets(image: Image) -> list:
             at = code.find(opcode)
             while at != -1 and at + 5 <= len(code):
                 target = (va + at + 5 + struct.unpack_from("<i", code, at + 1)[0]) & mask
-                if any(a <= target < b for a, b in spans):
+                if inside(target):
                     found.add(target)
                     if len(found) >= MAX_CANDIDATES:
                         return sorted(found)
@@ -612,8 +694,6 @@ def from_flirt(image: Image, sets: list, candidates: Optional[Iterable[int]] = N
             matched = [sorted({name for name, kind, offset in signature.names
                                if offset == 0 and kind in ("public", "local") and not _COLD.search(name)})
                        for signature in matcher.match(window)]
-            if matched:
-                print(matched)
             matched = [names for names in matched if names]
             if len({tuple(sorted({plain_name(n) for n in names})) for names in matched}) == 1:
                 found += [Located(name, target, f"flirt:{set_name}", abi) for name in matched[0]]
@@ -1134,7 +1214,7 @@ def report(image: Optional[Image], located: list, lines: list) -> dict:
         "go": {"version": image.go_version or None, "table": image.go_table or None,
                "signature_set": image.go_set or None,
                "arguments": go_abi(image) or None} if image.go_table or image.go_set else None,
-        "found": by_how, "hooked": len(lines),
+        "found": by_how, "hooked": len(lines), "cut": image.cut or None,
         "functions": [{"name": f.name, "address": f.offset, "how": f.how, "hooked": f.offset in hooked}
                       for f in sorted(located, key=lambda f: f.offset)[:MAX_SYMBOLS]],
     }
@@ -1172,7 +1252,7 @@ def main(argv: Optional[list] = None) -> int:
     for also in args.also:
         if also.is_file():
             static_text = static_text.rstrip("\n") + f"\n\n# {also.name}\n" + also.read_text()
-    image, located, lines = None, [], []
+    image, located, lines, failed = None, [], [], ""
     try:
         image, located = locate(args.sample, args.flirt, args.code_signatures, args.flirt_sets)
         if image is not None:
@@ -1186,6 +1266,8 @@ def main(argv: Optional[list] = None) -> int:
     except Exception as exc:  # noqa: BLE001 - a program no parser reads gets the static list
         print(f"samplehooks: {args.sample.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
         image, located, lines = None, [], []
+        if isinstance(exc, MemoryError):        # a parser's own refusal is "not analysed"
+            failed = f"reading the program took more than {args.max_mib} MiB"
     if args.append_to:
         # no `#` or line end reaches the comment: a name with either got no lines
         lines = append_list(lines, args.append_to, f"Dropped during the run: {args.guest_path}") if lines else []
@@ -1195,7 +1277,8 @@ def main(argv: Optional[list] = None) -> int:
     else:
         p.error("one of --out and --append-to")
     if args.json:
-        args.json.write_text(json.dumps(report(image, located, lines)))
+        found = report(image, located, lines)
+        args.json.write_text(json.dumps({**found, "cut": failed} if failed else found))
     print(f"samplehooks: {len(located)} functions located, {len(lines)} hooked")
     return 0
 

@@ -21,6 +21,7 @@ Dom0's loopback in all five `misc/*.cfg`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -106,7 +107,8 @@ def _origin_permitted(websocket: WebSocket) -> bool:
 
 
 def _job_row(job_id: UUID, identity: auth.Caller):
-    """The row both console ends need, scoped to what the caller may see.
+    """The row both console ends need, scoped to what the caller may ACT on:
+    a console takes input, so a published job's readers have none.
 
     **`identity` has no default, and the two callers pass different things.**
     The browser end passes the authenticated user, so it reaches its own jobs
@@ -118,7 +120,7 @@ def _job_row(job_id: UUID, identity: auth.Caller):
     A default here would have picked one of those two answers for whichever
     caller was written next, silently and probably wrongly.
     """
-    scope, scope_params = auth.visible_to(identity)
+    scope, scope_params = auth.acts_on(identity)
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT state, console_requested, lease_owner FROM jobs "
@@ -199,8 +201,8 @@ async def _relay(websocket: WebSocket, job_id: UUID, side: console.Side):
         async def source():
             try:
                 return await websocket.receive_bytes()
-            except (WebSocketDisconnect, RuntimeError):
-                return None
+            except (WebSocketDisconnect, RuntimeError, KeyError):
+                return None     # KeyError: a text frame, which neither end sends
 
         async def sink(data: bytes):
             # **Resolved per frame, not captured once.** The worker's peer
@@ -224,10 +226,8 @@ async def _relay(websocket: WebSocket, job_id: UUID, side: console.Side):
         # reopen a running analysis.
         await console.pump(source, sink, session,
                            mark_input=side is console.Side.BROWSER,
-                           closes_session=side is console.Side.WORKER)
-
-        if side is console.Side.BROWSER and session.interacted:
-            _mark_interacted(job_id)
+                           closes_session=side is console.Side.WORKER,
+                           on_input=lambda: asyncio.to_thread(_mark_interacted, job_id))
     finally:
         # **Both departures are announced, but not in the same way, because the
         # two peers are different kinds of program.**
@@ -284,7 +284,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
     **A session cookie is read FIRST, and that is what makes the console
     survive the cut-over.** This end used to read only `cf-access-jwt-assertion`
     -- so with Access removed the identity was None, and since DRAFT-061 that no
-    longer means "see everything" but is refused outright by `visible_to`. The
+    longer means "see everything" but is refused outright by `acts_on`. The
     console would have failed with a `ValueError` inside a socket handler, which
     is the least debuggable shape a failure can take. Cookies ride the
     handshake like any other header, so there is nothing special to arrange.
@@ -317,7 +317,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
         return
 
     if identity is None:
-        # Explicit, because the alternative is `visible_to` raising ValueError
+        # Explicit, because the alternative is `acts_on` raising ValueError
         # deep inside `_job_row`. Infrastructure does not reach this end at all
         # -- the worker has its own route below, with its own credential -- so
         # there is no `EVERYTHING` case to admit here.

@@ -58,6 +58,9 @@
 <h4>Calls by category{% if calls %} <span class="count">{{ '{:,}'.format(calls.count) }}</span>{% endif %}</h4>
 {% if calls %}
 {% include "tabs/_calls.html" %}
+{% elif calls_error %}
+<p class="note danger">The calls of this run are recorded but cannot be shown here: {{ calls_error }}.
+  {% if 'calls.jsonl.gz' in job.artifacts %}<a href="{{ job.artifacts['calls.jsonl.gz'] }}" rel="noopener nofollow">Download calls.jsonl.gz</a>.{% endif %}</p>
 {% else %}
 {{ nothing('No calls recorded for this process: no plugin saw it make one, or this run has no calls log.') }}
 {% endif %}

@@ -260,20 +260,18 @@ def test_a_good_sample_reaches_queued(registered, put_object):
     assert detail["detected_type"]
 
 
-def test_a_missing_object_is_unreadable(registered, put_object):
+def test_a_missing_object_was_not_stored(registered, put_object):
     """Nothing was uploaded; admission must not hang or 500."""
     created = submit(registered)
     detail = registered.post(f"/api/v1/jobs/{created['job_id']}/uploaded").json()
     assert detail["state"] == "rejected"
-    assert detail["failure_reason"] == "unreadable"
+    assert detail["failure_reason"] == "not_stored"
 
 
 def test_an_empty_object_is_unreadable(registered, put_object):
     created = submit(registered)
     # The signed key, so EMPTINESS is what this tests. A hand-built flat key
-    # is simply absent now that submissions are owned, and "unreadable" is
-    # also what absent produces -- the assertion would hold for the wrong
-    # reason.
+    # is simply absent now that submissions are owned, which is `not_stored`.
     put_object(created["upload_fields"]["key"], b"")
     detail = registered.post(f"/api/v1/jobs/{created['job_id']}/uploaded").json()
     assert detail["failure_reason"] == "unreadable"
@@ -319,7 +317,7 @@ def test_a_job_no_host_can_afford_is_rejected(client, worker_headers, put_object
     small_host = dict(REGISTRATION, total_mib=4096)
     client.post("/api/v1/worker/register", headers=worker_headers,
                 json=small_host)
-    created = submit(client, target_os="windows")
+    created = submit(client, target_os="windows", size=len(PE))
     put_object(created["upload_fields"]["key"], PE)
     detail = client.post(f"/api/v1/jobs/{created['job_id']}/uploaded").json()
     assert detail["failure_reason"] == "no_capacity"

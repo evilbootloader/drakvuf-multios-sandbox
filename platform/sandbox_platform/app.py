@@ -16,11 +16,14 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers, MutableHeaders
 
-from . import credentials, events, maintenance, telegram, throttle
+from . import auth, credentials, events, loading, maintenance, objects, telegram, throttle
+from .config import settings
 from .db import close_pool, connection, open_pool
 from .routers import console as console_router
 from .routers import auth as auth_router
@@ -117,6 +120,111 @@ def _hash_capacity(request, exc):
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         headers={"Retry-After": "5"},
     )
+
+
+class BodyLimit:
+    """413 for a request body over `max_request_body`, before any of it is kept.
+
+    FastAPI collects the whole body before it runs a route's dependencies, the
+    credential check among them, so without this whoever reaches the port
+    chooses how much memory the service uses. Not a check in each route, for
+    the same reason: by then the body has been read.
+
+    A body that declares its length is refused by that; one that does not
+    (chunked) when it has sent too much. Only a worker may send more, and only
+    with a declared length, because its credential is looked up first.
+
+    The connection ends with the refusal: kept open, the server would read the
+    rest of the body to find the next request behind it.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = Headers(scope=scope)
+        limit, declared = settings.max_request_body, int(headers.get("content-length", 0))
+        if declared > limit and scope["path"].startswith("/api/v1/worker/"):
+            try:
+                await run_in_threadpool(auth.authenticated_worker, headers.get("authorization"))
+            except HTTPException as exc:
+                refusal = JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                                       headers={**(exc.headers or {}), "Connection": "close"})
+                return await refusal(scope, receive, send)
+            limit = settings.max_worker_body
+        too_large = HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"a request body may have {limit} bytes",
+                                  headers={"Connection": "close"})
+        if declared > limit:
+            refusal = JSONResponse({"detail": too_large.detail}, status_code=too_large.status_code,
+                                   headers=too_large.headers)
+            return await refusal(scope, receive, send)
+        read = 0
+
+        async def counted():
+            nonlocal read
+            message = await receive()
+            read += len(message.get("body", b""))
+            if read > limit:
+                raise too_large
+            return message
+        await self.app(scope, counted, send)
+
+
+class PrivateByDefault:
+    """`Cache-Control: private, no-store` on every answer that does not say otherwise.
+
+    Cloudflare stands in front of this service and caches by the URL alone:
+    paths ending in `.zip` by default, which are the two artifact downloads. A
+    cached one would be served to whoever asks for the address, without the
+    session, the tenancy check or the retention check that let its first reader
+    have it (finding 27 of 2026-12-24; the edge answered MISS once, so it did
+    consider them). One place rather than one header per route, so that a new
+    route is covered before anybody thinks of it, and refusals are too: a
+    remembered 404 or redirect to the sign-in page would lock the owner out.
+
+    A route that sets the header keeps its own (the screenshots', the event
+    stream's). The static files keep theirs, which is none: they are the same
+    for everybody, and their validators do the work.
+
+    Plain ASGI, because `BaseHTTPMiddleware` stands between a stream and the
+    client that went away.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].startswith("/ui/static/"):
+            return await self.app(scope, receive, send)
+
+        async def send_private(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).setdefault("Cache-Control", "private, no-store")
+            await send(message)
+        await self.app(scope, receive, send_private)
+
+
+app.add_middleware(BodyLimit)
+app.add_middleware(PrivateByDefault)     # the last added is the outermost: refusals too
+
+
+# Nothing was decided about the job: whoever asked may ask again.
+@app.exception_handler(objects.Unavailable)
+def _store_unavailable(request, exc):
+    log.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        {"detail": "the object store is not answering; try again in a moment"},
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": "5"},
+    )
+
+
+@app.exception_handler(loading.Busy)
+def _busy(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        headers={"Retry-After": "5"})
 
 
 # A wrong password, a bad token, a wrong or spent second-factor code: all things

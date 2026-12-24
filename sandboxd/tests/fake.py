@@ -78,7 +78,7 @@ class FakeRunner:
     # -- the Runner interface ------------------------------------------------
 
     def run(self, argv, *, timeout=None, what=None, check=False,
-            stdout_path=None, stderr_path=None, env=None) -> Completed:
+            stdout_path=None, stderr_path=None, env=None, started=None) -> Completed:
         argv_t = self._record(argv, timeout, what, check, stdout_path,
                               stderr_path, "run")
         result = self._answer(argv_t, timeout)

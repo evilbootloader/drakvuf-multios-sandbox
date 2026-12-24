@@ -719,6 +719,12 @@ class RunSignatures:
                 else:
                     log.debug("\t |-- %s", sig.name)
 
+            # One table of the processes' open files for all the signatures that
+            # keep one (drakvuf_utils.FdTable): they are given the same calls
+            tables = [sig.fds for sig in self.evented_list if hasattr(getattr(sig, "fds", None), "share")]
+            for table in tables[1:]:
+                table.share(tables[0])
+
             call_failures = defaultdict(int)
             # Iterate calls and tell interested signatures about them.
             evented_set = set(self.evented_list)

@@ -295,6 +295,7 @@ has neither.
 | Screenshots (DRAFT-054) | **implemented and tested here, never run on Dom0. ON by default** (operator, 2026-10-30); `SANDBOXD_SCREENSHOTS_ENABLED=0` turns it off. A read-only RFB client on the clone's loopback console, a PNG every 2 s, shown on a **Screenshots tab** (strip, playback) through `/api/v1/jobs/{id}/screenshot` — the one artifact served raw, for display only; downloads stay wrapped. `docs/architecture/screenshots.md` | 2026-10-30 |
 | Drop location, subfolder and command line | **implemented and tested here, never run on Dom0.** Optional per job: a location key from a per-guest list, a subfolder made in the guest, and the sample's arguments. None chosen means the evidenced `staging_dir` and no arguments. Every location but each guest's default is **Candidate**. `docs/architecture/analysis-pipeline.md`, "Where the sample is dropped" | 2026-11-01 |
 | Results deleted from Dom0 after upload | **implemented and tested here, never run on Dom0.** Once `/complete` has been accepted, `stages.Analysis._remove_results` deletes the job's `/var/lib/sandboxd/results/<job>`. Kept: failed, cancelled and truncated runs, a run whose raw `trace.log` survived its split, and every run when `SANDBOXD_KEEP_RESULTS=1`. Before this, nothing ever removed them (operator, 2026-11-01) | 2026-11-01 |
+| Limits on what analyses take of Dom0's disk | **implemented and tested here, never run on Dom0.** `sandboxd/disk.py`. A run is ended with what it has, and its report's `incomplete` list and the manifest's `notes` say so, when its trace passes 12 GiB, its capture 3.5 GiB, all its files 24 GiB, or the disk is nearly full. No job is claimed with less than 24 GiB free under `/var/lib/sandboxd/results`; the daemon's log says it every ten minutes, the platform shows only a queue that does not move. The kept results there are removed oldest first past 40 GiB in all or 30 days, at start and after each job, never those of a running job. Numbers: `TRACE_MAX_MIB` and its neighbours in `sandboxd/config.py`; each has a `SANDBOXD_` variable (`automation/sandboxd.env.example`) | 2026-12-24 |
 | Clone destroyed **before** `collecting` | **implemented and tested here, never run on Dom0.** `stages.run` stops the console and the screenshots and destroys the domain when the trace ends; the staged sample stays until postprocessing has scanned it. The platform no longer pairs a console during `collecting` (`enums.CONSOLE_STATES`). Changes the order of the evidenced Ubuntu path, at the operator's request | 2026-10-30 |
 | Artifact ZIP downloads | implemented + tested here, **never run on the deployment** | 2026-08-27 |
 | Evasion searches (`evasion-tests/`) | **Run from this repository's scripts for the first time on 2026-11-04**, from the development container against Dom0: `rdtsc_search.sh` with `TESTS=1 ONLY=baseline` kept `make xen`'s package, booted the plain kernel, built and booted the variant once, ran the test, and put Dom0 back on `make xen`'s Xen as the default entry — seven minutes end to end. **Verdict: `baseline` passes** on the rebuilt Ubuntu guest, ten detector runs returning false in each of `dev-syscalls` and `dev-all`, 1.5 M and 1.3 M syscall records (`docs/runbooks/18-deploy-with-makefile.md` §7). Needs `psmisc` on Dom0 (`make sandboxd` installs it since that day), `sandboxd` stopped, and `site.conf`'s in-guest paths re-read after a guest rebuild. The variants and the al-khaser search have not run from these scripts yet; `restore_dom0.sh` has not been needed | 2026-11-04 |
@@ -439,6 +440,7 @@ accurate as dated evidence.
 | `17-deploy-own-identity.md` | 2026-09-15 | **yes** — 7 prompt(s) |  |
 | `18-deploy-with-makefile.md` | 2026-11-04 | **yes** — 58 prompt(s) |  |
 | `19-gpu-passthrough.md` | 2026-12-23 | no | ⚠ no banner and no output |
+| `20-deploy-fixes-20261224.md` | 2026-12-24 | no | ⚠ no banner and no output |
 
 ### How components are started
 
@@ -448,14 +450,14 @@ accurate as dated evidence.
 
 ### Environment read by `sandboxd.daemon`
 
-`SANDBOXD_ALLOW_DIRECT`, `SANDBOXD_ANALYSIS_USERNAME`, `SANDBOXD_API`, `SANDBOXD_CACERT`, `SANDBOXD_CLIENT_CERT`, `SANDBOXD_CLIENT_KEY`, `SANDBOXD_CONSOLE_API`, `SANDBOXD_CONSOLE_ENABLED`, `SANDBOXD_INJECTION_PID_ANDROID`, `SANDBOXD_INJECTION_PID_UBUNTU`, `SANDBOXD_INJECTION_PID_WINDOWS`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG`, `SANDBOXD_INJECTION_PID_WINDOWS_NETCFG`, `SANDBOXD_KEEP_RESULTS`, `SANDBOXD_LOG_LEVEL`, `SANDBOXD_MAX_CLONES`, `SANDBOXD_MAX_SLOTS`, `SANDBOXD_PASSTHROUGH_WINDOWS`, `SANDBOXD_PLUGINS`, `SANDBOXD_POSTPROCESS_MAX_MIB`, `SANDBOXD_REPO_ROOT`, `SANDBOXD_SCREENSHOTS_ENABLED`, `SANDBOXD_TOTAL_MIB`, `SANDBOXD_WORKER_ID`, `WORKER_TOKEN`
+`SANDBOXD_ALLOW_DIRECT`, `SANDBOXD_ANALYSIS_USERNAME`, `SANDBOXD_API`, `SANDBOXD_CACERT`, `SANDBOXD_CAPTURE_MAX_MIB`, `SANDBOXD_CLIENT_CERT`, `SANDBOXD_CLIENT_KEY`, `SANDBOXD_CONSOLE_API`, `SANDBOXD_CONSOLE_ENABLED`, `SANDBOXD_INJECTION_PID_ANDROID`, `SANDBOXD_INJECTION_PID_UBUNTU`, `SANDBOXD_INJECTION_PID_WINDOWS`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG`, `SANDBOXD_INJECTION_PID_WINDOWS_NETCFG`, `SANDBOXD_JOB_MAX_MIB`, `SANDBOXD_KEEP_RESULTS`, `SANDBOXD_KEPT_MAX_DAYS`, `SANDBOXD_KEPT_MAX_MIB`, `SANDBOXD_LOG_LEVEL`, `SANDBOXD_MAX_CLONES`, `SANDBOXD_MAX_SLOTS`, `SANDBOXD_MIN_FREE_MIB`, `SANDBOXD_MIN_FREE_POOL_MIB`, `SANDBOXD_PASSTHROUGH_WINDOWS`, `SANDBOXD_PLUGINS`, `SANDBOXD_POSTPROCESS_MAX_MIB`, `SANDBOXD_REPO_ROOT`, `SANDBOXD_SCREENSHOTS_ENABLED`, `SANDBOXD_TOTAL_MIB`, `SANDBOXD_TRACE_MAX_MIB`, `SANDBOXD_WORKER_ID`, `WORKER_TOKEN`
 
 ### Repository size
 
 | | |
 |---|---|
-| sandboxd modules | 21 |
-| test files | 39 sandboxd, 33 platform |
-| documents under `docs/` | 49 |
+| sandboxd modules | 22 |
+| test files | 48 sandboxd, 43 platform |
+| documents under `docs/` | 50 |
 
 <!-- END GENERATED -->

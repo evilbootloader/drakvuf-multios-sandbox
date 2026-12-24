@@ -1,0 +1,17 @@
+{#
+  What this report leaves out: cut at a limit, skipped, or not scanned
+  (`Report.incomplete`, from the host and from cape.py). Above the tabs and on
+  every one of them, because an empty table below may be one of these and not
+  a finding. The texts can come from the sample: escaped like everything here,
+  their length and number bounded in cape.py.
+#}
+{% macro line(e) %}<li><span class="filename">{{ e.what }}</span>{% if e.why %}: {{ e.why }}{% endif %}
+  {%- if e.limit is not none or e.count is not none %} <span class="dim">({% if e.limit is not none %}limit {{ '{:,}'.format(e.limit) }}{% endif %}
+  {%- if e.limit is not none and e.count is not none %}, {% endif %}{% if e.count is not none %}count {{ '{:,}'.format(e.count) }}{% endif %})</span>{% endif %}</li>{% endmacro %}
+{% set total = report.incomplete | length + report.incomplete_more %}
+<div class="note danger incomplete" role="note">
+  <strong>This report is not complete.</strong> {{ total }} thing{{ 's' if total != 1 }} left out, cut or not scanned:
+  <ul>{% for e in report.incomplete[:5] %}{{ line(e) }}{% endfor %}</ul>
+  {% if total > 5 %}<details><summary>{{ total - 5 }} more</summary>
+  <ul>{% for e in report.incomplete[5:] %}{{ line(e) }}{% endfor %}{% if report.incomplete_more %}<li>and {{ '{:,}'.format(report.incomplete_more) }} more, in cape_results.json</li>{% endif %}</ul></details>{% endif %}
+</div>

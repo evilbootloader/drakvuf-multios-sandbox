@@ -6,7 +6,7 @@
   file of any format, its entropy, the indicators among its strings, an
   archive's members, a text file's opening, and the strings themselves.
 #}
-{% from "tabs/_macros.html" import head, toggle, xrow, hits, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, toggle, xrow, hits, unscanned_row, nothing, no_report with context %}
 {% if not report %}{{ no_report() }}{% else %}
 {% set f = report.target.file %}
 {% set pe = f.pe %}
@@ -28,6 +28,7 @@
   {% if pe.pdbpath %}<dt>PDB</dt><dd class="filename">{{ pe.pdbpath }}</dd>{% endif %}
   {% if pe.overlay %}<dt>Overlay</dt><dd class="mono">{{ pe.overlay.get('size') }} bytes at {{ pe.overlay.get('offset') }}</dd>{% endif %}
   {% if f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
+  {{ unscanned_row(f) }}
 </dl>
 </section>
 
@@ -109,6 +110,7 @@
   {% if elf.runpath %}<dt>RUNPATH</dt><dd class="mono break">{{ elf.runpath }}</dd>{% endif %}
   {% if elf.needed %}<dt>Libraries</dt><dd>{% for lib in elf.needed %}<span class="chip">{{ lib }}</span>{% endfor %}</dd>{% endif %}
   {% if f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
+  {{ unscanned_row(f) }}
 </dl>
 </section>
 

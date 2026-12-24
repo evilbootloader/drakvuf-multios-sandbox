@@ -76,8 +76,16 @@
      and relabels it "Start again" when an unconfirmed secret already exists.
 
      It used to be hidden with no listener at all, while the page minted a
-     secret on load instead. #}
-  <button type="button" id="totp-start" hidden>Set up</button>
+     secret on load instead.
+
+     The password, because a session is what a stolen cookie is: whoever holds
+     one could otherwise add THEIR authenticator and lock the owner out. #}
+  <form id="totp-start-form" hidden>
+    <label for="enrol-password">Password</label>
+    <input type="password" id="enrol-password" autocomplete="current-password"
+           maxlength="1024" required>
+    <button type="submit" id="totp-start">Set up</button>
+  </form>
 
   <div id="result"></div>
 </section>

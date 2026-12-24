@@ -36,18 +36,23 @@ import posixpath
 import tempfile
 import time
 import zlib
+from bisect import bisect_right
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import orjson
 
 from ....guests import TargetOs
+from ...procdumps import dumped
 from .abstracts import Processing
 from .filetype import sniff
-from .pcap import read_pcap
+from .incomplete import note
+from .pcap import MAX_ENTRIES, read_pcap
+from . import service_transfers
 
 log = logging.getLogger(__name__)
 
@@ -85,10 +90,50 @@ def _yara_rules(rules_dir: str):
     root = Path(rules_dir)
     compiler = yara_x.Compiler()
     compiler.add_include_dir(str(root))
-    for path in sorted(root.rglob("*")):
-        if path.is_file() and path.suffix.lower() in (".yar", ".yara"):
-            compiler.add_source(path.read_text(encoding="utf-8"), origin=str(path))
+    paths = [p for p in sorted(root.rglob("*")) if p.suffix.lower() in (".yar", ".yara") and p.is_file()]
+    if not paths:
+        raise ValueError("no rule files are there")
+    for path in paths:
+        compiler.add_source(path.read_text(encoding="utf-8"), origin=str(path))
     return compiler.build()
+
+
+class Scans:
+    """The YARA scans of one job: one per content, and a time for all of them.
+
+    A file can be made to cost a rule set 12 s per MiB (2026-12-24), so 30
+    files of 5 MiB were the postprocessing child's whole half hour, and a scan
+    that ran out of its minute read as "no match". Each scan now gets a
+    quarter of the time that is left at most: a sample that writes slow files
+    slows those, and the ordinary ones after them, which take milliseconds,
+    are still scanned."""
+
+    MAX_SECONDS = 600
+    MAX_ONE = 60
+
+    def __init__(self) -> None:
+        self.left = float(self.MAX_SECONDS)
+        self.known: Dict[str, dict] = {}    # sha256 of the content -> what `FileInfo.scan` gave
+        self.failed = self.late = 0
+        self.no_rules: Dict[str, str] = {}
+
+    @contextmanager
+    def timed(self):
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self.left -= time.monotonic() - began
+
+    def note_on(self, results: dict) -> None:
+        """What was not scanned, for the report (incomplete.py)."""
+        for what, why in self.no_rules.items():
+            note(results, f"YARA scans with {what}", why)
+        if self.failed:
+            note(results, "YARA scans", "a scan timed out or failed: `scan_error` of the file's entry",
+                 count=self.failed)
+        if self.late:
+            note(results, "YARA scans", "the job's time for them was used up (seconds)", self.MAX_SECONDS, self.late)
 
 
 class FileInfo:
@@ -101,42 +146,68 @@ class FileInfo:
     community checkout's data/yara/CAPE, 487 files that all compile under
     yara-x (2026-11-12) -- which is what CAPE names a family from."""
 
-    def __init__(self, yara_rules_dir: Optional[str], cape_rules_dir: Optional[str] = None):
-        self.scanner = self._scanner(yara_rules_dir)
-        self.cape_scanner = self._scanner(cape_rules_dir)
+    def __init__(self, yara_rules_dir: Optional[str], cape_rules_dir: Optional[str] = None,
+                 scans: Optional[Scans] = None):
+        self.scans = Scans() if scans is None else scans
+        self.scanner = self._scanner(yara_rules_dir, "the general rules")
+        self.cape_scanner = self._scanner(cape_rules_dir, "CAPE's rules")
 
-    @staticmethod
-    def _scanner(rules_dir: Optional[str]):
-        if yara_x is None or not rules_dir or not Path(rules_dir).is_dir():
+    def _scanner(self, rules_dir: Optional[str], what: str):
+        if not rules_dir:
             return None
         try:
-            scanner = yara_x.Scanner(_yara_rules(str(rules_dir)))
-            scanner.set_timeout(60)
-            return scanner
+            if yara_x is None:
+                raise ValueError("yara-x is not installed")
+            return yara_x.Scanner(_yara_rules(str(rules_dir)))
         except Exception as e:  # noqa: BLE001 - a bad rule must not cost the file list
-            log.error("YARA rules at %s did not compile: %s", rules_dir, e)
+            if what not in self.scans.no_rules:
+                log.error("YARA rules at %s are not used: %s", rules_dir, e)
+            self.scans.no_rules[what] = f"none was made: the rules could not be loaded ({str(e)[:200]})"
             return None
 
-    def yara(self, path: Path) -> List[dict]:
-        return self._hits(self.scanner, path)
+    def scan(self, path: Path, sha256: str) -> dict:
+        """`yara` and `cape_yara` of the content with this hash, and
+        `scan_error` when a scan did not get to its end: no hit then says
+        nothing.
 
-    def cape_yara(self, path: Path) -> List[dict]:
-        """The hits of CAPE's rules that name a payload (`cape_type` in the
+        Of CAPE's rules the hits that name a payload (`cape_type` in the
         rule's meta, which is how CAPE itself reads a family out of one).
         The checkout also holds indicator rules without it -- deprecated/'s
         embedded_pe, embedded_win_api and shellcode_get_eip matched the dump
         of PING.EXE (2026-11-12) -- and `procmem_yara` (severity 3) fires on
         any hit listed."""
-        return [hit for hit in self._hits(self.cape_scanner, path) if hit["meta"].get("cape_type")]
+        if self.scanner is None and self.cape_scanner is None:
+            return {"yara": [], "cape_yara": []}
+        known = self.scans.known.get(sha256)
+        if known is None:
+            errors: List[str] = []
+            known = {"yara": self._hits(self.scanner, path, "the general rules", errors),
+                     "cape_yara": [hit for hit in self._hits(self.cape_scanner, path, "CAPE's rules", errors)
+                                   if hit["meta"].get("cape_type")]}
+            if errors:
+                known["scan_error"] = "; ".join(errors)
+            self.scans.known[sha256] = known
+        # Lists of the entry's own: other entries have the same content
+        return {k: list(v) if isinstance(v, list) else v for k, v in known.items()}
 
-    @staticmethod
-    def _hits(scanner, path: Path) -> List[dict]:
+    def _hits(self, scanner, path: Path, what: str, errors: List[str]) -> List[dict]:
         if scanner is None:
             return []
+        scans = self.scans
+        if scans.left <= 0:
+            scans.late += 1
+            errors.append(f"{what}: not scanned, the job's {scans.MAX_SECONDS} s for scans were used up")
+            return []
+        seconds = max(1, min(scans.MAX_ONE, int(scans.left / 4)))
         try:
-            scan = scanner.scan_file(str(path))
+            with scans.timed():
+                scanner.set_timeout(seconds)
+                scan = scanner.scan_file(str(path))
         except Exception as e:  # noqa: BLE001 - ScanError, TimeoutError, OSError
             log.warning("YARA scan of %s failed: %s", path.name, e)
+            scans.failed += 1
+            errors.append(f"{what}: " + (f"not finished in {seconds} s" if isinstance(e, yara_x.TimeoutError)
+                                         else f"{type(e).__name__}: {e}"))
             return []
         hits = []
         for rule in scan.matching_rules:
@@ -171,28 +242,31 @@ class FileInfo:
             "name": path.name, "path": str(path), "guest_paths": "", "size": size,
             "crc32": f"{crc & 0xFFFFFFFF:08X}",
             **{n: d.hexdigest() for n, d in digests.items()},
-            "type": file_type, "yara": self.yara(path), "cape_yara": self.cape_yara(path),
+            "type": file_type, **self.scan(path, digests["sha256"].hexdigest()),
         }
 
 
 class _Module(Processing):
     """Base of the modules here: the options every one of them reads."""
 
-    def _in_scope(self, pid) -> bool:
-        pids = getattr(self.options, "sample_pids", None)
-        return getattr(self.options, "scope", "sample") == "all" or pids is None or pid in pids
+    def _in_scope(self, pid, ts=None) -> bool:
+        return getattr(self.options, "scope", "sample") == "all" or self._sample_only(pid, ts)
 
-    def _sample_only(self, pid) -> bool:
+    def _sample_only(self, pid, ts=None) -> bool:
         """The sample's, whatever `scope` says: what the dumps and the
         dropped files list. Every process's are in the aux logs, the guest's
         services' included, and the report -- and the page that renders it
-        -- is the malware's, not the guest's (operator, 2026-11-11)."""
+        -- is the malware's, not the guest's (operator, 2026-11-11). `ts`: when
+        it happened, for a process the sample took over while it ran."""
         pids = getattr(self.options, "sample_pids", None)
-        return pids is None or pid in pids
+        if pids is not None and pid not in pids:
+            return False
+        since = (getattr(self.options, "taken_over", None) or {}).get(pid)
+        return since is None or ts is None or float(ts or 0) >= since
 
     def _files(self) -> FileInfo:
         return FileInfo(getattr(self.options, "yara_rules", None),
-                        getattr(self.options, "cape_yara_rules", None))
+                        getattr(self.options, "cape_yara_rules", None), getattr(self.options, "scans", None))
 
     def _process_name(self, path: str) -> str:
         if self.platform == TargetOs.WINDOWS:
@@ -213,6 +287,9 @@ class Dropped(_Module):
 
     key = "dropped"
     order = 2
+    # The sidecar's `Incomplete`: what the sample wrote while the file was
+    # copied out was more than DRAKVUF holds back, or the copy ran out of time
+    INCOMPLETE = "incomplete copy: writes made while it was taken are missing"
 
     def _sources(self, directory: Path) -> Iterator[dict]:
         if self.platform == TargetOs.WINDOWS:
@@ -225,7 +302,7 @@ class Dropped(_Module):
                 if data.exists():
                     yield {"file": data, "guest_path": meta.get("FileName") or "",
                            "pid": meta.get("PID"), "process_path": meta.get("ProcessName") or "",
-                           "reason": ""}
+                           "reason": self.INCOMPLETE if meta.get("Incomplete") else ""}
             return
         seen = set()
         for rec in aux_records(self.aux_path, "fileextractor"):
@@ -237,7 +314,8 @@ class Dropped(_Module):
                 continue
             seen.add(data)
             yield {"file": data, "guest_path": rec.get("FileName") or "", "pid": rec.get("PID"),
-                   "process_path": rec.get("ProcessName") or "", "reason": rec.get("Reason") or ""}
+                   "process_path": rec.get("ProcessName") or "", "reason": rec.get("Reason") or "",
+                   "ts": rec.get("TimeStamp")}
 
     def run(self):
         directory = Path(self.dropped_path)
@@ -246,9 +324,12 @@ class Dropped(_Module):
         info = self._files()
         by_hash: Dict[str, dict] = {}
         for src in self._sources(directory):
-            if not self._sample_only(src["pid"]):
+            if not self._sample_only(src["pid"], src.get("ts")):
                 continue
             entry = info.describe(src["file"])
+            if src["reason"] == self.INCOMPLETE:
+                note(self.results, f"the dropped file {src['guest_path']}",
+                     "writes made while it was copied are missing: its hashes and YARA hits are the copy's")
             known = by_hash.get(entry["sha256"])
             if known is None:
                 guest = src["guest_path"]
@@ -288,36 +369,88 @@ class ProcDump(_Module):
 
     key = "procdump"
     order = 2
-    # Inflated bytes scanned of one dump; what is past it is not scanned,
-    # and the entry says so (`scan_truncated`). procdump2 writes a process's
-    # committed memory, tens of MB; this is the bound on a file that is not
-    # what its sidecar says.
+    # Bytes of one dump that are not zero pages, and so are scanned; what is
+    # past it is not, and the entry (`scan_truncated`) and `incomplete` say
+    # so. procdump2 writes a process's committed memory, tens of MB; this is
+    # the bound on a process that filled a gigabyte.
     MAX_SCAN_BYTES = 1 << 30
+    # Inflated bytes read of one dump, its zero pages among them: a mapping
+    # nobody touched costs no memory to make and gigabytes to read.
+    MAX_READ_BYTES = 16 << 30
+    PAGE = 4096
+
+    @staticmethod
+    def _in_dump(offset: int, read: int, runs: List[Tuple[int, int]]) -> int:
+        start, at = runs[bisect_right(runs, (offset, read)) - 1]
+        return offset - start + at
+
+    def _data_pages(self, packed, plain) -> Tuple[int, int, bool, List[Tuple[int, int]], str]:
+        """Write to `plain` what `packed` holds, each run of zero pages as
+        one: a page the process never touched is dumped as zeros, and a
+        gigabyte of them mapped below the program's own image (it costs the
+        program nothing) was all that was scanned of it. The one page keeps a
+        string's closing zeros, and what was apart, apart. Returns (bytes
+        written, bytes read, whether some were left, where each run of
+        `plain` lies in the dump, as (offset in `plain`, offset in it), and
+        the sha256 of `plain`)."""
+        zeros = bytes(self.PAGE)
+        digest = hashlib.sha256()
+        size = read = written = 0       # not zero, read, in `plain`
+        runs: List[Tuple[int, int]] = []
+        in_gap = False
+        while chunk := packed.read(1 << 20):
+            if read >= self.MAX_READ_BYTES:
+                return written, read, True, runs, digest.hexdigest()
+            if in_gap and chunk.count(0) == len(chunk):
+                read += len(chunk)
+                continue
+            for at in range(0, len(chunk), self.PAGE):
+                page = chunk[at:at + self.PAGE]
+                if page == zeros:
+                    if in_gap:
+                        continue
+                    in_gap = True
+                else:
+                    if size >= self.MAX_SCAN_BYTES:
+                        return written, read, True, runs, digest.hexdigest()
+                    in_gap = False
+                    size += len(page)
+                if not runs or runs[-1][1] - runs[-1][0] != read + at - written:
+                    runs.append((written, read + at))
+                plain.write(page)
+                digest.update(page)
+                written += len(page)
+            read += len(chunk)
+        return written, read, False, runs, digest.hexdigest()
 
     def _scan_compressed(self, info: FileInfo, data: Path) -> dict:
         """`yara`, `cape_yara` and the size scanned of a gzip dump's content."""
         out = {"yara": [], "cape_yara": []}
         if info.scanner is None and info.cape_scanner is None:
             return out
+        if info.scans.left <= 0:
+            info.scans.late += 1
+            return {**out, "scan_error": f"not scanned, the job's {info.scans.MAX_SECONDS} s for scans were used up"}
         try:
             with tempfile.NamedTemporaryFile(prefix="procdump-", suffix=".bin") as plain:
-                size = 0
-                with gzip.open(data, "rb") as packed:
-                    while size < self.MAX_SCAN_BYTES:
-                        chunk = packed.read(min(1 << 20, self.MAX_SCAN_BYTES - size))
-                        if not chunk:
-                            break
-                        plain.write(chunk)
-                        size += len(chunk)
-                    else:
-                        out["scan_truncated"] = bool(packed.read(1))
+                # Inflating is part of the scan's price: a gigabyte of zeros is a megabyte here
+                with info.scans.timed(), gzip.open(data, "rb") as packed:
+                    size, read, cut, runs, digest = self._data_pages(packed, plain)
                 plain.flush()
-                out.update({"yara": info.yara(Path(plain.name)), "cape_yara": info.cape_yara(Path(plain.name)),
-                            "scanned_size": size})
+                out.update({**info.scan(Path(plain.name), digest), "scanned_size": size, "zero_size": read - size})
+                if cut:
+                    out["scan_truncated"] = True
+                # Where a hit is in the dump, not in what was scanned of it.
+                # New hits: another dump can have the same data elsewhere.
+                for found in ("yara", "cape_yara"):
+                    out[found] = [{**hit, "addresses": {name: self._in_dump(offset, read, runs)
+                                                        for name, offset in hit["addresses"].items()}}
+                                  for hit in out[found]]
         except (OSError, EOFError, zlib.error) as e:
             # Not gzip after all, or cut short: listed, not scanned
             log.warning("process dump %s could not be inflated for YARA: %s", data.name, e)
             out["scan_error"] = f"{type(e).__name__}: {e}"
+            info.scans.failed += 1
         return out
 
     def run(self):
@@ -335,23 +468,34 @@ class ProcDump(_Module):
             # writes "procdump.N", and a sidecar saying anything else must
             # not name a file outside this directory.
             data = directory / posixpath.basename(str(meta.get("DataFileName") or sidecar.stem))
-            if not data.exists() or not self._sample_only(meta.get("PID")):
+            # Filed under the process that was dumped, not the one whose
+            # thread finished the dump (procdumps.dumped)
+            pid, image = dumped(meta)
+            if not data.exists() or not self._sample_only(pid):
                 continue
             compressed = str(meta.get("Compression") or "none").lower() not in ("none", "")
             entry = info.describe(data) if not compressed else {
                 **FileInfo(None).describe(data), **self._scan_compressed(info, data)}
             entry.update({
                 "name": [data.name],
-                "pid": meta.get("PID"),
-                "process_path": meta.get("ProcessName") or "",
-                "process_name": self._process_name(meta.get("ProcessName") or ""),
-                "module_path": meta.get("ProcessName") or "",
+                "pid": pid,
+                "process_path": image,
+                "process_name": self._process_name(image),
+                "module_path": image,
                 "target_pid": meta.get("TargetPID"),
                 "target_process": meta.get("TargetName") or "",
+                "finished_by": {"pid": meta.get("PID"), "process_path": meta.get("ProcessName") or ""},
                 "dump_size": meta.get("DumpSize"),
                 "compression": meta.get("Compression"),
                 "status": meta.get("Status"),
             })
+            if meta.get("Truncated"):
+                note(self.results, f"process dump {data.name} of {entry['process_name']} (PID {pid})",
+                     "memory past the limit for one mapping (256 MiB) or one dump (2 GiB) is not in it")
+            if entry.get("scan_truncated"):
+                note(self.results, f"process dump {data.name} of {entry['process_name']} (PID {pid})",
+                     "only its first part was scanned with YARA; zero pages are not counted",
+                     limit=self.MAX_SCAN_BYTES)
             out.append(entry)
         return out
 
@@ -374,7 +518,8 @@ class MemDumps(_Module):
         seen = set()
         for rec in aux_records(self.aux_path, "memdump"):
             name, pid = rec.get("DumpFilename"), rec.get("DumpPID", rec.get("PID"))
-            if not isinstance(name, str) or pid in (None, 4) or not self._sample_only(rec.get("PID")):
+            if not isinstance(name, str) or pid in (None, 4) or not self._sample_only(
+                    rec.get("PID"), rec.get("TimeStamp")):
                 continue
             data = directory / posixpath.basename(name)
             if data in seen or not data.exists():
@@ -390,13 +535,17 @@ class MemDumps(_Module):
                 for hit in described[kind]:
                     if hit["name"] not in {h["name"] for h in proc[kind]}:
                         proc[kind].append(hit)
+            failed = {"scan_error": described["scan_error"]} if "scan_error" in described else {}
+            if failed:
+                # The first one here; each region has its own below
+                proc.setdefault("scan_error", f"{data.name}: {described['scan_error']}")
             start = int(str(rec.get("DumpAddr") or "0"), 16)
             size = int(str(rec.get("DumpSize") or "0"), 16)
             proc["address_space"].append({
                 "start": hex(start), "end": hex(start + size), "size": hex(size),
                 "path": str(data), "sha256": described["sha256"], "type": described["type"],
                 "method": rec.get("Method"), "reason": rec.get("DumpReason"),
-                "target_pid": rec.get("TargetPID"),
+                "target_pid": rec.get("TargetPID"), **failed,
             })
         return list(by_pid.values())
 
@@ -435,14 +584,14 @@ class Network(_Module):
                 owner = self._owner(rec)
                 # The guest's own addresses are every flow's other end
                 own.add(rec.get("LocalIp"))
-                if rec.get("DnsName") and not self._in_scope(owner):
+                if rec.get("DnsName") and not self._in_scope(owner, rec.get("TimeStamp")):
                     other_names.add(str(rec["DnsName"]).lower().rstrip("."))
                 # socketmon prints "(null)" where it resolved no peer
                 if not ip or ip == "(null)":
                     continue
                 if str(rec.get("Type") or "AF_INET").startswith("AF_LOCAL"):
                     continue
-                if not self._in_scope(owner):
+                if not self._in_scope(owner, rec.get("TimeStamp")):
                     others.add(ip)
                     continue
                 entry = {
@@ -455,6 +604,10 @@ class Network(_Module):
                 }
                 key = (proto[:3].upper(), entry["src"], entry["sport"], ip, entry["dport"], entry["process_id"])
                 if key in seen:
+                    continue
+                if len(seen) >= MAX_ENTRIES:
+                    note(self.results, "connections the guest's kernel reported", "there are more than are listed",
+                         MAX_ENTRIES)
                     continue
                 seen.add(key)
                 (udp if proto.upper().startswith("UDP") else tcp).append(entry)
@@ -476,6 +629,9 @@ class Network(_Module):
                 pass
             if not name or name.lower() in asked:
                 return
+            if len(asked) >= MAX_ENTRIES:
+                note(self.results, "names the processes asked for", "there are more than are listed", MAX_ENTRIES)
+                return
             asked.add(name.lower())
             addresses = answered.get(name.lower(), [])
             answers = [{"type": "AAAA" if ":" in a else "A", "data": a} for a in addresses]
@@ -486,7 +642,7 @@ class Network(_Module):
         # socketmon's DnsQuery_* records (Windows): the name asked of the
         # resolver, by the process that asked.
         for rec in aux_records(self.aux_path, "socketmon"):
-            if rec.get("DnsName") and self._in_scope(self._owner(rec)):
+            if rec.get("DnsName") and self._in_scope(self._owner(rec), rec.get("TimeStamp")):
                 add_dns(str(rec["DnsName"]), float(rec.get("TimeStamp") or 0), rec.get("PID"),
                         self._process_name(rec.get("ProcessName") or ""))
         # Resolver API calls (getaddrinfo, gethostbyname, DnsQuery_A...).
@@ -512,15 +668,33 @@ class Network(_Module):
             request["path"] = parsed.path or "/"
             request["port"] = parsed.port or (443 if parsed.scheme == "https" else 80)
 
+        direct = set(hosts)
+        names_of = {p.get("process_id"): p.get("process_name") for p in
+                    (self.results.get("behavior") or {}).get("processes", [])}
+
         # The wire: every packet the clone's interface carried, whoever sent
         # it. Its entries come first; what the guest's instrumentation saw is
         # added where the wire does not already have it, and keeps its
         # process -- which a pcap cannot know.
-        net = read_pcap(Path(self.pcap_path))
+        net = read_pcap(Path(self.pcap_path), self.results)
         if not net:
             net = {"hosts": [], "domains": [], "tcp": [], "udp": [], "icmp": [], "dns": [],
                    "http": [], "tls": [], "smtp": [], "irc": [], "dead_hosts": []}
-        self._drop_background(net, others - set(hosts) - own, other_names - asked)
+        carried = self._service_transfers(net, nmap)
+        for entry in carried:
+            requester = entry["asked_by"]["process_id"]
+            by = {"process_id": requester, "process_name": names_of.get(requester, ""),
+                  "service": f"{entry['service']} (PID {entry['process_id']})", "source": "behavior"}
+            (udp if entry["protocol"] == "udp" else tcp).append(
+                {**{k: entry[k] for k in ("src", "sport", "dst", "dport", "time")}, **by})
+            hosts[entry["dst"]].add(entry["dport"])
+            http += [{"uri": q["uri"], "host": entry["host"], "method": q["method"], "port": entry["dport"],
+                      "path": urlparse(q["uri"]).path or "/", "data": "", "body": "",
+                      "user-agent": entry["user_agent"], "version": "", "count": 1, **by} for q in entry["requests"]]
+        # A peer the sample reached through a service alone is on this list
+        # by the service's own records: the wire's other entries of the
+        # address may be anybody's
+        self._drop_background(net, others - direct - own, other_names - asked, {e["host"] for e in carried})
         wire_dns = {d["request"].lower(): d for d in net["dns"]}
         for entry in dns:
             seen = wire_dns.get(entry["request"].lower())
@@ -550,25 +724,55 @@ class Network(_Module):
                 wire[(flow.get("dst"), flow.get("dport"))].append(flow)
             for entry in mine:
                 same = wire.get((entry["dst"], entry["dport"]))
-                if not same:
+                if same is None:
                     net[kind].append(entry)
                     continue
                 for flow in same:
                     flow.setdefault("process_id", entry["process_id"])
                     flow.setdefault("process_name", entry["process_name"])
+                # All of them have a process now: the next entry of this
+                # peer has nothing to add, and there may be thousands of both
+                same.clear()
         wire_uris = {r["uri"] for r in net["http"]}
         net["http"] += [r for r in http if r["uri"] not in wire_uris]
         return net
 
+    def _service_transfers(self, net: dict, nmap: dict) -> List[dict]:
+        """`services`: what the guest's service hosts sent while the sample
+        ran; returned, and not among them, what a sample process asked for
+        (service_transfers.py)."""
+        hosts = getattr(self.options, "service_hosts", None)
+        if self.platform != TargetOs.WINDOWS or not hosts or getattr(self.options, "scope", "sample") != "sample":
+            return []
+        answers = defaultdict(list)
+        for entry in net.get("dns", []):
+            answers[str(entry.get("request") or "").lower().rstrip(".")] += [
+                a.get("data") for a in entry.get("answers") or () if a.get("type") in ("A", "AAAA")]
+        for item in nmap.get("dns_answers", []):
+            answers[item["domain"].lower()] += item.get("answers") or []
+        found = service_transfers.transfers(
+            (r for r in aux_records(self.aux_path, "socketmon")
+             if not self._in_scope(self._owner(r), r.get("TimeStamp"))),
+            self._owner, hosts, self.results.get("behavior") or {}, answers,
+            getattr(self.options, "sample_since", None) or 0.0)
+        others = [e for e in found if "asked_by" not in e]
+        if others:
+            net["services"] = others
+        for entry in others:
+            if "note" in entry:
+                note(self.results, f"a transfer by the {entry['service']} service to {entry['dst']}:{entry['dport']}",
+                     f"{entry['note']}; it is listed under network.services, not as the sample's")
+        return [e for e in found if "asked_by" in e]
 
-    def _drop_background(self, net: dict, addresses: set, names: set) -> None:
+    def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset()) -> None:
         """Take out of the wire's entries the ones the guest's other
         processes made: the pcap is the clone's whole interface, and a
         browser's, an updater's and the resolver's own traffic were listed
         as the sample's (three Windows jobs of 2026-11-12 had 18 hosts and
         11 HTTP requests each, none a sample process's). `addresses` are
         peers a socket plugin saw only processes outside the sample talk
-        to, `names` ones only they asked the resolver for. What no plugin
+        to, `names` ones only they asked the resolver for, but `wanted`,
+        the names a service was asked by the sample to reach. What no plugin
         attributed to anyone stays: a flow the instrumentation missed is
         still on the wire. How many went is `background`."""
         if getattr(self.options, "scope", "sample") != "sample" or not (addresses or names):
@@ -586,7 +790,8 @@ class Network(_Module):
 
         def resolved_elsewhere(entry):
             answers = [a.get("data") for a in entry.get("answers") or () if a.get("type") in ("A", "AAAA")]
-            return name_of(entry.get("request")) in names or (answers and all(a in addresses for a in answers))
+            return name_of(entry.get("request")) not in wanted and (name_of(entry.get("request")) in names or (
+                answers and all(a in addresses for a in answers)))
 
         keep("hosts", net.get("hosts", []), lambda e: e.get("ip") in addresses)
         for kind in ("tcp", "udp"):
@@ -595,7 +800,8 @@ class Network(_Module):
         keep("tls", net.get("tls", []), lambda e: e.get("dst") in addresses)
         keep("dns", net.get("dns", []), resolved_elsewhere)
         keep("domains", net.get("domains", []),
-             lambda e: name_of(e.get("domain")) in names or e.get("ip") in addresses)
+             lambda e: name_of(e.get("domain")) not in wanted
+             and (name_of(e.get("domain")) in names or e.get("ip") in addresses))
         if dropped:
             net["background"] = dict(dropped)
 
@@ -714,6 +920,8 @@ class Falco(_Module):
 
         grouped: Dict[tuple, dict] = {}
         for alert in result.alerts:
+            if not self._in_scope(alert.get("pid"), alert.get("time")):
+                continue        # before the sample took the process over
             key = (alert.get("rule"), alert.get("pid"))
             entry = grouped.get(key)
             if entry is None:

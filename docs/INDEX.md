@@ -19,15 +19,15 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/CURRENT-STATE.md:213` — [1.3 The `platform` DomU](CURRENT-STATE.md#13-the-platform-domu)
   - `docs/CURRENT-STATE.md:260` — [1.4 Per-OS names](CURRENT-STATE.md#14-per-os-names)
   - `docs/CURRENT-STATE.md:285` — [1.5 What is evidenced, and what is not](CURRENT-STATE.md#15-what-is-evidenced-and-what-is-not)
-    - `docs/CURRENT-STATE.md:306` — [On bare metal, since 2026-08-28](CURRENT-STATE.md#on-bare-metal-since-2026-08-28)
-- `docs/CURRENT-STATE.md:343` — [2. Superseded facts — do not cite these](CURRENT-STATE.md#2-superseded-facts--do-not-cite-these)
-  - `docs/CURRENT-STATE.md:349` — [2a. Superseded by the bare-metal migration, 2026-08-28](CURRENT-STATE.md#2a-superseded-by-the-bare-metal-migration-2026-08-28)
-  - `docs/CURRENT-STATE.md:370` — [2b. Superseded for other reasons](CURRENT-STATE.md#2b-superseded-for-other-reasons)
-- `docs/CURRENT-STATE.md:411` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
-    - `docs/CURRENT-STATE.md:417` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
-    - `docs/CURRENT-STATE.md:443` — [How components are started](CURRENT-STATE.md#how-components-are-started)
-    - `docs/CURRENT-STATE.md:449` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
-    - `docs/CURRENT-STATE.md:453` — [Repository size](CURRENT-STATE.md#repository-size)
+    - `docs/CURRENT-STATE.md:307` — [On bare metal, since 2026-08-28](CURRENT-STATE.md#on-bare-metal-since-2026-08-28)
+- `docs/CURRENT-STATE.md:344` — [2. Superseded facts — do not cite these](CURRENT-STATE.md#2-superseded-facts--do-not-cite-these)
+  - `docs/CURRENT-STATE.md:350` — [2a. Superseded by the bare-metal migration, 2026-08-28](CURRENT-STATE.md#2a-superseded-by-the-bare-metal-migration-2026-08-28)
+  - `docs/CURRENT-STATE.md:371` — [2b. Superseded for other reasons](CURRENT-STATE.md#2b-superseded-for-other-reasons)
+- `docs/CURRENT-STATE.md:412` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
+    - `docs/CURRENT-STATE.md:418` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
+    - `docs/CURRENT-STATE.md:445` — [How components are started](CURRENT-STATE.md#how-components-are-started)
+    - `docs/CURRENT-STATE.md:451` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
+    - `docs/CURRENT-STATE.md:455` — [Repository size](CURRENT-STATE.md#repository-size)
 
 ## `docs/DEVELOPING.md`
 
@@ -369,12 +369,12 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/analysis-pipeline.md:1014` — [State machine](architecture/analysis-pipeline.md#state-machine)
     - `docs/architecture/analysis-pipeline.md:1067` — [The same machine against all three OS sequences](architecture/analysis-pipeline.md#the-same-machine-against-all-three-os-sequences)
     - `docs/architecture/analysis-pipeline.md:1085` — [Terminal status taxonomy](architecture/analysis-pipeline.md#terminal-status-taxonomy)
-    - `docs/architecture/analysis-pipeline.md:1138` — [Cancellation](architecture/analysis-pipeline.md#cancellation)
-    - `docs/architecture/analysis-pipeline.md:1163` — [Filenames: two namespaces](architecture/analysis-pipeline.md#filenames-two-namespaces)
-    - `docs/architecture/analysis-pipeline.md:1246` — [Recovery after interruption](architecture/analysis-pipeline.md#recovery-after-interruption)
-    - `docs/architecture/analysis-pipeline.md:1273` — [Presentation projection (M7 web platform)](architecture/analysis-pipeline.md#presentation-projection-m7-web-platform)
-    - `docs/architecture/analysis-pipeline.md:1313` — [What this supersedes](architecture/analysis-pipeline.md#what-this-supersedes)
-  - `docs/architecture/analysis-pipeline.md:1337` — [Architecture decision: keep `dirwatch.c` in C, or move to Python?](architecture/analysis-pipeline.md#architecture-decision-keep-dirwatchc-in-c-or-move-to-python)
+    - `docs/architecture/analysis-pipeline.md:1139` — [Cancellation](architecture/analysis-pipeline.md#cancellation)
+    - `docs/architecture/analysis-pipeline.md:1164` — [Filenames: two namespaces](architecture/analysis-pipeline.md#filenames-two-namespaces)
+    - `docs/architecture/analysis-pipeline.md:1247` — [Recovery after interruption](architecture/analysis-pipeline.md#recovery-after-interruption)
+    - `docs/architecture/analysis-pipeline.md:1274` — [Presentation projection (M7 web platform)](architecture/analysis-pipeline.md#presentation-projection-m7-web-platform)
+    - `docs/architecture/analysis-pipeline.md:1314` — [What this supersedes](architecture/analysis-pipeline.md#what-this-supersedes)
+  - `docs/architecture/analysis-pipeline.md:1338` — [Architecture decision: keep `dirwatch.c` in C, or move to Python?](architecture/analysis-pipeline.md#architecture-decision-keep-dirwatchc-in-c-or-move-to-python)
 
 ## `docs/architecture/automation-files.md`
 
@@ -483,27 +483,27 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/platform.md:45` — [The two servers](architecture/platform.md#the-two-servers)
     - `docs/architecture/platform.md:99` — [The platform is an unprivileged LXC container, not a VM](architecture/platform.md#the-platform-is-an-unprivileged-lxc-container-not-a-vm)
   - `docs/architecture/platform.md:148` — [Submission](architecture/platform.md#submission)
-    - `docs/architecture/platform.md:169` — [Issue #3 is preserved, not reversed](architecture/platform.md#issue-3-is-preserved-not-reversed)
-  - `docs/architecture/platform.md:187` — [Queue and admission](architecture/platform.md#queue-and-admission)
-    - `docs/architecture/platform.md:189` — [The orchestrator polls with its capacity, not for "the next job"](architecture/platform.md#the-orchestrator-polls-with-its-capacity-not-for-the-next-job)
-    - `docs/architecture/platform.md:203` — [Why that second branch is the whole point](architecture/platform.md#why-that-second-branch-is-the-whole-point)
-    - `docs/architecture/platform.md:245` — [Where `required_mib` comes from](architecture/platform.md#where-required_mib-comes-from)
-  - `docs/architecture/platform.md:279` — [Execution](architecture/platform.md#execution)
-  - `docs/architecture/platform.md:324` — [Artifacts and publication](architecture/platform.md#artifacts-and-publication)
-  - `docs/architecture/platform.md:399` — [Status, history and cancellation](architecture/platform.md#status-history-and-cancellation)
-  - `docs/architecture/platform.md:422` — [Security posture](architecture/platform.md#security-posture)
-    - `docs/architecture/platform.md:424` — [What Dom0 holds](architecture/platform.md#what-dom0-holds)
-    - `docs/architecture/platform.md:438` — [What the API holds — and what it deliberately cannot do (#37)](architecture/platform.md#what-the-api-holds--and-what-it-deliberately-cannot-do-37)
-    - `docs/architecture/platform.md:466` — [Why there are no VLAN or memory lease files](architecture/platform.md#why-there-are-no-vlan-or-memory-lease-files)
-    - `docs/architecture/platform.md:491` — [The database lease is a different object](architecture/platform.md#the-database-lease-is-a-different-object)
-    - `docs/architecture/platform.md:504` — [Untrusted input](architecture/platform.md#untrusted-input)
-    - `docs/architecture/platform.md:523` — [Trust boundaries, stated](architecture/platform.md#trust-boundaries-stated)
-  - `docs/architecture/platform.md:631` — [API surface](architecture/platform.md#api-surface)
-  - `docs/architecture/platform.md:695` — [Schema sketch](architecture/platform.md#schema-sketch)
-  - `docs/architecture/platform.md:737` — [Why not Redis, and what would change the answer](architecture/platform.md#why-not-redis-and-what-would-change-the-answer)
-  - `docs/architecture/platform.md:764` — [What this changes in `automation/`](architecture/platform.md#what-this-changes-in-automation)
-  - `docs/architecture/platform.md:803` — [Open questions](architecture/platform.md#open-questions)
-  - `docs/architecture/platform.md:835` — [Prerequisites this design assumes but does not provide](architecture/platform.md#prerequisites-this-design-assumes-but-does-not-provide)
+    - `docs/architecture/platform.md:170` — [Issue #3 is preserved, not reversed](architecture/platform.md#issue-3-is-preserved-not-reversed)
+  - `docs/architecture/platform.md:188` — [Queue and admission](architecture/platform.md#queue-and-admission)
+    - `docs/architecture/platform.md:190` — [The orchestrator polls with its capacity, not for "the next job"](architecture/platform.md#the-orchestrator-polls-with-its-capacity-not-for-the-next-job)
+    - `docs/architecture/platform.md:204` — [Why that second branch is the whole point](architecture/platform.md#why-that-second-branch-is-the-whole-point)
+    - `docs/architecture/platform.md:246` — [Where `required_mib` comes from](architecture/platform.md#where-required_mib-comes-from)
+  - `docs/architecture/platform.md:280` — [Execution](architecture/platform.md#execution)
+  - `docs/architecture/platform.md:325` — [Artifacts and publication](architecture/platform.md#artifacts-and-publication)
+  - `docs/architecture/platform.md:400` — [Status, history and cancellation](architecture/platform.md#status-history-and-cancellation)
+  - `docs/architecture/platform.md:440` — [Security posture](architecture/platform.md#security-posture)
+    - `docs/architecture/platform.md:442` — [What Dom0 holds](architecture/platform.md#what-dom0-holds)
+    - `docs/architecture/platform.md:456` — [What the API holds — and what it deliberately cannot do (#37)](architecture/platform.md#what-the-api-holds--and-what-it-deliberately-cannot-do-37)
+    - `docs/architecture/platform.md:484` — [Why there are no VLAN or memory lease files](architecture/platform.md#why-there-are-no-vlan-or-memory-lease-files)
+    - `docs/architecture/platform.md:509` — [The database lease is a different object](architecture/platform.md#the-database-lease-is-a-different-object)
+    - `docs/architecture/platform.md:522` — [Untrusted input](architecture/platform.md#untrusted-input)
+    - `docs/architecture/platform.md:541` — [Trust boundaries, stated](architecture/platform.md#trust-boundaries-stated)
+  - `docs/architecture/platform.md:649` — [API surface](architecture/platform.md#api-surface)
+  - `docs/architecture/platform.md:713` — [Schema sketch](architecture/platform.md#schema-sketch)
+  - `docs/architecture/platform.md:755` — [Why not Redis, and what would change the answer](architecture/platform.md#why-not-redis-and-what-would-change-the-answer)
+  - `docs/architecture/platform.md:782` — [What this changes in `automation/`](architecture/platform.md#what-this-changes-in-automation)
+  - `docs/architecture/platform.md:821` — [Open questions](architecture/platform.md#open-questions)
+  - `docs/architecture/platform.md:853` — [Prerequisites this design assumes but does not provide](architecture/platform.md#prerequisites-this-design-assumes-but-does-not-provide)
 
 ## `docs/architecture/rdtsc-poc.md`
 
@@ -523,8 +523,8 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/result-schema.md:125` — [4. The specification (DRAFT-018)](architecture/result-schema.md#4-the-specification-draft-018)
     - `docs/architecture/result-schema.md:132` — [4.1 Layout](architecture/result-schema.md#41-layout)
     - `docs/architecture/result-schema.md:303` — [4.1a `cape_results.json`: keys added 2026-11-12](architecture/result-schema.md#41a-cape_resultsjson-keys-added-2026-11-12)
-    - `docs/architecture/result-schema.md:340` — [4.2 The manifest](architecture/result-schema.md#42-the-manifest)
-    - `docs/architecture/result-schema.md:376` — [4.3 The capability envelope](architecture/result-schema.md#43-the-capability-envelope)
+    - `docs/architecture/result-schema.md:351` — [4.2 The manifest](architecture/result-schema.md#42-the-manifest)
+    - `docs/architecture/result-schema.md:387` — [4.3 The capability envelope](architecture/result-schema.md#43-the-capability-envelope)
 
 ## `docs/architecture/routed-egress.md`
 
@@ -553,15 +553,15 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/sample-scope.md:157` — [3. The launch is sandboxd's, not the sample's](architecture/sample-scope.md#3-the-launch-is-sandboxds-not-the-samples)
   - `docs/architecture/sample-scope.md:204` — [4. The wire, and the processes the sample takes over](architecture/sample-scope.md#4-the-wire-and-the-processes-the-sample-takes-over)
     - `docs/architecture/sample-scope.md:206` — [4.1 `network` is the sample's](architecture/sample-scope.md#41-network-is-the-samples)
-    - `docs/architecture/sample-scope.md:235` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
-  - `docs/architecture/sample-scope.md:281` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
-  - `docs/architecture/sample-scope.md:341` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
-  - `docs/architecture/sample-scope.md:366` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
-    - `docs/architecture/sample-scope.md:372` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
-    - `docs/architecture/sample-scope.md:406` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
-    - `docs/architecture/sample-scope.md:455` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
-  - `docs/architecture/sample-scope.md:489` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
-  - `docs/architecture/sample-scope.md:505` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
+    - `docs/architecture/sample-scope.md:245` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
+  - `docs/architecture/sample-scope.md:320` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
+  - `docs/architecture/sample-scope.md:380` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
+  - `docs/architecture/sample-scope.md:405` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
+    - `docs/architecture/sample-scope.md:411` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
+    - `docs/architecture/sample-scope.md:445` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
+    - `docs/architecture/sample-scope.md:494` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
+  - `docs/architecture/sample-scope.md:528` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
+  - `docs/architecture/sample-scope.md:545` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
 
 ## `docs/architecture/screenshots.md`
 
@@ -813,9 +813,9 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/checklists/platform.md:15` — [Project status](checklists/platform.md#project-status)
     - `docs/checklists/platform.md:26` — [Status legend](checklists/platform.md#status-legend)
 - `docs/checklists/platform.md:35` — [M7 — Web platform MVP](checklists/platform.md#m7--web-platform-mvp)
-- `docs/checklists/platform.md:118` — [M8 — Public hardening + legal gate](checklists/platform.md#m8--public-hardening--legal-gate)
-  - `docs/checklists/platform.md:218` — [Known gaps carried from the deployment](checklists/platform.md#known-gaps-carried-from-the-deployment)
-  - `docs/checklists/platform.md:228` — [Testing](checklists/platform.md#testing)
+- `docs/checklists/platform.md:119` — [M8 — Public hardening + legal gate](checklists/platform.md#m8--public-hardening--legal-gate)
+  - `docs/checklists/platform.md:219` — [Known gaps carried from the deployment](checklists/platform.md#known-gaps-carried-from-the-deployment)
+  - `docs/checklists/platform.md:229` — [Testing](checklists/platform.md#testing)
 
 ## `docs/checklists/ubuntu.md`
 
@@ -1570,12 +1570,12 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/runbooks/17-deploy-own-identity.md:384` — [8. Make the first account](runbooks/17-deploy-own-identity.md#8-make-the-first-account)
   - `docs/runbooks/17-deploy-own-identity.md:406` — [9. Sign in through the tunnel](runbooks/17-deploy-own-identity.md#9-sign-in-through-the-tunnel)
     - `docs/runbooks/17-deploy-own-identity.md:431` — [9a. Enrol the second factor](runbooks/17-deploy-own-identity.md#9a-enrol-the-second-factor)
-    - `docs/runbooks/17-deploy-own-identity.md:457` — [9b. Sign out, and confirm the session is really gone](runbooks/17-deploy-own-identity.md#9b-sign-out-and-confirm-the-session-is-really-gone)
-  - `docs/runbooks/17-deploy-own-identity.md:501` — [10. The cut-over — remove Access](runbooks/17-deploy-own-identity.md#10-the-cut-over--remove-access)
-  - `docs/runbooks/17-deploy-own-identity.md:530` — [11. Retire the mTLS listener](runbooks/17-deploy-own-identity.md#11-retire-the-mtls-listener)
-  - `docs/runbooks/17-deploy-own-identity.md:575` — [12. One full analysis](runbooks/17-deploy-own-identity.md#12-one-full-analysis)
-  - `docs/runbooks/17-deploy-own-identity.md:676` — [Rollback](runbooks/17-deploy-own-identity.md#rollback)
-  - `docs/runbooks/17-deploy-own-identity.md:703` — [Known gaps](runbooks/17-deploy-own-identity.md#known-gaps)
+    - `docs/runbooks/17-deploy-own-identity.md:459` — [9b. Sign out, and confirm the session is really gone](runbooks/17-deploy-own-identity.md#9b-sign-out-and-confirm-the-session-is-really-gone)
+  - `docs/runbooks/17-deploy-own-identity.md:503` — [10. The cut-over — remove Access](runbooks/17-deploy-own-identity.md#10-the-cut-over--remove-access)
+  - `docs/runbooks/17-deploy-own-identity.md:532` — [11. Retire the mTLS listener](runbooks/17-deploy-own-identity.md#11-retire-the-mtls-listener)
+  - `docs/runbooks/17-deploy-own-identity.md:577` — [12. One full analysis](runbooks/17-deploy-own-identity.md#12-one-full-analysis)
+  - `docs/runbooks/17-deploy-own-identity.md:678` — [Rollback](runbooks/17-deploy-own-identity.md#rollback)
+  - `docs/runbooks/17-deploy-own-identity.md:705` — [Known gaps](runbooks/17-deploy-own-identity.md#known-gaps)
 
 ## `docs/runbooks/18-deploy-with-makefile.md`
 
@@ -1605,21 +1605,21 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 - `docs/runbooks/18-deploy-with-makefile.md:1223` — [4. `make web_sandbox` — the re-run path, on the real platform](runbooks/18-deploy-with-makefile.md#4-make-web_sandbox--the-re-run-path-on-the-real-platform)
   - `docs/runbooks/18-deploy-with-makefile.md:1335` — [4b. Satisfy the guard, then the re-run](runbooks/18-deploy-with-makefile.md#4b-satisfy-the-guard-then-the-re-run)
 - `docs/runbooks/18-deploy-with-makefile.md:1434` — [5. `make sandboxd`](runbooks/18-deploy-with-makefile.md#5-make-sandboxd)
-  - `docs/runbooks/18-deploy-with-makefile.md:1478` — [5b. Start the daemon and run one Ubuntu job](runbooks/18-deploy-with-makefile.md#5b-start-the-daemon-and-run-one-ubuntu-job)
-- `docs/runbooks/18-deploy-with-makefile.md:1779` — [6. The guests: `*_analysis_vm`, `modify_*`, `setup_hooks_*`](runbooks/18-deploy-with-makefile.md#6-the-guests-_analysis_vm-modify_-setup_hooks_)
-  - `docs/runbooks/18-deploy-with-makefile.md:1801` — [6a. Back up what the targets will replace](runbooks/18-deploy-with-makefile.md#6a-back-up-what-the-targets-will-replace)
-  - `docs/runbooks/18-deploy-with-makefile.md:1823` — [6b. Windows](runbooks/18-deploy-with-makefile.md#6b-windows)
-  - `docs/runbooks/18-deploy-with-makefile.md:2293` — [6c. Ubuntu](runbooks/18-deploy-with-makefile.md#6c-ubuntu)
-- `docs/runbooks/18-deploy-with-makefile.md:2623` — [WORKSTATION, in evasion-tests/. site.conf is untracked](runbooks/18-deploy-with-makefile.md#workstation-in-evasion-tests-siteconf-is-untracked)
-- `docs/runbooks/18-deploy-with-makefile.md:2657` — [DOM0 (Xen), as root. Two reboots: plain kernel, then Xen once, then it would be the plain kernel again](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-two-reboots-plain-kernel-then-xen-once-then-it-would-be-the-plain-kernel-again)
-- `docs/runbooks/18-deploy-with-makefile.md:2662` — [DOM0 (no Xen), as root](runbooks/18-deploy-with-makefile.md#dom0-no-xen-as-root)
-- `docs/runbooks/18-deploy-with-makefile.md:2667` — [DOM0 (Xen), as root. Back on Xen once; put Xen back as the default now](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-back-on-xen-once-put-xen-back-as-the-default-now)
-- `docs/runbooks/18-deploy-with-makefile.md:2693` — [DOM0 (Xen), as root. Rewrites the two test cfgs site.conf names; keeps the old ones beside them](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-rewrites-the-two-test-cfgs-siteconf-names-keeps-the-old-ones-beside-them)
-- `docs/runbooks/18-deploy-with-makefile.md:2703` — [DOM0 (Xen), as root, sandboxd stopped. Snapshot, restore, 30 s of DRAKVUF, teardown](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-sandboxd-stopped-snapshot-restore-30-s-of-drakvuf-teardown)
-- `docs/runbooks/18-deploy-with-makefile.md:2769` — [WORKSTATION, in evasion-tests/. Reboots Dom0 twice; the platform is down meanwhile.](runbooks/18-deploy-with-makefile.md#workstation-in-evasion-tests-reboots-dom0-twice-the-platform-is-down-meanwhile)
-- `docs/runbooks/18-deploy-with-makefile.md:2770` — [No tmux and no display in this container: nohup, VNC=0, and a log to follow](runbooks/18-deploy-with-makefile.md#no-tmux-and-no-display-in-this-container-nohup-vnc0-and-a-log-to-follow)
-- `docs/runbooks/18-deploy-with-makefile.md:2782` — [DOM0 (Xen), as root. Read-only](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-read-only)
-- `docs/runbooks/18-deploy-with-makefile.md:2816` — [DOM0 (Xen), as root](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root)
+  - `docs/runbooks/18-deploy-with-makefile.md:1479` — [5b. Start the daemon and run one Ubuntu job](runbooks/18-deploy-with-makefile.md#5b-start-the-daemon-and-run-one-ubuntu-job)
+- `docs/runbooks/18-deploy-with-makefile.md:1780` — [6. The guests: `*_analysis_vm`, `modify_*`, `setup_hooks_*`](runbooks/18-deploy-with-makefile.md#6-the-guests-_analysis_vm-modify_-setup_hooks_)
+  - `docs/runbooks/18-deploy-with-makefile.md:1802` — [6a. Back up what the targets will replace](runbooks/18-deploy-with-makefile.md#6a-back-up-what-the-targets-will-replace)
+  - `docs/runbooks/18-deploy-with-makefile.md:1824` — [6b. Windows](runbooks/18-deploy-with-makefile.md#6b-windows)
+  - `docs/runbooks/18-deploy-with-makefile.md:2294` — [6c. Ubuntu](runbooks/18-deploy-with-makefile.md#6c-ubuntu)
+- `docs/runbooks/18-deploy-with-makefile.md:2624` — [WORKSTATION, in evasion-tests/. site.conf is untracked](runbooks/18-deploy-with-makefile.md#workstation-in-evasion-tests-siteconf-is-untracked)
+- `docs/runbooks/18-deploy-with-makefile.md:2659` — [DOM0 (Xen), as root. Two reboots: plain kernel, then Xen once, then it would be the plain kernel again](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-two-reboots-plain-kernel-then-xen-once-then-it-would-be-the-plain-kernel-again)
+- `docs/runbooks/18-deploy-with-makefile.md:2664` — [DOM0 (no Xen), as root](runbooks/18-deploy-with-makefile.md#dom0-no-xen-as-root)
+- `docs/runbooks/18-deploy-with-makefile.md:2669` — [DOM0 (Xen), as root. Back on Xen once; put Xen back as the default now](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-back-on-xen-once-put-xen-back-as-the-default-now)
+- `docs/runbooks/18-deploy-with-makefile.md:2695` — [DOM0 (Xen), as root. Rewrites the two test cfgs site.conf names; keeps the old ones beside them](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-rewrites-the-two-test-cfgs-siteconf-names-keeps-the-old-ones-beside-them)
+- `docs/runbooks/18-deploy-with-makefile.md:2705` — [DOM0 (Xen), as root, sandboxd stopped. Snapshot, restore, 30 s of DRAKVUF, teardown](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-sandboxd-stopped-snapshot-restore-30-s-of-drakvuf-teardown)
+- `docs/runbooks/18-deploy-with-makefile.md:2771` — [WORKSTATION, in evasion-tests/. Reboots Dom0 twice; the platform is down meanwhile.](runbooks/18-deploy-with-makefile.md#workstation-in-evasion-tests-reboots-dom0-twice-the-platform-is-down-meanwhile)
+- `docs/runbooks/18-deploy-with-makefile.md:2772` — [No tmux and no display in this container: nohup, VNC=0, and a log to follow](runbooks/18-deploy-with-makefile.md#no-tmux-and-no-display-in-this-container-nohup-vnc0-and-a-log-to-follow)
+- `docs/runbooks/18-deploy-with-makefile.md:2784` — [DOM0 (Xen), as root. Read-only](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root-read-only)
+- `docs/runbooks/18-deploy-with-makefile.md:2818` — [DOM0 (Xen), as root](runbooks/18-deploy-with-makefile.md#dom0-xen-as-root)
 
 ## `docs/runbooks/19-gpu-passthrough.md`
 
@@ -1632,6 +1632,15 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/runbooks/19-gpu-passthrough.md:150` — [5. sandboxd](runbooks/19-gpu-passthrough.md#5-sandboxd)
   - `docs/runbooks/19-gpu-passthrough.md:189` — [6. The platform — Candidate](runbooks/19-gpu-passthrough.md#6-the-platform--candidate)
   - `docs/runbooks/19-gpu-passthrough.md:207` — [7. Taking it out again](runbooks/19-gpu-passthrough.md#7-taking-it-out-again)
+
+## `docs/runbooks/20-deploy-fixes-20261224.md`
+
+- `docs/runbooks/20-deploy-fixes-20261224.md:1` — [20. Deploy the fixes of 2026-12-24](runbooks/20-deploy-fixes-20261224.md#20-deploy-the-fixes-of-2026-12-24)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:11` — [1. Commit and push, innermost first](runbooks/20-deploy-fixes-20261224.md#1-commit-and-push-innermost-first)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:21` — [2. Dom0](runbooks/20-deploy-fixes-20261224.md#2-dom0)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:60` — [3. The platform VM](runbooks/20-deploy-fixes-20261224.md#3-the-platform-vm)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:80` — [4. One job of each kind](runbooks/20-deploy-fixes-20261224.md#4-one-job-of-each-kind)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:89` — [5. What behaves differently](runbooks/20-deploy-fixes-20261224.md#5-what-behaves-differently)
 
 ## `docs/workflow-ci.md`
 
@@ -1665,4 +1674,4 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 
 ---
 
-*1511 headings across 48 documents.*
+*1517 headings across 49 documents.*

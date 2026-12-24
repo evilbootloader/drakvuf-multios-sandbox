@@ -70,6 +70,27 @@
     if (terminal.has(payload.state)) source.close();
   });
 
+  // Refused (429 or 503: too many streams open) or gone for good: EventSource
+  // does not retry then, and the page would sit on a stale state. Ask for the
+  // job instead. The state is compared first because refresh() also swaps the
+  // live console.
+  source.addEventListener("error", function () {
+    if (source.readyState !== EventSource.CLOSED || terminal.has(state)) return;
+    var timer = window.setInterval(function () {
+      fetch("/api/v1/jobs/" + encodeURIComponent(jobId))
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (job) {
+          if (!job || !job.state || job.state === state) return;
+          state = job.state;
+          refresh();
+          if (!terminal.has(state)) return;
+          window.clearInterval(timer);
+          document.dispatchEvent(new CustomEvent("sandbox:balance-stale"));
+        })
+        .catch(function () { /* the next tick asks again */ });
+    }, 15000);
+  });
+
   function refresh() {
     if (pending) return; // States, not increments: the next frame re-reads.
     pending = true;

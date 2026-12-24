@@ -20,12 +20,12 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from urllib.parse import quote
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import loading
 from . import manifest as manifest_schema
 from . import objects
 
@@ -146,24 +146,26 @@ def _read(key: str) -> bytes | None:
     return bytes(out)
 
 
-def _fetch(key: str) -> LoadedIndex:
+def _fetch(key: str) -> tuple[LoadedIndex, int | None]:
     try:
         raw = _read(key)
     except Exception as exc:  # noqa: BLE001 - the page must render regardless
         log.warning("screenshot index %s could not be read: %s", key, exc)
         return LoadedIndex(error="screenshots.json could not be read from "
-                                 "the store")
+                                 "the store"), None
     if raw is None:
         return LoadedIndex(error=f"screenshots.json is over {MAX_INDEX_BYTES} "
-                                 "bytes and was not read")
-    return parse_index(raw)
+                                 "bytes and was not read"), 1024
+    return parse_index(raw), len(raw) * 5
 
 
-@lru_cache(maxsize=32)
 def _load(key: str, sha256: str) -> LoadedIndex:
     """One parsed index per (object, digest) -- the `report._load` shape: a
     retried attempt writes a different digest, so an entry never goes stale."""
-    return _fetch(key)
+    try:
+        return loading.shelf.get((key, sha256), lambda: _fetch(key))
+    except loading.Busy as exc:
+        return LoadedIndex(error=str(exc))
 
 
 # --- the strip -------------------------------------------------------------
@@ -221,7 +223,7 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str,
                   if a.name == INDEX_NAME), None)
     if entry is not None:
         key = objects.result_prefix(job_id, key_prefix) + INDEX_NAME
-        loaded = _load(key, entry.sha256) if entry.sha256 else _fetch(key)
+        loaded = _load(key, entry.sha256) if entry.sha256 else _fetch(key)[0]
     index = loaded.index
 
     interval = index.interval if index else None

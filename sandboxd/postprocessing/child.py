@@ -81,6 +81,9 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
     result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample),
                         timeout=timeout, what="postprocess")
     tail = _tail(result.stderr)
+    if result.truncated:
+        # Its last lines, which are read below, are kept (proc.KEEP_LAST)
+        log.warning("postprocessing of %s printed more than is kept of it", analysis_dir.name)
     peak = _peak_mib(result.stdout)
     if peak is not None:
         log.info("postprocessing of %s: peak RSS %d MiB of the %d MiB limit",

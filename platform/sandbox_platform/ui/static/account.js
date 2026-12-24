@@ -11,6 +11,8 @@
     var startBtn = document.getElementById("totp-start");
     if (!startBtn) { return; }
 
+    var startForm = document.getElementById("totp-start-form");
+    var enrolPassword = document.getElementById("enrol-password");
     var state = document.getElementById("totp-state");
     var enrolBox = document.getElementById("totp-enrol");
     var secretEl = document.getElementById("totp-secret");
@@ -145,21 +147,28 @@
             enrolBox.hidden = false;
             startBtn.textContent = "Start again";
         }
-        startBtn.hidden = false;
+        startForm.hidden = false;
     }());
 
     /* **Minting is behind a press.** /totp/enrol replaces an unconfirmed
      * secret, so anything calling it without being asked destroys an enrolment
-     * somebody may be halfway through. */
-    startBtn.addEventListener("click", async function () {
+     * somebody may be halfway through. The password goes with it, as for
+     * turning the factor off: a stolen cookie must not add its holder's. */
+    startForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
         startBtn.disabled = true;
-        var r = await post("/api/v1/auth/totp/enrol");
+        var r = await post("/api/v1/auth/totp/enrol", { password: enrolPassword.value });
         startBtn.disabled = false;
         if (r.ok) {
+            enrolPassword.value = "";
             showSecret(await r.json());
             startBtn.textContent = "Start again";
             say("Add the key to your authenticator, then enter the code it"
                 + " shows.");
+            return;
+        }
+        if (r.status === 429) {
+            say("Too many attempts. Wait a few minutes and try again.", true);
             return;
         }
         say(await detailOf(r) || "Could not start enrolment.", true);
@@ -177,13 +186,17 @@
              * the button with it -- re-enrolling from here is refused by the
              * server now that the secret is confirmed. */
             secretEl.textContent = "";
-            startBtn.hidden = true;
+            startForm.hidden = true;
             disableForm.hidden = false;
             regenForm.hidden = false;
             state.textContent = "Two-factor authentication is ON.";
             showCodes((await r.json()).recovery_codes);
             showRemaining();
             say("Enabled. You will be asked for a code next time you sign in.");
+            return;
+        }
+        if (r.status === 429) {
+            say("Too many attempts. Wait a few minutes and try again.", true);
             return;
         }
         say(await detailOf(r) || "That code was not accepted.", true);
@@ -209,7 +222,7 @@
              * to REPLACE a lost authenticator, and a page that then has no way
              * back on is a page they have to know to reload. */
             startBtn.textContent = "Set up";
-            startBtn.hidden = false;
+            startForm.hidden = false;
             say("Turned off. The recovery codes were destroyed with it.");
             return;
         }

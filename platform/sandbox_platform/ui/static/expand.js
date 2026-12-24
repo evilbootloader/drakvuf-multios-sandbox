@@ -90,6 +90,32 @@
     toggle(row.dataset.x);
   });
 
+  // htmx swaps nothing in for a refusal, so without this a tab, a panel or a
+  // "show more" the server was too busy for (503) looks like one that is empty.
+  document.addEventListener("htmx:responseError", function (event) {
+    var target = event.detail.target, xhr = event.detail.xhr, why;
+    try { why = JSON.parse(xhr.responseText).detail; } catch (e) { why = null; }
+    var said = "Could not load this: " + (typeof why === "string" ? why : "status " + xhr.status) + ".";
+    var panel = target.closest(".xrow");
+    if (panel && target.classList.contains("xbody")) {
+      delete panel.dataset.loaded;
+      target.textContent = said + " Close and open it again.";
+      return;
+    }
+    forget();
+    var note = document.createElement("p");
+    note.className = "note danger";
+    note.setAttribute("role", "alert");
+    note.dataset.refused = "1";
+    note.textContent = said;
+    (target.closest(".window") || target).before(note);
+  });
+  document.addEventListener("htmx:afterSwap", forget);
+
+  function forget() {
+    document.querySelectorAll("[data-refused]").forEach(function (note) { note.remove(); });
+  }
+
   // Escape closes the panel the focus is in.
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;

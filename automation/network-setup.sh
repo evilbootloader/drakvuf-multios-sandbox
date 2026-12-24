@@ -804,6 +804,15 @@ iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_IN_CHAIN"
 # first boot after this lands is the case to check.
 iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
 
+# A clone speaks for an address of its own VLAN only (2026-12-24). The two
+# rules between clones are in FORWARD, and Dom0 answers on INPUT and OUTPUT:
+# a packet with another VLAN's source made tor and FakeNet send their answer
+# to that VLAN's clone, an offline one included, and into its report. raw
+# comes before connection tracking, so it leaves no trace there either.
+# DHCP's 0.0.0.0 passes: rpfilter lets it through to the broadcast address.
+iptables -t raw -C PREROUTING -i "$ANALYSIS_BRIDGE.+" -m rpfilter --invert -j DROP 2>/dev/null ||
+    iptables -t raw -A PREROUTING -i "$ANALYSIS_BRIDGE.+" -m rpfilter --invert -j DROP
+
 # --- Section 8: IPv6 ----------------------------------------------------
 
 # Everything above is iptables, and iptables is IPv4 only. Without this

@@ -141,6 +141,40 @@ def test_no_multi_object_delete(front, probe):
                     Delete={"Objects": [{"Key": probe}]}) == "403 403"
 
 
+def _signed_delete(spelling: str, key: str) -> tuple[int, str]:
+    """DeleteObjects signed with the API's key pair, its parameter sent as `spelling`.
+
+    The signature covers the canonical, decoded name, so one signature is right
+    for every spelling. `http.client`, because it sends the target as given.
+    """
+    import base64
+    import hashlib
+    from http.client import HTTPConnection, HTTPSConnection
+    from urllib.parse import urlsplit
+
+    from botocore.auth import S3SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
+    body = f"<Delete><Object><Key>{key}</Key></Object></Delete>".encode()
+    request = AWSRequest("POST", f"{FRONT}/{S3_BUCKET}", params={"delete": ""}, data=body, headers={
+        "Content-MD5": base64.b64encode(hashlib.md5(body).digest()).decode()})
+    S3SigV4Auth(Credentials(os.environ["S3_ACCESS_KEY"], os.environ["S3_SECRET_KEY"]), "s3", os.environ["S3_REGION"]).add_auth(request)
+    at = urlsplit(FRONT)
+    connection = (HTTPSConnection(at.netloc, context=FRONT_CA if _CA else None) if at.scheme == "https"
+                  else HTTPConnection(at.netloc))
+    connection.request("POST", f"/{S3_BUCKET}?{spelling}", body, dict(request.headers))
+    answer = connection.getresponse()
+    return answer.status, answer.read().decode(errors="replace")
+
+
+@pytest.mark.parametrize("spelling", ["delete=", "delete", "%64elete=", "d%65lete=", "%64%65%6C%65%74%65", "x=1&%64elete="])
+def test_no_multi_object_delete_in_any_spelling(front, probe, spelling):
+    """Garage decodes parameter names and nginx's pattern does not (finding 20 of 2026-12-24)."""
+    status, text = _signed_delete(spelling, probe)
+    assert status == 403 and "<Code>" not in text, "it reached the store"
+    assert front.head_object(Bucket=S3_BUCKET, Key=probe)["ContentLength"] == 64
+
+
 def test_no_server_side_copy(front, probe):
     """CopyObject turns one object's read into another object's write, and it
     is what CVE-2026-97731 reached through MinIO's unsigned-header gap."""

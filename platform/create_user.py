@@ -89,7 +89,8 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
     because the old one was typed wrong five minutes ago is indistinguishable
     from a password that did not take.
 
-    **`totp_*` is deliberately untouched.** A second factor is not a password
+    **A confirmed second factor is deliberately untouched**, and an enrolment
+    nobody finished is dropped, as the reset route does. A second factor is not a password
     and this verb does not claim to be a recovery path for one -- if it wiped
     the secret, "set a password" would quietly become "remove MFA", which is
     the sentence an attacker with shell on the DomU would most like to be true.
@@ -111,6 +112,25 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
 
     owner = existing[0]
 
+    # **Who can reset this password is part of setting it** (finding 19 of
+    # 2026-12-24). Signup takes an address on trust, so the Telegram account
+    # linked here may belong to a stranger who claimed it first, and whoever
+    # holds that one sets the next password. Never kept without being asked.
+    cur.execute("SELECT telegram_user_id FROM identities WHERE id = %s", (owner,))
+    linked = cur.fetchone()[0]
+    if linked is not None and args.telegram_id is None \
+            and not (args.keep_telegram or args.unlink_telegram):
+        sys.exit(f"nothing changed: {email} is linked to Telegram user {linked},"
+                 f" who can reset the password you are setting. Repeat with"
+                 f"\n  --telegram-id ID     to link the owner's own account instead"
+                 f"\n  --unlink-telegram    to link none"
+                 f"\n  --keep-telegram      if {linked} is the owner's")
+
+    # A code that account was already sent would do the same. First of all
+    # writes, in the order the reset route takes these rows.
+    cur.execute("UPDATE verification_tokens SET used_at = now()"
+                " WHERE owner = %s AND used_at IS NULL", (owner,))
+
     if args.telegram_id is not None:
         # Checked before writing, for the reason the create path checks
         # `access_subject`: `telegram_user_id` is UNIQUE, so a value another
@@ -124,12 +144,6 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
         if held is not None and held[0] != owner:
             sys.exit(f"another identity is already linked to Telegram user"
                      f" {args.telegram_id}")
-        cur.execute(
-            "UPDATE identities"
-            "   SET telegram_user_id = %s, telegram_verified_at = now()"
-            " WHERE id = %s",
-            (args.telegram_id, owner),
-        )
 
     cur.execute(
         """
@@ -141,12 +155,26 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
                     password_changed_at = now(),
                     failed_attempts = 0,
                     last_failed_at = NULL,
-                    locked_until = NULL
+                    locked_until = NULL,
+                    totp_secret = CASE WHEN tenant_credentials.totp_confirmed_at
+                                            IS NOT NULL
+                                       THEN tenant_credentials.totp_secret END
           RETURNING totp_confirmed_at IS NOT NULL
         """,
         (owner, hashed),
     )
     mfa = cur.fetchone()[0]
+
+    # After the credentials row: the order of locks sessions.py names, without
+    # which this and a login of the same person can wait for each other.
+    if args.telegram_id is not None or args.unlink_telegram:
+        cur.execute(
+            "UPDATE identities"
+            "   SET telegram_user_id = %s::bigint, telegram_verified_at ="
+            "       CASE WHEN %s::bigint IS NOT NULL THEN now() END"
+            " WHERE id = %s",
+            (args.telegram_id, args.telegram_id, owner),
+        )
 
     # **Revoking is the point, not a courtesy** -- the same reason the reset
     # route does it. An operator setting a password by hand is usually doing it
@@ -167,13 +195,12 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
     print(f"  sessions ended  {revoked}")
     print(f"  second factor   {'still enrolled -- they will be asked for a code'
                                if mfa else 'none'}")
-    if args.telegram_id is None:
-        cur.execute(
-            "SELECT telegram_user_id FROM identities WHERE id = %s", (owner,)
-        )
-        if cur.fetchone()[0] is None:
-            print("  telegram linked no -- password reset will not work for"
-                  " this account; pass --telegram-id to fix that")
+    now_linked = args.telegram_id or (None if args.unlink_telegram else linked)
+    if linked is not None and now_linked != linked:
+        print(f"  telegram        no longer linked to {linked}")
+    print(f"  telegram linked {now_linked}" if now_linked is not None else
+          "  telegram linked no -- password reset will not work for"
+          " this account; pass --telegram-id to fix that")
     return 0
 
 
@@ -198,6 +225,15 @@ def main() -> int:
              "creating one; for the accounts migration 0009 seeded from the "
              "Access era, which have no credentials row and cannot reset",
     )
+    link = parser.add_mutually_exclusive_group()
+    link.add_argument(
+        "--keep-telegram", action="store_true",
+        help="with --set-password: the linked Telegram account is the owner's",
+    )
+    link.add_argument(
+        "--unlink-telegram", action="store_true",
+        help="with --set-password: remove the linked Telegram account",
+    )
     # **The one place the two keyspaces may deliberately be joined.**
     #
     # `resolve_tenant` refuses to infer that a signup address and an Access
@@ -217,6 +253,10 @@ def main() -> int:
              "they are the same person",
     )
     args = parser.parse_args()
+    if (args.keep_telegram or args.unlink_telegram) and not args.set_password:
+        parser.error("--keep-telegram and --unlink-telegram go with --set-password")
+    if args.telegram_id is not None and (args.keep_telegram or args.unlink_telegram):
+        parser.error("--telegram-id already says which account is linked")
 
     # The same predicate `SignupRequest` applies, imported rather than repeated:
     # an operator-made account that could not have been made through the route

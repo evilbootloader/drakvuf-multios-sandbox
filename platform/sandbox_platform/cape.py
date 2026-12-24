@@ -33,12 +33,13 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from functools import cached_property, lru_cache
-from typing import Any
+from functools import cached_property
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 
+from . import loading
 from . import manifest as manifest_schema
 from . import objects
 from .enums import MalStatus
@@ -60,12 +61,65 @@ MAX_ITEMS = 20_000
 MAX_DEPTH = 16
 TRUNCATED = "…[truncated]"
 
+# What the report says it leaves out (`Report.incomplete`): entries shown, and
+# characters of each text. Both can come from the sample.
+MAX_INCOMPLETE = 50
+MAX_REASON = 300
+
 
 class _Lenient(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
 Number = int | float
+
+
+def _line(value: object) -> str:
+    """One short line of a text, or "" for anything that is not one."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value[:4 * MAX_REASON].split())
+    return text if len(text) <= MAX_REASON else text[:MAX_REASON - 1] + "…"
+
+
+def _count(value: object) -> int | None:
+    # Bounded, because a number of thousands of digits is a slow one to print
+    return value if type(value) is int and 0 <= value < 1 << 63 else None
+
+
+#: Why YARA did not look at an entry: sandboxd's `scan_error`. Never a reason
+#: to drop the entry, whatever is in it.
+ScanError = Annotated[str, BeforeValidator(
+    lambda v: "" if v is None else _line(v) or "for a reason that could not be read")]
+
+
+@dataclass(frozen=True)
+class Incomplete:
+    """One thing that was cut, skipped or not scanned, by the host (its
+    `incomplete` list) or by this module."""
+    what: str
+    why: str = ""
+    limit: int | None = None
+    count: int | None = None
+
+
+def _left_out(said: object, cuts: dict[str, int | None], errors: dict[str, str]) -> list[Incomplete]:
+    out, bad = [], 0
+    if said is not None and not isinstance(said, list):
+        said, bad = [], 1
+    for entry in said or []:
+        what = _line(entry.get("what")) if isinstance(entry, dict) else ""
+        if what:
+            out.append(Incomplete(what, _line(entry.get("why")), _count(entry.get("limit")), _count(entry.get("count"))))
+        else:
+            bad += 1
+    if bad:
+        out.append(Incomplete("further entries of this list", "they could not be read", count=bad))
+    out += [Incomplete(_line(at) or "the report", "nested deeper than this page reads" if n is None
+                       else "longer than this page reads; the whole list is in cape_results.json",
+                       None if n is None else MAX_ITEMS, n) for at, n in cuts.items()]
+    out += [Incomplete(_line(name), _line(why)) for name, why in errors.items()]
+    return out
 
 
 # --- the sections ------------------------------------------------------------
@@ -330,6 +384,7 @@ class FileFacts(_Lenient):
     sha512: str = ""
     yara: list[YaraHit] = Field(default_factory=list)
     cape_yara: list[YaraHit] = Field(default_factory=list)
+    scan_error: ScanError = ""
 
     @property
     def display_name(self) -> str:
@@ -395,6 +450,7 @@ class Region(_Lenient):
     method: str | None = None
     reason: str | None = None
     target_pid: int | None = None
+    scan_error: ScanError = ""
 
     @property
     def stored_name(self) -> str:
@@ -407,6 +463,7 @@ class ProcMemory(_Lenient):
     proc_path: str = ""
     yara: list[YaraHit] = Field(default_factory=list)
     address_space: list[Region] = Field(default_factory=list)
+    scan_error: ScanError = ""
 
 
 class Section(_Lenient):
@@ -760,7 +817,7 @@ class Report:
     """The sections the page renders, each validated on its own and cut to
     the sample's processes."""
 
-    def __init__(self, document: dict):
+    def __init__(self, document: dict, cuts: dict[str, int | None] | None = None):
         self.section_errors: dict[str, str] = {}
         behavior = document.get("behavior") if isinstance(document.get("behavior"), dict) else {}
 
@@ -842,6 +899,9 @@ class Report:
         if self.trace_split.sample is not None and self.trace_split.processes > len(self.sample_seqids):
             self.summary = self._summary_from_sample()
         self.summary = _autostart_first(self.summary)
+
+        left_out = _left_out(document.get("incomplete"), cuts or {}, self.section_errors)
+        self.incomplete, self.incomplete_more = left_out[:MAX_INCOMPLETE], len(left_out[MAX_INCOMPLETE:])
 
     # -- validation, a section at a time -----------------------------------------
 
@@ -1304,67 +1364,96 @@ def layout(roots: list[Node], root_seqids: set[int], total: int) -> Diagram:
 class Loaded:
     """A report, or the sentence for its absence. `absent` is the ordinary
     case for a run from before the CAPE chain; `error` is set only when the
-    run did produce a report this module could not use."""
+    run did produce a report this module could not use. `again` with it when
+    that says nothing about the report: another try may well read it."""
     report: Report | None = None
     error: str | None = None
+    again: bool = False
 
     @property
     def absent(self) -> bool:
         return self.report is None and self.error is None
 
 
-def _bound(value: object, depth: int = 0) -> object:
-    """Cut every string and list to the limits, recursively, before parsing."""
+def _bound(value: object, depth: int = 0, cuts: dict[str, int | None] | None = None, at: str = "") -> object:
+    """Cut every string and list to the limits, recursively, before parsing.
+    A cut string says so itself; of a list or map, `cuts` gets its place and
+    how many entries went, None for what was nested too deep."""
+    cuts = {} if cuts is None else cuts
     if depth > MAX_DEPTH:
+        if isinstance(value, list | dict) and value and len(cuts) < MAX_INCOMPLETE:
+            cuts.setdefault(at, None)
         return None
     if isinstance(value, str):
         return value if len(value) <= MAX_STRING else value[:MAX_STRING] + TRUNCATED
+    if isinstance(value, list | dict) and len(value) > MAX_ITEMS and (at in cuts or len(cuts) < MAX_INCOMPLETE):
+        cuts[at] = (cuts.get(at) or 0) + len(value) - MAX_ITEMS
     if isinstance(value, list):
-        return [_bound(v, depth + 1) for v in value[:MAX_ITEMS]]
+        return [_bound(v, depth + 1, cuts, at) for v in value[:MAX_ITEMS]]
     if isinstance(value, dict):
-        return {str(k)[:256]: _bound(v, depth + 1) for k, v in list(value.items())[:MAX_ITEMS]}
+        return {str(k)[:256]: _bound(v, depth + 1, cuts, f"{at}.{str(k)[:64]}" if at else str(k)[:64])
+                for k, v in list(value.items())[:MAX_ITEMS]}
     return value
 
 
-def parse(raw: bytes) -> Loaded:
+def parse(raw: bytes | bytearray) -> Loaded:
     """Bytes of cape_results.json to a Report, or the reason there is none.
     Pure: `tests/test_cape.py` drives it with real shapes and hostile ones."""
     try:
         document = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         return Loaded(error=f"cape_results.json is not JSON: {exc}")
     if not isinstance(document, dict):
         return Loaded(error="cape_results.json is not a JSON object")
-    bounded = _bound(document)
+    cuts: dict[str, int | None] = {}
+    document = _bound(document, cuts=cuts)
     try:
-        return Loaded(report=Report(bounded))
+        return Loaded(report=Report(document, cuts))
     except Exception as exc:  # noqa: BLE001 - a page renders the sentence, never a 500
         log.warning("cape_results.json unusable: %s", exc)
         return Loaded(error=f"cape_results.json could not be read: {type(exc).__name__}")
 
 
-def _read(key: str) -> bytes | None:
+def _read(key: str) -> bytearray | None:
     """At most MAX_RESULTS_BYTES of one object, or None past the cap."""
     out = bytearray()
     for chunk in objects.chunks(key):
         out += chunk
         if len(out) > MAX_RESULTS_BYTES:
             return None
-    return bytes(out)
+    return out
 
 
-@lru_cache(maxsize=8)
-def _load(key: str, sha256: str) -> Loaded:
-    """One parsed report per (object, digest): a retried run's new report at
-    the same key is a new entry, and an entry never goes stale."""
+def _too_large(size: int | None = None) -> Loaded:
+    """Said as what it is: refused for its size, which is not an empty report."""
+    much = f"{size / 2**20:.1f} MiB" if size else f"over {MAX_RESULTS_BYTES >> 20} MiB"
+    return Loaded(error=f"cape_results.json is {much} and this page reads {MAX_RESULTS_BYTES >> 20} MiB at most,"
+                        " so none of its findings are shown here")
+
+
+#: Bytes a parsed report keeps per byte of its document (measured 2.0 to 3.0).
+WEIGHT = 3
+
+
+def _fetch(key: str) -> tuple[Loaded, int | None]:
     try:
         raw = _read(key)
     except Exception as exc:  # noqa: BLE001 - the page must render regardless
         log.warning("report %s could not be read: %s", key, exc)
-        return Loaded(error="cape_results.json could not be read from the store")
+        return Loaded(error="cape_results.json could not be read from the store", again=True), None
     if raw is None:
-        return Loaded(error=f"cape_results.json is over {MAX_RESULTS_BYTES} bytes and was not read")
-    return parse(raw)
+        return _too_large(), 1024
+    loaded = parse(raw)
+    return loaded, len(raw) * WEIGHT if loaded.report else 1024
+
+
+def _load(key: str, sha256: str) -> Loaded:
+    """One parsed report per (object, digest): a retried run's new report at
+    the same key is a new entry, and an entry never goes stale."""
+    try:
+        return loading.shelf.get((key, sha256), lambda: _fetch(key))
+    except loading.Busy as exc:
+        return Loaded(error=str(exc), again=True)
 
 
 def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Loaded:
@@ -1376,6 +1465,8 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
     entry = next((a for a in parsed.artifacts if a.name == RESULTS_NAME), None)
     if entry is None or not entry.sha256:
         return Loaded()
+    if entry.size_bytes is not None and entry.size_bytes > MAX_RESULTS_BYTES:
+        return _too_large(entry.size_bytes)
     return _load(objects.result_prefix(job_id, key_prefix) + RESULTS_NAME, entry.sha256)
 
 

@@ -75,7 +75,6 @@ def job_with(conn, put_object, objects: dict[str, bytes], *,
     )
     for name, body in objects.items():
         put_object(f"results/{job_id}/{name}", body)
-    SS._load.cache_clear()
     return job_id
 
 

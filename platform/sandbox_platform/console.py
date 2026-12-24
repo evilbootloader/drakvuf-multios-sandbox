@@ -236,7 +236,7 @@ registry = Registry()
 
 
 async def pump(source, sink, session: Session, *, mark_input: bool = False,
-               closes_session: bool = True):
+               closes_session: bool = True, on_input=None):
     """Move bytes one way until either side stops.
 
     **This is the whole relay.** It does not know what RFB is. It reads a
@@ -250,6 +250,11 @@ async def pump(source, sink, session: Session, *, mark_input: bool = False,
     automated one, because a person made choices that changed what happened.
     Two reports that look alike must not describe different experiments.
 
+    `on_input` is awaited BEFORE the first such frame goes on, and nothing goes
+    on if it raises. Recording it when the viewing ended lost it whenever the
+    viewing did not end in good order: a trace ending under a moving mouse did
+    that in 24 of 60 runs (finding 26 of 2026-12-24).
+
     `closes_session` is False on the BROWSER direction, so a viewer closing
     their tab does not end a session the worker is still holding -- that is
     what lets them come back to a running analysis. The worker direction keeps
@@ -260,7 +265,9 @@ async def pump(source, sink, session: Session, *, mark_input: bool = False,
             data = await source()
             if data is None:
                 break
-            if mark_input and data:
+            if mark_input and data and not session.interacted:
+                if on_input is not None:
+                    await on_input()
                 session.interacted = True
             await sink(data)
     finally:

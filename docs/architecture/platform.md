@@ -160,8 +160,9 @@ Sample bytes never touch the platform server's filesystem.
    streams it to compute SHA-256, and runs the type detection. Then it
    applies the admission checks `analysis-pipeline.md` already specifies, all
    before any clone exists:
-   - size cap → `rejected` / `rejected_size`
-   - empty or unreadable → `rejected` / `unreadable`
+   - size cap, and the stored size is the declared one → `rejected` / `rejected_size`
+   - nothing under the key, as a full store leaves it → `rejected` / `not_stored`
+   - empty → `rejected` / `unreadable`
    - detected type contradicts `target_os` → `rejected` / `unsupported_type`
 
    Passing moves the job `admitted` → `queued`.
@@ -402,6 +403,23 @@ The browser reads `GET /api/v1/jobs/<id>` for polling, or subscribes to
 `GET /api/v1/jobs/<id>/events` for server-sent events backed by Postgres
 `LISTEN`/`NOTIFY`. History and search are ordinary queries against the jobs
 table — which is the property a queue-only store would not have given.
+
+**What one caller can hold open is bounded**, because the same process takes
+Dom0's heartbeats and a lease lasts 120 s. The streams have the two limits in
+the route table; every connection has the listener's own
+(`platform/sandbox_platform/server.py`, two flags in the `sandbox-api` unit):
+1024 in all, 10 s for the TLS handshake, 30 s for a request to arrive, 120 s
+for a client to read. At 1024 the connection that has kept the server waiting
+longest is closed, so silent connections cannot keep a heartbeat out. The
+numbers are in `config.py`.
+
+**A request body has a limit** (`app.BodyLimit`, 2026-12-24): 64 KiB, answered
+with 413 before any of it is kept. FastAPI reads the body before it runs the
+credential check, so without the limit whoever reached the port chose how much
+memory the service used. A worker may send 4 MiB (`/complete` names up to 1,024
+artifacts), only with a declared length and only once its credential has been
+looked up. A frame of the live console is at most 1 MiB (`--ws-max-size` in the
+unit). Settings: `MAX_REQUEST_BODY_BYTES`, `MAX_WORKER_BODY_BYTES`.
 
 Cancellation splits on whether a clone exists:
 
@@ -644,7 +662,7 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | `GET /api/v1/jobs/{id}/artifacts.zip` | Every artifact, one encrypted archive |
 | `GET /api/v1/jobs/{id}/artifact.zip?name=` | One artifact, encrypted |
 | `GET /api/v1/jobs/{id}/screenshot?name=` | One screenshot frame, as `image/png` — the one artifact served raw, see below |
-| `GET /api/v1/jobs/{id}/events` | SSE, backed by `LISTEN`/`NOTIFY` |
+| `GET /api/v1/jobs/{id}/events` | SSE, backed by `LISTEN`/`NOTIFY`. 429 past `MAX_EVENT_STREAMS_PER_TENANT` (32) open at once, 503 past `MAX_EVENT_STREAMS` (256) over all tenants; the job page then asks every 15 s instead |
 | `POST /api/v1/jobs/{id}/cancel` | Cancel |
 
 > **Amended 2026-08-27 (code review): artifacts leave wrapped, not raw.**

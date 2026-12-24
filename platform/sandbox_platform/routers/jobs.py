@@ -35,6 +35,7 @@ from .. import launch
 from .. import manifest as manifest_schema
 from .. import objects
 from .. import packaging
+from .. import queries
 from .. import screenshots as screenshot_store
 from ..config import settings
 from ..csrf import require_csrf_header
@@ -530,6 +531,27 @@ def _resolve_egress(conn, req: CreateJobRequest) -> tuple[str, str | None]:
     return req.egress_mode.value, (named[0] if named else None)
 
 
+def _room_for_sample(conn, owner: str, size: int) -> None:
+    """Refuse a sample when this tenant already has too much stored unrun.
+
+    Takes the tenant's row lock, held to the end of the caller's transaction,
+    so that requests arriving together are counted one after the other.
+    """
+    limit = settings.max_unrun_sample_bytes
+    if not limit:
+        return
+    conn.execute("SELECT 1 FROM tenants WHERE owner = %s FOR UPDATE", (owner,))
+    held = conn.execute(queries.UNRUN_BYTES,
+                        {"owner": owner, "days": settings.retention_days}).fetchone()[0]
+    if held + size > limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"samples of this account that have not run already take {held / 2**20:.0f} of"
+            f" {limit / 2**20:.0f} MiB of storage; wait for queued jobs to run. Cancelled and"
+            " refused ones count until the store expires them",
+        )
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_job(req: CreateJobRequest,
                owner: auth.RequiredIdentity) -> CreateJobResponse:
@@ -632,6 +654,7 @@ def create_job(req: CreateJobRequest,
         log.error("identity unusable as a key prefix: %s", exc)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     with connection() as conn, conn.cursor() as cur:
+        _room_for_sample(conn, owner, req.size_bytes)
         egress_mode, egress_exit = _resolve_egress(conn, req)
         cur.execute(
             """
@@ -664,12 +687,28 @@ def create_job(req: CreateJobRequest,
     )
 
 
-def _reject(conn, job_id: UUID, reason: RejectReason) -> None:
-    conn.execute(
+def _moved_on(cursor) -> None:
+    """Refuse when the UPDATE matched nothing: the state it was decided on is gone.
+
+    Hashing a sample takes seconds, and a second /uploaded, a cancel or the
+    abandon sweep fits into them. Without the state in the WHERE clause the
+    later write won: a job a host was already running went back to `queued`,
+    and its next report bounced with the host's VLAN still held.
+    """
+    if cursor.rowcount == 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "the job changed while it was being admitted; admission runs once, from received",
+        )
+
+
+def _reject(conn, job_id: UUID, reason: RejectReason,
+            expected: JobState = JobState.ADMITTED) -> None:
+    _moved_on(conn.execute(
         "UPDATE jobs SET state = %s, failure_stage = %s, failure_reason = %s"
-        " WHERE id = %s",
-        (JobState.REJECTED.value, JobState.ADMITTED.value, reason.value, job_id),
-    )
+        " WHERE id = %s AND state = %s",
+        (JobState.REJECTED.value, JobState.ADMITTED.value, reason.value, job_id, expected.value),
+    ))
 
 
 @router.post("/{job_id}/uploaded")
@@ -679,17 +718,17 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
 
     Every check happens before a clone exists, so a rejection costs no VM.
 
-    Scoped like every other read, although the caller here is by construction
-    the job's own submitter -- it holds an id issued to it seconds earlier by
+    Scoped to the owner, although the caller here is by construction the job's
+    own submitter -- it holds an id issued to it seconds earlier by
     `create_job`. The check buys nothing on the honest path and is here anyway,
-    because a `_detail` that is scoped on some paths and not others is what
-    gets copied into the next route.
+    because a route that is scoped on some paths and not others is what gets
+    copied into the next one.
     """
-    scope, scope_params = auth.visible_to(identity)
+    scope, scope_params = auth.acts_on(identity)
     with connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT id, state, target_os, submitted_filename,"
+                "SELECT id, state, target_os, submitted_filename, size_bytes,"
                 "       egress_mode, egress_exit, key_prefix, sample_key, use_gpu FROM jobs"
                 f" WHERE id = %s AND {scope}",
                 (job_id, *scope_params),
@@ -709,26 +748,33 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
 
         # Missing or empty. Checked first because everything below reads bytes.
         stored = objects.head(key)
-        if stored is None or stored[0] == 0:
-            _reject(conn, job_id, RejectReason.UNREADABLE)
+        if stored is None:
+            _reject(conn, job_id, RejectReason.NOT_STORED, JobState.RECEIVED)
+            return _detail(conn, job_id, identity)
+        if stored[0] == 0:
+            _reject(conn, job_id, RejectReason.UNREADABLE, JobState.RECEIVED)
             return _detail(conn, job_id, identity)
 
         # The REAL size, not the declared one. The signed policy bounds what
-        # could be written; this establishes what actually was.
-        if stored[0] > settings.max_sample_bytes:
-            _reject(conn, job_id, RejectReason.REJECTED_SIZE)
+        # could be written; this establishes what actually was. Smaller is
+        # refused too: the ticket stays good for the declared size after
+        # admission, so a one-byte upload reserved a gigabyte nobody counted.
+        if stored[0] > settings.max_sample_bytes or stored[0] != (job["size_bytes"] or stored[0]):
+            _reject(conn, job_id, RejectReason.REJECTED_SIZE, JobState.RECEIVED)
             return _detail(conn, job_id, identity)
 
         # Streamed: hashed without being stored, header kept for libmagic.
         facts = objects.inspect(key)
         detected = magic.from_buffer(facts.head_bytes)
 
-        conn.execute(
+        # Of two calls that got here one matches; the row stays locked to the
+        # end of this transaction, so what follows cannot be overtaken.
+        _moved_on(conn.execute(
             "UPDATE jobs SET sha256 = %s, size_bytes = %s, detected_type = %s,"
-            "       sample_etag = %s, state = %s WHERE id = %s",
+            "       sample_etag = %s, state = %s WHERE id = %s AND state = %s",
             (facts.sha256, facts.size_bytes, detected, facts.etag,
-             JobState.ADMITTED.value, job_id),
-        )
+             JobState.ADMITTED.value, job_id, JobState.RECEIVED.value),
+        ))
 
         # Magic REPORTS; it never routes. It may reject a contradiction with
         # the OS the submitter chose, and that is the whole of its authority
@@ -774,12 +820,12 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
             _reject(conn, job_id, RejectReason.NO_GPU)
             return _detail(conn, job_id, identity)
 
-        conn.execute(
+        _moved_on(conn.execute(
             "UPDATE jobs SET state = %s, required_mib = ("
             "    SELECT min(required_mib) FROM worker_pipelines WHERE os = %s"
-            ") WHERE id = %s",
-            (JobState.QUEUED.value, job["target_os"], job_id),
-        )
+            ") WHERE id = %s AND state = %s",
+            (JobState.QUEUED.value, job["target_os"], job_id, JobState.ADMITTED.value),
+        ))
         return _detail(conn, job_id, identity)
 
 
@@ -1373,8 +1419,11 @@ def cancel_job(job_id: Annotated[UUID, Path()],
     reaches. Both statements run on one connection, and `owner` never changes,
     so there is nothing for the gap between them to race with.
     """
+    scope, params = auth.acts_on(identity)
     with connection() as conn:
-        _visible_or_404(conn, job_id, identity)
+        if conn.execute(f"SELECT 1 FROM jobs WHERE id = %s AND {scope}",
+                        (job_id, *params)).fetchone() is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
         return CancelResponse(outcome=dal.cancel(conn, job_id))
 
 #: The artifact a run leaves when its memory showed code its file did not
@@ -1516,7 +1565,7 @@ def request_console(job_id: Annotated[UUID, Path()],
             status.HTTP_404_NOT_FOUND, "the live console is disabled"
         )
 
-    scope, scope_params = auth.visible_to(identity)
+    scope, scope_params = auth.acts_on(identity)
     with connection() as conn, conn.cursor() as cur:
         cur.execute(f"SELECT state FROM jobs WHERE id = %s AND {scope}",
                     (job_id, *scope_params))
@@ -1533,9 +1582,36 @@ def request_console(job_id: Annotated[UUID, Path()],
         )
 
 
+class _EventStream(StreamingResponse):
+    """A job's events, for as long as its caller may hold one more stream.
+
+    The slot is taken here rather than in the route because this is the one
+    place that is certain to give it back: a generator nobody started never
+    reaches its `finally`. Nothing has been sent yet, so the refusal is still
+    a status.
+    """
+
+    def __init__(self, job_id: UUID, identity: Caller):
+        super().__init__(events.stream(job_id), media_type="text/event-stream",
+                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        self._who = None if identity is auth.EVERYTHING else identity
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            with events.slot(self._who):
+                await super().__call__(scope, receive, send)
+        except events.TooManyStreams as exc:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS if exc.mine else status.HTTP_503_SERVICE_UNAVAILABLE,
+                "too many open event streams for this account; close some job pages" if exc.mine
+                else "too many open event streams; ask for the job itself instead",
+                headers={"Retry-After": "15"},
+            ) from exc
+
+
 @router.get("/{job_id}/events")
-async def job_events(job_id: Annotated[UUID, Path()],
-                     identity: auth.Identity = None) -> StreamingResponse:
+def job_events(job_id: Annotated[UUID, Path()],
+               identity: auth.Identity = None) -> StreamingResponse:
     """Server-sent events for one job, backed by Postgres LISTEN/NOTIFY.
 
     No Redis, and no polling loop on the server: migration 0002's trigger
@@ -1550,15 +1626,16 @@ async def job_events(job_id: Annotated[UUID, Path()],
     `X-Accel-Buffering: no` because a buffering proxy turns a live stream into
     a stream that arrives all at once when the job finishes -- which looks
     exactly like the stream not working.
+
+    429 past MAX_EVENT_STREAMS_PER_TENANT, 503 past MAX_EVENT_STREAMS: see
+    `_EventStream`. A sync `def`, because the visibility check waits for a
+    pooled connection, up to 10 s, and on the event loop that was everybody's
+    wait.
     """
     with connection() as conn:
         _visible_or_404(conn, job_id, identity)
 
-    return StreamingResponse(
-        events.stream(job_id),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _EventStream(job_id, identity)
 
 def _publisher(identity: Caller) -> str:
     """The person publishing, or a refusal. Publication needs a person.

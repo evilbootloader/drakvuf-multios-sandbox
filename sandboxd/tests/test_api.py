@@ -410,6 +410,13 @@ def test_a_4xx_is_not_retried():
     assert calls["n"] == 1, "a protocol disagreement was retried"
 
 
+def test_a_refusal_for_size_is_told_apart():
+    """The next, smaller, request may be granted (stages._tickets)."""
+    from sandboxd.api import TooLarge
+    with pytest.raises(TooLarge, match="413"):
+        api(lambda request: httpx.Response(413, text="over the budget")).artifact_tickets("j", {"a": 1})
+
+
 def test_an_auth_failure_is_not_retried():
     """A wrong token will still be wrong on the fourth attempt, and hammering
     an authentication endpoint is how a worker gets rate-limited."""

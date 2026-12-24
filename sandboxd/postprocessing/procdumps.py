@@ -2,7 +2,7 @@
 
 procdump2 dumps every process that exits while the trace runs -- the guest's
 services as much as the sample -- into `procdumps/`, one data file and a
-`.metadata` sidecar naming the process (`PID`, `DataFileName`) each. Only the
+`.metadata` sidecar naming the process (`TargetPID`, `DataFileName`) each. Only the
 sample's are uploaded (operator, 2026-11-12): the report and the page are the
 malware's, and a whole-process dump of an idle service is tens of megabytes
 of the result budget that says nothing about the sample.
@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Optional, Set
+from typing import Optional, Set, Tuple
 
 from . import report_facts
 from .paths import PROCDUMPS_DIR
@@ -27,6 +27,18 @@ log = logging.getLogger(__name__)
 
 # Not yet read: `outside_sample` reads the report itself unless handed one
 _UNREAD = object()
+
+
+def dumped(record: dict) -> Tuple[Optional[int], str]:
+    """(PID, image) of the process a dump is of, from a sidecar or from a
+    `procdump` record: the target. `PID` and `ProcessName` are those of the
+    thread that finished the dump, on Windows any thread procdump2 borrowed
+    for it: svchost's or csrss's for all five dumps taken at the end of a
+    trace (2026-12-24). Linux names the same process twice."""
+    pid = record.get("TargetPID")
+    if isinstance(pid, int) and not isinstance(pid, bool):
+        return pid, str(record.get("TargetName") or "")
+    return record.get("PID"), str(record.get("ProcessName") or "")
 
 
 def sample_pids(report: Optional[dict]) -> Optional[Set[int]]:
@@ -65,7 +77,7 @@ def outside_sample(job_dir: Path, report=_UNREAD) -> Optional[Set[str]]:
             meta = json.loads(sidecar.read_text(errors="replace"))
         except (OSError, ValueError):
             continue
-        if not isinstance(meta, dict) or meta.get("PID") not in pids:
+        if not isinstance(meta, dict) or dumped(meta)[0] not in pids:
             continue
         keep.add(sidecar)
         keep.add(directory / Path(str(meta.get("DataFileName") or sidecar.stem)).name)

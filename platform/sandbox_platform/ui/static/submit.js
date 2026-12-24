@@ -42,7 +42,10 @@
         no_workers: "No analysis host has registered. Start sandboxd on Dom0.",
         no_capacity: "No registered host is large enough to run this job.",
         rejected_size: "The stored file did not match the size declared.",
-        unreadable: "The uploaded object could not be read back.",
+        unreadable: "The uploaded file is empty.",
+        not_stored: "Nothing was stored for this job: the object store refused " +
+                    "the upload, or it did not finish. A full store refuses " +
+                    "every upload; that is for the operator to fix.",
         unsupported_type: "That file type is not analysed on this target.",
         /* Distinct from no_workers on purpose: a host IS here, it just cannot
          * route the sample where you asked. Between choosing the mode and
@@ -175,9 +178,14 @@
                           "path-routed on this hostname — see runbook step 26."));
             }
             if (!up.ok && up.status !== 204) {
-                throw new Error("The object store refused the upload (" +
-                                up.status + "). If the file is larger than " +
-                                "declared, that is the size policy working.");
+                /* The store says why in its XML, a full store included; the
+                 * reason used to be dropped and the size policy blamed. */
+                var why = /<Message>([^<]*)/.exec(await up.text().catch(function () { return ""; }));
+                throw new Error(/quota/i.test(why && why[1])
+                    ? "The object store is full, so nothing was stored. The " +
+                      "operator has to make room; the file is not the problem."
+                    : "The object store refused the upload (" + up.status + ")" +
+                      (why ? ": " + why[1].slice(0, 300) : "."));
             }
 
             say("Admitting…");

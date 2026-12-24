@@ -61,10 +61,12 @@ import json
 import logging
 import re
 import shlex
+import struct
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
+from typing import Iterator
 from . import config
 
 from .postprocessing.paths import DUMPS_DIR, EXTRACTED_DIR, IPT_DIR, PROCDUMPS_DIR
@@ -839,6 +841,64 @@ SYMBOL_PROFILES: dict[TargetOs, tuple[tuple[str, str], ...]] = {
 
 # --- what a sample is, from its bytes ---------------------------------------
 
+#: Members a ZIP may list before nobody looks further. An APK has 65,535 at
+#: most: its end record counts them in 16 bits.
+MAX_ZIP_MEMBERS = 1_000_000
+
+
+def zip_directory(fh) -> tuple[int, int]:
+    """(offset, bytes) of the central directory of an open ZIP, where zipfile
+    finds it: right before its end record, or before the ZIP64 one. Not asked
+    of zipfile, whose private answer for a ZIP64 changed within Python 3.12.
+    BadZipFile for a file with none."""
+    length = fh.seek(0, 2)
+    start = max(0, length - 22 - 0xFFFF)        # the record, and the longest comment
+    fh.seek(start)
+    tail = fh.read()
+    at = len(tail) - 22
+    if at < 0 or tail[at:at + 4] != b"PK\5\6" or tail[-2:] != b"\0\0":
+        at = tail.rfind(b"PK\5\6")
+    if at < 0 or at + 22 > len(tail):
+        raise zipfile.BadZipFile("no end of central directory record")
+    size, = struct.unpack_from("<L", tail, at + 12)
+    stop = start + at
+    if stop >= 76:
+        fh.seek(stop - 76)                      # the ZIP64 record and its locator
+        records = fh.read(76)
+        if records[:4] == b"PK\6\6" and records[56:60] == b"PK\6\7":
+            size, = struct.unpack_from("<Q", records, 40)
+            stop -= 76
+    if size > stop:
+        raise zipfile.BadZipFile("the central directory starts before the file")
+    return stop - size, size
+
+
+def zip_names(path: Path) -> Iterator[bytes]:
+    """The names a ZIP's central directory lists, one held at a time.
+
+    `ZipFile` reads the directory whole and keeps an object per member: 8.7
+    bytes of memory for each byte of it (measured 2026-12-24), and a sample of
+    a gigabyte can be nothing but directory. BadZipFile as zipfile raises it;
+    ValueError past MAX_ZIP_MEMBERS, because what such a file is was then not
+    found out."""
+    with open(path, "rb") as fh:
+        at, left = zip_directory(fh)
+        fh.seek(at)
+        for _ in range(MAX_ZIP_MEMBERS):
+            if left <= 0:
+                return
+            entry = fh.read(46)
+            if len(entry) < 46 or entry[:4] != b"PK\1\2":
+                raise zipfile.BadZipFile("a central directory entry is not one")
+            name, extra, comment = struct.unpack_from("<3H", entry, 28)
+            yield fh.read(name)
+            fh.seek(extra + comment, 1)
+            left -= len(entry) + name + extra + comment
+        if left > 0:
+            raise ValueError(f"the ZIP lists more than {MAX_ZIP_MEMBERS} members: "
+                             f"whether it is an APK was not determined")
+
+
 def classify(path: Path) -> SampleKind:
     """A structural test on the file itself.
 
@@ -855,12 +915,11 @@ def classify(path: Path) -> SampleKind:
         return SampleKind.PE
     if magic[:2] == b"PK":
         # A ZIP containing AndroidManifest.xml is an APK. Reading the central
-        # directory is not decompressing: it is cheap, bounded, and does not
-        # enter the code path where bombs live.
+        # directory is not decompressing, and this runs in the daemon, so it
+        # is read a member at a time.
         try:
-            with zipfile.ZipFile(path) as z:
-                if "AndroidManifest.xml" in z.namelist():
-                    return SampleKind.APK
+            if any(name == b"AndroidManifest.xml" for name in zip_names(path)):
+                return SampleKind.APK
         except (zipfile.BadZipFile, OSError):
             return SampleKind.UNSUPPORTED
     return SampleKind.UNSUPPORTED

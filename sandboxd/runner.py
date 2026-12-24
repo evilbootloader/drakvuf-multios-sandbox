@@ -20,6 +20,7 @@ So: real processes below this line, fakes above it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from . import proc
@@ -49,10 +50,11 @@ class Runner:
         stdout_path: str | Path | None = None,
         stderr_path: str | Path | None = None,
         env: dict[str, str] | None = None,
+        started: Callable[[proc.Child], None] | None = None,
     ) -> proc.Completed:
         return proc.run(argv, timeout=timeout, what=what, check=check,
                         stdout_path=stdout_path, stderr_path=stderr_path,
-                        env=env)
+                        env=env, started=started)
 
     def spawn(
         self,

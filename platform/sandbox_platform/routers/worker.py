@@ -73,13 +73,12 @@ WORKER_TRANSITIONS: dict[JobState, frozenset[JobState]] = {
 HINTS = "hints.txt"
 
 
-def _hints_url(earlier: UUID | None) -> str | None:
+def _hints_url(conn, earlier: UUID | None) -> str | None:
     """A URL to the lines of the job a second run was made from; None when
     there is no such job any more. The host runs it as a first run then."""
     if earlier is None:
         return None
-    with connection() as conn:
-        row = conn.execute("SELECT key_prefix FROM jobs WHERE id = %s", (earlier,)).fetchone()
+    row = conn.execute("SELECT key_prefix FROM jobs WHERE id = %s", (earlier,)).fetchone()
     if row is None:
         return None
     return objects.presigned_get(f"{objects.result_prefix(earlier, row[0])}{HINTS}",
@@ -340,6 +339,43 @@ def reconcile(req: ReconcileRequest,
 
 # --- taking work ----------------------------------------------------------
 
+def _checked_sample(conn, lease: dal.Lease) -> str | None:
+    """The key of a leased job's sample, or None when the job was failed here.
+
+    The sample must be the one admission looked at. The browser's presigned
+    POST outlives admission, so an object can be replaced after it was hashed
+    and queued. Running the replacement would mean the trace, the verdict and
+    the recorded SHA-256 all describe a file that was never executed -- so a
+    mismatch fails the job loudly instead.
+    """
+    key = objects.job_sample_key(lease.job_id, lease.submitted_filename, lease.key_prefix,
+                                 lease.sample_key)
+    expected = conn.execute("SELECT sample_etag FROM jobs WHERE id = %s",
+                            (lease.job_id,)).fetchone()[0]
+    status_ = objects.sample_status(key, expected)
+    if status_ == "ok":
+        return key
+    # "missing" and "changed" are kept apart because they have different
+    # causes: retention expiring a long-queued sample (#37) versus the upload
+    # URL being reused after admission.
+    reason = ("sample_expired_or_removed" if status_ == "missing"
+              else "sample_changed_after_admission")
+    # `failure_stage` is the state the job was actually IN, which `claim` has
+    # already moved to `cloning` (queries.CLAIM). It recorded `queued` until
+    # 2026-08-27 -- a stage the job had left before this check could run, and
+    # precisely the misattribution `failure_stage` exists to prevent. REAP and
+    # RECONCILE both use `failure_stage = state` for the same reason.
+    conn.execute(
+        "UPDATE jobs SET state = %s, failure_stage = %s, failure_reason = %s,"
+        # No clone existed, which is what started_at says (0008): left set, the
+        # job counted as one that ran although nobody was charged for it.
+        "       lease_owner = NULL, lease_expires_at = NULL, started_at = NULL"
+        " WHERE id = %s",
+        (JobState.FAILED.value, JobState.CLONING.value, reason, lease.job_id),
+    )
+    return None
+
+
 @router.post("/claim", response_model=LeaseResponse | ReservedResponse | IdleResponse)
 def claim(req: ClaimRequest, worker_id: WorkerAuth):
     """Take the head of the queue if it fits, otherwise reserve for it.
@@ -366,6 +402,12 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
         dal.set_gpu_free(conn, worker_id=worker_id, gpu_free=req.gpu_free)
 
     while True:
+        # The lease and the check of its sample are ONE transaction (finding 31
+        # of 2026-12-24). The lease used to commit first; a store that did not
+        # answer then failed the request with the job leased to a host that
+        # never heard of it, and the sweep ended it as `lease_expired`. Now
+        # `objects.Unavailable` rolls the lease back, and the job is the head
+        # of the queue again when the host retries.
         with connection() as conn:
             last = dal.claim(
                 conn,
@@ -374,48 +416,17 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 gpu_free=req.gpu_free,
                 lease_seconds=settings.lease_seconds,
             )
+            leased = isinstance(last, dal.Lease)
+            key = _checked_sample(conn, last) if leased else None
+            hints_url = _hints_url(conn, last.second_run_of) if leased else None
 
-        if isinstance(last, dal.Lease):
-            key = objects.job_sample_key(last.job_id, last.submitted_filename, last.key_prefix,
-                                         last.sample_key)
+        if leased and key is None:      # that job has just been failed
+            last = dal.Idle()
+            if time.monotonic() >= deadline:
+                break       # a row of such jobs must not outlast the caller
+            continue        # take the next job rather than hand back nothing
 
-            # The sample must be the one admission looked at.
-            #
-            # The browser's presigned POST outlives admission, so an object
-            # can be replaced after it was hashed and queued. Running the
-            # replacement would mean the trace, the verdict and the recorded
-            # SHA-256 all describe a file that was never executed -- so a
-            # mismatch fails the job loudly instead.
-            with connection() as conn, conn.cursor() as cur:
-                cur.execute(
-                    "SELECT sample_etag FROM jobs WHERE id = %s", (last.job_id,)
-                )
-                expected = cur.fetchone()[0]
-
-            status_ = objects.sample_status(key, expected)
-            if status_ != "ok":
-                # "missing" and "changed" are kept apart because they have
-                # different causes: retention expiring a long-queued sample
-                # (#37) versus the upload URL being reused after admission.
-                reason = ("sample_expired_or_removed" if status_ == "missing"
-                          else "sample_changed_after_admission")
-                # `failure_stage` is the state the job was actually IN, which
-                # `claim` has already moved to `cloning` (queries.CLAIM). It
-                # recorded `queued` until 2026-08-27 -- a stage the job had
-                # left before this check could run, and precisely the
-                # misattribution `failure_stage` exists to prevent. REAP and
-                # RECONCILE both use `failure_stage = state` for the same
-                # reason.
-                with connection() as conn:
-                    conn.execute(
-                        "UPDATE jobs SET state = %s, failure_stage = %s,"
-                        "       failure_reason = %s, lease_owner = NULL,"
-                        "       lease_expires_at = NULL WHERE id = %s",
-                        (JobState.FAILED.value, JobState.CLONING.value,
-                         reason, last.job_id),
-                    )
-                continue   # take the next job rather than hand back nothing
-
+        if leased:
             return LeaseResponse(
                 job_id=last.job_id,
                 target_os=TargetOs(last.target_os),
@@ -437,7 +448,7 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 arguments=last.arguments,
                 second_pass=last.second_pass,
                 second_run_of=last.second_run_of,
-                hints_url=_hints_url(last.second_run_of),
+                hints_url=hints_url,
                 use_gpu=last.use_gpu,
             )
 
@@ -512,6 +523,17 @@ def _charge_for_runtime(cur, job_id) -> None:
     )
 
 
+def _still_leased(cur, job: dict) -> None:
+    """Refuse when the UPDATE matched nothing: since `leased_job` read this row
+    the lease was reaped, or another report of the same job came first. The
+    answer is the one `leased_job` gives a moment later."""
+    if cur.rowcount == 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"job is no longer {job['state']}; its state changed while this report was handled",
+        )
+
+
 @router.post("/jobs/{job_id}/state", status_code=status.HTTP_204_NO_CONTENT)
 def report_state(job: LeasedJob, req: StateRequest) -> None:
     """Record a state transition, if the state machine permits it."""
@@ -538,15 +560,16 @@ def report_state(job: LeasedJob, req: StateRequest) -> None:
                    clone_domain   = COALESCE(%s, clone_domain),
                    vlan           = COALESCE(%s, vlan),
                    egress_applied = COALESCE(%s, egress_applied)
-             WHERE id = %s
+             WHERE id = %s AND state = %s AND lease_owner = %s
             """,
             (
                 req.state.value, req.queue_reason, req.failure_stage,
                 req.failure_reason, req.cleanup_status, req.clone_domain,
                 req.vlan, Jsonb(req.egress) if req.egress is not None else None,
-                job["id"],
+                job["id"], job["state"], job["lease_owner"],
             ),
         )
+        _still_leased(cur, job)
 
         # TERMINAL_STATES rather than `WORKER_TRANSITIONS[CLEANING]`, which
         # names the same four states today but says "reachable from cleaning"
@@ -744,13 +767,14 @@ def complete(job: LeasedJob, req: CompleteRequest) -> None:
             UPDATE jobs
                SET state = %s, manifest = %s, lease_expires_at = NULL,
                    malscore = %s, malstatus = %s
-             WHERE id = %s
+             WHERE id = %s AND state = %s AND lease_owner = %s
             """,
             (JobState.COMPLETED.value, req.manifest.model_dump_json(),
              req.score.malscore if req.score else None,
              req.score.malstatus.value if req.score and req.score.malstatus else None,
-             job["id"]),
+             job["id"], job["state"], job["lease_owner"]),
         )
+        _still_leased(cur, job)
 
         # The successful exit, and the one `report_state` never sees: a
         # finished analysis arrives here rather than there, because this is the

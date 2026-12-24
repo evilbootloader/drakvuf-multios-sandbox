@@ -218,6 +218,16 @@ processes outside the sample**. How many went, per kind, is
 missed is still on the wire, and dropping it would turn a hooking gap into a
 clean report.
 
+**What a Windows service fetched is not dropped but told apart**
+(`service_transfers.py`). BITS, WebClient and the SMB redirector connect for
+the program that asked. Where a sample process named the host — in a UNC path
+it opened, on a `bitsadmin` or `Start-BitsTransfer` command line, or by asking
+the resolver for the name BITS or WebClient then used — the connection is the
+sample's, with `service` naming who made it. Every other connection a service
+host or the kernel made from the sample's start on is in
+**`network.services`**: a BITS job made through COM names its URL in no
+record, and the entry then says that the sample used BITS.
+
 **Why.** The three Windows jobs listed 18 hosts and 11 HTTP requests each,
 none a sample process's (the method's own docstring) — a browser's, an
 updater's and the resolver's traffic, scored as the sample's.
@@ -248,9 +258,20 @@ becomes the sample's from the moment a sample process makes it run code
 **The target is resolved from handles procmon saw**: the syscall record
 carries a handle, and procmon prints the handle beside the PID it is of
 (`NtOpenProcess`, `NtOpenThread`, `NtCreateUserProcess`) until `NtClose`.
-A handle the trace never saw opened — duplicated, inherited,
+`OpenThread` names the thread alone and procmon then prints the *opener's*
+PID as `ClientID`: that handle is its `UniqueThread`'s, whose process is
+apimon's `ProcessId` for the call, else the one whose procmon records that
+thread made. A handle the trace never saw opened — duplicated, inherited,
 `NtGetNextProcess` — resolves to nothing and is listed in
 **`trace_split.transfers_unresolved`** rather than guessed.
+
+**What the process did before that moment is its own and left out**
+(`Process.sample_since`): of explorer.exe's 22,161 calls in a job of
+2026-12-24, 21,517 were made before the sample was in it. How many records
+that was is in `incomplete`. Until then a followed process was reported
+whole. The price: where the sample was in the process earlier, by a way that
+is no transfer here (a window hook, a callback table), that stretch is not
+shown.
 
 **A write or a section mapping alone never counts.** `NtWriteVirtualMemory`
 and `NtResumeThread` on another process are every process creation, and an
@@ -266,6 +287,24 @@ itself; where one preceded a real transfer, `how` says so.
 | registered a service (`CreateService*` / `ChangeServiceConfig*`, `lpBinaryPathName`) | `services.exe` |
 | ran `schtasks /Create … /TR <command>` | the Schedule service's hosts (`svchost.exe`, `taskeng.exe`, `taskhostw.exe`) |
 | ran `wmic process call create <command>` | `WmiPrvSE.exe` |
+
+**On Linux the link is the file run** (`_LinuxEvidence`). systemd-run,
+systemctl, a unit, a crontab and an at job have PID 1 or a daemon fork the
+program, and the request is not in the trace: over D-Bus it is a message, and
+procmon printed the command line of `systemd-run` as `(null)`. A process
+outside the sample is the sample's from the exec of
+
+- (Android) the application an APK job asked for: zygote forks it, not the
+  injected `am start`. It is zygote's child, under an application's uid, that
+  opens the package's data directory or whose main thread has the package's
+  name; zygote's other children under that uid are its `:remote` processes.
+  Where none is recognised, `incomplete` says so. Not run on a guest;
+- the sample's own file (never one under `/usr`, `/bin`, `/lib`…);
+- a file a sample process wrote, or gave its name, before;
+- the exact command of a sample process's `systemd-run`, by PID 1, where the
+  trace has it.
+
+A script handed to an interpreter counts as the file run.
 
 What was followed, and how, is **`trace_split.followed`**.
 
@@ -494,6 +533,7 @@ these, so the Linux list lives here.
 | `mountpoint_manager_access` and `discover_registry_mount_points` fire on a real installer | nothing — it is true behaviour. A severity question, to settle against benign-run data |
 | **Windows fileextractor names are not device-prefixed**, unlike handle-resolved names elsewhere (§7.1) | `sandboxd/data/fileextractor-exclusions.txt` is anchored on volume-relative names; prefix the names and the list stops matching. Change both together |
 | **Children started through COM are not followed**: `IWbemServices::ExecMethod` (PowerShell, a script's `GetObject`), `ITaskService`, `ShellExecute` via explorer or DllHost | a record naming the command. None exists; §4.2's rule is an equality and has nothing to compare |
+| **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |
 | **python-magic is absent from Dom0's sandboxd environment** — it is in `platform/requirements.txt` only, not `sandboxd/requirements.txt` | `filetype.py` (§7.2) answers instead, knowing far less than libmagic. Adding the dependency also needs the system library (`docs/checklists/platform.md` records that trap for the platform) |
 | **`clock_gettime` was 58 % of all syscalls** in the first Linux job: the vDSO fell back to a real syscall (records show `FromModule` `[vdso]`); no `clocksource=` on the Xen or guest command line | a guest setting to test. **Interaction with the RDTSC work is unknown** — the guests keep the `xen` clocksource on purpose (`rdtsc-poc.md` §1.1), so this is not a setting to change by reflex |

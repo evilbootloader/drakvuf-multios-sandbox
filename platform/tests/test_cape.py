@@ -164,3 +164,65 @@ def test_summary_is_kept_per_process_and_the_samples_only(scope_all):
         # rebuilt from the sample's own lists: the guest's file is not in it
         assert "C:\\Windows\\Prefetch\\GUEST-ONLY.pf" not in r.summary["write_files"]
         assert r.summary["executed_commands"] == [F.SAMPLE[11][4], F.SAMPLE[12][4]]
+
+
+# --- what a report leaves out (finding 22 of 2026-12-24 and the `incomplete` list) ------------------------------------
+
+def parsed(change) -> cape.Report:
+    doc = F.document()
+    change(doc)
+    loaded = cape.parse(json.dumps(doc).encode())
+    assert loaded.error is None
+    return loaded.report
+
+
+@pytest.mark.parametrize("said, shown", [
+    (None, []), ([], []),
+    ([{"what": "dump 7", "why": "over 64 MiB", "limit": 67108864, "count": None}], [("dump 7", "over 64 MiB", 67108864, None)]),
+    ([{"what": "x"}], [("x", "", None, None)]),
+    # Anything else is a line that says so, and never an error
+    ("a string", [("further entries of this list", "they could not be read", None, 1)]),
+    ({"what": "x"}, [("further entries of this list", "they could not be read", None, 1)]),
+    ([None, 3, {"why": "nothing named"}, {"what": ["x"]}, {"what": "good", "why": {}, "limit": True, "count": -1}],
+     [("good", "", None, None), ("further entries of this list", "they could not be read", None, 4)]),
+    ([{"what": "x", "limit": 10 ** 4000, "count": 1.5}], [("x", "", None, None)]),
+])
+def test_the_list_of_what_is_missing_takes_whatever_arrives(said, shown):
+    r = parsed(lambda d: d.update(incomplete=said))
+    assert [(e.what, e.why, e.limit, e.count) for e in r.incomplete] == shown
+
+
+def test_its_texts_and_their_number_are_bounded():
+    r = parsed(lambda d: d.update(incomplete=[{"what": f"{i}\n" + "w" * 5000, "why": "y" * 5000} for i in range(3000)]))
+    assert len(r.incomplete) == cape.MAX_INCOMPLETE and r.incomplete_more == 3000 - cape.MAX_INCOMPLETE
+    assert all(len(e.what) <= cape.MAX_REASON and len(e.why) <= cape.MAX_REASON and "\n" not in e.what for e in r.incomplete)
+
+
+def test_what_this_module_cuts_is_on_the_list_too():
+    def change(d):
+        d["behavior"]["summary"]["files"] = [f"C:\\{i}" for i in range(cape.MAX_ITEMS + 7)]
+        d["behavior"]["summary"]["keys"] = ["k"] * cape.MAX_ITEMS
+        d["signatures"].append({"description": "no name"})
+    r = parsed(change)
+    said = {e.what: (e.limit, e.count) for e in r.incomplete}
+    assert said == {"behavior.summary.files": (cape.MAX_ITEMS, 7), "signatures": (None, None)}
+
+
+def test_nesting_past_the_limit_is_said():
+    deep = "x"
+    for _ in range(cape.MAX_DEPTH + 3):
+        deep = [deep]
+    r = parsed(lambda d: d["behavior"].update(odd=deep))
+    assert [e.what for e in r.incomplete] == ["behavior.odd"]
+
+
+@pytest.mark.parametrize("value, shown", [("EOFError: cut\nshort", "EOFError: cut short"), (None, ""), ("", "for a reason that could not be read"),
+                                          (["x"], "for a reason that could not be read"), ("e" * 9999, "e" * 299 + "…")])
+def test_an_entry_that_was_not_scanned_stays_and_says_so(value, shown):
+    def change(d):
+        for entry in (d["target"]["file"], d["dropped"][0], d["procdump"][0], d["procmemory"][0], d["procmemory"][0]["address_space"][0]):
+            entry["scan_error"] = value
+    r, before = parsed(change), report()
+    assert (len(r.dropped), len(r.procdump), len(r.procmemory)) == (len(before.dropped), len(before.procdump), len(before.procmemory))
+    entries = [r.target.file, r.dropped[0], r.procdump[0], r.procmemory[0], r.procmemory[0].address_space[0]]
+    assert [e.scan_error for e in entries] == [shown] * 5

@@ -46,6 +46,7 @@ from .. import auth, catalogue, egress, launch
 from .. import jobs as dal
 from .. import calls as calls_store
 from .. import cape
+from .. import loading
 from .. import screenshots as screenshot_store
 from .. import timeline as timeline_store
 from ..config import settings
@@ -459,8 +460,20 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         key_prefix = _key_prefix(conn, job_id)
 
     # The CAPE report, when the run uploaded one: read once per request for
-    # whichever tab is drawing, and for the tab bar's counts.
-    loaded = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+    # whichever tab is drawing, and for the tab bar's counts. With it the
+    # timeline file: its row count is on the tab bar (its index is one small
+    # read, cached), and its first window is drawn when it is the tab.
+    loaded, timeline_file = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired), None
+    timeline_error = None
+    if loaded.report is not None:
+        try:
+            timeline_file = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+            if isinstance(timeline_file, str):
+                timeline_file, timeline_error = None, timeline_file
+        except loading.Busy as exc:
+            # The page says so in place of the report. Drawn without the file
+            # it would say that this run has no timeline.
+            loaded = cape.Loaded(error=str(exc), again=True)
 
     tabs = catalogue.tabs_for(job.target_os)
     slugs = {t.slug for t in tabs}
@@ -476,11 +489,7 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
                                          job.artifacts,
                                          expired=job.artifacts_expired)
 
-    # The timeline file's row count, for the tab bar (its index is one small
-    # read, cached), and its first window when it is the tab being drawn
     timeline = {}
-    timeline_file = (timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
-                     if loaded.report is not None else None)
     if active == "timeline" and loaded.report is not None:
         seqid, at, q = timeline_at
         source = timeline_file or timeline_store.from_events(loaded.report.events)
@@ -509,6 +518,7 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         # the CAPE chain, which shows Screenshots and Artifacts only.
         "report": loaded.report,
         "report_error": loaded.error,
+        "timeline_error": timeline_error,
         "list_page": LIST_PAGE,
         "strip": strip,
         "frame_count": screenshot_store.count(job.artifacts),
@@ -603,8 +613,10 @@ def _report_for(job_id: UUID, identity):
         job = _detail(conn, job_id, identity)
         key_prefix = _key_prefix(conn, job_id)
     loaded = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+    if loaded.again:
+        raise HTTPException(503, loaded.error, headers={"Retry-After": "5"})
     if loaded.report is None:
-        raise HTTPException(404, "this run has no CAPE report")
+        raise HTTPException(404, loaded.error or "this run has no CAPE report")
     return job, key_prefix, loaded.report
 
 
@@ -630,6 +642,7 @@ def process_view(request: Request,
     page = calls_store.page(available, seqid) if summary else None
     return _render(request, "tabs/_process.html", job=job, report=report, process=process,
                    seqid=seqid, activity=report.activity(process), calls=summary, page=page,
+                   calls_error=available.error,
                    filters={}, list_page=LIST_PAGE)
 
 
@@ -652,7 +665,7 @@ def calls_view(request: Request,
     available = _calls_for(job, key_prefix)
     summary = available.process(seqid)
     if summary is None:
-        raise HTTPException(404, "no calls recorded for this process")
+        raise HTTPException(404, available.error or "no calls recorded for this process")
     filters = {k: v for k, v in (("category", category), ("api", api), ("tid", tid)) if v}
     if failed:
         filters["failed"] = "1"
@@ -676,9 +689,10 @@ def call_view(request: Request,
     process = report.by_seqid.get(seqid) if seqid is not None else report.process_for(pid)
     if process is None or process.seqid is None:
         raise HTTPException(404, "no such process among the sample's")
-    found = calls_store.call(_calls_for(job, key_prefix), process.seqid, cid)
+    available = _calls_for(job, key_prefix)
+    found = calls_store.call(available, process.seqid, cid)
     if found is None:
-        raise HTTPException(404, "no such call")
+        raise HTTPException(404, available.error or "no such call")
     return _render(request, "tabs/_call.html", job=job, report=report, process=process, call=found)
 
 
@@ -707,7 +721,7 @@ def _timeline_source(job, key_prefix: str, report: cape.Report):
     """The run's timeline file, or for a run from before it, its CAPE
     events -- the same operations over either."""
     store = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
-    return store if store is not None else timeline_store.from_events(report.events)
+    return store if isinstance(store, timeline_store.Store) else timeline_store.from_events(report.events)
 
 
 def _hits(rows, q: str) -> set[int]:

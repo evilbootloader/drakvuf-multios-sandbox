@@ -7,7 +7,7 @@
   this page reads it and does not re-derive it, so the method described
   below is a summary of sandboxd's vendored scoring.py, not a second copy.
 #}
-{% from "tabs/_macros.html" import head, proc, hits, no_report, chips, score with context %}
+{% from "tabs/_macros.html" import head, proc, hits, unscanned_row, no_report, chips, score with context %}
 
 {% set f = report.target.file if report else none %}
 {% if report and report.malscore is not none %}
@@ -45,6 +45,7 @@
          hx-target="#job-tabs" hx-push-url="/ui/jobs/{{ job.id }}?tab=static">static analysis</a></dd>
   {% endif %}
   {% if f and f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
+  {% if f %}{{ unscanned_row(f) }}{% endif %}
 </dl>
 </section>
 

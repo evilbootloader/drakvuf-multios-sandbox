@@ -19,7 +19,7 @@ import fnmatch
 import ipaddress
 import re
 from collections import defaultdict
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .api_tables import canonical
 from .pcap import _parse_dns
@@ -145,6 +145,12 @@ CLSCTX_LOCAL_SERVER = 0x4
 _ENDPOINT = re.compile(
     r"\A(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<v4>\d{1,3}(?:\.\d{1,3}){3})):(?P<port>\d{1,5})\Z")
 _ADDRESS = re.compile(r"\A0x[0-9a-fA-F]+\Z")
+# The calls that open a file by its path
+REMOTE_FILE_CALLS = frozenset(canonical(n) for n in (
+    "NtCreateFile", "NtOpenFile", "NtQueryAttributesFile", "NtQueryFullAttributesFile"))
+# `\\host`, `\\??\UNC\host` and `\Device\Mup\host`, with WebDAV's @port and @SSL
+_UNC = re.compile(r"(?:\\\?\?\\UNC\\|\\\\\?\\UNC\\|\\Device\\Mup\\|(?<![\\\w:])\\\\)"
+                  r"(?![?.;])([^\\/@\s\"'|<>]+)(?:@[^\\\s]*)?\\", re.IGNORECASE)
 _HTTP_METHODS = ("GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT")
 
 
@@ -233,6 +239,11 @@ def _first(args, names):
         if isinstance(v, str) and v.strip() and not _ADDRESS.match(v):
             return v
     return None
+
+
+def remote_hosts(text: str) -> List[str]:
+    """The machines `text`, a path or a command line, names as UNC paths."""
+    return [h.lower() for h in _UNC.findall(text or "")]
 
 
 def _timestamp(call) -> Optional[float]:
@@ -332,6 +343,7 @@ class NetworkMap:
         self.dns_answers = defaultdict(list)    # domain -> addresses the resolver gave
         self.user_agents = defaultdict(list)
         self.com_activations = []
+        self.remote_files = {}      # (host, PID) -> the first path on it the process asked for
         self._winhttp_state = {"processes": {}}
         # Per process: WinINet/WinHTTP handle -> what it was opened on; curl
         # easy handle -> its options.
@@ -435,6 +447,14 @@ class NetworkMap:
         args = _args(call)
         source = plugin
 
+        # A path on another machine, opened or not: the kernel's redirector or
+        # the WebClient service connects for it (service_transfers.py)
+        if name in REMOTE_FILE_CALLS:
+            path = str(args.get("filename") or "")
+            for host in remote_hosts(path)[:1]:
+                self.remote_files.setdefault((host, process.get("process_id")), {
+                    "host": host, "path": path, **self._pinfo(process), "first_seen": _timestamp(call)})
+
         sock = SOCKADDR_ARGUMENTS.get(name)
         if sock:
             self._endpoint(_first(args, sock[0]), sock[1], process, call, source)
@@ -483,7 +503,7 @@ class NetworkMap:
         ip, port = call.get(f"{side}ip"), _safe_int(call.get(f"{side}port"))
         # A bind's 0.0.0.0 is any address, not one no conversation has: the
         # filter is for far ends
-        if ip and port is not None and (side == "local" or self.filter.keeps(ip, "endpoints")):
+        if ip and ip != "(null)" and port is not None and (side == "local" or self.filter.keeps(ip, "endpoints")):
             self.endpoints.add(("inet", str(ip), port), process, event, plugin, ts)
         path = call.get(f"{side}path")
         if path:
@@ -640,6 +660,7 @@ class NetworkMap:
             "user_agents": [{"user_agent": k, "pinfo": v} for k, v in self.user_agents.items()],
             "winhttp_sessions": winhttp_finalize_sessions(self._winhttp_state),
             "com_activations": self.com_activations,
+            "remote_files": list(self.remote_files.values()),
             # What NetworkFilter left out, by kind: none of it silently
             "filtered": dict(self.filter.filtered),
         }

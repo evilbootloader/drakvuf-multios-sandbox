@@ -231,6 +231,39 @@ SCREENSHOTS_ENABLED = True
 #: is kept regardless; see `stages.Analysis._remove_results`.
 KEEP_RESULTS = False
 
+#: MiB one run may write before it is ended with what it has, and said so on
+#: the job (sandboxd/disk.py). Each has a `SANDBOXD_` variable of its name; 0
+#: removes it.
+#:
+#: The trace: the largest one so far, 20 minutes of Windows on 2026-11-02, left
+#: 6.8 GB of plugin logs. A sample that only makes calls writes 29 MiB/s
+#: (2026-12-24), 34 GiB in those 20 minutes. The capture: half a gigabyte under
+#: the 4 GiB the platform takes as one artifact, past which it refuses the
+#: upload and the job fails. The run's whole directory: the two, the 4 GiB
+#: DRAKVUF extracts at most, and as much again of process dumps, which nothing
+#: else bounds.
+TRACE_MAX_MIB = 12 * 1024
+CAPTURE_MAX_MIB = 3584
+JOB_MAX_MIB = 24 * 1024
+
+#: MiB free under RESULTS_DIR without which no job is claimed: a run at its
+#: limit. A run in progress is ended when a third of it is left beside the room
+#: postprocessing needs. Dom0 had 81 to 87 GB free of 246 on 2026-12-03.
+MIN_FREE_MIB = 24 * 1024
+
+#: MiB free in the thin pool of VG_NAME without which no job is claimed; a run is
+#: ended at half of it. A clone is a snapshot of a 1 TiB volume and nothing else
+#: bounds what its sample writes: 2 GiB in 25 s (2026-12-24). The platform's
+#: volumes are in the same pool, and a full pool gives them I/O errors that stay
+#: after there is room again. The pool had 1,240 GiB free of 1,417 that day.
+MIN_FREE_POOL_MIB = 100 * 1024
+
+#: What stays on Dom0 of runs that were not uploaded whole, and of every run
+#: with KEEP_RESULTS: MiB in all and days, the oldest going first. 30 days is
+#: how long the platform keeps a job. `SANDBOXD_KEPT_MAX_MIB`, `_DAYS`.
+KEPT_RESULTS_MAX_MIB = 40 * 1024
+KEPT_RESULTS_MAX_DAYS = 30
+
 #: Seconds between frames. Fixed rather than adaptive: every frame is kept and
 #: named by its tick, so elapsed time is `tick * interval` and playback at this
 #: interval is real time (sandboxd/screenshots.py).
@@ -482,6 +515,18 @@ MAX_EGRESS_RATE_BURST = "6291824b"
 #: entries per source. This is the cap that bounds horizontal scanning, which
 #: shows up as hundreds of simultaneous half-open SYNs.
 MAX_PARALLEL_CONNS = "50"
+
+#: The bounds for `tor` and `simulated`, whose clones all share one tor or one
+#: FakeNet on Dom0 (2026-12-24). They keep one clone from using up what the
+#: others need, and are not meant to shape a sample's traffic: what they drop
+#: is still in the capture. FakeNet stops at 1,021 connections (its limit of
+#: 1,024 open files); a clone that held them left another waiting 8 s for a
+#: page, and with a parallel limit there was no wait. tor keeps 2.4 KB for
+#: every name it is asked for until it restarts, and one clone asked for
+#: 489,000 in a minute.
+RESPONDER_NEW_CONNS_PER_SEC = "50/sec"
+RESPONDER_NEW_CONNS_BURST = "200"
+RESPONDER_PARALLEL_CONNS = "128"
 
 #: The PID each guest's injection anchors on -- valid only for the saved state
 #: it was read from, and a stale one fails SILENTLY (`injector` attaches to

@@ -47,10 +47,12 @@ import shutil
 import sys
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import config, egress, guests, samplehooks, screenshots, stagehooks, timing, vnc
+from . import config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, vnc
+from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
 from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
@@ -283,6 +285,9 @@ class Config:
     # SANDBOXD_POSTPROCESS_MAX_MIB: the postprocessing child's RLIMIT_DATA.
     # The arithmetic, and the OOM kill it answers, are at the constant.
     postprocess_max_mib: int = config.POSTPROCESS_MAX_MIB
+    # What one run may write, and what is left free: SANDBOXD_TRACE_MAX_MIB
+    # and its neighbours, at the constants.
+    disk: disk.Limits = field(default_factory=disk.Limits)
     api_base: str = ""
     # The listener the BROWSER reaches -- see Settings.console_api.
     console_api: str = ""
@@ -437,6 +442,9 @@ class Analysis:
         self._postprocess_note: str | None = None
         # What a job that asked for a second pass got (`_stage_hints`)
         self._second_pass_note: str | None = None
+        # What of the run in the job directory was cut or passed over while
+        # it ran, for the report's `incomplete` list (`_write_incomplete`)
+        self._incomplete: list[dict] = []
         # The passed-through device while this job holds it
         self._device: Passthrough | None = None
 
@@ -517,6 +525,7 @@ class Analysis:
                 unread = None if given else self._second_pass_note
                 for run_number in (1, 2):
                     clone, destroyed = None, False
+                    self._incomplete = []
                     try:
                         self._take_device(lease, os_, beat)
                         clone = self._clone(os_, vlan, lease)
@@ -542,6 +551,7 @@ class Analysis:
                         # The report is the first run's, and the lines are
                         # still good for a job made later
                         self._mark_hints(sample, applied=False)
+                        self._incomplete = first_incomplete
                         if hints is not None and hints.is_file() and not given:
                             shutil.copyfile(hints, job_dir / HINTS)
                         self._second_pass_note = (
@@ -584,6 +594,7 @@ class Analysis:
                         break
                     self._check(beat)
                     self._set_first_run_aside(job_dir, sample)
+                    first_incomplete = self._incomplete
                     self._mark_hints(sample, applied=True)
 
                 if unread and self._second_pass_note != unread:
@@ -591,6 +602,7 @@ class Analysis:
 
                 self._check(beat)
                 self._api.report_state(lease.job_id, "collecting")
+                self._write_incomplete(sample)
 
                 # In a child process with a memory limit, through the Runner
                 # (sandboxd/postprocessing/child.py) -- in this process until
@@ -1009,6 +1021,18 @@ class Analysis:
         except (OSError, ValueError, TypeError):
             pass
 
+    def _write_incomplete(self, sample: Path) -> None:
+        """Leave what the run cut where the report's maker reads it, beside
+        the sample as `located.json` is (cape_analysis). Never raises. The
+        manifest's notes say it too (`_collect`): a report may fail."""
+        out = sample.parent / "incomplete.json"
+        if not self._incomplete or out == sample:
+            return
+        try:
+            out.write_text(json.dumps(self._incomplete))
+        except OSError as exc:
+            log.warning("what the run cut is not in the report: %s", exc)
+
     def _stage_hints(self, job: Job, sample: Path, asked: bool = True) -> Path | None:
         """Hook-list lines for a second run, from the process dumps of the
         run that just ended (sandboxd/stagehints.py has what and why). None
@@ -1120,6 +1144,9 @@ class Analysis:
             log.warning("job %s: the sample's functions were not located (%s); "
                         "the static hook list is used", job.job_id,
                         "timed out" if result.timed_out else f"exit {result.returncode}")
+            self._incomplete.append({
+                "what": "functions located in the sample", "limit": int(timing.SAMPLEHOOKS_BUDGET), "count": None,
+                "why": "the search ran out of time" if result.timed_out else "the search failed"})
             return job
         return replace(job, hooks_list=out)
 
@@ -1331,6 +1358,9 @@ class Analysis:
         capture = job.result_dir / CAPTURE
         tcpdump = self._runner.spawn(
             guests.argv_tcpdump(job, self._cfg.bridge, capture))
+        size_watch = disk.RunWatch(job.result_dir, self._cfg.disk,
+                                   job.result_dir / TRACE_LOG, capture, tcpdump,
+                                   lambda: disk.pool_free(self._runner, self._cfg.vg))
         stage_watcher = None
         # **The console is NOT started here**, and has not been since
         # 2026-09-05. It is dialled in `run()` as soon as the clone exists and
@@ -1398,9 +1428,11 @@ class Analysis:
             stage_watcher = self._watch_stages(job)
             if marker is None:
                 result = self._runner.run(guests.argv_trace(job, component),
-                                          timeout=budgets.trace, what="drakvuf", **outputs)
+                                          timeout=budgets.trace, what="drakvuf",
+                                          started=size_watch.trace, **outputs)
             else:
                 child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
+                size_watch.trace(child)
                 result, started = self._await_trace(child, job.result_dir / TRACE_LOG, marker,
                                                     job.options.timeout, budgets.trace, beat)
             if self._screens is not None:
@@ -1444,6 +1476,8 @@ class Analysis:
         finally:
             if stage_watcher is not None:
                 stage_watcher.stop()
+                self._incomplete += stage_watcher.incomplete()
+            self._incomplete += size_watch.stop()
             tcpdump.stop()
 
     def _start_console(self, job: Job, beat: Heartbeat):
@@ -1555,18 +1589,22 @@ class Analysis:
                              "not the sample's left out")
         elif not_sample is None and any((job_dir / PROCDUMPS_DIR).glob("*")):
             procdump_note = "procdumps: no CAPE report to name the sample; every dump uploaded"
-        # **Screenshots last.** Sorted by path alone, `screenshots/` would come
-        # before `syscall.log.gz`, `trace.stderr` and `ttps.json` -- so the
-        # MAX_ARTIFACTS cap, or COLLECT_BUDGET running out mid-upload, would
-        # keep frames and drop the trace. Every other artifact keeps exactly
-        # the order it had before frames existed.
+        # **What a run writes once first, then what the sample can multiply,
+        # screenshots last.** The MAX_ARTIFACTS cap and COLLECT_BUDGET cut
+        # from the end. Sorted by path alone, `screenshots/` came before
+        # `trace.stderr`, and the dumps of a sample that started 507 processes
+        # before the trace and the timeline (2026-12-24).
+        def order(path: Path) -> tuple:
+            top = path.relative_to(job_dir).parts[0]
+            return (2 if top == SCREENSHOTS_DIR else 0 if path.parent == job_dir else 1, path)
+
         found = sorted((p for p in job_dir.rglob("*")
                         if p.is_file()
                         and p.relative_to(job_dir).parts[0] not in skipped
                         and str(p.relative_to(job_dir)) not in left_out),
-                       key=lambda p: (p.relative_to(job_dir).parts[0]
-                                      == SCREENSHOTS_DIR, p))
+                       key=order)
         truncated = len(found) > MAX_ARTIFACTS
+        wanted = found
         found = found[:MAX_ARTIFACTS]
 
         entries = []
@@ -1600,8 +1638,7 @@ class Analysis:
                     # download link that 404s.
                     out_of_budget = True
                     break
-                tickets = self._api.artifact_tickets(
-                    lease.job_id, {e["name"]: e["size_bytes"] for e in batch})
+                tickets = self._tickets(lease.job_id, batch)
                 for entry in batch:
                     if time.monotonic() > deadline:
                         out_of_budget = True
@@ -1612,8 +1649,17 @@ class Analysis:
                     self._api.upload_artifact(ticket, entry["name"],
                                               job_dir / entry["name"])
                     uploaded.append(entry)
-            truncated = truncated or out_of_budget
+            truncated = truncated or len(uploaded) < len(entries)
             entries = uploaded
+
+        # The report is among what was sent, so this is said on the job only
+        sent = {e["name"] for e in entries}
+        missing = Counter(rel.parts[0] if len(rel.parts) > 1 else rel.name
+                          for rel in (p.relative_to(job_dir) for p in wanted) if str(rel) not in sent)
+        upload_note = ""
+        if missing:
+            upload_note = (f"not complete: {missing.total()} of {len(wanted)} files not uploaded ("
+                           + ", ".join(f"{name}: {n}" for name, n in missing.most_common(8)) + ")")
 
         # The capability documents this run produced, each of which must also
         # be among what was UPLOADED -- the platform refuses a manifest that
@@ -1626,7 +1672,9 @@ class Analysis:
         # 4.2); every part is a short sentence, the postprocessing one at
         # most a list of plugin names.
         notes = [n for n in (self._trace_note, self._second_pass_note,
-                             self._postprocess_note, procdump_note) if n]
+                             self._postprocess_note, procdump_note, upload_note,
+                             *(f"not complete: {cut['what']} ({cut['why']})"
+                               for cut in self._incomplete)) if n]
         if notes:
             manifest["notes"] = "; ".join(notes)[:4096]
         return Outcome(
@@ -1744,6 +1792,22 @@ class Analysis:
             return ["staging"]
         return []
 
+    def _tickets(self, job_id: str, batch: list[dict]) -> dict:
+        """Upload tickets for `batch`, without those of files the platform has
+        no room for. It answers for the whole request, so one refused is asked
+        again a file at a time: how much a run leaves is the sample's to say,
+        and until 2026-12-24 a run over the 8 GiB failed for it, report and all."""
+        try:
+            return self._api.artifact_tickets(job_id, {e["name"]: e["size_bytes"] for e in batch})
+        except TooLarge:
+            tickets = {}
+        for entry in batch:
+            try:
+                tickets.update(self._api.artifact_tickets(job_id, {entry["name"]: entry["size_bytes"]}))
+            except TooLarge as exc:
+                log.warning("not uploaded: %s", exc)
+        return tickets
+
     # -- reporting ----------------------------------------------------------
 
     def _remove_results(self, job_dir: Path, manifest: dict) -> None:
@@ -1849,22 +1913,15 @@ class Analysis:
         as before: past it the group is killed."""
         began = time.monotonic()
         started = end_at = None
-        offset, tail = 0, b""
+        # In pieces: how much is written between two polls is the sample's
+        trace = stagehooks.TraceTail(trace_log, marker[0])
         while child.running() and time.monotonic() - began < budget:
             if beat.cancelled.is_set():
                 child.stop()
                 raise Cancelled()
             now = time.monotonic()
             if end_at is None:
-                try:
-                    with open(trace_log, "rb") as fh:
-                        fh.seek(offset)
-                        data = fh.read()
-                except OSError:
-                    data = b""
-                offset += len(data)
-                *lines, tail = (tail + data).split(b"\n")
-                if any(all(part in line for part in marker) for line in lines):
+                if any(all(part in line for part in marker) for line in trace.lines()):
                     started = now - began
                     end_at = now + timeout
             elif now >= end_at:

@@ -56,6 +56,9 @@ def account(conn):
 
 
 def _post(client, path, body=None, **kw):
+    # Starting an enrolment takes the password; a test about that passes its own
+    if path == "totp/enrol" and body is None:
+        body = {"password": PASSWORD}
     return client.post(f"/api/v1/auth/{path}",
                        headers={**CSRF, "X-Test-Client-IP": "203.0.113.20"},
                        json=body, **kw)
@@ -184,6 +187,59 @@ def test_enrolling_again_once_confirmed_is_refused(client, conn, account):
 
 def test_enrolment_requires_a_session(client, conn):
     assert _post(client, "totp/enrol").status_code == 401
+
+
+def _row(conn, owner):
+    return conn.execute("SELECT totp_secret, totp_confirmed_at IS NOT NULL, failed_attempts FROM tenant_credentials"
+                        " WHERE owner = %s", (owner,)).fetchone()
+
+
+@pytest.mark.parametrize("body, status", [({"password": "a guess, and a wrong one"}, 401), ({}, 422)])
+def test_a_stolen_cookie_alone_cannot_enrol(client, conn, account, body, status):
+    """Finding 25 of 2026-12-24: its holder added THEIR authenticator, and the owner could not sign in again."""
+    email, owner = account
+    stolen = _session(client, email)
+    r = _post(client, "totp/enrol", body, cookies=stolen)
+    assert r.status_code == status and "secret" not in r.text
+    assert _row(conn, owner)[:2] == (None, False)
+    assert _login(client, email).status_code == 204
+
+
+def test_password_guesses_at_enrolment_are_counted_like_logins(client, conn, account):
+    email, owner = account
+    stolen = _session(client, email)
+    codes = [_post(client, "totp/enrol", {"password": f"guess number {i}"}, cookies=stolen).status_code for i in range(7)]
+    assert codes == [401] * settings.lockout_threshold + [429] * (7 - settings.lockout_threshold)
+    assert _row(conn, owner)[2] == settings.lockout_threshold
+
+
+def test_the_six_digits_cannot_be_tried_without_limit(client, conn, account, monkeypatch):
+    """The answer to the right ones is ten recovery codes, so a stolen cookie must not get to try them all."""
+    email, _ = account
+    session = _session(client, email)
+    _post(client, "totp/enrol", cookies=session)
+    monkeypatch.setattr(throttle, "settings", dataclasses.replace(throttle.settings, attempts_per_window=3))
+    # Six letters: never the right code
+    codes = [_post(client, "totp/confirm", {"code": "abcdef"}, cookies=session).status_code for _ in range(5)]
+    assert codes == [401, 401, 401, 429, 429]
+
+
+def test_a_reset_drops_an_enrolment_somebody_else_began(client, conn, account):
+    """Whoever knew the old password holds an access token that outlives the reset, and could finish it then."""
+    email, owner = account
+    intruder = _session(client, email)
+    secret = _post(client, "totp/enrol", cookies=intruder).json()["secret"]
+    code = telegram.mint_code(conn, owner, "password_reset")
+    assert _post(client, "reset/confirm", {"code": code, "password": "the owner's new long password"}).status_code == 204
+    assert _post(client, "totp/confirm", {"code": pyotp.TOTP(secret).now()}, cookies=intruder).status_code == 400
+    assert _login(client, email, "the owner's new long password").status_code == 204
+
+
+def test_a_reset_keeps_a_factor_that_is_on(client, conn, account):
+    email, owner, secret = _enrolled(client, conn, account)
+    code = telegram.mint_code(conn, owner, "password_reset")
+    assert _post(client, "reset/confirm", {"code": code, "password": "the owner's new long password"}).status_code == 204
+    assert _row(conn, owner)[:2] == (secret, True)
 
 
 # --- login with a second factor ---------------------------------------------

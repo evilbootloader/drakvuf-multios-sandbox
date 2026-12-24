@@ -14,6 +14,17 @@ Every function here takes an open `conn` rather than opening its own. The caller
 is a route that already has one, and rotation has to be one transaction: the
 `SELECT ... FOR UPDATE`, the insert of the successor and the update of the
 predecessor cannot be allowed to interleave with a second refresh.
+
+**Rotating and revoking take turns, per identity** (`_one_at_a_time`; finding 32
+of 2026-12-24). Locking the token's own row is not enough: a revocation is an
+UPDATE of the rows it can see, and the successor a refresh has inserted but not
+committed is not among them -- so a refresh in flight came out of a logout or a
+password reset with a live token.
+
+**The order of locks, for every path that takes more than one**: a code in
+`verification_tokens`, the identity's `tenant_credentials` row, its `identities`
+row, then `refresh_tokens`. The reset route and `create_user.py --set-password`
+start at the first, login at the second, refresh and logout at the third.
 """
 
 from __future__ import annotations
@@ -43,6 +54,16 @@ class UnknownRefreshToken(CredentialsError):
     Deliberately one exception for all three. Telling a caller which of them it
     was would say whether a guessed token had ever existed.
     """
+
+
+def _one_at_a_time(conn, owner: str) -> None:
+    """Wait for any other rotation or revocation of this identity's tokens.
+
+    To the end of the caller's transaction. NO KEY UPDATE, because a plain
+    FOR UPDATE would also hold up every insert that merely refers to the
+    identity.
+    """
+    conn.execute("SELECT 1 FROM identities WHERE id = %s FOR NO KEY UPDATE", (owner,))
 
 
 def issue_refresh_token(conn, owner: str) -> str:
@@ -81,6 +102,12 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
     Expiry and revocation are checked here rather than by the caller so a route
     cannot forget one of them.
     """
+    token_hash = hash_refresh_token(presented)
+    found = conn.execute("SELECT owner FROM refresh_tokens WHERE token_hash = %s",
+                         (token_hash,)).fetchone()
+    if found is not None:
+        # Before the SELECT below, which must see what a revocation just did
+        _one_at_a_time(conn, found[0])
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -90,7 +117,7 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
              WHERE token_hash = %s
                FOR UPDATE
             """,
-            (hash_refresh_token(presented),),
+            (token_hash,),
         )
         row = cur.fetchone()
 
@@ -158,6 +185,9 @@ def revoke_chain(conn, token_id: int) -> int:
 
     Walks `replaced` forward recursively, so it does not matter which link in
     the chain was replayed.
+
+    Called in the transaction in which `rotate_refresh_token` found the replay,
+    which has the identity's turn already: the chain cannot grow meanwhile.
     """
     with conn.cursor() as cur:
         cur.execute(
@@ -199,12 +229,16 @@ def revoke_all_for_owner(conn, owner: str) -> int:
     true since 2026-09-14, and false for as long as this docstring had claimed
     it. See `maintenance._DEAD_TOKEN_GRACE` for how long the grace is and why.
     """
+    _one_at_a_time(conn, owner)
     with conn.cursor() as cur:
         cur.execute(
             """
             UPDATE refresh_tokens
                SET revoked_at = now()
              WHERE owner = %s AND revoked_at IS NULL
+               -- The expired ones are dead already, and the sweep that deletes
+               -- them locks them in an order of its own
+               AND expires_at > now()
             """,
             (owner,),
         )

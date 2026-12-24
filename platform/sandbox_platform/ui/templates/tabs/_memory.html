@@ -3,7 +3,7 @@
   the regions memdump took and why. The sample's processes only; the dumps
   themselves are in the job's artifacts.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, nothing, no_report, second_run with context %}
+{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, nothing, no_report, second_run with context %}
 {{ second_run() }}
 {% if not report %}{{ no_report() }}{% else %}
 {% set dumps_zip = job.artifacts.get('dumps.zip') %}
@@ -24,11 +24,12 @@
     <td>{% if d.target_pid is not none and d.target_pid != d.pid %}{{ proc(pid=d.target_pid) }}{% endif %}</td>
     <td class="num mono nowrap">{{ (d.dump_size or d.size) | size }}</td>
     <td class="mono small">{{ d.status or '' }}{% if d.compression and d.compression != 'none' %} · {{ d.compression }}{% endif %}</td>
-    <td>{{ hits(d.hits) }}</td>
+    <td>{{ hits(d.hits) }}{{ unscanned(d) }}</td>
     <td>{{ toggle(id, '▾') }}</td>
   </tr>
   {% call xrow(id, 6, d.display_name) %}
   <dl class="kv">
+    {{ unscanned_row(d) }}
     <dt>File</dt><dd class="mono">{{ d.display_name }}</dd>
     <dt>SHA-256</dt><dd class="mono hash">{{ d.sha256 }}</dd>
     <dt>Type</dt><dd class="small">{{ d.type }}</dd>
@@ -56,12 +57,13 @@
     <td>{{ proc(pid=m.pid) }}</td>
     <td class="mono nowrap">{{ r.start }}</td>
     <td class="num mono nowrap">{{ r.size | size }}</td>
-    <td>{{ r.reason or '' }}{% if r.method %} <span class="dim mono small">{{ r.method }}</span>{% endif %}</td>
+    <td>{{ r.reason or '' }}{% if r.method %} <span class="dim mono small">{{ r.method }}</span>{% endif %}{{ unscanned(r) }}</td>
     <td>{% if r.target_pid is not none and r.target_pid != m.pid %}{{ proc(pid=r.target_pid) }}{% endif %}</td>
     <td>{{ toggle(id, '▾') }}</td>
   </tr>
   {% call xrow(id, 6, r.start) %}
   <dl class="kv">
+    {{ unscanned_row(r) }}
     <dt>Range</dt><dd class="mono">{{ r.start }} – {{ r.end }}</dd>
     <dt>SHA-256</dt><dd class="mono hash">{{ r.sha256 }}</dd>
     <dt>Type</dt><dd class="small">{{ r.type }}</dd>
@@ -69,7 +71,7 @@
   </dl>
   {% endcall %}
   {% endfor %}
-  {% if m.yara %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}</td></tr>{% endif %}
+  {% if m.yara or m.scan_error %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}{{ unscanned(m) }}{% if m.scan_error %} <span class="dim">{{ m.scan_error }}</span>{% endif %}</td></tr>{% endif %}
   {% endfor %}
   </tbody>
 </table>

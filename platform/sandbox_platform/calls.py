@@ -28,10 +28,10 @@ import json
 import logging
 import zlib
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
+from . import loading
 from . import manifest as manifest_schema
 from . import objects
 
@@ -96,7 +96,7 @@ def _counts(raw: Any) -> dict[str, int]:
     return out
 
 
-def parse_index(raw: bytes) -> Index:
+def parse_index(raw: bytes | bytearray) -> Index:
     try:
         doc = json.loads(raw)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -212,27 +212,38 @@ def _call(row: Any, cid: int) -> Call | None:
 class Available:
     index: Index | None = None
     log_key: str = ""
+    # Set when the run has an index this page will not use: its processes'
+    # calls are recorded and not shown, which is not "none were made"
+    error: str | None = None
 
     def process(self, seqid: int) -> ProcessCalls | None:
         return self.index.processes.get(seqid) if self.index else None
 
 
-@lru_cache(maxsize=16)
-def _load(key: str, sha256: str) -> Index | None:
+#: Bytes a parsed index keeps per byte of its document (measured 1.8 to 9.8).
+WEIGHT = 10
+
+
+def _fetch(key: str) -> tuple[Index | str, int | None]:
+    """The index, or the reason there is none to use."""
     out = bytearray()
     try:
         for chunk in objects.chunks(key):
             out += chunk
             if len(out) > MAX_INDEX_BYTES:
                 log.warning("calls index %s is over %d bytes; not read", key, MAX_INDEX_BYTES)
-                return None
-        return parse_index(bytes(out))
+                return f"{INDEX_NAME} is over the {MAX_INDEX_BYTES >> 20} MiB this page reads", 1024
+        return parse_index(out), len(out) * WEIGHT
     except IndexError_ as exc:
         log.warning("calls index %s unusable: %s", key, exc)
-        return None
+        return f"{INDEX_NAME} could not be used", 1024
     except Exception as exc:  # noqa: BLE001 - a page must render without it
         log.warning("calls index %s could not be read: %s", key, exc)
-        return None
+        return f"{INDEX_NAME} could not be read from the store", None
+
+
+def _load(key: str, sha256: str) -> Index | str:
+    return loading.shelf.get((key, sha256), lambda: _fetch(key))
 
 
 def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Available:
@@ -243,7 +254,8 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
     if entry is None or not entry.sha256 or LOG_NAME not in names:
         return Available()
     prefix = objects.result_prefix(job_id, key_prefix)
-    return Available(_load(prefix + INDEX_NAME, entry.sha256), prefix + LOG_NAME)
+    index = _load(prefix + INDEX_NAME, entry.sha256)
+    return Available(error=index) if isinstance(index, str) else Available(index, prefix + LOG_NAME)
 
 
 def _read_member(available: Available, chunk: Chunk, reader=None) -> list[Any]:

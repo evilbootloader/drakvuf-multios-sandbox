@@ -24,7 +24,8 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections import Counter
+from collections.abc import AsyncIterator, Iterator
 from uuid import UUID
 
 import psycopg
@@ -45,6 +46,36 @@ _QUEUE_DEPTH = 32
 # through nothing but volume.
 _subscribers: dict[str, set[asyncio.Queue[dict]]] = {}
 _listener: asyncio.Task | None = None
+
+# Open streams by caller. Each holds a connection of the one process that also
+# takes Dom0's heartbeats, for as long as its job runs.
+_streams: Counter = Counter()
+
+
+class TooManyStreams(Exception):
+    """`mine`: this caller has too many open. Otherwise everybody together."""
+
+    def __init__(self, mine: bool):
+        self.mine = mine
+
+
+@contextlib.contextmanager
+def slot(who: str | None) -> Iterator[None]:
+    """One open stream of `who`'s; None is infrastructure, held to the total only.
+
+    On the event loop only, which is what makes the count exact without a lock.
+    """
+    if who is not None and _streams[who] >= settings.max_event_streams_per_tenant:
+        raise TooManyStreams(mine=True)
+    if _streams.total() >= settings.max_event_streams:
+        raise TooManyStreams(mine=False)
+    _streams[who] += 1
+    try:
+        yield
+    finally:
+        _streams[who] -= 1
+        if not _streams[who]:
+            del _streams[who]
 
 
 async def _listen() -> None:

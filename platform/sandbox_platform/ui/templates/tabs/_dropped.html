@@ -6,7 +6,7 @@
   A run from before the archive has the file on its own, and links it.
   Either way it is a file the sample made: live content.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, nothing, no_report, second_run with context %}
+{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, nothing, no_report, second_run with context %}
 {{ second_run() }}
 {% if not report %}{{ no_report() }}{% else %}
 <section class="section">
@@ -25,7 +25,7 @@
     <td>{{ proc(pid=d.pid) }}</td>
     <td class="num mono nowrap">{{ d.size | size }}</td>
     <td class="small">{{ d.type }}</td>
-    <td>{{ hits(d.hits) }}</td>
+    <td>{{ hits(d.hits) }}{{ unscanned(d) }}</td>
     <td>{{ toggle(id, '▾') }}</td>
   </tr>
   {% call xrow(id, 6, d.display_name) %}
@@ -36,6 +36,7 @@
       {%- if link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
       {%- elif 'extracted.zip' in job.artifacts %} <span class="dim">in extracted.zip</span>{% endif %}</dd>{% endif %}
     {% if d.all_guest_paths | length > 1 %}<dt>Written as</dt><dd>{% for g in d.all_guest_paths %}<div class="filename">{{ g }}</div>{% endfor %}</dd>{% endif %}
+    {{ unscanned_row(d) }}
     <dt>SHA-256</dt><dd class="mono hash">{{ d.sha256 }}</dd>
     <dt>SHA-1</dt><dd class="mono hash">{{ d.sha1 }}</dd>
     <dt>MD5</dt><dd class="mono hash">{{ d.md5 }}</dd>

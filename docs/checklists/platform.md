@@ -83,7 +83,8 @@
         `DROP_DIR_TIMEOUT`.
 - [ ] **Results deleted from Dom0 after upload** (2026-11-01) —
   `stages.Analysis._remove_results`, `SANDBOXD_KEEP_RESULTS`. A completed
-  job's directory is gone once `/complete` is accepted; a failed one is kept.
+  job's directory is gone once `/complete` is accepted; a failed one is kept,
+  within the total and the age of `sandboxd/disk.py` (2026-12-24).
   Needs `verify-launch-options.md` Part G on Dom0.
 - [ ] **Report tabs, operator's list of 2026-11-14** — Timeline of every
   plugin's records with row numbers, search that moves and marks

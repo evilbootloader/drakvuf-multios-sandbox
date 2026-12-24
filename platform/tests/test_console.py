@@ -764,3 +764,80 @@ def test_maintenance_reaps_a_session_for_a_job_that_does_not_exist(conn, client)
 
     ghost = "00000000-0000-0000-0000-000000000000"
     assert maintenance.stale_sessions([ghost]) == [ghost]
+
+
+# --- the mark that a person drove the run ----------------------------------
+#
+# Finding 26 of 2026-12-24: it was written when the viewing had ended, and only
+# if it ended in good order. Written before the first input goes on, there is
+# no way for the guest to have been driven without it.
+
+class _Browser:
+    """One keystroke, then whatever `end` does."""
+
+    def __init__(self, end):
+        self.frames, self.end = [b"\x04\x01\x00\x00\x00\x00\x00\x61"], end
+
+    async def receive_bytes(self):
+        if self.frames:
+            return self.frames.pop()
+        raise self.end
+
+    async def close(self, *args):
+        pass
+
+
+class _Dom0:
+    def __init__(self, conn, job_id, fails=False):
+        self.conn, self.job_id, self.fails, self.got = conn, job_id, fails, []
+
+    async def send_text(self, text):
+        pass
+
+    async def send_bytes(self, data):
+        self.got.append((data, _interacted(self.conn, self.job_id)))
+        if self.fails:
+            raise RuntimeError("connection is closing")
+
+
+def _interacted(conn, job_id) -> bool:
+    return conn.execute("SELECT interacted FROM jobs WHERE id = %s", (job_id,)).fetchone()[0]
+
+
+async def _view(conn, job_id, end, dom0):
+    """One viewing through the real relay; its own exception, if any, is the server's log line."""
+    from sandbox_platform.routers import console as console_router
+    session = await console_router.console.registry.open(str(job_id), Side.WORKER, dom0)
+    try:
+        await console_router._relay(_Browser(end), job_id, Side.BROWSER)
+    except Exception as exc:  # noqa: BLE001
+        return exc
+    finally:
+        await console_router.console.registry.end(str(job_id))
+        assert session.closed
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("how", ["the viewer leaves", "a text frame", "the trace ends"])
+async def test_a_driven_run_is_marked_before_the_guest_sees_the_input(client, conn, how):
+    from starlette.websockets import WebSocketDisconnect
+    job_id = job_in(conn, "executing")
+    dom0 = _Dom0(conn, job_id, fails=how == "the trace ends")
+    await _view(conn, job_id, KeyError("bytes") if how == "a text frame" else WebSocketDisconnect(), dom0)
+    assert [marked for _, marked in dom0.got] == [True]
+    assert _interacted(conn, job_id)
+
+
+@pytest.mark.anyio
+async def test_input_that_cannot_be_recorded_does_not_reach_the_guest(client, conn, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from sandbox_platform.routers import console as console_router
+
+    def broken(job_id):
+        raise ConnectionError("no database")
+    monkeypatch.setattr(console_router, "_mark_interacted", broken)
+    job_id = job_in(conn, "executing")
+    dom0 = _Dom0(conn, job_id)
+    assert isinstance(await _view(conn, job_id, WebSocketDisconnect(), dom0), ConnectionError)
+    assert dom0.got == []

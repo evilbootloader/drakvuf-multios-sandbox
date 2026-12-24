@@ -107,6 +107,8 @@ def lease(job_id="j1", os_="ubuntu", mib=2198) -> Lease:
 
 
 def settings(tmp_path, **kw) -> D.Settings:
+    # Whether a test claims must not depend on the disk it runs on
+    kw.setdefault("disk", D.disk.Limits(free=0))
     base = dict(api="https://p:8443", token="t", worker_id="dom0-1",
                 total_mib=16384, vlans=range(1, 5), total_slots=4)
     base.update(kw)

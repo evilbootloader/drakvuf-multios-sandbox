@@ -34,7 +34,9 @@ from functools import lru_cache
 from uuid import UUID
 
 import boto3
+import httpx
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import settings
 
@@ -53,12 +55,18 @@ class Audience(Enum):
     BROWSER = "browser"   # through the Cloudflare tunnel
 
 
-@lru_cache(maxsize=2)
-def _client(audience: Audience):
+class Unavailable(Exception):
+    """The store did not answer, or answered with a fault of its own. Says
+    nothing about the object: whoever asked must not conclude it is gone."""
+
+
+def _connect(audience: Audience, **limits):
     """One boto3 client per audience, over the same bucket and credentials.
 
     path addressing because virtual-host style would need a DNS name per
     bucket, which neither a LAN address nor a tunnel hostname provides.
+
+    `limits` are botocore's own, for a caller that must not wait its defaults.
 
     The BROWSER client never makes a network call: signing is local
     arithmetic, so it needs no route to the tunnel and its TLS settings are
@@ -79,8 +87,26 @@ def _client(audience: Audience):
         config=Config(
             signature_version="s3v4",
             s3={"addressing_style": "path"},
+            **limits,
         ),
     )
+
+
+@lru_cache(maxsize=2)
+def _client(audience: Audience):
+    return _connect(audience)
+
+
+@lru_cache(maxsize=1)
+def _prober():
+    """The client for `head`, which gives up after 30 s rather than minutes.
+
+    `/worker/claim` holds the queue's head locked while it asks, and sandboxd
+    waits 90 s for the answer (`api.CLAIM_TIMEOUT`), 20 of which the poll may
+    have used. botocore's own limits are 60 s a try and five tries.
+    """
+    return _connect(Audience.WORKER, connect_timeout=5, read_timeout=10,
+                    retries={"total_max_attempts": 2})
 
 
 # --- keys -----------------------------------------------------------------
@@ -199,6 +225,26 @@ def presigned_artifact_upload(key: str, max_bytes: int,
                         expires_in=ttl or settings.upload_ttl)
 
 
+def empty(key: str) -> bool:
+    """Replace one object with nothing, if it is there. True when it was.
+
+    Not a delete: this service cannot delete, by design (garage/README.md,
+    decision A2), and the object front refuses it. Writing over a key is what
+    it could always do, by the same presigned POST an upload uses.
+    """
+    stored = head(key)
+    if stored is None or stored[0] == 0:
+        return False
+    ticket = presigned_artifact_upload(key, 0, ttl=60)
+    try:
+        r = httpx.post(ticket.url, data=ticket.fields, files={"file": ("empty", b"")},
+                       verify=settings.s3_ca_bundle or True, timeout=15)
+        r.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise Unavailable(f"the object store did not take an empty object: {exc}") from exc
+    return True
+
+
 # --- reading, without keeping ---------------------------------------------
 
 @dataclass(frozen=True)
@@ -217,13 +263,21 @@ def head(key: str) -> tuple[int, str] | None:
     The ETag is the store's own identity for the bytes. Recorded at admission
     and re-checked when a worker claims the job, because the browser's upload
     capability outlives admission -- see `sample_status`.
+
+    A 4xx is "not there": a store may answer 403 for an absent key to a caller
+    that cannot list. Anything else is `Unavailable`. Read as absence, a store
+    that was restarting ended jobs as `sample_expired_or_removed`.
     """
-    client = _client(Audience.WORKER)
     try:
-        r = client.head_object(Bucket=settings.s3_bucket, Key=key)
+        r = _prober().head_object(Bucket=settings.s3_bucket, Key=key)
         return r["ContentLength"], r["ETag"].strip('"')
-    except client.exceptions.ClientError:
+    except ClientError as exc:
+        code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 500)
+        if code >= 500 or code == 429:
+            raise Unavailable(f"the object store answered {code}") from exc
         return None
+    except BotoCoreError as exc:
+        raise Unavailable(f"the object store did not answer: {type(exc).__name__}") from exc
 
 
 def sample_status(key: str, expected: str | None) -> str:
@@ -321,7 +375,6 @@ def range_bytes(key: str, start: int, end: int) -> bytes:
     """
     if end <= start:
         return b""
-    from botocore.exceptions import ClientError
     try:
         response = _client(Audience.WORKER).get_object(
             Bucket=settings.s3_bucket, Key=key,

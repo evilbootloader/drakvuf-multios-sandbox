@@ -57,7 +57,9 @@ from __future__ import annotations
 import os
 import signal
 import subprocess  # noqa: S404 -- the one permitted import; see module docstring
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -66,6 +68,14 @@ from pathlib import Path
 # state on SIGINT, and killing it outright can leave the domain with stealth
 # breakpoints still written into guest memory.
 DEFAULT_GRACE = 5.0
+
+# What is kept of each captured stream: its first part, and its last, which is
+# where an error is. The rest is read and dropped, so a child neither blocks
+# on a full pipe nor decides how much of the daemon's memory it takes: on
+# 2026-12-24 a left-over print in the sample's locator filled 767 MiB of it
+# from one 11 MiB file. Every command run here prints kilobytes.
+KEEP_FIRST = 1 << 20
+KEEP_LAST = 256 << 10
 
 
 class CommandError(RuntimeError):
@@ -93,10 +103,20 @@ class Completed:
     stderr: str
     duration: float
     timed_out: bool = False
+    # A stream was longer than what is kept: its middle is missing, and a line
+    # in the text says how much
+    truncated: bool = False
 
     @property
     def ok(self) -> bool:
         return self.returncode == 0 and not self.timed_out
+
+    @property
+    def complete(self) -> bool:
+        """`ok`, and the output is all of it: what a caller that takes an
+        answer out of the output asks, because "it is not in there" is only
+        an answer of the whole."""
+        return self.ok and not self.truncated
 
 
 def _validate(argv: list[str] | tuple[str, ...]) -> tuple[str, ...]:
@@ -128,6 +148,42 @@ def _validate(argv: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     return tuple(out)
 
 
+class _Drain(threading.Thread):
+    """Reads a child's pipe to its end and keeps its first and last part."""
+
+    def __init__(self, stream) -> None:
+        super().__init__(daemon=True, name="proc-drain")
+        self._stream = stream
+        self._first = bytearray()
+        self._last = bytearray()
+        self._dropped = 0
+        self.start()
+
+    def run(self) -> None:
+        with self._stream as stream:
+            while piece := os.read(stream.fileno(), 1 << 16):
+                room = KEEP_FIRST - len(self._first)
+                self._first += piece[:room]
+                self._last += piece[room:]
+                if len(self._last) > 2 * KEEP_LAST:
+                    self._trim()
+
+    def _trim(self) -> None:
+        over = len(self._last) - KEEP_LAST
+        if over > 0:
+            del self._last[:over]
+            self._dropped += over
+
+    def kept(self) -> tuple[bytes, bool]:
+        """(the output, whether its middle is missing). After the end of the
+        stream."""
+        if len(self._last) <= KEEP_LAST and not self._dropped:
+            return bytes(self._first + self._last), False
+        self._trim()
+        return (bytes(self._first) + b"\n[... %d bytes not kept ...]\n" % self._dropped
+                + bytes(self._last), True)
+
+
 def _sink(path, capture):
     if path is not None:
         return open(path, "wb")
@@ -147,6 +203,11 @@ class Child:
     argv: tuple[str, ...]
     _proc: subprocess.Popen = field(repr=False)
     _started: float = field(repr=False, default_factory=time.monotonic)
+
+    def __post_init__(self) -> None:
+        # From the start, not from `wait()`: a pipe nobody reads yet fills
+        self._out, self._err = (_Drain(s) if s is not None else None
+                                for s in (self._proc.stdout, self._proc.stderr))
 
     @property
     def pid(self) -> int:
@@ -173,15 +234,32 @@ class Child:
         down and a job row to update either way, and the 60s/180s guards this
         replaces both end in cleanup rather than in a stack trace.
         """
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def left() -> float | None:
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
         timed_out = False
+        # The pipes' end first, then the child, as `communicate()` does: until
+        # it is reaped its process group can still be found and killed.
+        drains = [d for d in (self._out, self._err) if d is not None]
+        for drain in drains:
+            drain.join(left())
         try:
-            out_b, err_b = self._proc.communicate(timeout=timeout)
+            if any(d.is_alive() for d in drains):
+                raise subprocess.TimeoutExpired(self.argv, timeout)
+            self._proc.wait(timeout=left())
         except subprocess.TimeoutExpired:
             timed_out = True
             self._kill(grace=grace)
-            # The group is gone, so this returns at once. Without it the pipes
-            # stay open and the child stays a zombie.
-            out_b, err_b = self._proc.communicate()
+            # The group is gone, so this returns at once. Without it the child
+            # stays a zombie. A descendant that left the group can hold a pipe
+            # open for ever: what was read by then is the output.
+            self._proc.wait()
+            for drain in drains:
+                drain.join(grace)
+        (out_b, out_cut), (err_b, err_cut) = (
+            d.kept() if d is not None else (b"", False) for d in (self._out, self._err))
         return Completed(
             argv=self.argv,
             returncode=self._proc.returncode,
@@ -189,6 +267,7 @@ class Child:
             stderr=_text(err_b),
             duration=time.monotonic() - self._started,
             timed_out=timed_out,
+            truncated=out_cut or err_cut,
         )
 
     def interrupt(self) -> None:
@@ -249,7 +328,7 @@ def spawn(
     `capture=False` by default, and that default matters for a long-lived
     child: piping a stream nobody reads fills the pipe buffer and blocks the
     writer. `tcpdump` left on a PIPE would stall mid-capture. `run()` passes
-    `capture=True` because `communicate()` drains both concurrently.
+    `capture=True` because every pipe is drained from the start (`_Drain`).
 
     **`stdout_path` and `stderr_path` are separate and there is deliberately no
     way to merge them.** Every trace in the pipeline this replaces runs
@@ -289,10 +368,15 @@ def run(
     stdout_path: str | Path | None = None,
     stderr_path: str | Path | None = None,
     env: dict[str, str] | None = None,
+    started: Callable[[Child], None] | None = None,
 ) -> Completed:
-    """Run a command to completion. `spawn()` plus `wait()`, nothing more."""
+    """Run a command to completion. `spawn()` plus `wait()`, nothing more.
+
+    `started` is given the child, for whoever may have to end it earlier."""
     child = spawn(argv, stdout_path=stdout_path, stderr_path=stderr_path,
                   capture=True, env=env)
+    if started is not None:
+        started(child)
     result = child.wait(timeout=timeout)
     if check and not result.ok:
         raise CommandError(what or result.argv[0], result)

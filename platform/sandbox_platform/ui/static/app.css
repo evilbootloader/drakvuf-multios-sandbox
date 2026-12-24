@@ -292,6 +292,9 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.5rem; }
     max-width: 100ch;
 }
 .note.danger { border-left-color: var(--red); color: var(--fg); background: linear-gradient(90deg, var(--red-wash), transparent 60%); }
+.note.incomplete { margin: 0 0 1rem; }
+.note.incomplete ul { margin: 0.3rem 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
+.chip[data-kind="unscanned"] { color: var(--fg); border-color: var(--red-dim); background: var(--red-wash); }
 span.note { border-left: 0; padding: 0; }
 
 /* --- cards and blocks ---------------------------------------------------- */

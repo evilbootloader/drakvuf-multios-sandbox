@@ -1,0 +1,191 @@
+"""A capture is read to its end, and what the report leaves out of it is said.
+
+2026-12-24, a guest: 2,050,240 frames in 8 s, then five pings. The pings were
+in capture.pcap and not in the report, which said nothing of the 2,000,000
+packets it had stopped at.
+"""
+from __future__ import annotations
+
+import hashlib
+import socket
+import struct
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from sandboxd.postprocessing.plugins.cape_plugin import modules, pcap  # noqa: E402
+
+GUEST, C2 = "10.10.1.2", "203.0.113.7"
+
+
+def frame(src: str, dst: str, proto: int, l4: bytes) -> bytes:
+    ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(l4), 0, 0, 64, proto, 0, socket.inet_aton(src), socket.inet_aton(dst))
+    return b"\xaa" * 12 + b"\x08\x00" + ip + l4
+
+
+def tcp(dst: str, dport: int, flags: int = 2, payload: bytes = b"", sport: int = 40000) -> bytes:
+    return frame(GUEST, dst, 6, struct.pack("!HHIIBBHHH", sport, dport, 1, 0, 5 << 4, flags, 1024, 0, 0) + payload)
+
+
+def udp(src: str, sport: int, dst: str, dport: int, payload: bytes = b"") -> bytes:
+    return frame(src, dst, 17, struct.pack("!HHHH", sport, dport, 8 + len(payload), 0) + payload)
+
+
+def ping(dst: str = C2) -> bytes:
+    return frame(GUEST, dst, 1, struct.pack("!BBHHH", 8, 0, 0, 1, 1) + b"data")
+
+
+def qname(name: str) -> bytes:
+    return b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+
+
+def query(name: str, ident: int = 7) -> bytes:
+    return udp(GUEST, 5000, "192.0.2.53", 53, struct.pack("!6H", ident, 0x100, 1, 0, 0, 0) + qname(name) + struct.pack("!HH", 1, 1))
+
+
+def answer(name: str, *addresses: str, ident: int = 7) -> bytes:
+    body = struct.pack("!6H", ident, 0x8180, 1, len(addresses), 0, 0) + qname(name) + struct.pack("!HH", 1, 1)
+    for a in addresses:
+        body += b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4) + socket.inet_aton(a)
+    return udp("192.0.2.53", 53, GUEST, 5000, body)
+
+
+def write(path: Path, *frames: bytes, junk: int = 0) -> Path:
+    """A classic pcap: `junk` frames that are not IP, then the frames."""
+    with path.open("wb") as f:
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1))
+        one = struct.pack("<4I", 1000, 0, 14, 14) + b"\xff" * 12 + b"\x88\xb5"
+        for at in range(0, junk, 1 << 16):
+            f.write(one * min(1 << 16, junk - at))
+        for x in frames:
+            f.write(struct.pack("<4I", 2000, 0, len(x), len(x)) + x)
+    return path
+
+
+def read(path: Path) -> tuple:
+    results: dict = {}
+    try:
+        return pcap.read_pcap(path, results), results.get("incomplete", [])
+    except TypeError:       # before 2026-12-24: there was no way to say it
+        return pcap.read_pcap(path), []
+
+
+def test_what_comes_after_two_million_packets_is_in_the_report(tmp_path):
+    path = write(tmp_path / "c.pcap", *[ping()] * 5, tcp(C2, 4444), junk=2_000_100)
+    net, cut = read(path)
+    assert len(net["icmp"]) == 5 and [f["dst"] for f in net["tcp"]] == [C2] and cut == []
+    assert net["pcap_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_a_capture_that_takes_too_long_is_cut_and_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(pcap, "MAX_SECONDS", 0, raising=False)
+    monkeypatch.setattr(pcap, "MAX_PACKETS", 3000, raising=False)
+    path = write(tmp_path / "c.pcap", tcp(C2, 4444), junk=5000)
+    net, cut = read(path)
+    assert net["tcp"] == []
+    assert [c["what"] for c in cut] == ["the packet capture"] and "packets" in cut[0]["why"]
+    # The file's own hash, not the hash of the part that was read
+    assert net["pcap_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def few(monkeypatch):
+    monkeypatch.setattr(pcap, "MAX_ENTRIES", 20, raising=False)
+    monkeypatch.setattr(modules, "MAX_ENTRIES", 20, raising=False)
+
+
+def http(host: str, path: str = "/") -> bytes:
+    return tcp(C2, 80, 0x18, f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+
+
+@pytest.mark.parametrize("key,frames,what", [
+    ("udp", [udp(GUEST, 1000 + i, C2, 9) for i in range(50)], ["UDP flows of the capture"]),
+    ("tcp", [tcp(C2, 9, sport=1000 + i) for i in range(50)], ["TCP connections of the capture"]),
+    ("dns", [query(f"n{i}.example") for i in range(50)], ["DNS questions of the capture"]),
+    ("http", [http("h", f"/{i}") for i in range(50)], ["HTTP requests of the capture"]),
+    ("hosts", [tcp(f"198.51.100.{i}", 9) for i in range(50)], ["TCP connections of the capture", "hosts of the capture"])])
+def test_a_list_has_an_end_and_the_report_says_where(tmp_path, few, key, frames, what):
+    net, cut = read(write(tmp_path / "c.pcap", *frames))
+    assert len(net[key]) == 20
+    assert [(c["what"], c["limit"]) for c in cut] == [(w, 20) for w in what]
+
+
+def test_a_scan_of_one_hosts_ports_does_not_hide_the_next_host(tmp_path, few):
+    net, cut = read(write(tmp_path / "c.pcap", *(tcp("198.51.100.1", 1 + i) for i in range(50)), tcp(C2, 4444)))
+    assert [h["ip"] for h in net["hosts"]] == ["198.51.100.1", C2]
+    assert "ports of the capture's hosts" in [c["what"] for c in cut]
+
+
+def test_pings_and_answers_past_what_is_listed_are_said(tmp_path):
+    addresses = [f"198.51.{i >> 8}.{i & 255}" for i in range(400)]
+    frames = [ping()] * 1005 + [query("many.example")] + [answer("many.example", *addresses[i:i + 40]) for i in range(0, 400, 40)]
+    net, cut = read(write(tmp_path / "c.pcap", *frames))
+    assert len(net["icmp"]) == 1000 and len(net["dns"][0]["answers"]) == 256
+    assert {(c["what"], c["limit"], c["count"]) for c in cut} == {
+        ("ICMP messages of the capture", 1000, 5), ("DNS answers of the capture", 256, None)}
+
+
+def test_a_message_of_endless_names_costs_nothing(tmp_path):
+    """Its answers' names each point into a chain of one-byte labels, and the
+    pointers at its end back to the start: 60 KB of names from two bytes."""
+    head = struct.pack("!6H", 7, 0x8180, 1, 4000, 0, 0) + qname("a.example") + struct.pack("!HH", 1, 1)
+    chain = b"\x01a" * 4000
+    at = len(head)
+    rr = struct.pack("!H", 0xC000 | at) + struct.pack("!HHIH", 1, 1, 60, 4) + b"\1\2\3\4"
+    body = head + chain + struct.pack("!H", 0xC000 | at) + rr * 3000
+    path = write(tmp_path / "c.pcap", *[udp("192.0.2.53", 53, GUEST, 5000, body)] * 3, tcp(C2, 4444))
+    began = time.process_time()
+    net, _ = read(path)
+    assert time.process_time() - began < 1.0 and [f["dst"] for f in net["tcp"]] == [C2]
+
+
+def test_a_mixed_capture_reads_as_it_did(tmp_path):
+    """Nothing near a limit: the values themselves."""
+    net, cut = read(write(
+        tmp_path / "c.pcap", query("c2.example"), answer("c2.example", C2), tcp(C2, 80),
+        tcp(C2, 80, 0x18, b"POST /gate HTTP/1.1\r\nHost: c2.example\r\nUser-Agent: bot\r\n\r\nid=1"),
+        udp(GUEST, 1234, "198.51.100.9", 53000, b"x"), ping("198.51.100.1"),
+        frame(GUEST, C2, 6, b"\0" * 5), b"\xaa" * 12 + b"\x08\x00\x45"))
+    assert cut == []
+    assert net["domains"] == [{"domain": "c2.example", "ip": C2}]
+    assert [(h["ip"], h["hostname"], h["ports"]) for h in net["hosts"]] == [
+        ("192.0.2.53", "", [53]), ("198.51.100.9", "", [53000]), (C2, "c2.example", [80])]
+    assert [(r["uri"], r["method"], r["user-agent"], r["body"], r["count"]) for r in net["http"]] == [
+        ("http://c2.example/gate", "POST", "bot", "id=1", 1)]
+    assert net["dns"][0]["answers"] == [{"type": "A", "data": C2}] and len(net["udp"]) == 3 and len(net["icmp"]) == 1
+
+
+def network(tmp_path, records: list, path: Path) -> tuple:
+    import orjson
+    (tmp_path / "aux").mkdir(exist_ok=True)
+    (tmp_path / "aux" / "unixsocketmon.log").write_bytes(b"".join(orjson.dumps(r) + b"\n" for r in records))
+    module = modules.Network.__new__(modules.Network)
+    module.aux_path, module.pcap_path, module.results = tmp_path / "aux", str(path), {}
+    module.options = SimpleNamespace(scope="sample", sample_pids={100})
+    module.platform = "ubuntu"
+    return module.run(), module.results.get("incomplete", [])
+
+
+def connection(i: int, dport: int = 80) -> dict:
+    return {"PID": 100, "Protocol": "TCP", "LocalIp": GUEST, "LocalPort": 1000 + i, "RemoteIp": C2, "RemotePort": dport,
+            "TimeStamp": "1.0", "ProcessName": "/tmp/bot"}
+
+
+def test_many_connections_to_one_peer_do_not_cost_their_square(tmp_path):
+    n = 12_000
+    path = write(tmp_path / "c.pcap", *(tcp(C2, 80, sport=1000 + i) for i in range(n)))
+    began = time.process_time()
+    net, cut = network(tmp_path, [connection(i) for i in range(n)], path)
+    took = time.process_time() - began
+    assert len(net["tcp"]) == n and {f["process_id"] for f in net["tcp"]} == {100} and cut == []
+    assert took < 5, f"{took:.0f} s for {n} connections"
+
+
+def test_what_the_guest_reported_has_an_end_too(tmp_path, few):
+    net, cut = network(tmp_path, [connection(i, dport=5000 + i) for i in range(50)], write(tmp_path / "c.pcap"))
+    assert len(net["tcp"]) == 20 and [c["what"] for c in cut] == ["connections the guest's kernel reported"]

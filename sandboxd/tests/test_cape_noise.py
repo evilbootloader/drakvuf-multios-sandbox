@@ -343,9 +343,12 @@ def test_a_thread_started_in_a_process_outside_the_tree_makes_it_the_samples(tmp
         key_set(0x26, 50, "ByTheSampleInExplorer")))
     assert followed(results) == [(130, 50, "remote thread (NtCreateThreadEx) after NtWriteVirtualMemory")]
     assert 50 in {p["process_id"] for p in results["behavior"]["processes"]}
-    # the whole process, as a followed process always was: the split is by process
+    # from then on: what explorer did before the sample was in it is its own,
+    # and the report says that it was left out
     written = " ".join(results["behavior"]["summary"]["write_keys"])
-    assert "ByTheSampleInExplorer" in written and "ExplorersOwn" in written
+    assert "ByTheSampleInExplorer" in written and "ExplorersOwn" not in written
+    assert [(e["what"], e["count"]) for e in results["incomplete"]] == [
+        ("what explorer.exe (PID 50) did before the sample was in it", 1)]
     assert launchers(results) == [100, 110, 120]
     assert results["trace_split"]["launcher_followed"] == []
 
@@ -354,13 +357,15 @@ def test_a_launch_process_the_sample_injects_into_is_the_samples(tmp_path):
     # An APC to a thread of the console host; apimon resolves the thread handle
     results = run(tmp_path, *launched(
         api(0x20, 130, "NtQueueApcThread", ThreadHandle="0x2a8", ProcessId=110, ThreadId=7,
-            ApcRoutine="0x1000")))
+            ApcRoutine="0x1000"),
+        key_set(0x21, 110, "InTheConsoleHost")))
     assert followed(results) == [(130, 110, "APC queued to a thread (NtQueueApcThread)")]
     assert launchers(results) == [100, 120]
     conhost = next(p for p in results["behavior"]["processes"] if p["process_id"] == 110)
     assert results["trace_split"]["launcher_followed"] == [conhost["seqid"]]
     written = " ".join(results["behavior"]["summary"]["write_keys"])
-    assert "ByTheConsoleHost" in written and "ByTheSample" in written and "ByTheShell" not in written
+    assert "InTheConsoleHost" in written and "ByTheSample" in written
+    assert "ByTheConsoleHost" not in written and "ByTheShell" not in written
 
 
 def test_the_shell_of_the_launch_taken_over_is_scored_and_given_to_capa(tmp_path, monkeypatch):
@@ -371,11 +376,13 @@ def test_the_shell_of_the_launch_taken_over_is_scored_and_given_to_capa(tmp_path
                         lambda results, rules_path, pids, status: seen.update(pids=set(pids)) or {})
     results = run(tmp_path, *launched(
         opened(0x20, 130, "0x1d0", 100, tid=1),
-        *service(0x21, 130, "NtSetContextThread", ThreadHandle="0x1d0", Context="0x2000")),
+        *service(0x21, 130, "NtSetContextThread", ThreadHandle="0x1d0", Context="0x2000"),
+        key_set(0x23, 100, "InTheShell")),
         with_capa=True)
     assert followed(results) == [(130, 100, "thread context set (NtSetContextThread)")]
     assert launchers(results) == [110, 120]
-    assert "ByTheShell" in " ".join(results["behavior"]["summary"]["write_keys"])
+    written = " ".join(results["behavior"]["summary"]["write_keys"])
+    assert "InTheShell" in written and "ByTheShell" not in written
     assert seen["pids"] == {100, 130}
 
 

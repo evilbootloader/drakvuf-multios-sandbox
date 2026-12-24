@@ -13,6 +13,7 @@ it, by removing every failure a desk check can find first.
 from __future__ import annotations
 
 import sys
+import struct
 import zipfile
 from pathlib import Path
 
@@ -88,6 +89,76 @@ def test_a_corrupt_zip_does_not_raise(tmp_path):
     p = tmp_path / "broken.zip"
     p.write_bytes(b"PK\x03\x04" + b"\xff" * 40)
     assert G.classify(p) is SampleKind.UNSUPPORTED
+
+
+def _directory(n: int, name=lambda i: b"a", extra: bytes = b"") -> bytes:
+    """A ZIP that is nothing but a central directory of `n` members."""
+    out = bytearray()
+    for i in range(n):
+        out += struct.pack("<4s4B4HL2L5H2L", b"PK\x01\x02", 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0,
+                           len(name(i)), len(extra), 0, 0, 0, 0, 0) + name(i) + extra
+    return bytes(out) + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, n & 0xFFFF, n & 0xFFFF, len(out), 0, 0)
+
+
+def test_a_zip_that_is_all_directory_costs_the_daemon_nothing(tmp_path):
+    """2026-12-24: 8.7 bytes of the daemon's memory for each byte of the
+    sample, which may be a gigabyte, before any clone."""
+    import tracemalloc
+    p = tmp_path / "all-directory.zip"
+    p.write_bytes(_directory(100_000))
+    tracemalloc.start()
+    try:
+        assert G.classify(p) is SampleKind.UNSUPPORTED
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 1 << 20, f"{peak} bytes held for a sample of {p.stat().st_size}"
+
+
+def test_an_apk_with_a_padded_directory_is_still_an_apk(tmp_path):
+    """The manifest last, after 40 MiB of directory: not "too large, so no
+    APK", which a sample could then choose to be."""
+    p = tmp_path / "padded.apk"
+    p.write_bytes(_directory(700, lambda i: b"AndroidManifest.xml" if i == 699 else b"x%d" % i, b"\0" * 60_000))
+    assert G.classify(p) is SampleKind.APK
+
+
+def test_what_is_too_much_to_read_is_said_and_not_guessed(tmp_path, monkeypatch):
+    p = tmp_path / "many.zip"
+    p.write_bytes(_directory(12))
+    monkeypatch.setattr(G, "MAX_ZIP_MEMBERS", 12)
+    assert G.classify(p) is SampleKind.UNSUPPORTED
+    p.write_bytes(_directory(13))
+    with pytest.raises(ValueError, match="was not determined"):
+        G.classify(p)
+
+
+def test_the_names_are_the_ones_zipfile_finds(tmp_path):
+    """With a comment, with bytes in front of the archive, and as ZIP64."""
+    names = ["AndroidManifest.xml", "classes.dex", "res/\u00e9.png"]
+    for prefix, comment, limit in ((b"", b"", None), (b"#!/bin/sh\n", b"said", None), (b"", b"", 0)):
+        p = tmp_path / "x.zip"
+        p.write_bytes(prefix)
+        with pytest.MonkeyPatch.context() as mp:
+            if limit is not None:
+                mp.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", limit)       # a ZIP64 end record
+            with zipfile.ZipFile(p, "a") as z:
+                for n in names:
+                    z.writestr(n, "data")
+                z.comment = comment
+        assert (b"PK\x06\x06" in p.read_bytes()) == (limit is not None)
+        assert [n.decode() for n in G.zip_names(p)] == zipfile.ZipFile(p).namelist() == names
+
+
+def test_an_archive_too_large_to_list_is_said_in_the_report(tmp_path, monkeypatch):
+    from sandboxd.postprocessing.plugins.cape_plugin import static
+    p = tmp_path / "x.zip"
+    p.write_bytes(_directory(50))
+    results = {}
+    assert static.file_static(p, results)["archive"]["count"] == 50 and results == {}
+    monkeypatch.setattr(static, "MAX_ARCHIVE_DIRECTORY", 100)
+    assert "archive" not in static.file_static(p, results)
+    assert [(e["what"], e["limit"]) for e in results["incomplete"]] == [("members of the sample's archive", 100)]
 
 
 # --- the guest path is built by ONE rule ------------------------------------

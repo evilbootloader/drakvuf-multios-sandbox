@@ -40,7 +40,7 @@ import orjson
 
 from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
-from ...process_tree import Process, ProcessTree, split_commandline, tree_from_log
+from ...process_tree import Process, ProcessTree, split_commandline, split_linux_commandline, tree_from_log
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
@@ -95,6 +95,8 @@ _SYSRET_PLUGIN = rb'"Plugin":\s*"sysret"'
 # (_records_of). The first `"PID":` of a line is the record's key: a quote
 # inside a string value is escaped, and `"DumpPID"` has no quote before `PID`.
 _LINE_PID = re.compile(rb'"PID":\s*(\d+)')
+_LINE_USER = re.compile(rb'"UserId":\s*(\d+)')
+_LINE_TID = re.compile(rb'"TID":\s*(\d+)')
 _LINE_UID = re.compile(rb'"EventUID":\s*(?:"(0x[0-9a-fA-F]+)"|(\d+))')
 # How every record begins. A line that does not is the rest of a record cut
 # by a raw newline inside one of its strings: regmon prints a REG_SZ as it
@@ -118,6 +120,9 @@ class SplitStats:
     no_pid: int = 0            # dropped: a record that names no process
     nodes_added: int = 0       # processes procmon never reported
     out_of_scope: int = 0
+    # Of those, by seqid: the records of a process the sample took over from
+    # before it did
+    before_takeover: Counter = field(default_factory=Counter)
     merged: Counter = field(default_factory=Counter)    # folded into a syscall, per plugin
     api_with_kernel: int = 0   # API records given their kernel-side records
     syscalls_paired: int = 0
@@ -210,6 +215,8 @@ class TracePrelude:
     # (PID, TimeStamp, call): a thread started through a process handle the
     # trace never saw opened -- a transfer nobody can follow
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
+    # The package an APK job started (Android)
+    package: Optional[str] = None
 
 
 # How one process makes another run its code: from then on the other runs
@@ -308,6 +315,13 @@ class _WindowsEvidence:
     all. A call counts once it returned success (sysret), or as made in a
     trace without sysret.
 
+    OpenThread names the thread alone (CLIENT_ID{0, tid}), and procmon then
+    prints the opener as `ClientID` (procmon/win.cpp): in 86 of 99 records of
+    one job (2026-12-24) the thread was another process's. Such a handle is
+    of its `UniqueThread`, whose process is the one apimon resolves for the
+    call made with it, else the one whose own procmon records that thread
+    made (`_owner`).
+
     Not transfers, and why: NtWriteVirtualMemory and NtResumeThread on
     another process are every process creation (the launch's cmd.exe wrote
     twice into each child and resumed it once; csrss wrote four times) and
@@ -384,9 +398,18 @@ class _WindowsEvidence:
         self.has_sysret = False
         # (PID, handle) -> the PID the handle is open on
         self.handles: Dict[Tuple[int, int], int] = {}
-        # thread -> [call, TimeStamp, target PID or None, counted]: entered;
-        # kept once counted, so apimon's record of it is not a second call
+        # (PID, handle) -> (TID, procmon line number): opened by thread alone
+        self.by_thread: Dict[Tuple[int, int], Tuple[int, int]] = {}
+        # TID -> [first, last procmon line, PID]: whose thread it was, when
+        self.threads: Dict[int, List[list]] = {}
+        self.procmon_lines = 0
+        self.finished = False
+        # thread -> [call, TimeStamp, target PID or None, counted, by_thread's
+        # answer for its handle]: entered; kept once counted, so apimon's
+        # record of it is not a second call
         self.pending: Dict[Tuple[int, int], list] = {}
+        # Returned calls on a handle opened by thread alone, for finish()
+        self.deferred: List[Tuple[int, list]] = []
         # (source PID, target PID) -> what the source did to the target before
         self.prepared: Dict[Tuple[int, int], Set[str]] = {}
         # (requester PID, TimeStamp, kind, words, how)
@@ -394,6 +417,7 @@ class _WindowsEvidence:
 
     def wants(self, plugin: bytes, line: bytes) -> bool:
         if plugin == b"procmon":
+            self._seen(line)
             return any(h in line for h in self.PROCMON)
         if b"NtSetInformationThread" in line and b"0x1d" not in line:
             return plugin == b"sysret" and bool(self.pending)
@@ -401,9 +425,11 @@ class _WindowsEvidence:
 
     def feed(self, plugin: bytes, line: bytes) -> None:
         if b'"NtClose"' in line:
-            closed = self._CLOSE.search(line) if plugin == b"syscall" and self.handles else None
+            closed = self._CLOSE.search(line) if plugin == b"syscall" and (self.handles or self.by_thread) else None
             if closed:
-                self.handles.pop((int(closed.group(1)), int(closed.group(2), 16)), None)
+                closed = (int(closed.group(1)), int(closed.group(2), 16))
+                self.handles.pop(closed, None)
+                self.by_thread.pop(closed, None)
             return
         try:
             rec = orjson.loads(line)
@@ -421,9 +447,18 @@ class _WindowsEvidence:
         if method == "NtCreateUserProcess":
             if not _nt_success(rec.get("Status")) or not isinstance(rec.get("NewPid"), int):
                 return
-            for name in ("NewProcessHandle", "NewThreadHandle"):
-                self._opened(pid, rec.get(name), rec["NewPid"])
+            # NewPid is not the child's where the creator's outputs were
+            # changed (process_tree.unidentified_creation); a handle of
+            # another process put there is that process's all the same
+            if rec["NewPid"] not in (0, pid):
+                for name in ("NewProcessHandle", "NewThreadHandle"):
+                    self._opened(pid, rec.get(name), rec["NewPid"])
             self._created(rec, pid, ts)
+        elif method == "NtOpenThread" and rec.get("ClientID") == pid and isinstance(rec.get("UniqueThread"), int):
+            handle = _hex(rec.get("ThreadHandle"))
+            if handle:
+                self.handles.pop((pid, handle), None)
+                self.by_thread[(pid, handle)] = (rec["UniqueThread"], self.procmon_lines)
         elif method in ("NtOpenProcess", "NtOpenThread") and isinstance(rec.get("ClientID"), int):
             self._opened(pid, rec.get("ProcessHandle" if method == "NtOpenProcess" else "ThreadHandle"),
                          rec["ClientID"])
@@ -432,6 +467,28 @@ class _WindowsEvidence:
         handle = _hex(handle)
         if handle:
             self.handles[(pid, handle)] = target
+            self.by_thread.pop((pid, handle), None)
+
+    def _seen(self, line: bytes) -> None:
+        """Whose thread made this procmon record."""
+        self.procmon_lines += 1
+        pid, tid = _LINE_PID.search(line), _LINE_TID.search(line)
+        if pid is None or tid is None:
+            return
+        pid, runs = int(pid.group(1)), self.threads.setdefault(int(tid.group(1)), [])
+        if runs and runs[-1][2] == pid:
+            runs[-1][1] = self.procmon_lines
+        else:
+            runs.append([self.procmon_lines, self.procmon_lines, pid])
+
+    def _owner(self, tid: int, at: int) -> Optional[int]:
+        """The PID of thread `tid` at procmon line `at`: the one its records
+        on both sides name, or on the side that has any. TIDs are used again,
+        so two different answers are none."""
+        before = [run for run in self.threads.get(tid, ()) if run[0] <= at]
+        after = [run for run in self.threads.get(tid, ()) if run[1] > at]
+        pids = {run[2] for run in before[-1:] + after[:1]}
+        return pids.pop() if len(pids) == 1 else None
 
     def _target(self, pid: int, handle) -> Optional[int]:
         """The PID `handle` is open on in `pid`: its own for the pseudo
@@ -465,7 +522,7 @@ class _WindowsEvidence:
             self._made(pid, entered)      # no sysret in this trace: as made
         # NtQueueApcThreadEx2 is printed without arguments: apimon names it
         self.pending[thread] = [method, ts, self._target(pid, rec.get(trigger[0])) if trigger[0] in rec
-                                else None, False]
+                                else None, False, self.by_thread.get((pid, _hex(rec.get(trigger[0]))))]
 
     def _sysret(self, rec: dict, pid: int, ts: float) -> None:
         self.has_sysret = True
@@ -475,7 +532,7 @@ class _WindowsEvidence:
             return
         if not _nt_success(rec.get("Ret")):
             del self.pending[thread]
-        elif entered[2] is not None or not self.TRIGGERS[entered[0]][1]:
+        elif entered[2] is not None or entered[4] is not None or not self.TRIGGERS[entered[0]][1]:
             self._made(pid, entered)
         # else: returned, on a thread handle only apimon's record can resolve
 
@@ -503,7 +560,8 @@ class _WindowsEvidence:
         if entered is not None and entered[0] == method:
             del self.pending[thread]
         else:
-            entered = [method, ts, None, False]     # no syscall record of it: apimon's alone
+            # no syscall record of it: apimon's alone
+            entered = [method, ts, None, False, self.by_thread.get((pid, _hex(arguments.get(trigger[0]))))]
         if entered[3] or not _nt_success(rec.get("ReturnValue")):
             return
         if entered[2] is None and arguments.get("ProcessId", "").isdigit():
@@ -514,12 +572,17 @@ class _WindowsEvidence:
 
     def _made(self, pid: int, entered: list) -> None:
         """Count a call that was made, once."""
-        method, ts, target, counted = entered
+        method, ts, target, counted, opened = entered
         if counted:
             return
+        if target is None and opened is not None:
+            if not self.finished:       # apimon's record may name it yet
+                self.deferred.append((pid, entered))
+                return
+            target = self._owner(*opened)
         entered[3] = True
         if target is None:
-            if not self.TRIGGERS[method][1]:
+            if not self.TRIGGERS[method][1] or opened is not None:
                 self.unresolved.append((pid, ts, method))
             return      # (a thread handle nothing resolved is the caller's own CreateThread's, mostly)
         if target <= 0 or target == pid:
@@ -560,19 +623,249 @@ class _WindowsEvidence:
                                          f"{broker} started {what}"))
                 break
 
-    def finish(self) -> None:
+    def finish(self, trace: Path, prelude: TracePrelude, workers: Optional[int]) -> None:
+        self.finished = True
+        for pid, entered in self.deferred:
+            self._made(pid, entered)
         if not self.has_sysret:
             for (pid, _), entered in self.pending.items():
                 self._made(pid, entered)
         self.pending.clear()
 
 
-# The reader of control transfers in the calls themselves, per guest: Linux
-# has ptracemon's records (_control_transfer) and nothing to add.
-_EVIDENCE = {TargetOs.WINDOWS: _WindowsEvidence}
+# Where a guest's own programs are: never the sample's file by where it is
+_SYSTEM_DIRS = ("/usr/", "/bin/", "/sbin/", "/lib", "/system/", "/system_ext/", "/vendor/", "/product/", "/apex/")
+# A program that runs the file it is given: `sh /tmp/x.sh`
+_RUNS_A_FILE = re.compile(r"(?:ba|da|z|k)?sh|busybox|env|python[\d.]*|perl[\d.]*|php[\d.]*|ruby[\d.]*|node|lua[\d.]*|"
+                          r"ld-linux.*|ld-musl.*|ld\.so.*")
 
 
-def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None) -> TracePrelude:
+class _LinuxEvidence:
+    """Linux processes the guest started for the sample (`started_for`):
+    asked over D-Bus (systemd-run, systemctl), by a unit, a crontab or an at
+    job, PID 1 or a daemon forks them, and they are nobody's child of the
+    sample's. ptracemon's records say who took a running process over
+    (_control_transfer); nothing says who asked for a new one, so the link is
+    the file it runs. A process outside the sample is the sample's from the
+    exec of
+
+    * the sample's own file, as the injected process exec'd it;
+    * a file a sample process wrote, or gave its name, before (filetracer);
+    * exactly the command a sample process's `systemd-run` had for its last
+      arguments, where procmon could read them -- `(null)` in the job this was
+      seen in (2026-12-24), so it is the least of the three.
+
+    A script given to an interpreter counts as the file run. Not linked: a
+    program of the guest's named only in a crontab, a unit or an at job (its
+    command is in the file, which the trace does not have), and a file
+    exec'd by a relative name or a file descriptor. What the guest runs by
+    itself runs from files the sample had no part in."""
+
+    HINTS = ()
+    COARSE = _TRANSFER_HINTS
+    # Distinct file names looked for in one pass, each a test per line; for
+    # more of them every filetracer line is read instead
+    MAX_NEEDLES = 64
+    _WRITES = frozenset(("write", "pwrite64", "writev", "pwritev", "creat", "truncate", "ftruncate", "sendfile",
+                         "copy_file_range"))
+    _NAMES = frozenset(("rename", "renameat", "renameat2", "link", "linkat", "symlink", "symlinkat"))
+    _OPENS = frozenset(("open", "openat", "openat2"))
+
+    def __init__(self):
+        self.transfers: List[Tuple[int, float, int, str]] = []
+        self.started_for: List[Tuple[int, float, float, int, str]] = []
+        self.unresolved: List[Tuple[int, float, str]] = []
+        self.execs: List[Tuple[int, float, str, List[str]]] = []
+
+    def wants(self, plugin: bytes, line: bytes) -> bool:
+        return plugin == b"procmon" and b'"do_execveat_common"' in line
+
+    def feed(self, plugin: bytes, line: bytes) -> None:
+        try:
+            rec = orjson.loads(line)
+        except orjson.JSONDecodeError:
+            return
+        if isinstance(rec, dict) and isinstance(rec.get("PID"), int) and isinstance(rec.get("FileName"), str):
+            command = rec.get("CommandLine")
+            try:
+                args = split_linux_commandline(command) if command not in (None, "(null)") else []
+            except UnicodeDecodeError:
+                args = []
+            self.execs.append((rec["PID"], float(rec.get("TimeStamp") or 0), rec["FileName"], args))
+
+    @staticmethod
+    def _ran(path: str, args: List[str]) -> List[str]:
+        """The files an exec runs: the program, and the script it is given."""
+        out = [path]
+        if _RUNS_A_FILE.fullmatch(posixpath.basename(path)):
+            out += [a for a in args[1:] if not a.startswith("-")][:1]
+        return [posixpath.normpath(p) for p in out if p.startswith("/") and not p.startswith("/proc/")]
+
+    def finish(self, trace: Path, prelude: TracePrelude, workers: Optional[int]) -> None:
+        roots, _ = sample_roots(prelude)
+        linked: Set[int] = set()        # what is found here to be the sample's too
+        own: Dict[str, Tuple[int, float]] = {}
+        for pid, injected in prelude.injected:
+            first = next(((ts, self._ran(path, args)) for p, ts, path, args in self.execs
+                          if p == pid and ts >= injected), (0.0, []))
+            own.update((f, (pid, first[0])) for f in first[1] if not f.startswith(_SYSTEM_DIRS))
+        by_pid = _instances(prelude.tree)
+
+        def lineage(pid: int, ts: float) -> List[Process]:
+            nodes = [p for p in by_pid.get(pid, ()) if (p.ts_from or 0) <= ts]
+            out = nodes[-1:]
+            while out and out[-1].parent is not None:
+                out.append(out[-1].parent)
+            return out
+
+        def is_sample(line: List[Process]) -> bool:
+            return any(p.seqid in roots or p.seqid in linked for p in line)
+
+        # The execs of processes that are no descendants of the sample
+        outside = []
+        for pid, ts, path, args in self.execs:
+            line = lineage(pid, ts)
+            if line and not is_sample(line):
+                outside.append((pid, ts, self._ran(path, args), args, line))
+        written = self._written({f for _, _, files, _, _ in outside for f in files} - set(own), trace, workers)
+        asked = [(pid, ts, args) for pid, ts, path, args in self.execs if posixpath.basename(path) == "systemd-run"]
+        for pid, ts, files, args, line in outside:
+            if is_sample(line):
+                continue        # it, or what it descends from, is linked already
+            by = next((posixpath.basename(p.procname) for p in line[1:]), "") or "the guest"
+            found = [(*own[f], f"{by} started the sample's own file ({f})") for f in files if f in own]
+            found += [(who, when, f"{by} started a file it wrote ({f})")
+                      for f in files for who, when in written.get(f, ()) if when <= ts]
+            found += [(who, when, f"{by} started the command of the systemd-run it ran ({' '.join(args)[:200]})")
+                      for who, when, words in asked
+                      if by == "systemd" and args and when <= ts and self._asked_for(words, args)]
+            # Whether `who` was the sample's by then is follow_transfers' to say
+            self.started_for += [(who, when, ts, pid, how) for who, when, how in found]
+            if any(is_sample(lineage(who, when)) for who, when, _ in found):
+                linked.add(line[0].seqid)
+
+        if prelude.package and prelude.injected:
+            self._application(prelude, by_pid, trace, workers)
+
+    # Android gives every installed application a uid from here on
+    FIRST_APP_UID = 10_000
+
+    def _application(self, prelude: TracePrelude, by_pid, trace: Path, workers: Optional[int]) -> None:
+        """The processes of the APK a job started. `am start` only asks for
+        it: zygote forks it, so it is nobody's child of the injected `am`. It
+        is the zygote's child, under an application's uid, that opens the
+        package's own data directory (no other application may) or whose main
+        thread has the package's name, the last 15 characters of it, which
+        the runtime sets; and every other child of zygote under that uid,
+        its `:remote` processes. NOT RUN on a guest: there is none
+        (2026-12-24)."""
+        package = prelude.package
+        asker, asked = prelude.injected[0]
+        homes = tuple(f"{home}{package}/" for home in ("/data/data/", "/data/user/0/", "/data/user_de/0/"))
+        thread = package[-15:]
+
+        def forked(pid, ts) -> Optional[Process]:
+            node = next((p for p in reversed(by_pid.get(pid, ())) if (p.ts_from or 0) <= ts), None)
+            parent = node.parent if node is not None else None
+            return node if parent is not None and posixpath.basename(parent.procname or "").startswith(
+                ("app_process", "zygote", "usap")) and (parent.parent is None or parent.parent.pid == 1) else None
+
+        # (uid, process) of zygote's children, in the order of their records
+        seen: Dict[Tuple[int, int], Tuple[int, Process]] = {}
+        uids: Set[int] = set()
+        for kept, _ in linescan.matching(trace, [b'"UserId"'], None, workers):
+            for line in linescan.lines(kept):
+                uid, pid = _LINE_USER.search(line), _LINE_PID.search(line)
+                if uid is None or pid is None or int(uid.group(1)) < self.FIRST_APP_UID:
+                    continue
+                key = int(uid.group(1)), int(pid.group(1))
+                its = package.encode() in line or thread.encode() in line
+                if key in seen and (key[0] in uids or not its):
+                    continue
+                try:
+                    rec = orjson.loads(line)
+                except orjson.JSONDecodeError:
+                    continue
+                node = forked(key[1], float(rec.get("TimeStamp") or 0))
+                if node is None:
+                    continue
+                seen[key] = key[0], node
+                if str(rec.get("FileName") or "").startswith(homes) or (
+                        rec.get("ThreadName") == thread and rec.get("TID") == key[1]):
+                    uids.add(key[0])
+        for uid, node in seen.values():
+            if uid in uids:
+                node.args = [package]       # what the runtime makes its command line
+                self.started_for.append((asker, asked, max(node.ts_from or 0.0, asked), node.pid,
+                                         f"zygote started the application {package} (uid {uid})"))
+
+    @staticmethod
+    def _asked_for(words: List[str], args: List[str]) -> bool:
+        """`args` as the end of a systemd-run's: its options come first, and
+        it looks the program up in PATH."""
+        last = words[-len(args):]
+        return (len(words) > len(args) and last[1:] == args[1:]
+                and (last[0] == args[0] or last[0] == posixpath.basename(args[0])))
+
+    def _written(self, files: Set[str], trace: Path, workers: Optional[int]) -> Dict[str, List[Tuple[int, float]]]:
+        """file -> who wrote it or gave it its name, and when first (PID,
+        TimeStamp): a second pass, over the lines that have one of the names."""
+        out: Dict[str, Dict[int, float]] = {}
+        if not files:
+            return {}
+        by_name: Dict[str, List[str]] = {}
+        for f in files:
+            by_name.setdefault(posixpath.basename(f), []).append(f)
+        plain = all(re.fullmatch(r"[\w. +,:@~-]+", name, re.ASCII) for name in by_name)
+        needles = ([name.encode() + b'"' for name in by_name] if plain and len(by_name) <= self.MAX_NEEDLES
+                   else [b'"filetracer"'])
+        for kept, _ in linescan.matching(trace, needles, None, workers):
+            for line in linescan.lines(kept):
+                if b'"filetracer"' not in line:
+                    continue
+                try:
+                    rec = orjson.loads(line)
+                except orjson.JSONDecodeError:
+                    continue
+                name = self._written_name(rec)
+                if name is None or not isinstance(rec.get("PID"), int):
+                    continue
+                for f in by_name.get(posixpath.basename(name), ()):
+                    if self._names(name, rec.get("Cwd"), f):
+                        out.setdefault(f, {}).setdefault(rec["PID"], float(rec.get("TimeStamp") or 0))
+        return {f: sorted(who.items(), key=lambda w: w[1]) for f, who in out.items()}
+
+    def _written_name(self, rec: dict) -> Optional[str]:
+        call, name = rec.get("Syscall"), rec.get("FileName")
+        if call in self._NAMES:
+            name = rec.get("newpath")
+        elif call in self._OPENS:
+            try:
+                if not int(str(rec.get("flags") or "0"), 0) & 3:        # O_WRONLY, O_RDWR
+                    return None
+            except ValueError:
+                return None
+        elif call not in self._WRITES:
+            return None
+        return name if isinstance(name, str) else None
+
+    @staticmethod
+    def _names(name: str, cwd, path: str) -> bool:
+        """Whether `name`, as a call gave it, is `path`. A relative one whose
+        directory the trace does not have is compared by its end, and not
+        with the guest's own programs."""
+        if name.startswith("/") or isinstance(cwd, str):
+            return posixpath.normpath(posixpath.join(str(cwd or "/"), name)) == path
+        name = re.sub(r"\A(?:\.\./)+", "", posixpath.normpath(name))
+        return path.endswith("/" + name) and not path.startswith(_SYSTEM_DIRS)
+
+
+# The reader of what one process makes another run, per guest
+_EVIDENCE = {TargetOs.WINDOWS: _WindowsEvidence, TargetOs.UBUNTU: _LinuxEvidence, TargetOs.ANDROID: _LinuxEvidence}
+
+
+def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
+                 package: Optional[str] = None) -> TracePrelude:
     """The process tree from the trace's procmon lines, the injected PIDs,
     whether DRAKVUF ran with sysret, and every process making another run
     code. procmon lines go to `tree_from_log` in file order, exactly as
@@ -623,9 +916,9 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None) -> T
                         transfers.append((found[0], float(rec.get("TimeStamp") or 0), found[1], found[2]))
 
     tree = tree_from_log(procmon_lines(), os_)
-    prelude = TracePrelude(tree, injected, has_sysret, transfers)
+    prelude = TracePrelude(tree, injected, has_sysret, transfers, package=package)
     if evidence is not None:
-        evidence.finish()
+        evidence.finish(trace, prelude, workers)
         prelude.transfers += evidence.transfers
         prelude.started_for, prelude.unresolved = evidence.started_for, evidence.unresolved
     return prelude
@@ -665,7 +958,9 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
     may make another in turn.
 
     A process is the sample's from a point in time: the injected ones and
-    their descendants always, a target from its transfer. Only a transfer
+    their descendants always, a target from its transfer (`sample_since` of
+    one that ran before it: explorer.exe did 21,517 of its 22,161 calls of a
+    job before the sample was in it, 2026-12-24). Only a transfer
     after its source became the sample's counts -- explorer resuming a
     thread before the sample took it over is explorer's own. The target is
     the instance of its PID alive at the transfer; one the tree does not know
@@ -708,6 +1003,7 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
     # (source PID, when the source acted, TimeStamp, target PID, how)
     transfers = sorted([(src, ts, ts, target, how) for src, ts, target, how in prelude.transfers]
                        + list(prelude.started_for), key=lambda t: t[2])
+    started = set(prelude.started_for)
     followed: List[dict] = []
     listed: Set[Tuple[int, int, str]] = set()
     done: Set[Tuple[int, float, int]] = set()
@@ -731,6 +1027,9 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
             for seqid, joined in _started_from(target, ts).items():
                 if joined < since.get(seqid, float("inf")):
                     since[seqid] = joined
+                    if seqid == target.seqid and ts > (target.ts_from or 0.0):
+                        target.sample_since = joined
+                        target.started_for_sample = (src_pid, acted, ts, target_pid, how) in started
                     sample.add(seqid)
                     launcher.discard(seqid)
                     changed = True
@@ -1280,6 +1579,9 @@ def _header(proc: Process, os_: TargetOs) -> dict:
         "PPID": proc.ppid,
         "ProcessName": name or proc.procname,
         "ModulePath": proc.procname,
+        "SampleSince": proc.sample_since,
+        # The path its creator gave, where the kernel ran another file
+        "ClaimedPath": proc.claimed,
         "CommandLine": cmdline,
         "TimeStamp": proc.ts_from or 0.0,
         # How it ended, as procmon saw it: the report's process facts
@@ -1307,7 +1609,8 @@ class _Writers:
         self.max_open = (MAX_OPEN_FILES if nofile == resource.RLIM_INFINITY
                          else min(MAX_OPEN_FILES, max(1, nofile - 64)))
 
-    def write(self, proc: Process, rec: dict) -> None:
+    def write(self, proc: Process, rec: Optional[dict]) -> None:
+        """`rec` into the log of `proc`; None only starts the log."""
         f = self.open.get(proc.seqid)
         if f is None:
             # Evict before opening: even a transient extra fd can exceed
@@ -1321,7 +1624,8 @@ class _Writers:
             self.open[proc.seqid] = f
         else:
             self.open.move_to_end(proc.seqid)
-        f.write(_compact(rec) + b"\n")
+        if rec is not None:
+            f.write(_compact(rec) + b"\n")
 
     def close(self) -> None:
         for f in self.open.values():
@@ -1354,16 +1658,26 @@ class SplitResult:
     def sample_pids(self) -> Set[int]:
         return {self.tree.processes[s].pid for s in self.sample}
 
+    @property
+    def taken_over(self) -> Dict[int, float]:
+        """PID -> when it became the sample's, of the processes that ran
+        before (Process.sample_since)."""
+        out: Dict[int, float] = {}
+        for p in (self.tree.processes[s] for s in self.sample):
+            out[p.pid] = min(p.sample_since or 0.0, out.get(p.pid, float("inf")))
+        return {pid: since for pid, since in out.items() if since}
+
 
 def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                      scope: str = "sample", kernel_syscalls: bool = False,
                      launch: Optional[Tuple[Optional[str], Optional[str], Optional[str]]] = None,
                      after_prelude: Optional[Callable[[], None]] = None,
-                     ) -> SplitResult:
+                     package: Optional[str] = None) -> SplitResult:
     """Write `<out_dir>/<seqid>.log` for every process in `scope` ("sample":
     the injected processes and their descendants, and the processes they
     made run code (follow_transfers); "all": every process). The sample is
-    worked out either way; capa looks at nothing else.
+    worked out either way; capa looks at nothing else. `package`: the
+    Android application the injected `am start` asked for.
 
     `launch` is (shell, delay, sample name) of sandboxd's own launch
     (launch.launch_seqids), when its processes are not to count as the
@@ -1372,7 +1686,7 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
         raise ValueError(f"scope must be 'sample' or 'all', not {scope!r}")
     trace = analysis_dir / TRACE_LOG
     out_dir.mkdir(parents=True, exist_ok=True)
-    prelude = read_prelude(trace, os_)
+    prelude = read_prelude(trace, os_, package=package)
     # The first pass forks workers (linescan), which a caller with threads
     # must not: this is where it may start one.
     if after_prelude is not None:
@@ -1402,9 +1716,31 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                             keep_kernel=kernel_syscalls, stats=stats)
     merger = _CallMerger(pairer, linux=os_ != TargetOs.WINDOWS, stats=stats)
     writers = _Writers(out_dir, os_)
+    # What procmon saw created, by the creation's EventUID
+    created = {p.evtid_from: p for p in prelude.tree.processes if p.image}
 
-    def in_scope(proc: Process) -> bool:
-        return scope == "all" or proc.seqid in sample
+    def name_child(rec: dict, uid: int) -> None:
+        """Give a creation whose record names no program, or not the one the
+        child runs, that one (process_tree.name_by_kernel)."""
+        child = created.get(uid) if rec.get("Plugin") == "procmon" else None
+        if child is not None and (rec.get("Method") == "NtCreateProcessEx" or child.claimed is not None):
+            rec["KernelImagePath"] = child.image
+
+    now = 0.0       # of the last record that had a time
+
+    def in_scope(proc: Process, rec: dict) -> bool:
+        nonlocal now
+        if scope == "all":
+            return True
+        if proc.seqid not in sample:
+            return False
+        if proc.sample_since is None:
+            return True
+        try:
+            now = float(rec["TimeStamp"])
+        except (KeyError, TypeError, ValueError):
+            pass
+        return now >= proc.sample_since
 
     # PIDs no instance of which is the sample's or may become it: their
     # records are counted and not decoded (_records). A PID the tree does not
@@ -1422,9 +1758,15 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
             proc = attribute(rec, uid)
             if proc is None:
                 continue
-            if not in_scope(proc):
+            if not in_scope(proc, rec):
                 stats.out_of_scope += 1
+                if proc.sample_since is not None:
+                    # Its own, but the process is the sample's now: listed
+                    stats.before_takeover[proc.seqid] += 1
+                    if stats.before_takeover[proc.seqid] == 1:
+                        writers.write(proc, None)
                 continue
+            name_child(rec, uid)
             for p, r in merger.feed(proc, rec):
                 writers.write(p, r)
         for p, r in merger.flush():

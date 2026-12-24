@@ -167,7 +167,7 @@ class Passthrough:
     def _assignable(self, runner) -> set[str]:
         result = runner.run(argv_assignable(), timeout=CMD_TIMEOUT,
                             what="xl pci-assignable-list")
-        return set(result.stdout.split()) if result.ok else set()
+        return set(result.stdout.split()) if result.complete else set()
 
     def _port(self) -> Path:
         return (self._sysfs / self.functions[0].bdf).resolve().parent

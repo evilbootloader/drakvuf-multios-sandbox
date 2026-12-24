@@ -44,6 +44,7 @@ from typing import Iterable, Iterator, Optional
 
 import orjson
 
+from ...procdumps import dumped
 from .modules import aux_records
 
 log = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ class _Owner:
             for p in found:
                 start, end = _ts(p.get("started_ts")), _ts(p.get("exited_ts"))
                 if (start is None or start <= ts) and (end is None or ts <= end):
-                    return p
+                    return p if ts >= (_ts(p.get("sample_since")) or 0.0) else None
         return found[0]
 
 
@@ -144,9 +145,9 @@ def _join(*values) -> str:
 
 def _aux_row(plugin: str, rec: dict, owner: _Owner) -> Optional[tuple]:
     """(ts, row) for one record of a non-call plugin, or None when it is not
-    the sample's. Who a record is about decides: memdump and procdump name a
-    target as well as the process that did it, and either being the sample's
-    makes the record the sample's."""
+    the sample's. Who a record is about decides: memdump names a target as
+    well as the process that did it, and either being the sample's makes the
+    record the sample's; a process dump is the dumped process's."""
     ts = _ts(rec.get("TimeStamp"))
     if ts is None:
         return None
@@ -167,8 +168,8 @@ def _aux_row(plugin: str, rec: dict, owner: _Owner) -> Optional[tuple]:
         text = _join(rec.get("Method"), rec.get("DumpAddr"), rec.get("DumpSize"),
                      f"→ {rec['DumpFilename']}" if rec.get("DumpFilename") else "")
     elif plugin in ("procdump", "procdump2"):
-        if owner(pid, ts) is None:
-            pid = rec.get("TargetPID")
+        # Of the process dumped, whoever's thread finished it
+        pid = dumped(rec)[0]
         name, category = rec.get("DumpReason") or "procdump", "memory"
         text = _join(rec.get("Method"), rec.get("TargetName"), rec.get("DumpSize"))
     elif plugin == "tlsmon":

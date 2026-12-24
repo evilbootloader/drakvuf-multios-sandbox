@@ -436,6 +436,8 @@ recovery codes**; they are shown once and only their hashes are stored.
 Two behaviours to confirm while here, because both were defects fixed on
 2026-09-15 and neither is visible from the code path alone:
 
+- **Setting it up asks for the password** (since 2026-12-24), like turning it
+  off: a session alone could otherwise add somebody else's authenticator.
 - **Reloading the page mid-enrolment must NOT invalidate the key you just
   added.** The page used to mint a fresh secret on every load — it POSTed
   `/totp/enrol` to discover whether MFA was on — so a reload silently replaced

@@ -18,18 +18,52 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import struct
+import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from socket import inet_ntoa
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .incomplete import note
 
 _DNS_TYPES = {1: "A", 2: "NS", 5: "CNAME", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV"}
 _HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ",
                  b"CONNECT ")
-MAX_PACKETS = 2_000_000
+# Seconds of processor time for one capture, of the postprocessing child's
+# 1800. A small packet takes 1.5 us (2026-12-24), so the 60 million of them
+# that a capture can hold (config.CAPTURE_MAX_MIB) take 90 s. It was 2,000,000
+# packets until then, which a clone sends in 8 s, and what it did after them
+# was not in the report.
+MAX_SECONDS = 300
+# Entries of one kind the report lists: a sample chooses how many ports, names
+# and paths it uses. The browser is given all of them, 160 bytes each and more.
+MAX_ENTRIES = 50_000
+MAX_ICMP = 1000
+MAX_ANSWERS = 256           # of one name
+MAX_HTTP_BYTES = 32 << 20   # of all requests, as they were on the wire
+MAX_NAME = 255              # a DNS name's length, and so a TLS server's
+
+
+class _Table(dict):
+    """The entries of one kind, up to MAX_ENTRIES; `full` once one found no room."""
+
+    full = False
+
+    def entry(self, key, make: Callable[[], object]):
+        """The entry of `key`, made if there is none; None when there is no room for it."""
+        found = self.get(key)
+        if found is None:
+            if len(self) >= MAX_ENTRIES:
+                self.full = True
+                return None
+            found = self[key] = make()
+        return found
 
 
 def _dns_name(data: bytes, offset: int, depth: int = 0) -> Tuple[str, int]:
-    """The name at `offset` (compression followed), and the offset after it."""
-    labels, end = [], None
+    """The name at `offset` (compression followed), and the offset after it.
+    IndexError for one longer than a name can be: pointers can make 64 KB of
+    labels out of each of a message's thousands of names."""
+    labels, end, size = [], None, 0
     while offset < len(data) and depth < 16:
         length = data[offset]
         if length == 0:
@@ -43,6 +77,9 @@ def _dns_name(data: bytes, offset: int, depth: int = 0) -> Tuple[str, int]:
                 end = offset + 2
             offset, depth = pointer, depth + 1
             continue
+        size += length + 1
+        if size > MAX_NAME:
+            raise IndexError("a DNS name too long")
         labels.append(data[offset + 1:offset + 1 + length].decode("ascii", "replace"))
         offset += 1 + length
     return ".".join(labels), end if end is not None else offset
@@ -99,6 +136,8 @@ def _tls_sni(payload: bytes) -> Optional[str]:
             pos += 4
             if ext == 0 and length >= 5:
                 name_len = struct.unpack_from("!H", payload, pos + 3)[0]
+                if name_len > MAX_NAME:
+                    return None
                 return payload[pos + 5:pos + 5 + name_len].decode("ascii", "replace")
             pos += length
     except (struct.error, IndexError):
@@ -129,21 +168,30 @@ def _parse_http(payload: bytes, dst: str, dport: int) -> Optional[dict]:
             "data": head.decode("latin-1") + "\r\n\r\n", "body": body[:4096].decode("latin-1")}
 
 
-def read_pcap(path: Path) -> dict:
+def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
     """CAPE's `network` keys from a pcap: {} when there is none or it is not
-    a classic Ethernet pcap."""
+    a classic Ethernet pcap. What is left out is noted on `results`
+    (incomplete.py)."""
+    results = {} if results is None else results
     if not path.is_file() or path.stat().st_size < 24:
         return {}
     sha = hashlib.sha256()
-    tcp: Dict[tuple, dict] = {}
-    udp: Dict[tuple, dict] = {}
+    tcp, udp, http, queries, hosts, sni = (_Table() for _ in range(6))
     icmp: List[dict] = []
-    http: Dict[tuple, dict] = {}
-    queries: Dict[tuple, dict] = {}
-    by_id: Dict[tuple, dict] = {}
-    hosts: Dict[str, set] = {}
-    sni: Dict[str, str] = {}
-    locals_: set = set()
+    pings = http_bytes = ports = 0
+    by_id: Dict[tuple, dict] = {}       # (DNS id, name) -> its entry in `queries`
+    locals_ = _Table()                  # addresses, as keys
+    until = time.process_time() + MAX_SECONDS
+
+    def add_host(ip: str, port: int) -> None:
+        """A host stays listed when there is no room for another port: a scan
+        of one must not hide the next."""
+        nonlocal ports
+        known = hosts.entry(ip, set)
+        if known is not None and port not in known:
+            ports += 1
+            if ports <= MAX_ENTRIES:
+                known.add(port)
 
     with path.open("rb") as f:
         header = f.read(24)
@@ -159,9 +207,19 @@ def read_pcap(path: Path) -> dict:
         if struct.unpack_from(endian + "I", header, 20)[0] != 1:
             return {}
         first_ts = None
-        for _ in range(MAX_PACKETS):
+        n = 0
+        while True:
             rec = f.read(16)
             if len(rec) < 16:
+                sha.update(rec)
+                break
+            n += 1
+            if not n & 0x3FF and time.process_time() > until:
+                note(results, "the packet capture",
+                     f"reading it was ended after {n - 1} packets, for its time (seconds)", MAX_SECONDS)
+                sha.update(rec)
+                for piece in iter(lambda: f.read(1 << 20), b""):
+                    sha.update(piece)
                 break
             sec, frac, caplen, _ = struct.unpack(endian + "IIII", rec)
             frame = f.read(caplen)
@@ -182,8 +240,8 @@ def read_pcap(path: Path) -> dict:
                     ihl = (frame[offset] & 0x0F) * 4
                     total = struct.unpack_from("!H", frame, offset + 2)[0]
                     proto = frame[offset + 9]
-                    src = str(ipaddress.IPv4Address(frame[offset + 12:offset + 16]))
-                    dst = str(ipaddress.IPv4Address(frame[offset + 16:offset + 20]))
+                    src = inet_ntoa(frame[offset + 12:offset + 16])
+                    dst = inet_ntoa(frame[offset + 16:offset + 20])
                     l4 = frame[offset + ihl:offset + total]
                 elif ethertype == 0x86DD:
                     proto = frame[offset + 6]
@@ -197,26 +255,30 @@ def read_pcap(path: Path) -> dict:
                     flags = l4[13]
                     payload = l4[(l4[12] >> 4) * 4:]
                     if flags & 0x02 and not flags & 0x10:     # SYN: the connection
-                        locals_.add(src)
-                        tcp.setdefault((src, sport, dst, dport), {
+                        locals_.entry(src, lambda: True)
+                        tcp.entry((src, sport, dst, dport), lambda: {
                             "src": src, "sport": sport, "dst": dst, "dport": dport,
                             "offset": 0, "time": round(ts - first_ts, 6)})
-                        hosts.setdefault(dst, set()).add(dport)
+                        add_host(dst, dport)
                     if payload:
                         request = _parse_http(payload, dst, dport)
                         if request:
-                            known = http.get((request["host"], request["path"], request["method"]))
+                            key = (request["host"], request["path"], request["method"])
+                            known = http.get(key)
                             if known:
                                 known["count"] += 1
-                            else:
-                                http[(request["host"], request["path"], request["method"])] = request
+                            elif http_bytes + len(payload) > MAX_HTTP_BYTES:
+                                note(results, "HTTP requests of the capture",
+                                     "they are longer together than what is kept (bytes)", MAX_HTTP_BYTES)
+                            elif http.entry(key, lambda: request):
+                                http_bytes += len(payload)
                         name = _tls_sni(payload)
-                        if name:
+                        if name and sni.entry(dst, lambda: name):
                             sni[dst] = name
                 elif proto == 17 and len(l4) >= 8:
                     sport, dport = struct.unpack_from("!HH", l4, 0)
                     payload = l4[8:]
-                    udp.setdefault((src, sport, dst, dport), {
+                    udp.entry((src, sport, dst, dport), lambda: {
                         "src": src, "sport": sport, "dst": dst, "dport": dport,
                         "offset": 0, "time": round(ts - first_ts, 6)})
                     if 53 in (sport, dport) or 5355 in (sport, dport):
@@ -226,20 +288,27 @@ def read_pcap(path: Path) -> dict:
                         for name, qtype in message["questions"]:
                             key = (name.lower(), qtype)
                             if not message["response"]:
-                                locals_.add(src)
-                                entry = queries.setdefault(key, {
-                                    "request": name, "type": qtype, "answers": [],
-                                    "first_seen": ts})
+                                locals_.entry(src, lambda: True)
+                            entry = by_id.get((message["id"], name.lower())) if message["response"] else None
+                            entry = entry or queries.entry(key, lambda: {
+                                "request": name, "type": qtype, "answers": [], "first_seen": ts})
+                            if entry is None:
+                                continue
+                            if not message["response"]:
+                                if len(by_id) >= MAX_ENTRIES:
+                                    by_id.clear()       # a later answer finds its entry by name and type
                                 by_id[(message["id"], name.lower())] = entry
                             else:
-                                entry = by_id.get((message["id"], name.lower())) or \
-                                    queries.setdefault(key, {"request": name, "type": qtype,
-                                                             "answers": [], "first_seen": ts})
                                 if message["rcode"] == 3 and not entry["answers"]:
                                     entry["answers"].append({"type": "NXDOMAIN", "data": ""})
                                 for answer in message["answers"]:
-                                    if answer not in entry["answers"]:
-                                        entry["answers"].append(answer)
+                                    if answer in entry["answers"]:
+                                        continue
+                                    if len(entry["answers"]) >= MAX_ANSWERS:
+                                        note(results, "DNS answers of the capture",
+                                             "a name has more than are listed", MAX_ANSWERS)
+                                        break
+                                    entry["answers"].append(answer)
                 elif proto in (1, 58) and len(l4) >= 4:
                     # ICMPv6's housekeeping is every IPv6 interface's, not a
                     # ping: multicast listener reports (130-132, 143) and
@@ -248,9 +317,11 @@ def read_pcap(path: Path) -> dict:
                     # Linux job.
                     if proto == 58 and (130 <= l4[0] <= 137 or l4[0] == 143):
                         continue
-                    icmp.append({"src": src, "dst": dst, "type": l4[0], "data": l4[4:68].hex()})
-            except (struct.error, IndexError, ValueError):
-                continue
+                    pings += 1
+                    if pings <= MAX_ICMP:
+                        icmp.append({"src": src, "dst": dst, "type": l4[0], "data": l4[4:68].hex()})
+            except (struct.error, IndexError, ValueError, OSError):
+                continue        # OSError: inet_ntoa's, of an address cut short
 
     # The guest is whoever opened connections or asked DNS; a host is what it
     # sent to, broadcast and multicast aside. A capture in which it did
@@ -262,7 +333,16 @@ def read_pcap(path: Path) -> dict:
             continue
         if flow["src"] in locals_ and not (address.is_multicast or address.is_unspecified
                                            or flow["dst"] == "255.255.255.255"):
-            hosts.setdefault(flow["dst"], set()).add(flow["dport"])
+            add_host(flow["dst"], flow["dport"])
+
+    for table, what in ((tcp, "TCP connections"), (udp, "UDP flows"), (http, "HTTP requests"), (queries, "DNS questions"),
+                        (hosts, "hosts"), (sni, "TLS names"), (locals_, "addresses of the guest")):
+        if table.full:
+            note(results, f"{what} of the capture", "there are more than are listed", MAX_ENTRIES)
+    if ports > MAX_ENTRIES:
+        note(results, "ports of the capture's hosts", "there are more than are listed", MAX_ENTRIES)
+    if pings > MAX_ICMP:
+        note(results, "ICMP messages of the capture", "there are more than are listed", MAX_ICMP, pings - MAX_ICMP)
 
     names: Dict[str, str] = {}
     domains = []
@@ -279,7 +359,7 @@ def read_pcap(path: Path) -> dict:
         "hosts": [{"ip": ip, "country_name": "", "hostname": names.get(ip, ""), "inaddrarpa": "",
                    "ports": sorted(ports)} for ip, ports in sorted(hosts.items())],
         "domains": domains,
-        "tcp": list(tcp.values()), "udp": list(udp.values()), "icmp": icmp[:1000],
+        "tcp": list(tcp.values()), "udp": list(udp.values()), "icmp": icmp,
         "dns": list(queries.values()), "http": list(http.values()),
         "tls": [{"dst": ip, "sni": name} for ip, name in sorted(sni.items())],
         "smtp": [], "irc": [], "dead_hosts": [],

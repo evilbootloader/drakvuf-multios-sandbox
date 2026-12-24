@@ -35,10 +35,14 @@ import logging
 import math
 import mmap
 import re
+import time
 import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+
+from ....guests import zip_directory
+from .incomplete import note
 
 log = logging.getLogger(__name__)
 
@@ -59,13 +63,29 @@ except ImportError:  # pragma: no cover
 # sections, and a stripped-of-nothing binary has tens of thousands of symbols.
 MAX_SECTIONS = 1000
 MAX_SYMBOLS = 5000
+# And bounds on what it can make this read, over all its headers together: a
+# file of 1.7 MB, still a program that runs, named one symbol table 1600 times
+# and took the child's whole half hour (2026-12-24). A step is a header, a
+# symbol, a tag or a note, or 64 bytes of a name: about 20 us, so 20 s in
+# all. The largest programs have a few hundred thousand symbols. The seconds of
+# processor time are for the steps that cost more (an NT_FILE note is as long
+# as its own count says).
+MAX_ELF_STEPS = 1_000_000
+MAX_ELF_SECONDS = 60
+# Read, or inflated, for the sections' entropy
+MAX_ELF_BYTES = 256 << 20
 MAX_STRINGS = 2000
 MAX_STRING_CHARS = 300
 MAX_IOCS = 500
 MAX_ARCHIVE_ENTRIES = 1000
+# zipfile takes 8.7 bytes of memory for each byte of a ZIP's directory: 560 MiB
+# of the child's 3 GiB. 64 MiB of directory is half a million members.
+MAX_ARCHIVE_DIRECTORY = 64 << 20
 # Under the platform's per-string bound (cape.py MAX_STRING, 16 KiB), so the
 # preview arrives whole rather than cut a second time.
 MAX_TEXT_CHARS = 16000
+# A name in a header: a mangled C++ symbol is hundreds, seldom thousands
+MAX_NAME_CHARS = 4096
 _CHUNK = 1 << 20
 
 
@@ -173,22 +193,59 @@ def _entropy(counts: Counter, total: int) -> float:
     return -sum(n / total * math.log2(n / total) for n in counts.values())
 
 
-def elf_info(path: Path) -> dict:
-    """{} for a file that is not an ELF pyelftools reads."""
+class _Budget:
+    """What reading one ELF may still cost, whatever its headers claim."""
+
+    def __init__(self) -> None:
+        self.steps = MAX_ELF_STEPS
+        self.until = time.process_time() + MAX_ELF_SECONDS
+        self.bytes = MAX_ELF_BYTES
+        self.tables: set = set()
+
+    def step(self, *texts) -> bool:
+        self.steps -= 1 + sum(len(t) // 64 for t in texts if t)
+        if time.process_time() > self.until:
+            self.steps = -1
+        return self.steps >= 0
+
+    def data(self, size: int) -> bool:
+        if size > self.bytes:
+            self.bytes = -1             # said once, and nothing smaller after it
+            return False
+        self.bytes -= size
+        return True
+
+    def once(self, section) -> bool:
+        """Whether this table was not read already, under another header."""
+        table = (section["sh_type"], section["sh_offset"], section["sh_size"])
+        new = table not in self.tables
+        self.tables.add(table)
+        return new
+
+
+def _name(text: str | None) -> str | None:
+    return text if text is None or len(text) <= MAX_NAME_CHARS else text[:MAX_NAME_CHARS] + "…[cut]"
+
+
+def elf_info(path: Path, results: dict | None = None) -> dict:
+    """{} for a file that is not an ELF pyelftools reads. What is left out is
+    noted on `results` (incomplete.py)."""
     if ELFFile is None:
         return {}
+    results = {} if results is None else results
     try:
         with path.open("rb") as f:
             if f.read(4) != b"\x7fELF":
                 return {}
             f.seek(0)
-            return _elf(ELFFile(f))
+            return _elf(ELFFile(f), results)
     except Exception as e:  # noqa: BLE001 - ELFError and whatever a hostile header finds
         log.warning("ELF fields of %s not read: %s", path.name, e)
+        note(results, "headers of the sample's ELF", f"they could not be read ({type(e).__name__})")
         return {}
 
 
-def _elf(elf) -> dict:
+def _elf(elf, results: dict) -> dict:
     width = 8 if elf.elfclass == 32 else 16
 
     def addr(value) -> str:
@@ -219,18 +276,29 @@ def _elf(elf) -> dict:
     needed, symbols_total = [], 0
     soname = rpath = runpath = build_id = None
     has_symtab = has_dynamic = False
+    budget = _Budget()
+    hashed: dict = {}
     for i, s in enumerate(elf.iter_sections()):
+        if not budget.step(s.name):
+            break
         if i < MAX_SECTIONS:
-            entry = {"name": s.name, "type": elfdesc.describe_sh_type(s["sh_type"]),
+            entry = {"name": _name(s.name), "type": elfdesc.describe_sh_type(s["sh_type"]),
                      "addr": addr(s["sh_addr"]), "size": s["sh_size"],
                      "offset": f"0x{s['sh_offset']:x}", "flags": elfdesc.describe_sh_flags(s["sh_flags"])}
             if s["sh_type"] != "SHT_NOBITS" and s["sh_size"]:
-                data = s.data()
-                entry["entropy"] = f"{_entropy(Counter(data), len(data)):.02f}"
+                region = (s["sh_offset"], s["sh_size"], s.compressed)
+                # `data_size` is what a compressed section says it inflates to
+                if region not in hashed and budget.data(max(s["sh_size"], s.data_size)):
+                    data = s.data()
+                    hashed[region] = f"{_entropy(Counter(data), len(data)):.02f}"
+                if region in hashed:
+                    entry["entropy"] = hashed[region]
             sections.append(entry)
         if isinstance(s, SymbolTableSection):
             has_symtab |= s.name == ".symtab"
-            for sym in s.iter_symbols():
+            for sym in s.iter_symbols() if budget.once(s) else ():
+                if not budget.step(sym.name):
+                    break
                 if not sym.name:
                     continue
                 symbols_total += 1
@@ -238,49 +306,62 @@ def _elf(elf) -> dict:
                     symbols.append({"value": addr(sym["st_value"]),
                                     "type": elfdesc.describe_symbol_type(sym["st_info"]["type"]),
                                     "bind": elfdesc.describe_symbol_bind(sym["st_info"]["bind"]),
-                                    "ndx_name": sym.name, "table": s.name,
+                                    "ndx_name": _name(sym.name), "table": _name(s.name),
                                     "section": elfdesc.describe_symbol_shndx(sym["st_shndx"]).strip()})
         elif isinstance(s, DynamicSection):
             has_dynamic = True
-            for tag in s.iter_tags():
+            for tag in s.iter_tags() if budget.once(s) else ():
                 kind = str(tag.entry.d_tag)
                 if kind == "DT_NULL":
                     break
                 value = None
                 if kind == "DT_NEEDED":
-                    value = tag.needed
-                    needed.append(value)
+                    value = _name(tag.needed)
+                    if len(needed) < MAX_SECTIONS:
+                        needed.append(value)
                 elif kind == "DT_SONAME":
-                    value = soname = tag.soname
+                    value = soname = _name(tag.soname)
                 elif kind == "DT_RPATH":
-                    value = rpath = tag.rpath
+                    value = rpath = _name(tag.rpath)
                 elif kind == "DT_RUNPATH":
-                    value = runpath = tag.runpath
+                    value = runpath = _name(tag.runpath)
+                if not budget.step(value):
+                    break
                 if len(tags) < MAX_SECTIONS:
                     tags.append({"tag": kind, "type": kind[3:],
                                  "value": value if value is not None else f"0x{tag.entry.d_val:x}"})
         elif isinstance(s, NoteSection):
-            for note in s.iter_notes():
-                if len(notes) >= MAX_SECTIONS:
+            for one in s.iter_notes() if budget.once(s) else ():
+                if len(notes) >= MAX_SECTIONS or not budget.step(one["n_name"], one["n_descdata"]):
                     break
-                text = elfdesc.describe_note(note, machine)
+                text = elfdesc.describe_note(one, machine)
                 # Owner too: libc's stapsdt probe notes reuse type 3
-                if (note["n_type"] == "NT_GNU_BUILD_ID" and note["n_name"] == "GNU"
-                        and isinstance(note["n_desc"], str)):
-                    build_id = note["n_desc"]
-                notes.append({"owner": note["n_name"], "name": note["n_name"],
-                              "size": note["n_descsz"], "type": str(note["n_type"]),
-                              "note": text.strip()})
+                if (one["n_type"] == "NT_GNU_BUILD_ID" and one["n_name"] == "GNU"
+                        and isinstance(one["n_desc"], str)):
+                    build_id = _name(one["n_desc"])
+                notes.append({"owner": _name(one["n_name"]), "name": _name(one["n_name"]),
+                              "size": one["n_descsz"], "type": str(one["n_type"]),
+                              "note": _name(text.strip())})
 
     segments, interpreter = [], None
     for i, seg in enumerate(elf.iter_segments()):
-        if seg["p_type"] == "PT_INTERP":
-            interpreter = seg.get_interp_name()
+        # The kernel takes the first interpreter, too
+        first = seg["p_type"] == "PT_INTERP" and interpreter is None
+        if first:
+            interpreter = _name(seg.get_interp_name())
+        if not budget.step(interpreter if first else None):
+            break
         if i < MAX_SECTIONS:
             segments.append({"type": elfdesc.describe_p_type(seg["p_type"]), "addr": addr(seg["p_vaddr"]),
                              "flags": elfdesc.describe_p_flags(seg["p_flags"]).strip(), "size": seg["p_memsz"],
                              "offset": f"0x{seg['p_offset']:x}", "filesz": seg["p_filesz"]})
 
+    if budget.steps < 0:
+        note(results, "headers, symbols and notes of the sample's ELF",
+             f"there is more of them than is read in {MAX_ELF_STEPS} steps or {MAX_ELF_SECONDS} s", MAX_ELF_STEPS)
+    if budget.bytes < 0:
+        note(results, "entropy of the sections of the sample's ELF",
+             "they are larger together than what is read", MAX_ELF_BYTES)
     return {
         "file_header": file_header,
         "section_headers": sections,
@@ -342,11 +423,17 @@ def _strings(view) -> tuple[list[str], int, list[dict]]:
     return out, total, iocs
 
 
-def _archive(path: Path) -> dict | None:
+def _archive(path: Path, results: dict) -> dict | None:
     """A ZIP-family file's members, from its central directory: nothing in
     it is inflated or written anywhere."""
     try:
         if not zipfile.is_zipfile(path):
+            return None
+        with path.open("rb") as f:
+            _, size = zip_directory(f)
+        if size > MAX_ARCHIVE_DIRECTORY:
+            note(results, "members of the sample's archive", "its directory is too large to list",
+                 MAX_ARCHIVE_DIRECTORY)
             return None
         with zipfile.ZipFile(path) as z:
             infos = z.infolist()
@@ -383,9 +470,9 @@ def _text(head: bytes) -> str | None:
     return text[:MAX_TEXT_CHARS]
 
 
-def file_static(path: Path) -> dict:
+def file_static(path: Path, results: dict | None = None) -> dict:
     """What any file's bytes say whatever their format; {} for one that
-    cannot be read."""
+    cannot be read. What is left out is noted on `results` (incomplete.py)."""
     try:
         size = path.stat().st_size
         counts: Counter = Counter()
@@ -403,7 +490,7 @@ def file_static(path: Path) -> dict:
         return {}
     out = {"entropy": f"{_entropy(counts, size):.03f}", "strings": strings,
            "strings_total": total, "iocs": iocs}
-    archive = _archive(path)
+    archive = _archive(path, {} if results is None else results)
     if archive:
         out["archive"] = archive
     text = _text(head) if size and not archive else None

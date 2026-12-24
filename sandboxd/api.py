@@ -58,6 +58,11 @@ class ProtocolError(RuntimeError):
     """
 
 
+class TooLarge(ProtocolError):
+    """413: what was asked for passes the job's result budget, or one file the
+    ceiling of one. The next, smaller, request may be granted."""
+
+
 class SampleMismatch(RuntimeError):
     """The downloaded bytes are not the ones the platform admitted.
 
@@ -581,7 +586,7 @@ class WorkerAPI:
                 last = exc
                 continue
             if 400 <= r.status_code < 500:
-                raise ProtocolError(
+                raise (TooLarge if r.status_code == 413 else ProtocolError)(
                     f"{path} refused with {r.status_code}: {r.text[:400]}"
                 )
             if r.status_code >= 500:

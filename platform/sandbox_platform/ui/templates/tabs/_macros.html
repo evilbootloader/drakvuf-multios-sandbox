@@ -85,6 +85,17 @@
 {%- for h in list %}<span class="chip" data-kind="yara" title="{{ h.namespace }}">{{ h.name }}</span>{% endfor -%}
 {%- endmacro %}
 
+{#- An entry YARA did not look at: beside `hits`, whose silence would read as
+    "nothing found". The host's text, bounded in cape.py. -#}
+{% macro unscanned(entry) -%}
+{%- if entry.scan_error %}<span class="chip" data-kind="unscanned" title="{{ entry.scan_error }}">not scanned</span>{% endif -%}
+{%- endmacro %}
+
+{#- The same, in the entry's own panel, with the reason. -#}
+{% macro unscanned_row(entry) -%}
+{%- if entry.scan_error %}<dt>Not scanned</dt><dd class="break">{{ entry.scan_error }}</dd>{% endif -%}
+{%- endmacro %}
+
 {#- A buffer as offset, hex and text. -#}
 {% macro hexview(text) -%}
 <pre class="hex">{% for off, hx, tx in text | hexdump %}<span class="off">{{ off }}</span>  {{ '%-47s' | format(hx) }}  <span class="txt">{{ tx }}</span>
@@ -108,7 +119,10 @@
 {% macro no_report() -%}
 {% if report_error %}
 <div class="empty"><strong>This run's report could not be read.</strong>
-  <span class="mono">{{ report_error }}</span></div>
+  <span class="mono">{{ report_error }}</span>.
+  That is not a result: what it found is in the file.
+  {%- if 'cape_results.json' in job.artifacts %} <a href="{{ job.artifacts['cape_results.json'] }}" rel="noopener nofollow">Download cape_results.json</a>{% endif %}
+  · <a href="/ui/jobs/{{ job.id }}?tab=artifacts">All files of this run</a></div>
 {% else %}
 <div class="empty"><strong>No CAPE report for this run.</strong>
   The report tabs are drawn from <code>cape_results.json</code>, which every run

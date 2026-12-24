@@ -397,7 +397,7 @@ def tunnel_ready(interface: str, *,
         # `wg` missing, or the interface gone. Both mean the same here.
         return False
 
-    if not done.ok:
+    if not done.complete:
         return False
 
     now = time.time()
@@ -642,18 +642,18 @@ def argv_apply(
         ["iptables", "-N", fchain],
 
         ["iptables", "-A", fchain, "-i", iface, "-m", "conntrack", "--ctstate", "NEW",
-        "-m", "hashlimit", "--hashlimit-above", config.MAX_NEW_CONNS_PER_SEC, "--hashlimit-burst", 
-        config.MAX_NEW_CONNS_BURST, "--hashlimit-mode", "srcip", "--hashlimit-name", 
+        "-m", "hashlimit", "--hashlimit-above", config.MAX_NEW_CONNS_PER_SEC, "--hashlimit-burst",
+        config.MAX_NEW_CONNS_BURST, "--hashlimit-mode", "srcip", "--hashlimit-srcmask", "24", "--hashlimit-name",
         f"dv_v{vlan}_new", "-j", "DROP"],
 
         # Bandwidth — byte mode. No `--ctstate`: a byte cap must see every packet,
         # not just the first of each connection. mb/s is MEGABYTES, so 6mb/s ~ 50 Mbit/s.
         ["iptables", "-A", fchain, "-i", iface, "-m", "hashlimit", "--hashlimit-above", config.MAX_EGRESS_RATE,
-        "--hashlimit-burst", config.MAX_EGRESS_RATE_BURST, "--hashlimit-mode", "srcip", "--hashlimit-name", 
+        "--hashlimit-burst", config.MAX_EGRESS_RATE_BURST, "--hashlimit-mode", "srcip", "--hashlimit-srcmask", "24", "--hashlimit-name",
         f"dv_v{vlan}_bw", "-j", "DROP"],
 
         ["iptables", "-A", fchain, "-i", iface, "-m", "conntrack", "--ctstate", "NEW",
-        "-m", "connlimit", "--connlimit-above", config.MAX_PARALLEL_CONNS, "-j", "DROP"],
+        "-m", "connlimit", "--connlimit-above", config.MAX_PARALLEL_CONNS, "--connlimit-mask", "24", "-j", "DROP"],
 
         # The permit, naming exactly one interface in each direction. Under
         # `routed` this is the kill-switch: nothing here names the uplink, so
@@ -706,6 +706,23 @@ def argv_apply(
          "-j", nchain],
         ["iptables", "-A", PARENT_FILTER, "-i", iface, "-j", fchain],
     ])]
+
+
+def _argv_responder_limits(vlan: int, ichain: str, iface: str) -> list[list[str]]:
+    """What one clone may take of a responder it shares with the others.
+
+    One bucket for the interface and one count for the whole /24, not one per
+    source address: a clone can send from any address of its own subnet.
+    """
+    return [
+        ["iptables", "-A", ichain, "-i", iface, "-m", "conntrack", "--ctstate", "NEW",
+         "-m", "hashlimit", "--hashlimit-above", config.RESPONDER_NEW_CONNS_PER_SEC,
+         "--hashlimit-burst", config.RESPONDER_NEW_CONNS_BURST,
+         "--hashlimit-name", f"dv_v{vlan}_resp", "-j", "DROP"],
+        ["iptables", "-A", ichain, "-i", iface, "-m", "conntrack", "--ctstate", "NEW",
+         "-m", "connlimit", "--connlimit-above", config.RESPONDER_PARALLEL_CONNS,
+         "--connlimit-mask", "24", "-j", "DROP"],
+    ]
 
 
 def _argv_apply_tor(vlan: int, bridge: str) -> list[list[str]]:
@@ -761,6 +778,7 @@ def _argv_apply_tor(vlan: int, bridge: str) -> list[list[str]]:
         # destination port matched here is the REWRITTEN one, because nat
         # PREROUTING runs before filter INPUT.
         ["iptables", "-N", ichain],
+        *_argv_responder_limits(vlan, ichain, iface),
         ["iptables", "-A", ichain, "-i", iface, "-p", "tcp",
          "--dport", trans, "-j", "ACCEPT"],
         ["iptables", "-A", ichain, "-i", iface, "-p", "udp",
@@ -821,6 +839,7 @@ def _argv_apply_simulated(vlan: int, bridge: str) -> list[list[str]]:
          "-j", "REDIRECT", "--to-ports", proxy],
 
         ["iptables", "-N", ichain],
+        *_argv_responder_limits(vlan, ichain, iface),
         ["iptables", "-A", ichain, "-i", iface, "-p", "tcp",
          "--dport", proxy, "-j", "ACCEPT"],
         ["iptables", "-A", ichain, "-i", iface, "-p", "udp",
@@ -899,6 +918,16 @@ def argv_revoke(
         ["iptables", "-F", ichain],
         ["iptables", "-X", ichain],
         ]),
+
+        # What the rules above let in goes on without them: replies pass on the
+        # connection's state, which the kernel keeps for days, and Dom0's own
+        # sockets to the clone (tor's, FakeNet's) keep sending. The next clone on
+        # this VLAN has the same address and would receive it -- an offline job
+        # did, and its report listed a site it never contacted. After the rules,
+        # so that nothing opens a connection again.
+        ["conntrack", "-D", "-s", source],
+        ["conntrack", "-D", "-d", source],
+        ["ss", "-K", "dst", source],
     ]
 
 

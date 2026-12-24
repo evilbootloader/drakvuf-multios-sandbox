@@ -45,7 +45,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from . import console, jobs, throttle
+from . import console, jobs, objects, queries, throttle
 from .config import settings
 from .db import connection
 from .enums import CONSOLE_STATES
@@ -182,6 +182,33 @@ def _sweep_dead_tokens(conn) -> tuple[int, int]:
         return refresh, cur.rowcount
 
 
+#: Uploads one pass looks at. Two short requests each, every
+#: `maintenance_interval` seconds: 14,400 an hour.
+_UPLOADS_PER_PASS = 120
+
+
+def expire_uploads() -> int:
+    """Empty the uploads that were never admitted; returns how many held bytes.
+
+    A submission can end without admission ever reading its upload -- never
+    reported, cancelled first -- and the object then stayed until retention
+    came by, with nothing that could ever run it (finding 29 of 2026-12-24).
+    `size_bytes` goes NULL with it: nothing of the declared size is stored, and
+    that is also what takes the row out of its owner's `UNRUN_BYTES` and out of
+    the next pass. A store that does not answer ends the pass and changes
+    nothing, so the next one starts at the same job.
+    """
+    with connection() as conn:
+        rows = conn.execute(queries.UNADMITTED, {
+            "kept": timedelta(seconds=settings.upload_kept), "limit": _UPLOADS_PER_PASS}).fetchall()
+    emptied = 0
+    for job_id, filename, key_prefix in rows:
+        emptied += objects.empty(objects.sample_key(job_id, filename, key_prefix))
+        with connection() as conn:
+            conn.execute("UPDATE jobs SET size_bytes = NULL WHERE id = %s", (job_id,))
+    return emptied
+
+
 def stale_sessions(job_ids: list[str]) -> list[str]:
     """Which of these jobs no longer have any business holding a console.
 
@@ -248,6 +275,12 @@ async def _loop() -> None:
             log.debug("swept %d dead refresh token(s) and %d verification "
                       "token(s)", result.refresh_tokens,
                       result.verification_tokens)
+
+        try:
+            if emptied := await asyncio.to_thread(expire_uploads):
+                log.info("emptied %d upload(s) that were never admitted", emptied)
+        except Exception:
+            log.exception("could not expire uploads that were never admitted")
 
         # Ended here on the event loop, where the registry's lock and its
         # Events belong -- the request handlers that would otherwise notice are

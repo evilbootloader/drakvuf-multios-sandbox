@@ -986,8 +986,8 @@ input in the system.
 
 Admission checks, all before any clone exists, so a rejection costs no VM:
 
-- size cap → `rejected` / `rejected_size`;
-- readable, non-empty → `rejected` / `unreadable`;
+- size cap, and the stored size is the declared one → `rejected` / `rejected_size`;
+- stored at all → `rejected` / `not_stored`; non-empty → `rejected` / `unreadable`;
 - `detected_type` recorded, and an obvious mismatch against `target_os`
   (an APK submitted to `ubuntu/`) → `rejected` / `unsupported_type`.
 
@@ -1103,6 +1103,7 @@ at `:2198-2217` maps onto a triple.
 | — (Android's `success`) | `completed` | — | all |
 | `unsupported_type` | `rejected` | `admitted` | all |
 | `rejected_size` | `rejected` | `admitted` | all |
+| `not_stored` | `rejected` | `admitted` | all |
 | `unsupported_abi` | `rejected` | `admitted` | android |
 | `clone_failed` | `failed` | `cloning` | all |
 | `transfer_failed` | `failed` | `preparing` | all |

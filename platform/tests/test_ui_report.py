@@ -38,9 +38,6 @@ def _job(conn, put_object, *, target_os="windows", objects=None) -> uuid.UUID:
     conn.execute("UPDATE jobs SET manifest = %s WHERE id = %s", (json.dumps(manifest), job_id))
     for name, body in objects.items():
         put_object(f"results/{job_id}/{name}", body)
-    cape._load.cache_clear()
-    calls_store._load.cache_clear()
-    timeline_store._load.cache_clear()
     return job_id
 
 
@@ -388,3 +385,83 @@ def test_control_bytes_reach_the_page_as_text(client, job):
         page = client.get(url).text
         assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", page), url
         assert "\\x00\\x01\\x02\\x03" in page, url
+
+
+# --- what is left out is said (finding 22 of 2026-12-24) ---------------------------------------------------------
+
+def _objects(document=None, **more):
+    index, log = F.calls_log(F.CALL_COUNTS)
+    tindex, tlog = F.timeline_log()
+    return {"cape_results.json": json.dumps(document or F.document()).encode(), "calls_index.json": index,
+            "calls.jsonl.gz": log, "timeline_index.json": tindex, "timeline.jsonl.gz": tlog, **more}
+
+
+@pytest.mark.parametrize("tab", TABS)
+def test_what_a_report_leaves_out_stands_above_every_tab(client, conn, put_object, tab):
+    doc = F.document()
+    doc["incomplete"] = [{"what": f"dump {i} of {F.HOSTILE}", "why": F.HOSTILE, "limit": 20000, "count": i} for i in range(80)]
+    page = client.get(f"/ui/jobs/{_job(conn, put_object, objects=_objects(doc))}/tabs?tab={tab}").text
+    at = page.index("This report is not complete.")
+    assert at < page.index('<nav class="tabs"')
+    assert "80 things left out" in page and "(limit 20,000, count 3)" in page and "and 30 more" in page
+    assert F.HOSTILE not in page and str(escape(F.HOSTILE)) in page
+
+
+def test_a_complete_report_says_nothing_of_the_kind(client, job):
+    page = client.get(f"/ui/jobs/{job}/tabs?tab=overview").text
+    assert "not complete" not in page and "not scanned" not in page.lower()
+
+
+def test_an_entry_yara_did_not_look_at_does_not_read_as_clean(client, conn, put_object):
+    doc = F.document()
+    why = "EOFError: " + F.HOSTILE
+    for entry in (doc["target"]["file"], doc["dropped"][0], doc["procdump"][0], doc["procmemory"][0]["address_space"][0]):
+        entry["scan_error"] = why
+    job = _job(conn, put_object, objects=_objects(doc))
+    for tab, chips in (("overview", 0), ("static", 0), ("dropped", 1), ("memory", 2)):
+        page = client.get(f"/ui/jobs/{job}/tabs?tab={tab}").text
+        assert page.count('data-kind="unscanned"') == chips, tab
+        assert "<dt>Not scanned</dt>" in page and str(escape(why)) in page and F.HOSTILE not in page, tab
+
+
+def test_a_report_too_large_to_show_says_so_and_where_it_is(client, conn, put_object, monkeypatch):
+    monkeypatch.setattr(cape, "MAX_RESULTS_BYTES", 1 << 20)
+    big = json.dumps(F.document()).encode()
+    job = _job(conn, put_object, objects=_objects(**{"cape_results.json": big + b" " * (2 << 20)}))
+    for tab in TABS:
+        page = client.get(f"/ui/jobs/{job}/tabs?tab={tab}").text
+        assert "is 2.0 MiB and this page reads 1 MiB at most" in page or "is 2.1 MiB and this page reads 1 MiB at most" in page, tab
+        assert "That is not a result" in page and "artifact.zip?name=cape_results.json" in page, tab
+        assert "No data collected" not in page and "No CAPE report" not in page, tab
+    refused = client.get(f"/ui/jobs/{job}/process/10")
+    assert refused.status_code == 404 and "MiB at most" in refused.json()["detail"]
+
+
+def test_a_calls_index_too_large_is_not_a_process_without_calls(client, job, monkeypatch):
+    assert "No calls recorded" not in client.get(f"/ui/jobs/{job}/process/10").text
+    monkeypatch.setattr(calls_store, "MAX_INDEX_BYTES", 100)
+    _forget()
+    page = client.get(f"/ui/jobs/{job}/process/10").text
+    assert "recorded but cannot be shown here: calls_index.json is over the" in page and "No calls recorded" not in page
+    assert "artifact.zip?name=calls.jsonl.gz" in page
+    assert "calls_index.json" in client.get(f"/ui/jobs/{job}/process/10/calls").json()["detail"]
+
+
+def test_a_timeline_index_too_large_is_not_an_old_run(client, job, monkeypatch):
+    monkeypatch.setattr(timeline_store, "MAX_INDEX_BYTES", 100)
+    _forget()
+    page = client.get(f"/ui/jobs/{job}/tabs?tab=timeline")
+    assert page.status_code == 200 and "predates the full timeline" not in page.text
+    assert "recorded but cannot be shown here: timeline_index.json is over the" in page.text
+    assert client.get(f"/ui/jobs/{job}/timeline").status_code == 200        # CAPE's events, below that sentence
+
+
+def _forget():
+    """What earlier requests of this test left in memory."""
+    for module in (calls_store, timeline_store):
+        getattr(module._load, "cache_clear", lambda: None)()
+    try:
+        from sandbox_platform import loading
+    except ImportError:
+        return      # the tree before 2026-12-24, whose caches were the ones above
+    loading.shelf.cache_clear()

@@ -704,6 +704,22 @@ RequiredIdentity = Annotated[str, Depends(required_identity)]
 # holds the two apart; it is the only test that fails if they are merged.
 
 
+def acts_on(identity: Caller) -> tuple[str, list]:
+    """`visible_to` for a route that CHANGES a job: its owner, and nobody a
+    published job is merely readable to.
+
+    Publishing takes a finished job, so the two agreed for as long as a job
+    stayed finished. Finding 28 of 2026-12-24 had one that was published and
+    then running again, and every reader could cancel it and type into its
+    guest. The permission must not depend on states never going back.
+    """
+    if identity is EVERYTHING:
+        return "TRUE", []
+    if not isinstance(identity, str) or not identity:
+        raise ValueError(f"acts_on needs a tenant id or EVERYTHING, got {identity!r}")
+    return "jobs.owner = %s", [identity]
+
+
 def visible_to(identity: Caller) -> tuple[str, list]:
     """SQL fragment and bound params restricting a read to what a caller may see.
 

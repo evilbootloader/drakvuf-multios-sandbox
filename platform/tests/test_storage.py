@@ -1,0 +1,124 @@
+"""What one tenant can leave in the store everybody shares, without ever running it. Finding 29 of 2026-12-24."""
+
+from __future__ import annotations
+
+import dataclasses
+import threading
+
+import pytest
+from conftest import owner_id
+from test_jobs_api import ELF, REGISTRATION
+from test_tenancy import as_a, as_b  # noqa: F401
+
+from sandbox_platform import maintenance, objects
+from sandbox_platform.routers import jobs as jobs_router
+
+SIZE = len(ELF)
+
+
+@pytest.fixture
+def limit(monkeypatch):
+    """limit(n): room for n samples of SIZE bytes that never ran."""
+    def of(n):
+        monkeypatch.setattr(jobs_router, "settings",
+                            dataclasses.replace(jobs_router.settings, max_unrun_sample_bytes=n * SIZE))
+    return of
+
+
+def submit(client, who, size=SIZE):
+    return client.post("/api/v1/jobs", headers=who, json={
+        "target_os": "ubuntu", "filename": "sample.bin", "size_bytes": size, "plugins": ["syscalls"], "timeout": 180,
+        "disable_sysret": True})
+
+
+def test_reserved_uploaded_and_ended_samples_all_count_and_another_tenants_do_not(client, conn, put_object, as_a, as_b, limit,
+                                                                                  worker_headers):
+    limit(3)
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    jobs = [submit(client, as_a).json() for _ in range(3)]
+    put_object(jobs[0]["upload_fields"]["key"], ELF)
+    assert client.post(f"/api/v1/jobs/{jobs[0]['job_id']}/uploaded", headers=as_a).json()["state"] == "queued"
+    client.post(f"/api/v1/jobs/{jobs[1]['job_id']}/cancel", headers=as_a)
+    refused = submit(client, as_a)
+    assert refused.status_code == 429 and "have not run" in refused.json()["detail"]
+    assert submit(client, as_b).status_code == 201
+    # A sample that runs is paid for in analysis seconds and stops counting here
+    claim = client.post("/api/v1/worker/claim", headers=worker_headers, json={"free_mib": 9000, "free_vlans": 1, "free_slots": 1})
+    assert claim.json()["job_id"] == jobs[0]["job_id"]
+    assert submit(client, as_a).status_code == 201
+
+
+def test_requests_that_arrive_together_are_counted_one_after_the_other(client, conn, as_a, limit):
+    limit(2)
+    codes = []
+    threads = [threading.Thread(target=lambda: codes.append(submit(client, as_a).status_code)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert sorted(codes) == [201, 201] + [429] * 6
+
+
+def test_a_replaced_sample_still_counts_as_one_that_never_ran(client, conn, put_object, as_a, limit, worker_headers):
+    limit(1)
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    job = submit(client, as_a).json()
+    put_object(job["upload_fields"]["key"], ELF)
+    client.post(f"/api/v1/jobs/{job['job_id']}/uploaded", headers=as_a)
+    put_object(job["upload_fields"]["key"], ELF[:-1] + b"!")
+    claim = client.post("/api/v1/worker/claim", headers=worker_headers, json={"free_mib": 9000, "free_vlans": 1, "free_slots": 1})
+    assert claim.json()["status"] == "idle"
+    assert submit(client, as_a).status_code == 429
+
+
+def test_an_upload_smaller_than_its_reservation_is_refused(client, conn, put_object, as_a, worker_headers):
+    """The ticket stays good for the declared size, so admitting one byte of it would leave a gigabyte uncounted."""
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    job = submit(client, as_a, size=SIZE + 1000).json()
+    put_object(job["upload_fields"]["key"], ELF)
+    detail = client.post(f"/api/v1/jobs/{job['job_id']}/uploaded", headers=as_a).json()
+    assert (detail["state"], detail["failure_reason"]) == ("rejected", "rejected_size")
+
+
+def test_the_limit_the_deployment_gets_is_far_from_ordinary_use():
+    s = jobs_router.settings
+    assert s.max_unrun_sample_bytes >= 10 * s.max_sample_bytes
+
+
+def test_an_upload_nobody_admitted_is_emptied_after_a_day_and_an_admitted_one_is_not(client, conn, put_object, as_a, limit,
+                                                                                     worker_headers):
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    limit(4)
+    abandoned, cancelled, refused, missing = [submit(client, as_a).json() for _ in range(4)]
+    for j in (abandoned, cancelled):
+        put_object(j["upload_fields"]["key"], ELF)
+    put_object(refused["upload_fields"]["key"], b"MZ".ljust(SIZE, b"\0"))
+    client.post(f"/api/v1/jobs/{cancelled['job_id']}/cancel", headers=as_a)
+    assert client.post(f"/api/v1/jobs/{refused['job_id']}/uploaded", headers=as_a).json()["failure_reason"] == "unsupported_type"
+    conn.execute("UPDATE jobs SET created_at = now() - interval '2 hours'")
+    assert len(maintenance.sweep().abandoned) == 2
+    assert maintenance.expire_uploads() == 0            # the next morning it is still there
+    assert submit(client, as_a).status_code == 429
+    conn.execute("UPDATE jobs SET created_at = now() - interval '25 hours'")
+    assert maintenance.expire_uploads() == 2
+    sizes = [(objects.head(j["upload_fields"]["key"]) or (None,))[0] for j in (abandoned, cancelled, refused, missing)]
+    assert sizes == [0, 0, SIZE, None]
+    assert maintenance.expire_uploads() == 0
+    # What was emptied no longer counts; the refused one, which is still stored, does
+    assert [submit(client, as_a).status_code for _ in range(4)] == [201, 201, 201, 429]
+
+
+def test_a_store_that_does_not_answer_leaves_the_upload_for_the_next_pass(client, conn, put_object, as_a, monkeypatch):
+    job = submit(client, as_a).json()
+    put_object(job["upload_fields"]["key"], ELF)
+    client.post(f"/api/v1/jobs/{job['job_id']}/cancel", headers=as_a)
+    conn.execute("UPDATE jobs SET created_at = now() - interval '25 hours'")
+
+    def down(key):
+        raise objects.Unavailable("down")
+    with monkeypatch.context() as m:
+        m.setattr(objects, "head", down)
+        with pytest.raises(objects.Unavailable):
+            maintenance.expire_uploads()
+    assert maintenance.expire_uploads() == 1
+    assert owner_id(conn, "analyst-a@example.test")

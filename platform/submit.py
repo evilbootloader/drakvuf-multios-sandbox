@@ -150,6 +150,8 @@ class Submitter:
         """
         deadline = time.monotonic() + timeout
         with self.http.stream("GET", f"/api/v1/jobs/{job_id}/events") as r:
+            if r.status_code in (429, 503):     # no stream to spare; the job itself still answers
+                return self.poll(job_id, timeout)
             r.raise_for_status()
             for line in r.iter_lines():
                 if time.monotonic() > deadline:

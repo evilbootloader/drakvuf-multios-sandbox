@@ -36,10 +36,10 @@ import json
 import logging
 import zlib
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any, Callable, Iterable
 from uuid import UUID
 
+from . import loading
 from . import manifest as manifest_schema
 from . import objects
 
@@ -101,7 +101,7 @@ def _counts(raw: Any, keyed=str) -> dict:
     return out
 
 
-def parse_index(raw: bytes) -> Index:
+def parse_index(raw: bytes | bytearray) -> Index:
     try:
         doc = json.loads(raw)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -447,27 +447,35 @@ def from_events(events: list) -> Rows:
 
 # --- loading ----------------------------------------------------------------------------
 
-@lru_cache(maxsize=16)
-def _load(key: str, sha256: str) -> Index | None:
+#: Bytes a parsed index keeps per byte of its document (measured 6.2 to 14.9).
+WEIGHT = 15
+
+
+def _fetch(key: str) -> tuple[Index | str, int | None]:
+    """The index, or the reason there is none to use."""
     out = bytearray()
     try:
         for chunk in objects.chunks(key):
             out += chunk
             if len(out) > MAX_INDEX_BYTES:
                 log.warning("timeline index %s is over %d bytes; not read", key, MAX_INDEX_BYTES)
-                return None
-        return parse_index(bytes(out))
+                return f"{INDEX_NAME} is over the {MAX_INDEX_BYTES >> 20} MiB this page reads", 1024
+        return parse_index(out), len(out) * WEIGHT
     except IndexError_ as exc:
         log.warning("timeline index %s unusable: %s", key, exc)
-        return None
+        return f"{INDEX_NAME} could not be used", 1024
     except Exception as exc:  # noqa: BLE001 - a page must render without it
         log.warning("timeline index %s could not be read: %s", key, exc)
-        return None
+        return f"{INDEX_NAME} could not be read from the store", None
 
 
-def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Store | None:
-    """The run's timeline file, or None for a run without one (or past
-    retention, or with an index this module will not use)."""
+def _load(key: str, sha256: str) -> Index | str:
+    return loading.shelf.get((key, sha256), lambda: _fetch(key))
+
+
+def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Store | str | None:
+    """The run's timeline file; None for a run without one or past retention;
+    the reason, for a run that has one this module will not use."""
     if expired:
         return None
     names = {a.name: a for a in manifest_schema.parse(manifest).artifacts}
@@ -476,4 +484,4 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
         return None
     prefix = objects.result_prefix(job_id, key_prefix)
     index = _load(prefix + INDEX_NAME, entry.sha256)
-    return Store(index, prefix + LOG_NAME) if index is not None else None
+    return index if isinstance(index, str) else Store(index, prefix + LOG_NAME)

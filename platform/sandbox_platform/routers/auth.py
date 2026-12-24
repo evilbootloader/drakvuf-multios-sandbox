@@ -190,7 +190,8 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                 cur.execute(
                     """
                     SELECT i.id AS owner, c.hashed_password, c.totp_secret,
-                           c.totp_confirmed_at, c.totp_last_step
+                           c.totp_confirmed_at, c.totp_last_step,
+                           c.password_changed_at
                       FROM identities i
                       LEFT JOIN tenant_credentials c ON c.owner = i.id
                      WHERE lower(i.email) = lower(%s)
@@ -262,6 +263,20 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                 # holding a password but not the factor -- and one extra per
                 # ordinary MFA login, since the first attempt carries no code.
                 # Measured: five refused logins, five rows.
+                #
+                # **And only if the password is still that one.** Hashing takes
+                # ~100 ms, and a reset that landed inside it revoked every
+                # session there was -- not the one this login then opened with
+                # the old password. The row lock makes a later reset wait, and
+                # it revokes this session too. Not counted: nobody guessed.
+                # `password_changed_at` rather than the hash, which a rehash by
+                # a second login of the same person also changes.
+                if not (mfa_required or failed) and conn.execute(
+                        "SELECT 1 FROM tenant_credentials WHERE owner = %s"
+                        " AND password_changed_at IS NOT DISTINCT FROM %s"
+                        " FOR UPDATE",
+                        (owner, row["password_changed_at"])).fetchone() is None:
+                    failed = True
                 if not (mfa_required or failed):
                     throttle.record_success(conn, owner)
                     # Rehashed HERE: this is the only moment the plaintext
@@ -679,7 +694,12 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
                            password_changed_at = now(),
                            failed_attempts = 0,
                            last_failed_at = NULL,
-                           locked_until = NULL
+                           locked_until = NULL,
+                           -- An enrolment nobody finished may be that of
+                           -- whoever knew the old password, and their access
+                           -- token outlives this by up to an hour
+                           totp_secret = CASE WHEN totp_confirmed_at IS NOT NULL
+                                              THEN totp_secret END
                      WHERE owner = %s
                     """,
                     (credentials.hash_password(payload.password), owner),
@@ -702,7 +722,9 @@ class TotpConfirm(BaseModel):
     code: str = Field(max_length=16)
 
 
-class TotpDisable(BaseModel):
+class TotpPassword(BaseModel):
+    """What turning the factor on or off asks for beside the session."""
+
     password: str = Field(max_length=1024)
 
 
@@ -770,7 +792,7 @@ def totp_status(request: Request) -> dict:
 
 
 @router.post("/totp/enrol")
-def enrol_totp(request: Request) -> dict:
+def enrol_totp(payload: TotpPassword, request: Request) -> dict:
     """Begin enrolment: a new secret and the URI an authenticator scans.
 
     **Called on a deliberate press, never on page load.** It replaces whatever
@@ -787,6 +809,11 @@ def enrol_totp(request: Request) -> dict:
     attempt recoverable by simply starting again. It refuses once confirmed, so
     a stolen SESSION cannot silently swap the second factor for one the attacker
     holds -- disabling it first requires the password.
+
+    **Starting requires it too** (finding 25 of 2026-12-24). It asked for the
+    session alone, on the reasoning that adding a factor takes nothing away. It
+    takes away everything: whoever holds a stolen access cookie enrolled THEIR
+    authenticator, and from then on the owner's password no longer signed in.
     """
     owner = _session_owner(request)
     secret = credentials.new_totp_secret()
@@ -800,32 +827,26 @@ def enrol_totp(request: Request) -> dict:
     row = None
 
     with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            UPDATE tenant_credentials
-               SET totp_secret = %s, totp_last_step = NULL
-             WHERE owner = %s AND totp_confirmed_at IS NULL
-            RETURNING owner
-            """,
-            (secret, owner),
-        )
-        if cur.fetchone() is None:
-            # **Zero rows means one of two opposite things.** The UPDATE
-            # matches on `totp_confirmed_at IS NULL`, so it also misses when
-            # there is no `tenant_credentials` row at all -- and an identity
-            # with no password set was being told "the second factor is already
-            # enabled; disable it first", which is as wrong as an answer can
-            # be. A second read decides which; the UPDATE above is still the
-            # authority on the race, since this one only explains a miss.
+        verdict, stored = _verify_password_for_session(conn, owner, payload.password)
+        # An identity with no password set has nothing to attach a secret to.
+        # Said as such, not as a wrong password.
+        no_credentials = verdict == "failed" and stored is None
+        if verdict == "ok":
             cur.execute(
-                "SELECT 1 FROM tenant_credentials WHERE owner = %s", (owner,)
+                """
+                UPDATE tenant_credentials
+                   SET totp_secret = %s, totp_last_step = NULL
+                 WHERE owner = %s AND totp_confirmed_at IS NULL
+                RETURNING owner
+                """,
+                (secret, owner),
             )
-            already_enabled = cur.fetchone() is not None
-            no_credentials = not already_enabled
-        else:
+            already_enabled = cur.fetchone() is None
             cur.execute("SELECT email FROM identities WHERE id = %s", (owner,))
             row = cur.fetchone()
 
+    if not no_credentials:
+        _raise_password_verdict(verdict)
     if already_enabled:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -891,8 +912,22 @@ def confirm_totp(payload: TotpConfirm, request: Request) -> dict:
     same call that turns the factor on, because a user who is asked to save them
     later mostly does not -- and an authenticator lost before that step is an
     account only an operator can recover.
+
+    Limited like the password routes, in a bucket of its own: the answer to the
+    right six digits is ten codes that each pass for the factor, and a stolen
+    cookie could otherwise try all of them against an enrolment in progress.
     """
     owner = _session_owner(request)
+
+    # Its own transaction, so that a refusal below cannot undo the count
+    throttled = False
+    with connection() as conn:
+        try:
+            throttle.enforce_limit(conn, f"totp-confirm:{owner}")
+        except throttle.Throttled:
+            throttled = True
+    if throttled:
+        raise throttle.RateLimited("too many attempts")
 
     with connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -924,7 +959,8 @@ def confirm_totp(payload: TotpConfirm, request: Request) -> dict:
 
 # --- re-proving the password inside an existing session ---------------------
 #
-# **The two routes below are password guesses, and they were not counted.**
+# **These routes are password guesses, and they were not counted.** (Two then,
+# below; `enrol_totp` is the third since 2026-12-24.)
 # Both verify a password and neither touched the limiter, so the password was
 # guessable at full speed by whoever held a session cookie -- which, per their
 # own docstrings, is precisely the attacker they exist to defend against. A
@@ -948,7 +984,7 @@ def _password_bucket(owner: str) -> str:
     concern that cannot arise here, since reaching these routes already
     required a valid session for a real identity.
 
-    ONE bucket shared by both routes rather than one each. An attacker able to
+    ONE bucket shared by these routes rather than one each. An attacker able to
     alternate between two counters gets twice the guesses at the same password
     for the same work.
     """
@@ -985,10 +1021,13 @@ def _verify_password_for_session(conn, owner: str,
     except throttle.Throttled:
         return "throttled", None
 
+    # Locked, so that a password reset waits for what this caller does next, or
+    # this caller sees its new password. Not in `login`, which anybody can call:
+    # there the lock would be held through argon2 on behalf of a stranger.
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT hashed_password, totp_confirmed_at"
-            "  FROM tenant_credentials WHERE owner = %s",
+            "  FROM tenant_credentials WHERE owner = %s FOR UPDATE",
             (owner,),
         )
         row = cur.fetchone()
@@ -1023,7 +1062,7 @@ def _raise_password_verdict(verdict: str) -> None:
 
 
 @router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
-def disable_totp(payload: TotpDisable, request: Request) -> None:
+def disable_totp(payload: TotpPassword, request: Request) -> None:
     """Turn the second factor off. **Requires the password, not just a session.**
 
     A session alone is exactly what an attacker who stole a cookie has; letting

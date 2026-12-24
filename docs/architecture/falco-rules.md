@@ -69,7 +69,7 @@ both ways: the variable would have been printed had it been set.
 |---|---|---|
 | `evt.type`, `evt.num`, `evt.time` | the record | -- |
 | `evt.rawres`, `evt.res`, `evt.failed` | sysret; libmon's return value without sysret | no return was recorded |
-| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`) | the argument was not printed |
+| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`). A path is the file the kernel took it for: joined with filetracer's `Cwd`, the `dirfd`'s entry or `proc.cwd`, and normalised -- a symlink's `target` alone stays as given. Symbolic links inside a path are not followed | the argument was not printed; for a hard link's `oldpath`, also when it is relative and its directory is unknown (elsewhere the text is then kept) |
 | `evt.is_open_read/write/create` | the open flags | -- |
 | `proc.name` | the thread's `comm`; after an exec, the basename of the file executed | -- |
 | `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace |

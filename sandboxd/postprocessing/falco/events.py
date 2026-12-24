@@ -35,6 +35,7 @@ from typing import Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tup
 import orjson
 
 from ..drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
+from ..forkmap import ForkMap
 from . import linux
 from .condition import UNKNOWN
 
@@ -82,7 +83,7 @@ class FdTable:
     __slots__ = ("fds", "complete")
 
     def __init__(self, complete: bool) -> None:
-        self.fds: Dict[int, FdInfo] = {}
+        self.fds = ForkMap()            # fd -> FdInfo
         self.complete = complete
 
     def get(self, fd):
@@ -105,7 +106,7 @@ class FdTable:
 
     def copy(self) -> "FdTable":
         new = FdTable(self.complete)
-        new.fds = dict(self.fds)
+        new.fds = self.fds.fork()
         return new
 
 
@@ -616,7 +617,7 @@ class Trace:
         proc.memfd = "memfd:" in fdpath or (isinstance(image, str) and image.startswith("/memfd:"))
         proc.exec_seen = True
         for fd in [fd for fd, info in proc.fds.fds.items() if info.cloexec]:
-            del proc.fds.fds[fd]
+            proc.fds.fds.pop(fd)
         exec_type = self.exec_type.pop(tid, "execve")
         # procmon is read for every process, for the ancestry; only the
         # sample's execs are events.
@@ -651,6 +652,8 @@ class Trace:
                 args[target] = ft["FileName"]
             if isinstance(ft.get("newpath"), str) and "newpath" in args:
                 args["newpath"] = ft["newpath"]
+            if str(ft.get("Cwd") or "").startswith("/"):
+                args[_KERNELS_CWD] = ft["Cwd"]
         p = _Pending(t, rec.get("Syscall"), uid, float(rec.get("TimeStamp") or 0), tid,
                      proc.pid, proc, rec.get("ThreadName") or proc.comm,
                      _uid(rec.get("UserId")), args)
@@ -712,16 +715,19 @@ class Trace:
 
     # -- results and state ----------------------------------------------------
 
-    def _render(self, t: str, raw: Dict[str, object]) -> Tuple[Dict[str, object], Dict[str, int]]:
+    def _render(self, t: str, raw: Dict[str, object], proc: Proc) -> Tuple[Dict[str, object], Dict[str, int]]:
         rendered: Dict[str, object] = {}
         ints: Dict[str, int] = {}
+        dirfd = None        # of the path that follows it, as in every *at call
         for falco_name, drak_name, kind in linux.EVENT_ARGS.get(t, ()):
             value = raw.get(drak_name)
+            of, dirfd = dirfd, falco_name if kind == "fd" else None
             if value is None:
                 rendered[falco_name] = UNKNOWN
                 continue
             if kind == "path":
-                rendered[falco_name] = value if isinstance(value, str) else str(value)
+                value = value if isinstance(value, str) else str(value)
+                rendered[falco_name] = self._path_argument(t, falco_name, value, ints.get(of), raw, proc)
                 continue
             n = linux.parse_int(value, 32 if kind in ("fd", "oflags", "mode", "af", "socktype", "uid", "nsflags") else 64)
             if n is None:
@@ -748,6 +754,21 @@ class Trace:
                 rendered[falco_name] = n
         return rendered, ints
 
+    def _path_argument(self, t: str, name: str, value: str, dirfd, raw: Dict[str, object], proc: Proc) -> object:
+        """A path argument as the file the kernel took it for, which is how
+        Falco renders one: `../etc/shadow` hard-linked from /tmp is
+        /etc/shadow. A relative path starts at the directory filetracer read
+        from the kernel (`Cwd`), else at the descriptor's or the process's;
+        where neither is known the text stays, for the rules on how a name
+        ends, but a hard link's source is unknown: the rule on that one
+        compares whole paths."""
+        if name == "target" or t == "memfd_create":     # text to the kernel, not looked up
+            return value
+        if not value.startswith("/") and value and dirfd in (None, linux.AT_FDCWD) and _KERNELS_CWD in raw:
+            return _normalise(posixpath.join(str(raw[_KERNELS_CWD]), value))
+        found = self._resolve(proc, dirfd, value)
+        return value if found is UNKNOWN and not (t in ("link", "linkat") and name == "oldpath") else found
+
     def _resolve(self, proc: Proc, dirfd, path) -> object:
         if not isinstance(path, str):
             return UNKNOWN
@@ -766,7 +787,7 @@ class Trace:
         if res is UNKNOWN:
             self.stats.unpaired += 1 if self.sysret else 0
         t, proc = p.type, p.proc
-        args, ints = self._render(t, p.args)
+        args, ints = self._render(t, p.args, proc)
         fds = proc.fds
         ok = res is UNKNOWN or (isinstance(res, int) and res >= 0)
         fd_info, fd_num = None, None
@@ -876,6 +897,8 @@ class Trace:
 # The calls unixsocketmon reports endpoints for, by thread, while they run
 _SOCKET_CALLS = frozenset({"connect", "sendto", "sendmsg"})
 
+# filetracer's `Cwd` among a call's arguments: under no name a call has
+_KERNELS_CWD = "*cwd"
 # Keys every syscall record carries that are not the call's arguments
 _COMMON_KEYS = frozenset({
     "Plugin", "TimeStamp", "PID", "PPID", "TID", "UserId", "ProcessName",

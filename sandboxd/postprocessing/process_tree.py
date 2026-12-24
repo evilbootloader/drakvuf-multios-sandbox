@@ -1,8 +1,9 @@
 import json
 import logging
 import pathlib
+import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, TextIO
+from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 import mslex
 
@@ -25,6 +26,17 @@ class Process:
     killed_by: Optional[int]
     procname: str
     args: List[str]
+    # The file the kernel runs it from, as the process's own records name it
+    # (`ProcessName`), of a process Windows procmon saw created
+    image: Optional[str] = None
+    # What its creator called it, where that is another file (`name_by_kernel`)
+    claimed: Optional[str] = None
+    # When a sample process made this one, which ran before, run its code
+    # (trace_split.follow_transfers): what it did until then is its own
+    sample_since: Optional[float] = None
+    # It was not made to run the sample's code but started for it: until its
+    # exec it was the guest's, and nothing of the sample is missing there
+    started_for_sample: bool = False
     parent: Optional["Process"] = None
     children: List["Process"] = field(default_factory=list)
 
@@ -73,6 +85,12 @@ class Process:
 class ProcessTree:
     def __init__(self):
         self.processes: List[Process] = []
+        # (creator's PID, TID of the new process's first thread) -> the
+        # Windows creations whose record does not say which process they made
+        # (`unidentified_creation`)
+        self.unidentified: Dict[Tuple[int, Optional[int]], List[Dict[str, Any]]] = {}
+        # PID -> a process Windows procmon saw created, until its first record
+        self.unnamed: Dict[int, Process] = {}
 
     def add_process(
         self,
@@ -187,11 +205,87 @@ def split_commandline(cmdline: str) -> [str]:
         return [cmdline]
 
 
+def unidentified_creation(pstree: ProcessTree, entry: Dict[str, Any]) -> bool:
+    """Whether a successful creation names no new process: its own creator, PID
+    0, or a process that is running under another parent. procmon looks NewPid
+    up from the handle in the creator's memory after the call, where another
+    thread of it can have put anything: a zero reads as the creator itself (30
+    of 30 creations, 2026-12-24). Taken at its word, that record ended the
+    creator's node and everything it did from then on was nobody's; with a
+    handle of explorer.exe it would make that one the sample's. It is kept
+    aside until the child's own records say who it is (`identified`), which
+    is also what settles a PID used again whose end nobody saw."""
+    if entry["NewPid"] not in (0, entry["PID"]):
+        there = pstree.get_process(entry["NewPid"])
+        if there is None or there.ts_to is not None or there.ppid == entry["PID"]:
+            return False
+    tid = entry.get("NewTid")
+    key = (entry["PID"], tid if tid not in (0, entry.get("TID")) else None)
+    pstree.unidentified.setdefault(key, []).append(entry)
+    return True
+
+
+def identified(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
+    """Add the process of an unidentified creation when `entry` is a record of
+    it: made by the thread the creation started (NewTid), in a process whose
+    parent is the creator; where NewTid was wiped too, by a process of that
+    parent that nothing else accounts for."""
+    pid, ppid = entry.get("PID"), entry.get("PPID")
+    key = (ppid, entry.get("TID"))
+    if key not in pstree.unidentified:
+        key = (ppid, None)
+        if key not in pstree.unidentified:
+            return
+    known = pstree.get_process(pid)
+    running = known is not None and known.ts_to is None
+    if pid == ppid or running and (key[1] is None or known.ppid == ppid):
+        return
+    created = pstree.unidentified[key].pop(0)
+    if not pstree.unidentified[key]:
+        del pstree.unidentified[key]
+    if running:         # the PID's former process, whose end was not seen
+        known.ts_to, known.evtid_to = float(created["TimeStamp"]), int(created["EventUID"], 16) - 1
+    METHOD_PARSERS[TargetOs.WINDOWS][created["Method"]](pstree, {**created, "NewPid": pid})
+
+
+# What names the volume in a Windows path: `\\??\\` or `\\\\?\\`, a drive letter,
+# a device
+_VOLUME = re.compile(r"\A(?:\\\\?\?\??\\)?(?:[a-z]:|\\device\\harddiskvolume\d+)?(?=\\)")
+_SYSTEM_ROOT = re.compile(r"\A\\systemroot(?=\\)")
+# Where a 32-bit creator's System32 is, and its name for the 64-bit one
+_WOW64 = re.compile(r"\A\\windows\\(?:syswow64|sysnative)(?=\\)")
+
+
+def _on_disk(path: str) -> str:
+    """A Windows path without its volume, one spelling for every form in which
+    the same file is named by CreateProcess and by the kernel."""
+    path = _VOLUME.sub("", path.strip(' "').replace("/", "\\").lower())
+    return _WOW64.sub(r"\\windows\\system32", _SYSTEM_ROOT.sub(r"\\windows", path))
+
+
+def name_by_kernel(process: Process, entry: Dict[str, Any]) -> None:
+    """What `entry`, the process's own record, says it is run from: the file
+    the kernel mapped. A process made from a section (NtCreateProcessEx) is
+    named by nothing else. The record of NtCreateUserProcess does name one,
+    and its command line, but procmon reads both from the creator's memory
+    after the kernel did: payload.exe was reported as svchost.exe, or with no
+    name at all (2026-12-24). Where the two are not the same file the kernel's
+    is the name and the creator's is kept as `claimed`."""
+    image = entry.get("ProcessName")
+    if not isinstance(image, str) or "\\" not in image:
+        return
+    process.image = image
+    if process.procname == "Unnamed":
+        process.procname = image
+    elif _on_disk(process.procname) != _on_disk(image):
+        process.claimed, process.procname = process.procname, image
+
+
 def parse_nt_create_user_process_entry(
     pstree: ProcessTree, entry: Dict[str, Any]
 ) -> None:
     # NtCreateUserProcess method is used to create processes from Vista+.
-    if int(entry["Status"], 16) != 0:
+    if int(entry["Status"], 16) != 0 or unidentified_creation(pstree, entry):
         # Ignore unsuccessful entries.
         return
     process_pid = entry["NewPid"]
@@ -204,7 +298,7 @@ def parse_nt_create_user_process_entry(
             f"Parent process not found at the process creation time (PID: {process_pid}, PPID: {process_ppid})"
         )
 
-    pstree.add_process(
+    pstree.unnamed[process_pid] = pstree.add_process(
         pid=process_pid,
         ppid=process_ppid,
         ts_from=float(entry["TimeStamp"]),
@@ -219,7 +313,7 @@ def parse_nt_create_process_ex_entry(
     pstree: ProcessTree, entry: Dict[str, Any]
 ) -> None:
     # NtCreateProcessEx method was used to create processes up to Windows XP.
-    if int(entry["Status"], 16) != 0:
+    if int(entry["Status"], 16) != 0 or unidentified_creation(pstree, entry):
         # Ignore unsuccessful entries.
         return
     process_pid = entry["NewPid"]
@@ -231,7 +325,7 @@ def parse_nt_create_process_ex_entry(
         logger.warning(
             f"Parent process not found at the process creation time (PID: {process_pid}, PPID: {process_ppid})"
         )
-    pstree.add_process(
+    pstree.unnamed[process_pid] = pstree.add_process(
         pid=process_pid,
         ppid=process_ppid,
         ts_from=float(entry["TimeStamp"]),
@@ -474,6 +568,11 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
                 # Process has been created before the analysis started.
                 parse_running_process_entry(pstree, entry)
             elif "Method" in entry:
+                if pstree.unidentified:
+                    identified(pstree, entry)
+                created = pstree.unnamed.pop(entry.get("PID"), None)
+                if created is not None:
+                    name_by_kernel(created, entry)
                 parser = parsers.get(entry["Method"])
                 if parser is not None:
                     parser(pstree, entry)

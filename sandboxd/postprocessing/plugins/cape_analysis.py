@@ -21,19 +21,22 @@ import logging
 import shutil
 import tempfile
 import threading
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Optional
 
 import orjson
 
-from ...guests import PATHS, TargetOs
+from ...guests import PATHS, TargetOs, component_is_launchable
 from .. import clrjit
 from ..paths import CAPE_RESULTS, DUMPS_DIR, EXTRACTED_DIR
 from .cape_plugin import (
     CapeOptions, RunProcessing, RunSignatures, load_signatures, split_by_process,
 )
+from .cape_plugin import incomplete
 from .cape_plugin.filetype import package
-from .cape_plugin.modules import FileInfo
+from .cape_plugin.modules import FileInfo, Scans
+from .cape_plugin.service_transfers import hosts_of
+from .cape_plugin.shorten import shortened
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
 from .plugin_base import CapeConfigSection, PostprocessContext
@@ -48,6 +51,9 @@ log = logging.getLogger(__name__)
 # dynamic pass all the same. It is `target.file.type` only for a job whose
 # sample file the daemon did not pass: the sample's own type otherwise
 # (FileInfo.describe: libmagic's, else filetype.sniff's).
+#: What DRAKVUF's fileextractor leaves out (guests.argv_trace)
+EXCLUSIONS = Path(__file__).resolve().parents[2] / "data" / "fileextractor-exclusions.txt"
+
 TARGET_FILE_TYPE = {
     TargetOs.WINDOWS: "PE32+ executable (GUI) x86-64, for MS Windows",
     TargetOs.UBUNTU: "ELF 64-bit LSB executable, x86-64, version 1 (SYSV), for GNU/Linux",
@@ -65,17 +71,20 @@ def cape_yara_rules(cfg: CapeConfigSection) -> Path:
     return Path(cfg.community) / "data" / "yara" / "CAPE"
 
 
-def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None) -> dict:
+def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
+            cut: Optional[dict] = None, scans: Optional[Scans] = None) -> dict:
     """CAPE's `target`: the sample's own hashes, type, YARA hits, PE or
     ELF fields and format-free static facts when the daemon passed it; otherwise the guest's type and no
     hashes, which is all a trace alone can say. The guest's type is no
-    stand-in for a sample whose type is unknown: that one is `data`."""
+    stand-in for a sample whose type is unknown: that one is `data`.
+    `cut`: takes what was left out of it (cape_plugin/incomplete.note)."""
+    cut = {} if cut is None else cut
     # `name` and `path` always: signatures index them without asking
     # (mimics_extension raised KeyError on every job without a sample file)
     file = {"name": "", "path": "", "type": TARGET_FILE_TYPE[os_], "md5": "", "sha1": "", "sha256": "",
             "yara": [], "cape_yara": []}
     if sample is not None and sample.is_file():
-        file = FileInfo(yara_rules, cape_rules).describe(sample)
+        file = FileInfo(yara_rules, cape_rules, scans).describe(sample)
         file["name"] = sample.name
         file["type"] = file["type"] or "data"
         pe = pe_info(sample)
@@ -84,10 +93,10 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None) 
         # An ELF's headers (CAPE's parse_elf names), and for any format its
         # entropy, strings, archive members and text: static.py has why
         # these are keys no signature reads.
-        elf = elf_info(sample)
+        elf = elf_info(sample, cut)
         if elf:
             file["elf"] = elf
-        facts = file_static(sample)
+        facts = file_static(sample, cut)
         if facts:
             file["static"] = facts
         # The sample's own functions as located before the run, and which
@@ -105,6 +114,9 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None) 
                 stages.append(json.loads(found.read_text()))
             except ValueError:
                 pass
+        for one in (file.get("located") or {}, *stages):
+            if one.get("cut"):
+                incomplete.note(cut, "functions located in the sample's programs", one["cut"])
         if stages:
             file.setdefault("located", {})["stages"] = stages
         # And in a run's memory (sandboxd/stagehints.py): `applied` says
@@ -117,6 +129,42 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None) 
             except ValueError:
                 pass
     return {"category": "file", "file": file}
+
+
+def _cut_during_the_run(results: dict, sample: Optional[Path]) -> None:
+    """What the daemon cut or passed over while the sample ran, as it left it
+    beside the staged sample (stages.Analysis._write_incomplete)."""
+    if sample is None or sample.name == "incomplete.json":
+        return
+    try:
+        said = json.loads((sample.parent / "incomplete.json").read_text())
+    except (OSError, ValueError):
+        return
+    for entry in said:
+        incomplete.note(results, **entry)
+
+
+def _not_extracted(results: dict) -> None:
+    """DRAKVUF copies no file whose path is in fileextractor-exclusions.txt: the
+    guest's browser updates itself there. A sample with administrator's rights
+    can write there too, and then its file is missing."""
+    rules = [re.compile(line, re.IGNORECASE) for line in EXCLUSIONS.read_text().splitlines() if line]
+    files = [f for f in results.get("behavior", {}).get("summary", {}).get("write_files", [])
+             if any(rule.fullmatch(re.sub(r"^[A-Za-z]:", "", f)) for rule in rules)]
+    if files:
+        incomplete.note(results, f"files the sample wrote, among them {files[0]}",
+                        "not copied out of the guest: files of this directory never are, the browser updates itself there",
+                        count=len(files))
+
+
+def _package(analysis_dir: Path, os_: TargetOs) -> Optional[str]:
+    """The package an APK job started: the component stages.py had the guest
+    resolve, `com.example.app/.Main`."""
+    try:
+        component = (analysis_dir / "launch-component").read_text(errors="replace").strip()
+    except OSError:
+        return None
+    return component.split("/")[0] if os_ == TargetOs.ANDROID and component_is_launchable(component) else None
 
 
 def _trace_times(analysis_dir: Path) -> tuple:
@@ -267,7 +315,7 @@ def write_results(path: Path, results: dict, sample: Optional[set] = None, jit=N
     compiled = jit.result() if jit is not None else None
     if compiled:
         doc["dotnet_jit"] = compiled
-    path.write_bytes(orjson.dumps(doc, default=_json_default,
+    path.write_bytes(orjson.dumps(shortened(doc), default=_json_default,
                                   option=orjson.OPT_NON_STR_KEYS | orjson.OPT_INDENT_2))
 
 
@@ -327,8 +375,10 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
     sample = sample or getattr(context, "sample", None)
     started, ended = _trace_times(analysis_dir)
     windows = context.target_os == TargetOs.WINDOWS
+    cut: dict = {}
+    scans = Scans()
     target = _target(context.target_os, sample, str(context.config.yara.rules_directory),
-                     str(cape_yara_rules(cfg)))
+                     str(cape_yara_rules(cfg)), cut, scans)
     results = {
         # CAPE's analysisinfo, as far as a sandboxd job has the facts. Twenty
         # one signature files read `info.package` unconditionally.
@@ -350,7 +400,9 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         },
         "target": target,
         "statistics": {"processing": [], "signatures": [], "reporting": []},
+        **cut,
     }
+    _cut_during_the_run(results, sample)
     with tempfile.TemporaryDirectory(dir=analysis_dir, prefix=".cape-") as tmp:
         logs = Path(tmp) / "logs"
         paths = PATHS[context.target_os]
@@ -358,7 +410,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                                  scope=cfg.scope, kernel_syscalls=cfg.kernel_syscalls,
                                  launch=(paths.shell, paths.delay, sample.name if sample is not None else None)
                                  if cfg.skip_launcher else None,
-                                 after_prelude=compress)
+                                 after_prelude=compress, package=_package(analysis_dir, context.target_os))
         s = split.stats
         log.info("trace split: %d processes (%d in the sample), %d lines, records %s, "
                  "%d syscalls paired / %d unpaired / %d kernel-mode dropped, "
@@ -391,6 +443,17 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             "roots": sorted(split.roots),
             "sample": sorted(split.sample),
         }
+        for seqid, count in s.before_takeover.items():
+            p = split.tree.processes[seqid]
+            if not p.started_for_sample:
+                incomplete.note(
+                    results, f"what {PureWindowsPath(p.procname).name} (PID {p.pid}) did before the sample was in it",
+                    "taken for the guest's own and left out: trace_split.followed says when and how the sample took it over",
+                    count=count)
+        app = _package(analysis_dir, context.target_os)
+        if app and not any(f"the application {app} " in f["how"] for f in split.followed):
+            incomplete.note(results, f"what the application {app} did",
+                 "none of its processes was recognised in the trace: the report is of the `am start` that asked for it")
 
         options = CapeOptions(
             analysis_call_limit=cfg.call_limit,
@@ -399,16 +462,24 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             capa_pids=split.sample_pids,
             scope=cfg.scope,
             sample_pids=split.sample_pids,
+            taken_over=split.taken_over,
             launcher=split.launcher,
             yara_rules=str(context.config.yara.rules_directory),
             cape_yara_rules=str(cape_yara_rules(cfg)),
+            scans=scans,
             falco=context.config.falco,
             vlan=context.vlan,
             trace_plugins=set(s.plugins),
             network_filter=network_filter(cfg),
+            service_hosts=hosts_of(split.tree.processes) if windows else None,
+            sample_since=min((split.tree.processes[s].ts_from or 0.0 for s in split.sample - split.launcher),
+                             default=None),
         )
         RunProcessing(context=context, results=results, options=options, logs_path=logs,
                       aux_path=split.aux_dir).run()
+        scans.note_on(results)
+        if windows:
+            _not_extracted(results)
 
         # Inside the `with`: evented signatures iterate the same lazy calls.
         if cfg.signatures:

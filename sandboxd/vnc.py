@@ -83,6 +83,10 @@ def resolve_vnc_port(runner, domid: int, domain: str) -> int:
 
     result = runner.run(["xl", "list", "-l", domain], timeout=QUERY_TIMEOUT,
                         what="xl list -l")
+    if result.truncated:
+        raise ConsoleUnavailable(
+            f"`xl list -l {domain}` printed more than is kept of a command's "
+            f"output (proc.KEEP_FIRST): its VNC port cannot be read from a part")
     if result.ok:
         # Deliberately a regex over the dump rather than a JSON parse: the
         # shape of `xl list -l` differs across Xen versions, and this needs one

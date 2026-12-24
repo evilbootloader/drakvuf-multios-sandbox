@@ -70,7 +70,7 @@ unexpressible as a credential here.**
 | Refused | Restores |
 |---|---|
 | `GET`/`HEAD` on the bucket root, and `?list-type=2` | no `ListBucket` |
-| any `DELETE`, and `POST …?delete` | no `DeleteObject` |
+| any `DELETE`, and any `POST` to the bucket root with a query, so `?delete` in every spelling | no `DeleteObject` |
 | any `PUT` on an object path, and `POST …?uploads` | no `CopyObject`, `UploadPartCopy`, no multipart |
 | any request carrying `x-amz-copy-source` | CVE-2026-97731's shape, independently of the server |
 | everything outside `/analysis` | the admin API and `ListBuckets` stop existing from the LAN's point of view |
@@ -251,6 +251,12 @@ they came from.
 It must match `RETENTION_DAYS` in `api.env`. The API does no deleting — it
 uses the value to know when *not* to offer a download link, because a job row
 is permanent and its objects are not.
+
+**One thing the API empties itself**: an upload no admission ever read
+(abandoned, or cancelled first), a day after it was reserved. It writes a
+zero-byte object over the key with the same presigned POST an upload uses, so
+the front's refusals stay as they are; `maintenance.expire_uploads` has the
+reasons and `UNADMITTED_UPLOAD_KEPT_SECONDS` the time.
 
 **Two consequences of expiry being keyed to the version's own timestamp**, and
 both are capacity-and-GDPR facts rather than bugs: objects copied in during a

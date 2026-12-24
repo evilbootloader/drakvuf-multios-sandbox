@@ -35,7 +35,8 @@ from __future__ import annotations
 # FOR UPDATE SKIP LOCKED makes concurrent workers safe and does NOT undermine
 # the above: a locked head is one another worker is claiming right now, so
 # passing over it is correct rather than a starvation path. The lock is held
-# for the transaction, which is microseconds.
+# for the transaction, which includes one HEAD of the sample: milliseconds, and
+# 30 s when the store does not answer (`objects._prober`).
 #
 # The display card is the one fit test that DOES belong in the subquery. A job
 # that needs it is passed over while a VM has it, and the jobs behind it run:
@@ -204,6 +205,44 @@ UPDATE jobs
  WHERE state = 'received'
    AND created_at < now() - %(grace)s::interval
 RETURNING id
+"""
+
+# --------------------------------------------------------------------------
+# UNRUN BYTES -- what one tenant has in the store without having run it.
+#
+# started_at is the "a clone existed" test (0008). A second run stores nothing
+# of its own (sample_key, 0016). size_bytes is the declared size until
+# admission and the stored one after, which admission requires to be equal, so
+# neither a reservation nor an upload can be larger than what is counted. NULL
+# once `expire_uploads` has emptied it. Two days over the retention window:
+# the store's lifecycle scan is daily.
+# --------------------------------------------------------------------------
+UNRUN_BYTES = """
+SELECT coalesce(sum(size_bytes), 0)::bigint
+  FROM jobs
+ WHERE owner = %(owner)s
+   AND started_at IS NULL
+   AND sample_key IS NULL
+   AND (%(days)s = 0 OR created_at > now() - make_interval(days => %(days)s + 2))
+"""
+
+# --------------------------------------------------------------------------
+# UNADMITTED -- ended jobs whose upload, if there was one, nobody ever read.
+#
+# No sha256 means admission never hashed it: abandoned, cancelled before
+# /uploaded, or refused as absent. No job can run such an object. What WAS
+# admitted is left to the store's retention, whatever became of the job.
+# --------------------------------------------------------------------------
+UNADMITTED = """
+SELECT id, submitted_filename, key_prefix
+  FROM jobs
+ WHERE state IN ('rejected', 'cancelled')
+   AND sha256 IS NULL
+   AND size_bytes IS NOT NULL
+   AND sample_key IS NULL
+   AND created_at < now() - %(kept)s::interval
+ ORDER BY created_at
+ LIMIT %(limit)s
 """
 
 # --------------------------------------------------------------------------

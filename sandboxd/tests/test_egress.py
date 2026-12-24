@@ -28,6 +28,7 @@ from sandboxd.egress import (
     argv_revoke_blanket,
     available_exits,
     filter_chain,
+    in_chain,
     nat_chain,
 )
 
@@ -457,7 +458,8 @@ def test_every_rule_waits_for_the_xtables_lock():
         # command, so the routing builders emit outside `_waited`. Nothing
         # else may: a third tool appearing here means a builder grew a
         # dependency this assertion was never told about.
-        assert argv[0] in ("iptables", "ip"), argv
+        # `conntrack` and `ss` end what is still open (argv_revoke, 2026-12-24).
+        assert argv[0] in ("iptables", "ip", "conntrack", "ss"), argv
         if argv[0] != "iptables":
             continue
         assert argv[1] == "-w", f"unwaited iptables call: {argv}"
@@ -1339,3 +1341,44 @@ def test_fakenets_raw_listeners_answer_nothing():
         silent.HandleUdp(server, b"ping", ("127.0.0.1", 9))
         server.close()
         assert sample.recv(64) == b""                 # closed, with nothing sent first
+
+
+def _input_rules(exit_):
+    return [a for a in argv_apply(3, exit_) if "-A" in a and in_chain(3) == a[a.index("-A") + 1]]
+
+
+@pytest.mark.parametrize("mode", [EgressMode.TOR, EgressMode.SIMULATED])
+def test_one_clone_cannot_use_up_a_shared_responder(mode):
+    """Record 37: 1,021 connections of one clone left the others without FakeNet. The limits come before the first ACCEPT, and
+    count the VLAN, not the source address, of which a clone has 254."""
+    rules = _input_rules(Exit(name="x", mode=mode))
+    first_accept = next(i for i, a in enumerate(rules) if a[-1] == "ACCEPT")
+    limits = rules[:first_accept]
+    assert [a[a.index("--ctstate") + 3] for a in limits] == ["hashlimit", "connlimit"]
+    assert all(a[-1] == "DROP" for a in limits)
+    assert not any("srcip" in a for a in limits)
+    assert limits[1][limits[1].index("--connlimit-mask") + 1] == "24"
+
+
+def test_the_forwarding_limits_count_the_vlan_too():
+    limits = [a for a in argv_apply(3, DIRECT) if "hashlimit" in a or "connlimit" in a]
+    assert len(limits) == 3
+    for argv in limits:
+        flag = "--connlimit-mask" if "connlimit" in argv else "--hashlimit-srcmask"
+        assert argv[argv.index(flag) + 1] == "24", argv
+
+
+def test_revoke_ends_the_connections_that_are_still_open():
+    """Record 38: the next job on the VLAN got the last one's traffic. After the rules, so that none is opened again."""
+    argvs = argv_revoke(3)
+    subnet = argvs[-1][-1]
+    assert argvs[-3:] == [["conntrack", "-D", "-s", subnet], ["conntrack", "-D", "-d", subnet], ["ss", "-K", "dst", subnet]]
+    assert subnet == f"{config.SUBNET_PREFIX}.3.0/24"
+
+
+def test_a_clone_may_use_its_own_address_only():
+    """Record 36: Dom0 answered another VLAN's address. Before connection tracking, on every analysis VLAN."""
+    script = (Path(__file__).resolve().parents[2] / "automation" / "network-setup.sh").read_text()
+    rule = 'iptables -t raw -A PREROUTING -i "$ANALYSIS_BRIDGE.+" -m rpfilter --invert -j DROP'
+    assert rule in script
+    assert rule.replace("-A PREROUTING", "-C PREROUTING") in script, "a second run must not add it twice"

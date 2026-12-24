@@ -1451,7 +1451,8 @@ Expect the libvmi `make install` lines, `git switch -C pr-650`, meson
 `--reconfigure` (a `build/` exists) then `ninja` building and installing
 `drakvuf` and `injector`, the six FakeNet `test` lines passing silently,
 `active` twice for `tor fakenet`, `lvmconfig --validate` without output and
-`devices/global_filter` showing the `-clone` reject, and no
+`devices/global_filter` showing the allowlist that ends in `"r|.*|"` (the
+`-clone` reject until 2026-12-24), and no
 `sandboxd.env: unrendered placeholder`. Then:
 
 ```bash
@@ -2644,8 +2645,9 @@ things about those values:
   command line win. `VNC_HOST=192.168.1.6` means the test cfgs listen on the
   LAN, as the operator's did before (§7.6 of the README: no password there).
 - **The `-clone` suffix is fine.** `automation/lvmlocal.conf`'s filter keeps
-  Dom0's lvm2 from scanning inside such volumes; it does not stop `lvcreate`
-  or `lvs` from managing them.
+  Dom0's lvm2 from scanning inside volumes (all but the golden Ubuntu's own
+  partitions, since 2026-12-24); it does not stop `lvcreate` or `lvs` from
+  managing them.
 
 ## 7.2 The one-shot boot
 

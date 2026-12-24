@@ -134,6 +134,10 @@ TERMINAL_STATES = frozenset({
 # collapsing them into "submission failed" is how an operator loses an hour.
 class RejectReason(StrEnum):
     UNREADABLE = "unreadable"
+    # Nothing at all under the job's key: the store refused the upload (a full
+    # store does) or it never finished. Was `unreadable` too, which sends its
+    # reader to look at the file.
+    NOT_STORED = "not_stored"
     REJECTED_SIZE = "rejected_size"
     UNSUPPORTED_TYPE = "unsupported_type"
     NO_CAPACITY = "no_capacity"

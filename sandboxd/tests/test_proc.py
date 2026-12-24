@@ -223,6 +223,80 @@ def test_a_spawned_child_does_not_stall_on_an_unread_pipe(tmp_path):
         pytest.fail("the child stalled -- output was piped and never drained")
 
 
+# --- how much of a child's output is kept ----------------------------------
+
+FLOOD = """
+import sys
+sys.stdout.write("out-first\\n"); sys.stderr.write("err-first\\n")
+for _ in range(24):
+    sys.stdout.write("o" * (1 << 20)); sys.stderr.write("e" * (1 << 20))
+sys.stdout.write("\\nout-last"); sys.stderr.write("\\nerr-last")
+sys.exit(3)
+"""
+
+
+def test_a_child_that_floods_its_output_does_not_fill_the_daemon():
+    """2026-12-24: 767 MiB of the root daemon from one 11 MiB file, through a
+    left-over print in the sample's locator."""
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        r = proc.run([sys.executable, "-c", FLOOD], timeout=60)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert r.returncode == 3 and not r.timed_out        # it was not blocked
+    assert peak < 16 << 20, f"{peak >> 20} MiB held of 48"
+    assert r.truncated and not r.complete
+    assert r.stdout.startswith("out-first\n") and r.stdout.endswith("\nout-last")
+    assert r.stderr.startswith("err-first\n") and r.stderr.endswith("\nerr-last")
+    assert "bytes not kept" in r.stdout
+
+
+def test_output_under_the_limit_is_whole_and_says_so():
+    n = proc.KEEP_FIRST + proc.KEEP_LAST
+    for size, cut in ((n, False), (n + 1, True)):
+        r = proc.run([sys.executable, "-c", f"import sys; sys.stdout.write('a' * {size})"], timeout=60)
+        assert r.ok and r.truncated is cut and r.complete is not cut
+        assert cut or r.stdout == "a" * size
+
+
+def test_a_descendant_that_keeps_the_pipe_does_not_hold_the_daemon():
+    """It left the group with setsid, so the kill does not reach it."""
+    began = time.monotonic()
+    r = proc.spawn(["/bin/sh", "-c", "setsid sleep 15 & echo said; sleep 15"],
+                   capture=True).wait(timeout=0.5, grace=0.5)
+    assert r.timed_out and r.stdout == "said\n"
+    assert time.monotonic() - began < 8
+
+
+def test_an_answer_is_not_taken_from_a_part_of_the_output():
+    """Each of these reads something out of stdout, where a missing line is an
+    answer: no clone left, no device free, no port, compensation off."""
+    import dataclasses
+
+    from sandboxd import egress, passthrough, sweep, vnc
+    from sandboxd.runner import Runner
+
+    class Part(Runner):
+        def run(self, argv, **kw):
+            text = {"xl": "Name ID\n", "wg": f"key {time.time()}\n"}.get(argv[0], "")
+            ok = argv[0] != "xenstore-read"
+            whole = proc.Completed(argv=tuple(argv), returncode=0 if ok else 1, stdout=text, stderr="", duration=0.0)
+            return dataclasses.replace(whole, truncated=ok)
+
+    runner = Part()
+    for find in (lambda: sweep._clone_domains(runner, None), lambda: sweep._clone_lvs(runner, "vg", None)):
+        with pytest.raises(RuntimeError, match="not known"):
+            find()
+    with pytest.raises(vnc.ConsoleUnavailable, match="printed more"):
+        vnc.resolve_vnc_port(runner, 7, "x")
+    device = passthrough.Passthrough(passthrough.configured("X", "01:00.0@4"))
+    assert device._assignable(runner) == set()
+    assert not egress.tunnel_ready("wg0", run=lambda argv: runner.run(argv))
+
+
 # --- foreign processes, for the startup sweep ------------------------------
 
 def test_iter_processes_sees_exact_argv_elements():

@@ -136,6 +136,14 @@ def test_a_name_given_to_two_functions_is_neither_ones():
     assert sh.from_flirt(image, [a, b], [0x1000, 0x1040]) == []
 
 
+def test_the_locator_prints_nothing_of_what_it_matched(capsys):
+    """The daemon keeps what this child prints."""
+    body = bytes.fromhex("554889e54883ec10897dfc8b45fc89c7") * 2
+    image = sh.Image("elf", 64, code=[(0x1000, 0, body + b"\x90" * 32)])
+    assert sh.from_flirt(image, [("one", _matcher(body, "connect"))], [0x1000])
+    assert capsys.readouterr() == ("", "")
+
+
 def test_a_functions_cold_part_is_not_named():
     """GCC's `f.cold` is jumped to from `f`, never called; in Hex-Rays' sets
     its bytes are a call to abort() and every library's are alike."""

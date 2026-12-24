@@ -14,6 +14,7 @@
   that read the bar both expect the label first. The space is inside the
   span, where a screen reader hears it and the badge's padding swallows it.
 #}
+{% if report and report.incomplete %}{% include "tabs/_incomplete.html" %}{% endif %}
 {% set counts = report.tab_counts() if report else {} %}
 {% if job.artifacts %}{% set counts = dict(counts, artifacts=job.artifacts | length) %}{% endif %}
 {% if frame_count %}{% set counts = dict(counts, screenshots=frame_count) %}{% endif %}
@@ -35,7 +36,7 @@
      hx-get="/ui/jobs/{{ job.id }}/tabs?tab={{ tab.slug }}"
      hx-target="#job-tabs"
      hx-push-url="/ui/jobs/{{ job.id }}?tab={{ tab.slug }}"
-     {% if tab.slug not in filled %}data-empty="1"
+     {% if tab.slug not in filled and not report_error %}data-empty="1"
        title="No data collected for this tab yet{% if tab.owner %} — {{ tab.owner }}{% endif %}"{% endif %}
      {% if tab.slug == active %}aria-selected="true"{% endif %}>{{ tab.label }}{% if counts.get(tab.slug) %}<span class="n"> {{ counts[tab.slug] }}</span>{% endif %}</a>
   {% endfor %}
