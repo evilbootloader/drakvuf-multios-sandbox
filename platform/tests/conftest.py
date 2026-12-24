@@ -114,7 +114,7 @@ def conn():
         # `testclient`, so ALL tests share one `ip:testclient` bucket and its
         # count climbs across the whole session. A throttling test then passes
         # or fails on how many tests ran before it.
-        c.execute("TRUNCATE jobs, tenants, rate_limit, worker_pipelines, workers"
+        c.execute("TRUNCATE jobs, tenants, rate_limit, address_lockout, worker_pipelines, workers"
                   " RESTART IDENTITY CASCADE")
         yield c
 

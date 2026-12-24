@@ -206,9 +206,10 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
             owner = str(row["owner"]) if row else None
             stored = row["hashed_password"] if row else None
 
+            # Whether or not there is an account: an address that is never locked
+            # is one that has none
             try:
-                if owner is not None:
-                    throttle.assert_not_locked(conn, owner)
+                throttle.assert_not_locked(conn, owner, payload.email)
             except throttle.Throttled:
                 throttled = True
 
@@ -241,7 +242,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                             if _spend_recovery_code(conn, owner, payload.totp):
                                 used_recovery = True
                             else:
-                                throttle.record_failure(conn, owner)
+                                throttle.record_failure(conn, owner, payload.email)
                                 failed = True
                         except credentials.TotpReplayed:
                             # Correct but spent. Not counted as a failed
@@ -294,7 +295,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                         )
                     refresh = sessions.issue_refresh_token(conn, owner)
             else:
-                throttle.record_failure(conn, owner)
+                throttle.record_failure(conn, owner, payload.email)
                 failed = True
 
     # Raised by the app-level handler as a 429, identically for a rate limit and

@@ -17,6 +17,12 @@ are the two things standing in front of that.
     stay under any per-source window, so the only thing that sees it is the
     account being attacked from everywhere at once.
 
+`address_lockout`, the same for an address that has no account
+    It guards nothing. A lockout runs from the failure that caused it and a
+    window from the clock, so past the end of a window only an account went on
+    refusing, and whoever watched that knew it was one (finding 10 of
+    2026-12-24). Now every address is locked alike.
+
 **Bucket keys carry their kind**: `ip:203.0.113.5`, `email:alice@example.test`.
 One table and one primary key for both, which is what lets an address that has
 no account be counted exactly like one that does -- see `login_buckets`.
@@ -141,45 +147,39 @@ def _current_window() -> datetime:
     return datetime.fromtimestamp(now - now % length, UTC)
 
 
-def assert_not_locked(conn, owner: str) -> None:
-    """Refuse if this account is inside a lockout.
+def assert_not_locked(conn, owner: str | None, address: str | None = None) -> None:
+    """Refuse if this account, or the address that was typed, is locked out.
 
-    Returns quietly when there is no credentials row at all: an identity that
-    has never set a password cannot be locked, and raising here would tell a
-    caller the difference between "no such account" and "account exists".
+    `address` is what the caller of the login route sent, whether or not it
+    resolved to an `owner`. Both are looked at even if there is an account: it
+    may be younger than the lockout, and one that ended with a signup would
+    tell of the signup.
+
+    `locked_until` is a timestamp rather than a flag precisely so that it
+    clears itself and nothing has to run to unlock an account.
     """
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT locked_until FROM tenant_credentials WHERE owner = %s",
-            (owner,),
-        )
-        row = cur.fetchone()
-
-    # No row, or a lockout that has already passed. `locked_until` is a
-    # timestamp rather than a flag precisely so that it clears itself and
-    # nothing has to run to unlock an account.
-    if row is None or row["locked_until"] is None:
-        return
-    if row["locked_until"] > datetime.now(UTC):
+    if conn.execute(
+        "SELECT 1 FROM tenant_credentials WHERE owner = %s AND locked_until > now()"
+        " UNION ALL"
+        " SELECT 1 FROM address_lockout WHERE address = lower(%s) AND locked_until > now()",
+        (owner, address)).fetchone():
         raise AccountLocked("account is locked")
 
 
-def record_failure(conn, owner: str | None) -> None:
+def record_failure(conn, owner: str | None, address: str | None = None) -> None:
     """Count a failed attempt against an account, locking it past the threshold.
 
-    `owner` may be None -- the address did not resolve to an identity -- and
-    that is a no-op here on purpose. There is no row to count against, and
-    creating one would both invent an account and tell a later query that an
-    address had been guessed at. The per-address bucket in `login_buckets` is
-    what covers that case, and it is why this can afford to do nothing.
+    Without an account to count against -- `owner` is None, or an identity
+    that never set a password -- the `address` that was typed is counted, in
+    `address_lockout` and by the same rules. The routes inside a session have
+    an account and give none.
 
     **The counter decays**, which is the difference between a lockout and a
     slowly accumulating denial of service against a legitimate user. Without it
     five typos spread over a year lock the account on the fifth.
     """
-    if owner is None:
-        return
-
+    lockout = timedelta(minutes=settings.lockout_duration_minutes)
+    decay = timedelta(minutes=settings.decay_window_minutes)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -193,8 +193,12 @@ def record_failure(conn, owner: str | None) -> None:
                    last_failed_at = now()
              WHERE owner = %s
             """,
-            (timedelta(minutes=settings.decay_window_minutes), owner),
+            (decay, owner),
         )
+        if cur.rowcount == 0:
+            if address is not None:
+                _record_for_address(cur, address, decay, lockout)
+            return
         # Separate statement, and `>=` rather than `>`: the threshold is the
         # number of failures that locks the account, so at LOCKOUT_THRESHOLD=5
         # the fifth failure locks rather than the sixth.
@@ -204,12 +208,31 @@ def record_failure(conn, owner: str | None) -> None:
                SET locked_until = now() + %s
              WHERE owner = %s AND failed_attempts >= %s
             """,
-            (
-                timedelta(minutes=settings.lockout_duration_minutes),
-                owner,
-                settings.lockout_threshold,
-            ),
+            (lockout, owner, settings.lockout_threshold),
         )
+
+
+def _record_for_address(cur, address: str, decay: timedelta, lockout: timedelta) -> None:
+    """The two statements above, for an address without an account.
+
+    Lowered by the database, as the login route's lookup is: a second spelling
+    of one address must not be a second counter.
+    """
+    cur.execute(
+        """
+        INSERT INTO address_lockout AS a (address) VALUES (lower(%s))
+        ON CONFLICT (address) DO UPDATE
+           SET failed_attempts = CASE WHEN a.last_failed_at < now() - %s THEN 1
+                                      ELSE a.failed_attempts + 1 END,
+               last_failed_at = now()
+        """,
+        (address, decay),
+    )
+    cur.execute(
+        "UPDATE address_lockout SET locked_until = now() + %s"
+        " WHERE address = lower(%s) AND failed_attempts >= %s",
+        (lockout, address, settings.lockout_threshold),
+    )
 
 
 def record_success(conn, owner: str) -> None:
@@ -234,7 +257,8 @@ def record_success(conn, owner: str) -> None:
 
 
 def sweep_expired_windows(conn) -> int:
-    """Delete rate-limit windows that can no longer be reached.
+    """Delete rate-limit windows that can no longer be reached, and lockouts
+    of addresses without an account once they say nothing any more.
 
     Called from `maintenance._loop`, which already owns the periodic database
     work. Nothing reads a closed window, so these rows are pure growth -- one
@@ -251,6 +275,11 @@ def sweep_expired_windows(conn) -> int:
     toward keeping rows, so the bug was invisible here.
     """
     with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM address_lockout WHERE last_failed_at < now() - %s"
+            " AND (locked_until IS NULL OR locked_until < now())",
+            (timedelta(minutes=settings.decay_window_minutes),),
+        )
         cur.execute(
             "DELETE FROM rate_limit WHERE window_start < %s",
             (_current_window() - timedelta(minutes=settings.window_length_minutes),),

@@ -258,8 +258,8 @@ def test_recording_a_failure_for_an_unknown_address_does_nothing(conn):
     """`owner` is None when the address resolved to no identity.
 
     A no-op rather than an error: there is no row to count against, and creating
-    one would invent an account. The per-address rate-limit bucket is what
-    covers that case.
+    one would invent an account. The login route gives the address as well, which
+    is counted by itself (`test_lockout_oracle.py`).
     """
     throttle.record_failure(conn, None)
 
