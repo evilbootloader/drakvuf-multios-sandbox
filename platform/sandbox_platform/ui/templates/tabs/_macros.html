@@ -96,6 +96,14 @@
 {%- if entry.scan_error %}<dt>Not scanned</dt><dd class="break">{{ entry.scan_error }}</dd>{% endif -%}
 {%- endmacro %}
 
+{#- Where a file is that its archive had no room for (`unpacked`): on its own
+    among the artifacts, or on the analysis host only. -#}
+{% macro unpacked(name, archive) -%}
+{%- set link = job.artifacts.get(name) -%}
+{%- if link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
+{%- else %} <span class="chip" data-kind="unscanned">not uploaded</span> <span class="dim">{{ archive }} was full, and the job had no room for it on its own</span>{% endif -%}
+{%- endmacro %}
+
 {#- A buffer as offset, hex and text. -#}
 {% macro hexview(text) -%}
 <pre class="hex">{% for off, hx, tx in text | hexdump %}<span class="off">{{ off }}</span>  {{ '%-47s' | format(hx) }}  <span class="txt">{{ tx }}</span>

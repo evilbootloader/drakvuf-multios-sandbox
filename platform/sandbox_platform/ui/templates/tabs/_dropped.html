@@ -3,10 +3,11 @@
   its YARA hits and which extracted file it is, in place -- as Memory names
   each region's file (operator, 2026-11-14). sandboxd uploads `extracted/`
   as one archive, `extracted.zip`, so that name is the member to open in it.
-  A run from before the archive has the file on its own, and links it.
+  A run from before the archive has the file on its own, and links it; so has
+  one whose archive was full, as far as the job had room (`unpacked`).
   Either way it is a file the sample made: live content.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, nothing, no_report, second_run with context %}
+{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, unpacked, nothing, no_report, second_run with context %}
 {{ second_run() }}
 {% if not report %}{{ no_report() }}{% else %}
 <section class="section">
@@ -33,7 +34,8 @@
   <dl class="kv">
     {% if d.archive_name %}<dt>File</dt>
     <dd><span class="mono">{{ d.archive_name }}</span>
-      {%- if link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
+      {%- if d.unpacked %}{{ unpacked(d.archive_name, 'extracted.zip') }}
+      {%- elif link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
       {%- elif 'extracted.zip' in job.artifacts %} <span class="dim">in extracted.zip</span>{% endif %}</dd>{% endif %}
     {% if d.all_guest_paths | length > 1 %}<dt>Written as</dt><dd>{% for g in d.all_guest_paths %}<div class="filename">{{ g }}</div>{% endfor %}</dd>{% endif %}
     {#- Two processes that write the same bytes are one entry #}

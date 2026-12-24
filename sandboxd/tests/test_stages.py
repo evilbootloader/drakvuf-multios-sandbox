@@ -288,7 +288,9 @@ def test_the_manifest_is_the_draft_018_shape(tmp_path):
 
 
 def test_raw_dumps_upload_unless_process_dumps_packed_them(tmp_path):
-    """`dumps/` is excluded from the upload only beside a `dumps.zip`.
+    """`dumps/` uploads as it is when there is no `dumps.zip`; beside one it
+    holds what did not fit, which uploads after everything else (until
+    2026-12-24 it did not upload, and was deleted with the job's directory).
 
     process_dumps needs a process tree, which needs procmon, which no
     non-Windows job runs -- so for those the raw directory is all there is.
@@ -307,8 +309,10 @@ def test_raw_dumps_upload_unless_process_dumps_packed_them(tmp_path):
 
     (job_dir / DUMPS_ZIP).write_bytes(b"PK")
     api = FakeApi()
+    (job_dir / "screenshots").mkdir()
+    (job_dir / "screenshots" / "000.png").write_bytes(b"PNG")
     S.Analysis(api, runner_ready(), cfg)._collect(FakeLease(), job_dir)
-    assert api.uploaded == [DUMPS_ZIP]
+    assert api.uploaded == [DUMPS_ZIP, "screenshots/000.png", f"{DUMPS_DIR}/0x0001.dmp"]
 
 
 def _procdumps(job_dir, *dumps):

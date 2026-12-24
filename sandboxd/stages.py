@@ -1565,19 +1565,19 @@ class Analysis:
 
     def _collect(self, lease, job_dir: Path) -> Outcome:
         """Upload what the run produced and build its manifest."""
-        # `dumps/` is left out ONLY when `dumps.zip` exists beside it: that
-        # is compress_dumps (plugins/pack_dirs.py) having packed it, and what
-        # is left in the directory did not fit the archive. When it did not
-        # run -- postprocessing failed before it, or timed out -- the raw
-        # directory is all there is and it uploads. An unconditional exclusion
-        # here would drop every memory dump of such a job with nothing in the
-        # manifest to say so, the exact failure `_trace`'s mkdir comment
-        # describes. `ipt/` and `ipt.zip` (compress_ipt) and `extracted/` and
-        # `extracted.zip` (compress_extracted) are the same pair.
-        packed = {directory for directory, archive in
-                  ((DUMPS_DIR, DUMPS_ZIP), (IPT_DIR, IPT_ZIP),
-                   (EXTRACTED_DIR, EXTRACTED_ZIP))
-                  if (job_dir / archive).exists()}
+        # `ipt/` is left out ONLY when `ipt.zip` exists beside it: that is
+        # compress_ipt having packed all of it. When it did not run --
+        # postprocessing failed before it, or timed out -- the raw directory
+        # is all there is and it uploads. An unconditional exclusion here
+        # would drop the traces of such a job with nothing in the manifest to
+        # say so, the exact failure `_trace`'s mkdir comment describes.
+        packed = {IPT_DIR} if (job_dir / IPT_ZIP).exists() else set()
+        # What `dumps/` and `extracted/` hold beside their archive did not fit
+        # it (plugins/pack_dirs.py removes what it packed). The only copy is
+        # here, so it uploads too, last: a sample can leave thousands of them.
+        left_over = {directory for directory, archive in
+                     ((DUMPS_DIR, DUMPS_ZIP), (EXTRACTED_DIR, EXTRACTED_ZIP))
+                     if (job_dir / archive).exists()}
         # `trace.log` never uploads, split or not. The per-plugin logs ARE the
         # stream (split_drakvuf_log removes the raw file once it has written
         # them), and a raw copy that outlived a failed split would double the
@@ -1604,13 +1604,14 @@ class Analysis:
         elif not_sample is None and any((job_dir / PROCDUMPS_DIR).glob("*")):
             procdump_note = "procdumps: no CAPE report to name the sample; every dump uploaded"
         # **What a run writes once first, then what the sample can multiply,
-        # screenshots last.** The MAX_ARTIFACTS cap and COLLECT_BUDGET cut
+        # then the screenshots, then what an archive had no room for.** The MAX_ARTIFACTS cap and COLLECT_BUDGET cut
         # from the end. Sorted by path alone, `screenshots/` came before
         # `trace.stderr`, and the dumps of a sample that started 507 processes
         # before the trace and the timeline (2026-12-24).
         def order(path: Path) -> tuple:
             top = path.relative_to(job_dir).parts[0]
-            return (2 if top == SCREENSHOTS_DIR else 0 if path.parent == job_dir else 1, path)
+            return (3 if top in left_over else 2 if top == SCREENSHOTS_DIR else 0 if path.parent == job_dir else 1,
+                    path)
 
         found = sorted((p for p in job_dir.rglob("*")
                         if p.is_file()
@@ -1841,9 +1842,10 @@ class Analysis:
             the split failed. It never uploads (`_collect`), and it may be the
             only whole copy of the trace.
 
-        Files `_collect` skips on purpose go with the directory: a packed
-        directory's raw copy (`dumps/` beside `dumps.zip`) is in the store as
-        the archive.
+        Files `_collect` skips on purpose go with the directory: `ipt/` beside
+        `ipt.zip` is in the store as the archive. A file `dumps.zip` or
+        `extracted.zip` had no room for uploads on its own, and one that could
+        not makes the manifest a truncated one.
 
         A failure to delete is logged, not reported. The job is already
         `completed` and nothing it uploaded depends on the Dom0 copy; what

@@ -410,6 +410,8 @@ class Dropped(FileFacts):
     process_name: str = ""
     process_path: str = ""
     reason: str = ""
+    #: extracted.zip had no room for it: an artifact of its own, or nowhere
+    unpacked: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -469,6 +471,8 @@ class Region(_Lenient):
     reason: str | None = None
     target_pid: int | None = None
     scan_error: ScanError = ""
+    #: As `Dropped.unpacked`, of dumps.zip
+    unpacked: bool = False
 
     @property
     def stored_name(self) -> str:

@@ -265,8 +265,12 @@ is packed, Windows' `.metadata` sidecars included, under the name it had as a
 separate artifact (`extracted/<file>`); which file is which process's is in
 `cape_results.json`'s `dropped`, not in the archive. Both archives are bounded
 at 3.5 GiB of members (`max_total_extracted_size`, `max_total_packed_size`)
-because the platform's download path refuses an entry of 4 GiB; a file that
-does not fit stays in the directory on Dom0 and is logged, not uploaded.
+because the platform's download path refuses an entry of 4 GiB. A file that
+does not fit uploads on its own under the name it has in the archive, after
+everything else, as far as the job has room (1024 artifacts, 8 GiB). One that
+does not get there leaves the manifest `truncated`, and Dom0 then keeps the
+job's directory. The report marks each (`unpacked`), so that the page does not
+say it is in the archive.
 
 **Reserved means a worker may not use the name for anything else**, so a
 reader can trust that `procmon.log` is procmon's output.
@@ -336,6 +340,7 @@ not show.
 | `procdump[].yara`, `.cape_yara` | hits of the project's rules and of CAPE's family rules over the dump's **inflated** content | no hit. With `scan_error`, not scanned |
 | `scan_error` of `target.file`, `dropped[]`, `procdump[]`, `procmemory[]` and its `address_space[]` (2026-12-24) | which rule set did not get through the content, and why: out of its time (60 s, or a quarter of what the job has left of 600 s for all its scans), an error, or the 600 s used up. **`yara: []` beside it is not "no match"**; the hits of the other rule set are there. A `procmemory` entry has its first region's | every scan got to its end |
 | `dropped[].pids` (2026-12-24) | every process of the sample that wrote these bytes; `pid` is the first of them, always a number. Before, `pid` was the text `"100,101"`, as in CAPE; the platform reads that too | one process wrote them |
+| `dropped[].unpacked`, `procmemory[].address_space[].unpacked` (2026-12-24) | `true`: `extracted.zip` or `dumps.zip` had no room for this file. It is an artifact of its own, or was not uploaded; `incomplete` has the number of them | the file is in its archive |
 | `dropped[].reason` on Windows (2026-12-24) | set when the copy is **not the file's last content**: writes the sample made while it was taken are missing (the sidecar's `Incomplete`); also a line in `incomplete` | the copy is whole |
 | `procdump[].scanned_size` | bytes scanned: the inflated dump without its zero pages (`zero_size`), which a process can map by the gigabyte for nothing. `scan_truncated` when more than 1 GiB was not zero (or 16 GiB in all); the dump is then in `incomplete` too | the dump was not compressed, or could not be inflated |
 | any list or mapping of more than 20,000 entries | cut there (`cape_plugin/shorten.py`; the platform reads no more of one): the first 8,000, the last 8,000 and the 4,000 between them least like the others (by folder, parent key, far end). Each cut list has a line in `incomplete`, with how many are missing as `count`. The signatures ran over the whole lists, and `timeline.jsonl.gz` has every event | the list is shorter |

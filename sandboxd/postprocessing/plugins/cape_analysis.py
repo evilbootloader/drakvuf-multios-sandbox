@@ -42,6 +42,7 @@ from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
 from .cape_plugin.trace_split import CREATIONS
 from .cape_plugin.winpaths import FileNames
+from .pack_dirs import archive_limits, left_out
 from .plugin_base import CapeConfigSection, PostprocessContext
 
 log = logging.getLogger(__name__)
@@ -162,6 +163,25 @@ def _not_extracted(results: dict) -> None:
         incomplete.note(results, f"files the sample wrote, among them {files[0]}",
                         "not copied out of the guest: files of this directory never are, the browser updates itself there",
                         count=len(files))
+
+
+def _not_in_its_archive(results: dict, context: PostprocessContext) -> None:
+    """Mark (`unpacked`) the files extracted.zip and dumps.zip will have no
+    room for: they are uploaded on their own, or not at all where the job has
+    no room for that either, and the page must not say they are in there."""
+    entries = {EXTRACTED_DIR: results.get("dropped") or [],
+               DUMPS_DIR: [region for proc in results.get("procmemory") or [] for region in proc["address_space"]]}
+    for directory, files in left_out(context).items():
+        if not files:
+            continue
+        names = {p.name for p in files}
+        for entry in entries[directory]:
+            if Path(entry["path"]).name in names:
+                entry["unpacked"] = True
+        incomplete.note(results, f"{directory}.zip, the archive of the " + (
+            "files written in the guest" if directory == EXTRACTED_DIR else "memory regions"),
+            "it is full (bytes): the files that did not fit are uploaded one by one, where the job has room for them",
+            archive_limits(context)[directory][1], len(files))
 
 
 def _package(analysis_dir: Path, os_: TargetOs) -> Optional[str]:
@@ -519,6 +539,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             if loaded["signatures"]:
                 RunSignatures(context=context, results=results, began=began).run()
 
+        _not_in_its_archive(results, context)
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,
                       jit=clrjit.Timeline(sample, (analysis_dir / EXTRACTED_DIR, analysis_dir / DUMPS_DIR)))
         # Inside the `with` too: the non-call plugins' records are read from
