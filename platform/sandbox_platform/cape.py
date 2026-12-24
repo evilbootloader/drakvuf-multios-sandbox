@@ -37,7 +37,7 @@ from functools import cached_property
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from . import loading
 from . import manifest as manifest_schema
@@ -405,9 +405,27 @@ class FileFacts(_Lenient):
 class Dropped(FileFacts):
     guest_paths: list[str] | str = Field(default_factory=list)
     pid: int | None = None
+    #: Every process that wrote these bytes, where there were several
+    pids: list[int] = Field(default_factory=list)
     process_name: str = ""
     process_path: str = ""
     reason: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _joined_pids(cls, data):
+        """Reports from before 2026-12-24 have all writers in `pid`, as CAPE
+        does: "4100,4188"."""
+        if isinstance(data, dict) and isinstance(data.get("pid"), str) and "," in data["pid"]:
+            pids = [int(p) for p in data["pid"].split(",") if p.isdecimal() and len(p) <= 10]
+            data = {**data, "pid": pids[0] if pids else None, "pids": pids}
+        return data
+
+    def written_by(self, mine) -> Dropped | None:
+        """This file as the page shows it: the writers that are the sample's,
+        None when none is."""
+        pids = [p for p in dict.fromkeys(self.pids or [self.pid]) if mine(p)]
+        return self.model_copy(update={"pid": pids[0], "pids": pids}) if pids else None
 
     @property
     def guest_path(self) -> str:
@@ -872,8 +890,8 @@ class Report:
             self._one(NetworkMap, behavior.get("network_map") or {}, "network_map"))
         self.network = self._cut_network(
             self._one(Network, document.get("network") or {}, "network"))
-        self.dropped = [d for d in self._many(Dropped, document.get("dropped"), "dropped")
-                        if mine(d.pid)]
+        self.dropped = [d for d in (d.written_by(mine) for d in self._many(Dropped, document.get("dropped"), "dropped"))
+                        if d is not None]
         self.procdump = [d for d in self._many(ProcDump, document.get("procdump"), "procdump")
                          if mine(d.pid)]
         self.procmemory = [m for m in self._many(ProcMemory, document.get("procmemory"), "procmemory")

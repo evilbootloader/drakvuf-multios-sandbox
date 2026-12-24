@@ -290,8 +290,11 @@ class Dropped(_Module):
     The directory is the ground truth (process_extracted's rule): Windows
     files are `file.NNNNNN.mm` with a `.metadata` sidecar naming the guest
     path and the process; Linux files are named in the fileextractor record's
-    `DumpFile`. One entry per content (sha256), its guest paths and PIDs
-    merged, as CAPE merges a file dropped twice."""
+    `DumpFile`. One entry per content (sha256), its guest paths merged, as
+    CAPE merges a file dropped twice. `pid` is the first writer's, a number
+    always; `pids` has every writer where there were several. (CAPE joins
+    them into one text, "100,101", and until 2026-12-24 so did this: the
+    platform reads a number and left such files off the page.)"""
 
     key = "dropped"
     order = 2
@@ -358,9 +361,8 @@ class Dropped(_Module):
                 name = self._process_name(src["guest_path"])
                 if name and name not in known["name"]:
                     known["name"].append(name)
-            pids = str(known["pid"]).split(",")
-            if str(src["pid"]) not in pids:
-                known["pid"] = ",".join(pids + [str(src["pid"])])
+            if src["pid"] not in known.get("pids", [known["pid"]]):
+                known.setdefault("pids", [known["pid"]]).append(src["pid"])
         return list(by_hash.values())
 
 
