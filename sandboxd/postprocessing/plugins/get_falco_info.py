@@ -45,12 +45,12 @@ def get_falco_info(context: PostprocessContext) -> None:
                 "tags": alert.get("tags") or [],
                 "output": alert.get("output", ""),
                 "first_seen": alert.get("time"),
-                "count": 1,
+                "count": alert.get("count", 1),
                 "pid": alert.get("pid"),
                 "process_seqids": [seqid] if seqid is not None else [],
             }
         else:
-            entry["count"] += 1
+            entry["count"] += alert.get("count", 1)
 
     coverage_path = analysis_dir / FALCO_COVERAGE
     coverage = orjson.loads(coverage_path.read_bytes()) if coverage_path.exists() else {}

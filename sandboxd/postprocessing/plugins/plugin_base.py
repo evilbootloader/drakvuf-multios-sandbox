@@ -51,8 +51,9 @@ class FalcoConfigSection(BaseModel):
     # analyze_only_malware_pids. "all": every process, for tuning the
     # overrides against what an idle guest does on its own.
     scope: Literal["sample", "all"] = "sample"
-    # falco.json holds at most this many alerts; the coverage file still
-    # counts every match.
+    # At most this many alerts, each one rule in one process with its number
+    # of matches; a rule's first is always there, and the coverage counts
+    # every match.
     max_alerts: int = 10000
     # The variables procmon prints: the list `argv_trace` passes as
     # --procmon-envs-list. `proc.env` is unknown outside them.

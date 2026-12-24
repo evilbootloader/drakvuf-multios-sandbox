@@ -921,25 +921,21 @@ class Falco(_Module):
             libmon_types=engine.event_types("libmon") if "libmon" in tables else set(),
             scope=scope,
         )
-        result = engine.run(trace)
-
-        grouped: Dict[tuple, dict] = {}
-        for alert in result.alerts:
-            if not self._in_scope(alert.get("pid"), alert.get("time")):
-                continue        # before the sample took the process over
-            key = (alert.get("rule"), alert.get("pid"))
-            entry = grouped.get(key)
-            if entry is None:
-                grouped[key] = {**alert, "count": 1, "first_seen": alert.get("time")}
-            else:
-                entry["count"] += 1
+        # Not what a process did before the sample took it over, nor what
+        # another one with the same PID did
+        result = engine.run(trace, keep=lambda ev: self._in_scope(ev.pid, ev.time))
+        if result.dropped_alerts:
+            note(self.results, "the Falco alerts",
+                 "a rule is listed for each process it matched in, up to this many lines; every rule that matched is "
+                 "there, and the matches in further processes are only counted",
+                 limit=config.max_alerts, count=result.dropped_alerts)
         return {
-            "alerts": list(grouped.values()),
+            "alerts": [{**alert, "first_seen": alert["time"]} for alert in result.alerts],
             "coverage": {
                 "scope_pids": sorted(scope) if scope is not None else None,
                 "seconds": round(time.monotonic() - started, 3),
                 "records": trace.stats.records, "events": trace.stats.events,
-                "alerts_written": len(result.alerts), "alerts_dropped": result.dropped_alerts,
+                "alerts_written": result.matched, "alerts_dropped": result.dropped_alerts,
                 "rules_matched": {name: o.matched for name, o in result.outcomes.items() if o.matched},
                 # What each rule came to (falco_analysis's falco-rules.json):
                 # a rule that could not be evaluated is not one that found

@@ -1,6 +1,7 @@
 """Falco's rules over the Linux trace: writes falco.json and falco-rules.json.
 
-`falco.json` is one alert per line. `falco-rules.json` is the coverage: every
+`falco.json` is one alert per line: a rule in one process, and how often
+(`count`). `falco-rules.json` is the coverage: every
 rule loaded, whether it ran, how often it matched, and how often it could not
 be decided and for want of which fields -- without it, "no alerts" could not
 be told apart from "the trace could not answer".
@@ -126,7 +127,7 @@ def falco_analysis(context: PostprocessContext) -> None:
             "results_unknown": trace.stats.unpaired,
             "results_from_libmon": trace.stats.results_from_libmon,
         },
-        "alerts_written": len(result.alerts),
+        "alerts_written": result.matched,
         "alerts_dropped": result.dropped_alerts,
         "warnings": ruleset.warnings,
         "rules": [

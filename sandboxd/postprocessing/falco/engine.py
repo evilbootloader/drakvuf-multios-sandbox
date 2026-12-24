@@ -5,12 +5,19 @@ is only tested against the rules that can match it. A definite True is an
 alert; an UNKNOWN is counted against the rule as undetermined, with the
 fields that made it so, which is what tells a reader that a rule did not fire
 because the trace could not say -- not because nothing happened.
+
+An alert is one rule in one process: the first match, and how many there were
+(`count`). `max_alerts` bounds those, never the matches: as a bound on matches
+in trace order, 10,000 calls of ptrace(PTRACE_TRACEME) left every rule that
+matched later out of the report (2026-12-24). A rule's first process is always
+listed, so past the bound only further processes of a rule already there are
+missing, and `dropped_alerts` counts their matches.
 """
 from __future__ import annotations
 
 import collections
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from .condition import UNKNOWN
 from .events import Event
@@ -27,8 +34,9 @@ class RuleOutcome:
 
 @dataclass
 class Result:
-    alerts: List[dict] = field(default_factory=list)
-    dropped_alerts: int = 0
+    alerts: List[dict] = field(default_factory=list)    # one per (rule, PID)
+    matched: int = 0            # the matches those stand for
+    dropped_alerts: int = 0     # and the ones that stand nowhere
     outcomes: Dict[str, RuleOutcome] = field(default_factory=dict)
     events: int = 0
 
@@ -54,10 +62,14 @@ class Engine:
             return None
         return {t for (src, t) in self.by_type if src == source}
 
-    def run(self, events: Iterable[Event]) -> Result:
+    def run(self, events: Iterable[Event], keep: Optional[Callable[[Event], bool]] = None) -> Result:
+        """`keep`: whether an event counts at all, asked before any rule is."""
         result = Result()
         outcomes = result.outcomes
+        groups: Dict[tuple, dict] = {}
         for ev in events:
+            if keep is not None and not keep(ev):
+                continue
             result.events += 1
             rules = self.by_type.get((ev.source, ev.type), ())
             extra = self.any_type.get(ev.source, ())
@@ -74,10 +86,15 @@ class Engine:
                     outcome.missing.update(missing)
                     continue
                 outcome.matched += 1
-                if len(result.alerts) >= self.max_alerts:
-                    result.dropped_alerts += 1
-                    continue
-                result.alerts.append(self._alert(rule, ev))
+                group = groups.get((rule.name, ev.pid))
+                if group is None:
+                    if len(groups) >= self.max_alerts and outcome.matched > 1:
+                        result.dropped_alerts += 1
+                        continue
+                    group = groups[(rule.name, ev.pid)] = {**self._alert(rule, ev), "count": 0}
+                    result.alerts.append(group)
+                group["count"] += 1
+                result.matched += 1
         return result
 
     def _alert(self, rule: Rule, ev: Event) -> dict:
