@@ -1156,7 +1156,7 @@ def test_the_sample_is_still_staged_for_postprocessing(tmp_path, monkeypatch):
     goes only once collection is done."""
     seen = {}
 
-    def postprocess(runner, job_dir, os_name, vlan, *, max_mib, timeout, sample=None, work_dir=None):
+    def postprocess(runner, job_dir, os_name, vlan, *, max_mib, timeout, sample=None, work_dir=None, started=None):
         seen["sample"] = sample.exists() and sample.name == FakeLease().submitted_filename
         return None
 

@@ -76,8 +76,10 @@ def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
 def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
                          vlan: int | None, *, max_mib: int,
                          timeout: float, sample: Path | None = None,
-                         work_dir: Path | None = None) -> str | None:
+                         work_dir: Path | None = None, started=None) -> str | None:
     """Run the plugins over a finished trace. Returns a note, or None.
+
+    `started` is given the child, for whoever may have to end it earlier.
 
     Never raises for a postprocessing failure: the trace is the result and
     this is derived from it. The note is for the manifest (`stages._collect`),
@@ -85,7 +87,7 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
     reader sees, not only in a log line on Dom0.
     """
     result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample, work_dir=work_dir),
-                        timeout=timeout, what="postprocess")
+                        timeout=timeout, what="postprocess", started=started)
     tail = _tail(result.stderr)
     if result.truncated:
         # Its last lines, which are read below, are kept (proc.KEEP_LAST)

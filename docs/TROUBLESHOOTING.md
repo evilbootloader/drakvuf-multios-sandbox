@@ -3087,6 +3087,12 @@ recorded on the job row, logged, and ignored — a domain that survived
 their revoke all had their VLAN recycled immediately. `ResourceTable.withhold`
 existed for this and had no caller.
 
+`cleanup was 'never reported'` is another matter: the run ended before its
+teardown did, and the traceback is just above it in the log. Until 2026-12-24
+it was also said of a clean teardown whose report the platform refused, which
+is what cancelling a running Ubuntu job came to: the lease ran out, the job
+was `interrupted`, and the VLAN was lost until the next restart.
+
 **Fix.** Do not raise `SANDBOXD_MAX_CLONES` to compensate — that hands out
 more VLANs without fixing the ones stuck. Find the withheld VLAN in the log
 and deal with what survived on it:

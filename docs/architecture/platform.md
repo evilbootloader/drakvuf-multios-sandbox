@@ -436,7 +436,10 @@ Cancellation splits on whether a clone exists:
   No clone was ever made, so there is nothing to tear down.
 - **`cloning` … `executing`** — set `cancel_requested`. The orchestrator sees
   it in its next heartbeat response and tears down through its own cleanup
-  stage, passing through `cleaning`.
+  stage, passing through `cleaning`. A trace or a postprocessing pass that is
+  under way is interrupted, and killed if it is still there one heartbeat
+  later. The heartbeats go on until the clone is gone, so the job ends as
+  `cancelled` and not, its lease run out, as `interrupted`.
 
 The first case is the acceptance test DRAFT-040 named, and it is worth being
 precise about why it was hard before: today a queued job is *a file in a watch

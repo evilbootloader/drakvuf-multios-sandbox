@@ -176,6 +176,12 @@ class Heartbeat:
 
     A thread rather than a beat between stages: the trace is a single blocking
     call that outlives the lease, so nothing else would beat during it.
+
+    **It beats until the clone is gone, a cancellation included.** It used to
+    end with the beat that brought one. The lease then ran out under a clone
+    that was still being traced, the platform wrote the job off, its refusal
+    of the `cleaning` report ended the run in an exception, and the host kept
+    back a VLAN that had been cleaned up (finding 41 of 2026-12-24).
     """
 
     def __init__(self, api, job_id: str, interval: float = HEARTBEAT_INTERVAL):
@@ -189,6 +195,10 @@ class Heartbeat:
         # this without polling the API itself.
         self.console_wanted = threading.Event()
         self._thread: threading.Thread | None = None
+        # The command the run is blocked on, if a cancellation may end it, and
+        # the one that was asked to end.
+        self._child = None
+        self._asked = None
 
     def __enter__(self) -> Heartbeat:
         self._thread = threading.Thread(target=self._run, daemon=True,
@@ -200,6 +210,28 @@ class Heartbeat:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=self._interval)
+
+    def ends(self, child) -> None:
+        """A cancellation ends `child`: a command that may take minutes and
+        whose result nobody wants then. The run finds out as it returns."""
+        self._child = child
+        if self.cancelled.is_set():
+            self._end()
+
+    def _end(self) -> None:
+        """Ask first, for DRAKVUF to take its hooks out of the guest; kill
+        what is still there a beat later."""
+        child = self._child
+        try:
+            if child is None or not child.running():
+                return
+            if child is self._asked:
+                child.stop(grace=0)
+            else:
+                self._asked = child
+                child.interrupt()
+        except ProcessLookupError:
+            pass            # it ended by itself, just now
 
     def _run(self) -> None:
         while not self._stop.wait(self._interval):
@@ -219,13 +251,14 @@ class Heartbeat:
                 # is recorded: if the platform stays away the lease lapses,
                 # `maintenance.reap` marks the job `interrupted`, and this run
                 # traces to the end of its budget and then gets a 409 on its
-                # terminal report. Wasteful, bounded, and not silent.
+                # terminal report. Wasteful, bounded, and not silent. The VLAN
+                # is not part of the cost: `Analysis.cleanup_status`.
                 continue
             if beat.console_requested:
                 self.console_wanted.set()
             if beat.cancel_requested:
                 self.cancelled.set()
-                return
+                self._end()
 
 
 @dataclass
@@ -460,6 +493,11 @@ class Analysis:
         self._incomplete: list[dict] = []
         # The passed-through device while this job holds it
         self._device: Passthrough | None = None
+        # What the teardown came to, for whoever gives the VLAN back. Not only
+        # on the outcome: `run` raises when the platform refuses its last
+        # reports, and that says nothing about the clone. None until the
+        # teardown has run to its end.
+        self.cleanup_status: str | None = None
 
     def run(self, lease, vlan: int) -> Outcome:
         """Drive one analysis and return its terminal outcome.
@@ -591,7 +629,7 @@ class Analysis:
                     if run_number == 2 or given:
                         break
                     asked = getattr(lease, "second_pass", False)
-                    hints = self._stage_hints(job, sample, asked)
+                    hints = self._stage_hints(job, sample, asked, started=beat.ends)
                     if hints is None:
                         break
                     # Not now: not asked for, or a clone that did not go away
@@ -627,8 +665,9 @@ class Analysis:
                     self._runner, job_dir, os_.value, vlan,
                     max_mib=self._cfg.postprocess_max_mib,
                     timeout=timing.POSTPROCESS_BUDGET, sample=sample,
-                    work_dir=_work_dir(sample))
+                    work_dir=_work_dir(sample), started=beat.ends)
 
+                self._check(beat)
                 outcome = self._collect(lease, job_dir)
 
             except Cancelled:
@@ -664,6 +703,7 @@ class Analysis:
                 problems += self._remove_staging(sample)
                 outcome.cleanup_status = ("clean" if not problems
                                           else "dirty: " + ",".join(problems))
+                self.cleanup_status = outcome.cleanup_status
 
         self._api.report_state(lease.job_id, "cleaning",
                                cleanup_status=outcome.cleanup_status)
@@ -1047,7 +1087,8 @@ class Analysis:
         except OSError as exc:
             log.warning("what the run cut is not in the report: %s", exc)
 
-    def _stage_hints(self, job: Job, sample: Path, asked: bool = True) -> Path | None:
+    def _stage_hints(self, job: Job, sample: Path, asked: bool = True,
+                     started=None) -> Path | None:
         """Hook-list lines for a second run, from the process dumps of the
         run that just ended (sandboxd/stagehints.py has what and why). None
         when there is no second run to make: the guest has no dumps to read,
@@ -1072,7 +1113,7 @@ class Analysis:
                  "--sample", str(sample), "--guest-path", job.guest_sample,
                  "--list", str(job.hooks_list), "--how", how,
                  "--out", str(out), "--json", str(_work_dir(sample) / "hints.json")],
-                timeout=timing.STAGEHINTS_BUDGET, what="stagehints")
+                timeout=timing.STAGEHINTS_BUDGET, what="stagehints", started=started)
         except Exception as exc:  # noqa: BLE001 - one run, as every job was
             log.warning("job %s: no second pass: %s", job.job_id, exc)
             if asked:
@@ -1441,9 +1482,13 @@ class Analysis:
             started = None
             stage_watcher = self._watch_stages(job)
             if marker is None:
+                def began(child) -> None:
+                    size_watch.trace(child)
+                    beat.ends(child)
                 result = self._runner.run(guests.argv_trace(job, component),
                                           timeout=budgets.trace, what="drakvuf",
-                                          started=size_watch.trace, **outputs)
+                                          started=began, **outputs)
+                self._check(beat)
             else:
                 child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
                 size_watch.trace(child)

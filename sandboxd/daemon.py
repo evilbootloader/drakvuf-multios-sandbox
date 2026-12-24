@@ -745,11 +745,9 @@ class Daemon:
 
     def _work(self, lease: Lease, held: resources.Held) -> None:
         """One analysis, then release. **Workers never acquire.**"""
-        cleanup_status = None
+        analysis = Analysis(self._api, self._runner, self._cfg)
         try:
-            outcome = Analysis(self._api, self._runner, self._cfg).run(
-                lease, held.vlan)
-            cleanup_status = outcome.cleanup_status
+            outcome = analysis.run(lease, held.vlan)
             log.info("job %s -> %s (%s)", lease.job_id, outcome.state,
                      outcome.cleanup_status)
         except Exception:  # noqa: BLE001 - a worker must not take the daemon down
@@ -772,9 +770,12 @@ class Daemon:
                 # the next sample. `ResourceTable.withhold` was written for
                 # exactly this and had no caller outside its own tests.
                 #
-                # `cleanup_status is None` means `run()` itself raised, so the
-                # teardown's outcome never came back. Unknown is not clean --
-                # the same reading `admit` takes of a VLAN the sweep could not
+                # Asked of the analysis and not of what `run()` returned: it
+                # raises when the platform refuses the last reports, of a job
+                # whose lease ran out for instance, and each of those kept
+                # back a VLAN that had been cleaned up. `None` means that the
+                # teardown did not run to its end. Unknown is not clean -- the
+                # same reading `admit` takes of a VLAN the sweep could not
                 # confirm.
                 #
                 # Recovery is a daemon restart: the sweep destroys whatever
@@ -786,6 +787,7 @@ class Daemon:
                 # `withhold` call: those two are separated by a lock release,
                 # and the claim thread can take the VLAN in between -- putting
                 # a new sample on the dirty VLAN this is trying to hold back.
+                cleanup_status = analysis.cleanup_status
                 clean = cleanup_status == "clean"
                 self._table.release(lease.job_id, clean=clean)
                 if not clean:
