@@ -3,7 +3,7 @@
 `results["incomplete"]` is a list the platform shows on the report: a list
 that was cut, a file that was not scanned, a trace that was stopped. Without
 it a cut reads as "the sample did nothing more". Facts from outside
-postprocessing arrive through `incomplete.json` beside the staged sample
+postprocessing arrive through `incomplete.json` in the job's staging directory
 (sandboxd/stages.py writes it, cape_analysis reads it).
 """
 from __future__ import annotations

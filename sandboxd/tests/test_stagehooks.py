@@ -184,21 +184,17 @@ def test_what_the_run_cut_reaches_the_report_and_the_manifest(tmp_path):
     from sandboxd.tests import test_stages as T
 
     cut = {"what": "trace", "why": "stopped", "limit": 5, "count": None}
-    sample = tmp_path / "staging" / "job" / "s.bin"
+    # The names the daemon uses are the sample's to choose too: its own directory
+    # is one below theirs
+    sample = tmp_path / "staging" / "job" / "sample" / "incomplete.json"
     sample.parent.mkdir(parents=True)
+    sample.write_text("[1]")
     a = Analysis(T.FakeApi(), T.runner_ready(), T.config(tmp_path))
     a._incomplete = [cut, cut]
     a._write_incomplete(sample)
     results: dict = {}
-    _cut_during_the_run(results, sample)
-    assert results == {"incomplete": [cut]}
+    _cut_during_the_run(results, tmp_path / "staging" / "job")
+    assert results == {"incomplete": [cut]} and sample.read_text() == "[1]"
     job_dir = tmp_path / "results" / "job"
     job_dir.mkdir(parents=True)
     assert "not complete: trace (stopped)" in a._collect(T.FakeLease(), job_dir).manifest["notes"]
-    # a sample of that name is the sample, not what the run says of itself
-    named = sample.with_name("incomplete.json")
-    named.write_text("[1]")
-    a._write_incomplete(named)
-    assert named.read_text() == "[1]"
-    _cut_during_the_run(results, named)
-    assert results == {"incomplete": [cut]}

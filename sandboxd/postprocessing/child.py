@@ -50,7 +50,8 @@ MODULE = "sandboxd.postprocessing"
 
 def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
                      max_mib: int, python: str | None = None,
-                     sample: Path | None = None) -> list[str]:
+                     sample: Path | None = None,
+                     work_dir: Path | None = None) -> list[str]:
     """The child's command line.
 
     `python` defaults to the daemon's own interpreter, so the child runs in the
@@ -61,6 +62,10 @@ def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
             "--os", os_name, "--max-mib", str(max_mib)]
     if vlan is not None:
         argv += ["--vlan", str(vlan)]
+    # The daemon's records of the run (located.json, hints.json,
+    # incomplete.json): not beside the sample, whose name could be theirs.
+    if work_dir is not None:
+        argv += ["--work-dir", str(work_dir)]
     # The staged sample, for CAPE's `target` (hashes, type, YARA, PE): still
     # on disk here, `_remove_staging` runs after the child.
     if sample is not None:
@@ -70,7 +75,8 @@ def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
 
 def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
                          vlan: int | None, *, max_mib: int,
-                         timeout: float, sample: Path | None = None) -> str | None:
+                         timeout: float, sample: Path | None = None,
+                         work_dir: Path | None = None) -> str | None:
     """Run the plugins over a finished trace. Returns a note, or None.
 
     Never raises for a postprocessing failure: the trace is the result and
@@ -78,7 +84,7 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
     because a job whose `ttps.json` is missing must say why in the record a
     reader sees, not only in a log line on Dom0.
     """
-    result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample),
+    result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample, work_dir=work_dir),
                         timeout=timeout, what="postprocess")
     tail = _tail(result.stderr)
     if result.truncated:

@@ -86,6 +86,19 @@ _NO_VGA = re.compile(r"""^\s*vga\s*=\s*['"]none""", re.M)
 
 HEARTBEAT_INTERVAL = 10.0
 
+#: The sample's own directory in the job's staging directory. The submitter
+#: chooses the sample's name, and the daemon keeps work files of its own for
+#: the job (hooks.txt, located.json, hints.txt, hints.json, incomplete.json,
+#: the first of two runs). In one directory a sample named `hooks.txt` was
+#: replaced by the hook list before it was delivered (2026-12-24).
+SAMPLE_DIR = "sample"
+
+
+def _work_dir(sample: Path) -> Path:
+    """Where the work files of the staged `sample`'s job are: the job's staging
+    directory, one above the sample's own, where no submitted name reaches."""
+    return sample.parent.parent
+
 
 def _must_stay_inside(path: Path, root: Path, what: str) -> None:
     """Refuse a path that escaped the directory it was built from.
@@ -460,7 +473,7 @@ class Analysis:
         if getattr(lease, "use_gpu", False):
             self._cfg = self._cfg.for_gpu()
         job_dir = self._cfg.results_dir / lease.job_id
-        sample = self._cfg.staging_dir / lease.job_id / lease.submitted_filename
+        sample = self._cfg.staging_dir / lease.job_id / SAMPLE_DIR / lease.submitted_filename
 
         # Belt and braces over `api.py`'s grammar check, and cheap.
         #
@@ -613,7 +626,8 @@ class Analysis:
                 self._postprocess_note = postprocess_in_child(
                     self._runner, job_dir, os_.value, vlan,
                     max_mib=self._cfg.postprocess_max_mib,
-                    timeout=timing.POSTPROCESS_BUDGET, sample=sample)
+                    timeout=timing.POSTPROCESS_BUDGET, sample=sample,
+                    work_dir=_work_dir(sample))
 
                 outcome = self._collect(lease, job_dir)
 
@@ -979,8 +993,8 @@ class Analysis:
             log.warning("job %s: later stages are not followed: %s", job.job_id, exc)
             return None
 
-    #: Where the first of two runs waits for the second to succeed: beside
-    #: the sample, so it goes with the staging directory either way
+    #: Where the first of two runs waits for the second to succeed: among
+    #: the work files, so it goes with the staging directory either way
     FIRST_RUN = "first-run"
 
     def _given_hints(self, lease, sample: Path) -> Path | None:
@@ -990,7 +1004,7 @@ class Analysis:
         url = getattr(lease, "hints_url", None)
         if not url:
             return None
-        out = sample.parent / "hints.txt"
+        out = _work_dir(sample) / "hints.txt"
         earlier = getattr(lease, "second_run_of", None) or "an earlier job"
         try:
             self._api.fetch_hints(url, out, timeout=timing.FETCH_BUDGET)
@@ -1003,7 +1017,7 @@ class Analysis:
             self._second_pass_note = (f"second run of {earlier}: its hints could not be read; "
                                       "this ran as a first run")
             return None
-        (sample.parent / "hints.json").write_text(
+        (_work_dir(sample) / "hints.json").write_text(
             json.dumps({"hooked": count, "from_job": earlier, "applied": True}))
         self._second_pass_note = (f"second run of {earlier}, with {count} "
                                   f"function{'s' if count != 1 else ''} found in its memory hooked")
@@ -1013,7 +1027,7 @@ class Analysis:
     def _mark_hints(sample: Path, applied: bool) -> None:
         """Say in what the report reads (`hints.json`, cape_analysis) whether
         the trace it describes ran with the lines hooked. Never raises."""
-        path = sample.parent / "hints.json"
+        path = _work_dir(sample) / "hints.json"
         try:
             found = json.loads(path.read_text())
             found["applied"] = applied
@@ -1022,11 +1036,11 @@ class Analysis:
             pass
 
     def _write_incomplete(self, sample: Path) -> None:
-        """Leave what the run cut where the report's maker reads it, beside
-        the sample as `located.json` is (cape_analysis). Never raises. The
+        """Leave what the run cut where the report's maker reads it, among the
+        work files as `located.json` is (cape_analysis). Never raises. The
         manifest's notes say it too (`_collect`): a report may fail."""
-        out = sample.parent / "incomplete.json"
-        if not self._incomplete or out == sample:
+        out = _work_dir(sample) / "incomplete.json"
+        if not self._incomplete:
             return
         try:
             out.write_text(json.dumps(self._incomplete))
@@ -1048,7 +1062,7 @@ class Analysis:
             self._second_pass_note = ("second pass: not made, it needs this guest's hook plugin "
                                       "and procdump2 among the job's plugins") if asked else None
             return None
-        out = sample.parent / "hints.txt"
+        out = _work_dir(sample) / "hints.txt"
         try:
             out.unlink(missing_ok=True)
             result = self._runner.run(
@@ -1057,7 +1071,7 @@ class Analysis:
                  "--trace-log", str(job.result_dir / TRACE_LOG),
                  "--sample", str(sample), "--guest-path", job.guest_sample,
                  "--list", str(job.hooks_list), "--how", how,
-                 "--out", str(out), "--json", str(sample.parent / "hints.json")],
+                 "--out", str(out), "--json", str(_work_dir(sample) / "hints.json")],
                 timeout=timing.STAGEHINTS_BUDGET, what="stagehints")
         except Exception as exc:  # noqa: BLE001 - one run, as every job was
             log.warning("job %s: no second pass: %s", job.job_id, exc)
@@ -1089,7 +1103,7 @@ class Analysis:
     def _set_first_run_aside(self, job_dir: Path, sample: Path) -> None:
         """Empty the job directory for a second run, keeping what the first
         left until the second has ended (`_restore_first_run`)."""
-        aside = sample.parent / self.FIRST_RUN
+        aside = _work_dir(sample) / self.FIRST_RUN
         shutil.rmtree(aside, ignore_errors=True)
         aside.mkdir(parents=True)
         for entry in job_dir.iterdir():
@@ -1098,7 +1112,7 @@ class Analysis:
     def _restore_first_run(self, job_dir: Path, sample: Path) -> None:
         """The first run's files back in the job directory, in place of
         whatever a failed second run left there. Never raises."""
-        aside = sample.parent / self.FIRST_RUN
+        aside = _work_dir(sample) / self.FIRST_RUN
         if not aside.is_dir():
             return
         try:
@@ -1119,8 +1133,8 @@ class Analysis:
         A child through the Runner, as postprocessing is: the sample is
         hostile input to an ELF and a PE parser, and this is the daemon. It
         never fails a job -- without the list the trace is what every trace
-        was before 2026-11-14 -- and it leaves `located.json` beside the
-        sample for the report (cape_analysis reads it there).
+        was before 2026-11-14 -- and it leaves `located.json` among the
+        work files for the report (cape_analysis reads it there).
 
         CANDIDATE: the lines name the sample's own image, which libmon and
         apimon hook from drakvuf 28bc7658 on; with an older build deployed
@@ -1129,12 +1143,12 @@ class Analysis:
         if (job.kind is SampleKind.APK
                 or guests.HOOK_PLUGIN[job.target_os] not in job.options.plugins):
             return job
-        out = sample.parent / "hooks.txt"
+        out = _work_dir(sample) / "hooks.txt"
         result = self._runner.run(
             [sys.executable, "-m", "sandboxd.samplehooks", str(sample),
              "--guest-path", job.guest_sample,
              "--static", str(guests.STATIC_HOOKS[job.target_os]),
-             "--out", str(out), "--json", str(sample.parent / "located.json")]
+             "--out", str(out), "--json", str(_work_dir(sample) / "located.json")]
             + [arg for name in guests.DEPLOYMENT_HOOKS[job.target_os]
                for arg in ("--also", str(self._cfg.profile(job.target_os).parent / name))]
             # A second run: what the first one's memory showed (`_stage_hints`)
@@ -1780,14 +1794,14 @@ class Analysis:
 
     @staticmethod
     def _remove_staging(sample: Path) -> list[str]:
-        """Remove the sample, and the directory it sat in. Never raises.
+        """Remove the sample, and the job's work files with it. Never raises.
 
         It reached Dom0 disk because `injector -m writefile -B` takes a path
         and there is no stdin form. Removed after collection rather than with
         the domain: `yara_analysis` scans it during postprocessing.
         """
         try:
-            shutil.rmtree(sample.parent, ignore_errors=True)
+            shutil.rmtree(_work_dir(sample), ignore_errors=True)
         except OSError:
             return ["staging"]
         return []

@@ -50,7 +50,8 @@ def run_postprocessing(context: PostprocessContext) -> List[str]:
 
 def postprocess_analysis_dir(
     analysis_dir: pathlib.Path, config: PostprocessingConfig, os_: TargetOs,
-    vlan: Optional[int] = None, sample: Optional[pathlib.Path] = None) -> List[str]:
+    vlan: Optional[int] = None, sample: Optional[pathlib.Path] = None,
+    work_dir: Optional[pathlib.Path] = None) -> List[str]:
     """Run every plugin whose inputs exist. Never raises.
 
     Returns the names of the plugins that failed, for the child's exit status
@@ -67,6 +68,7 @@ def postprocess_analysis_dir(
         vlan=vlan,
     )
     context.sample = sample
+    context.work_dir = work_dir
     try:
         return run_postprocessing(context)
     except Exception:  # noqa: BLE001 - the trace is the result, not this

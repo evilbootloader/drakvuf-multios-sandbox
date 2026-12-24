@@ -76,7 +76,7 @@ def analyse(tmp_path, monkeypatch, grows: str, limits: dict) -> tuple:
     def look(runner, job_dir, *args, sample, **kw):
         for name in (S.TRACE_LOG, S.CAPTURE):
             seen[name] = (job_dir / name).stat().st_size // MIB if (job_dir / name).exists() else 0
-        told = sample.with_name("incomplete.json")
+        told = kw["work_dir"] / "incomplete.json"
         seen["cut"] = json.loads(told.read_text()) if told.is_file() else []
         return None
 

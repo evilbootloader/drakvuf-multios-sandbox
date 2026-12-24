@@ -3053,8 +3053,8 @@ contains a path separator` (or `job_id is not a UUID`), and does not run it.
 
 **Cause.** The platform sent a `submitted_filename` or `job_id` that cannot be
 a single path component. Both become directory and file names under root on
-Dom0 — `staging/<job_id>/<filename>` is opened for writing and its parent is
-handed to `shutil.rmtree` — and `pathlib` offers no protection: an absolute
+Dom0 — `staging/<job_id>/sample/<filename>` is opened for writing and
+`staging/<job_id>` is handed to `shutil.rmtree` — and `pathlib` offers no protection: an absolute
 name replaces the join outright, and a relative one is not normalised.
 
 The platform validates this at submission and its check is tight, so in

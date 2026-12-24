@@ -75,12 +75,14 @@ def cape_yara_rules(cfg: CapeConfigSection) -> Path:
 
 
 def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
-            cut: Optional[dict] = None, scans: Optional[Scans] = None) -> dict:
+            cut: Optional[dict] = None, scans: Optional[Scans] = None, work_dir: Optional[Path] = None) -> dict:
     """CAPE's `target`: the sample's own hashes, type, YARA hits, PE or
     ELF fields and format-free static facts when the daemon passed it; otherwise the guest's type and no
     hashes, which is all a trace alone can say. The guest's type is no
     stand-in for a sample whose type is unknown: that one is `data`.
-    `cut`: takes what was left out of it (cape_plugin/incomplete.note)."""
+    `cut`: takes what was left out of it (cape_plugin/incomplete.note).
+    `work_dir`: where the daemon's own records of the sample are. Never the
+    sample's directory: the sample could have the name of one of them."""
     cut = {} if cut is None else cut
     # `name` and `path` always: signatures index them without asking
     # (mimics_extension raised KeyError on every job without a sample file)
@@ -102,9 +104,11 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
         facts = file_static(sample, cut)
         if facts:
             file["static"] = facts
+        if work_dir is None:
+            return {"category": "file", "file": file}
         # The sample's own functions as located before the run, and which
         # of them were hooked (sandboxd/samplehooks.py, through stages).
-        located = sample.parent / "located.json"
+        located = work_dir / "located.json"
         if located.is_file():
             try:
                 file["located"] = json.loads(located.read_text())
@@ -112,7 +116,7 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
                 pass
         # And of what it dropped during the run (sandboxd/stagehooks.py)
         stages = []
-        for found in sorted(sample.parent.glob("located.stage*.json")):
+        for found in sorted(work_dir.glob("located.stage*.json")):
             try:
                 stages.append(json.loads(found.read_text()))
             except ValueError:
@@ -125,7 +129,7 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
         # And in a run's memory (sandboxd/stagehints.py): `applied` says
         # whether this trace is a second run's, with those `hooked`
         # functions hooked, or the run they were found in
-        hints = sample.parent / "hints.json"
+        hints = work_dir / "hints.json"
         if hints.is_file():
             try:
                 file.setdefault("located", {})["second_pass"] = json.loads(hints.read_text())
@@ -134,13 +138,13 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
     return {"category": "file", "file": file}
 
 
-def _cut_during_the_run(results: dict, sample: Optional[Path]) -> None:
+def _cut_during_the_run(results: dict, work_dir: Optional[Path]) -> None:
     """What the daemon cut or passed over while the sample ran, as it left it
-    beside the staged sample (stages.Analysis._write_incomplete)."""
-    if sample is None or sample.name == "incomplete.json":
+    in the job's staging directory (stages.Analysis._write_incomplete)."""
+    if work_dir is None:
         return
     try:
-        said = json.loads((sample.parent / "incomplete.json").read_text())
+        said = json.loads((work_dir / "incomplete.json").read_text())
     except (OSError, ValueError):
         return
     for entry in said:
@@ -377,12 +381,13 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
     began = time.monotonic()
     analysis_dir = context.analysis_dir
     sample = sample or getattr(context, "sample", None)
+    work_dir = getattr(context, "work_dir", None)
     started, ended = _trace_times(analysis_dir)
     windows = context.target_os == TargetOs.WINDOWS
     cut: dict = {}
     scans = Scans()
     target = _target(context.target_os, sample, str(context.config.yara.rules_directory),
-                     str(cape_yara_rules(cfg)), cut, scans)
+                     str(cape_yara_rules(cfg)), cut, scans, work_dir)
     results = {
         # CAPE's analysisinfo, as far as a sandboxd job has the facts. Twenty
         # one signature files read `info.package` unconditionally.
@@ -406,7 +411,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         "statistics": {"processing": [], "signatures": [], "reporting": []},
         **cut,
     }
-    _cut_during_the_run(results, sample)
+    _cut_during_the_run(results, work_dir)
     with tempfile.TemporaryDirectory(dir=analysis_dir, prefix=".cape-") as tmp:
         logs = Path(tmp) / "logs"
         paths = PATHS[context.target_os]

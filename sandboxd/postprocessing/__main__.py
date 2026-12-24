@@ -38,6 +38,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                    help="the clone's VLAN; names its /24 for the Falco rules")
     p.add_argument("--sample", type=Path, default=None,
                    help="the staged sample; CAPE's `target` is read from it")
+    p.add_argument("--work-dir", type=Path, default=None,
+                   help="where sandboxd left its records of the run: located.json, hints.json, incomplete.json")
     p.add_argument("--max-mib", type=int, required=True,
                    help="RLIMIT_DATA in MiB; 0 sets no limit")
     return p.parse_args(argv)
@@ -67,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = postprocess_analysis_dir(
         args.analysis_dir, load_postprocessing_config(),
-        TargetOs(args.os_name), args.vlan, sample=args.sample)
+        TargetOs(args.os_name), args.vlan, sample=args.sample, work_dir=args.work_dir)
     # The pass's high-water mark, for the daemon's log: the number that
     # sizes SANDBOXD_POSTPROCESS_MAX_MIB on a real trace, read where the
     # limit applies rather than guessed from the parent.

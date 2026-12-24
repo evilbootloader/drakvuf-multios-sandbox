@@ -178,7 +178,7 @@ def test_what_the_locator_did_not_read_is_in_the_report(tmp_path):
                     "--out", str(tmp_path / "hooks.txt"), "--json", str(tmp_path / "located.json")]) == 0
     assert json.loads((tmp_path / "located.json").read_text())["cut"]
     cut: dict = {}
-    _target(TargetOs.UBUNTU, sample, "", cut=cut)
+    _target(TargetOs.UBUNTU, sample, "", cut=cut, work_dir=tmp_path)
     assert "functions located in the sample's programs" in [e["what"] for e in cut["incomplete"]]
 
 
