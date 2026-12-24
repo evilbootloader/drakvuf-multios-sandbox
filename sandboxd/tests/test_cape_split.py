@@ -958,11 +958,12 @@ def test_a_name_asked_twice_is_one_intent_and_noise_is_counted(tmp_path):
         rec("socketmon", 0x10, 100, method="DnsQuery_W", DnsName="evil.example"),
         api(0x11, 100, "getaddrinfo", pNodeName='0x1:"evil.example"', pServiceName='0x2:"443"'),
         api(0x12, 100, "getaddrinfo", pNodeName='0x3:"203.0.113.7"'),       # a literal: no question
-        rec("socketmon", 0x13, 100, method="DnsQuery_W", DnsName="wpad.lab.local"))
+        rec("socketmon", 0x13, 100, method="DnsQuery_W", DnsName="wpad.lab.local"),
+        network_exclude_domains=["wpad.lab.local"])     # the lab's own suffix: no default can know it
     [intent] = [i for d in nmap["dns_intents"] if d["domain"] == "evil.example" for i in d["intents"]]
     assert (intent["apis"], intent["sources"]) == (["DnsQuery_W", "getaddrinfo"], ["apimon", "socketmon"])
     assert [d["domain"] for d in nmap["dns_intents"]] == ["evil.example"]
-    assert nmap["filtered"] == {"dns": 1}
+    assert nmap["filtered"] == {"dns": 1} and nmap["filtered_names"] == {"dns": ["wpad.lab.local"]}
 
 
 def test_the_resolvers_answer_names_the_host_it_connects_to(tmp_path):

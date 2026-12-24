@@ -117,8 +117,10 @@ class CapeConfigSection(BaseModel):
     # networks it leaves out, and ones it keeps whatever the exclusions say.
     # A domain is a glob that also covers every name under it; a network a
     # CIDR. None is network_map.py's default list -- the guest's own
-    # libraries' traffic, multicast, link-local -- and [] excludes nothing.
-    # What is left out is counted in network_map.filtered.
+    # libraries' traffic, by whole name, and multicast -- and [] excludes
+    # nothing. A guest with a DNS suffix asks for `wpad.<suffix>`: that name
+    # belongs here. What is left out is counted in network_map.filtered and
+    # named in network_map.filtered_names.
     network_exclude_domains: Optional[List[str]] = None
     network_exclude_networks: Optional[List[str]] = None
     network_include_domains: List[str] = []

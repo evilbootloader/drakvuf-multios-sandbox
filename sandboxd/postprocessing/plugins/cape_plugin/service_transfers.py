@@ -84,14 +84,21 @@ def _asked(behavior: dict) -> Dict[str, List[Tuple[str, int, str]]]:
 
 def _worth_listing(ip: str, port, udp: bool) -> bool:
     """Not the guest's own names, discovery and clock: DNS, NetBIOS, DHCP,
-    NTP, multicast, loopback."""
+    NTP, multicast, loopback. DNS over TCP is `_resolves`'s."""
     try:
         address = ipaddress.ip_address(ip)
     except ValueError:
         return False
     if address.is_loopback or address.is_multicast or address.is_unspecified or address.is_link_local:
         return False
-    return not (udp and port in (53, 67, 68, 123, 137, 138, 546, 547, 1900, 3702, 5353, 5355)) and port != 53
+    return not (udp and port in (53, 67, 68, 123, 137, 138, 546, 547, 1900, 3702, 5353, 5355))
+
+
+def _resolves(entry: dict) -> bool:
+    """A connection to port 53 that is the resolver's: the DNS client's, or an
+    unnamed host's with no request seen on it. BITS can be told to fetch from
+    port 53, and that was neither listed nor counted (2026-12-24)."""
+    return entry["dport"] == 53 and entry["service"].lower() in ("", "dnscache") and not entry["requests"]
 
 
 def transfers(records: Iterable[dict], owner, hosts: List[Tuple[int, float, float, str]], behavior: dict,
@@ -157,4 +164,4 @@ def transfers(records: Iterable[dict], owner, hosts: List[Tuple[int, float, floa
         else:
             if entry["service"] == BITS and used_bits:
                 entry["note"] = "the sample used BITS; no record says whose job this was"
-    return sorted(flows.values(), key=lambda e: e["time"])
+    return sorted((e for e in flows.values() if not _resolves(e)), key=lambda e: e["time"])

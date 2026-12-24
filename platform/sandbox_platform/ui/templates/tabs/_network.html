@@ -171,5 +171,10 @@
 
 {% if nm.filtered %}
 <p class="sub">Left out as the guest's own or as noise: {% for k, n in nm.filtered | dictsort %}{{ k }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}.</p>
+{#- By name, because the sample chooses them: a C2 among them must be seen #}
+{% for k, names in nm.filtered_names | dictsort if names %}
+<p class="sub small">{{ k }}: {% for n in names[:200] %}<span class="mono break">{{ n }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+  {%- set more = nm.filtered_unnamed.get(k, 0) %}{% if more %} · and {{ '{:,}'.format(more) }} more{% endif %}</p>
+{% endfor %}
 {% endif %}
 {% endif %}

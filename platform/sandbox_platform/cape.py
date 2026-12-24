@@ -87,6 +87,9 @@ def _count(value: object) -> int | None:
     return value if type(value) is int and 0 <= value < 1 << 63 else None
 
 
+#: A text of the sample's shown in a line: cut there, "" for anything else.
+Line = Annotated[str, BeforeValidator(_line)]
+
 #: Why YARA did not look at an entry: sandboxd's `scan_error`. Never a reason
 #: to drop the entry, whatever is in it.
 ScanError = Annotated[str, BeforeValidator(
@@ -309,6 +312,10 @@ class NetworkMap(_Lenient):
     http_requests: list[HttpRequest] = Field(default_factory=list)
     user_agents: list[AgentProcesses] = Field(default_factory=list)
     filtered: dict[str, int] = Field(default_factory=dict)
+    #: What that was, by kind (200 of each at most, a host's limit), and how
+    #: often it was something not among them; {} in a report from before
+    filtered_names: dict[str, list[Line]] = Field(default_factory=dict)
+    filtered_unnamed: dict[str, int] = Field(default_factory=dict)
 
 
 class Flow(_Lenient):

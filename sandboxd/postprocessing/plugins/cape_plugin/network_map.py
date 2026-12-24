@@ -160,32 +160,53 @@ _HTTP_METHODS = ("GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "TR
 # checks behind any signed binary's verification -- and addresses no
 # conversation has. Loopback is kept: a local proxy (Tor's 127.0.0.1:9050)
 # is the sample's traffic.
+#
+# **Whole names, each.** A sample's author can have any name BELOW these
+# answered (wpad.evil.example, x.crl.microsoft.com asked of his own resolver),
+# and until 2026-12-24 such a name was left out with them. A guest with a DNS
+# suffix asks for `wpad.<suffix>` too: that name goes into
+# network_exclude_domains.
 DEFAULT_EXCLUDE_DOMAINS = (
-    "localhost", "local", "in-addr.arpa", "ip6.arpa", "wpad", "wpad.*",
-    "msftconnecttest.com", "msftncsi.com", "ctldl.windowsupdate.com", "crl.microsoft.com",
+    "localhost", "wpad",
+    "msftconnecttest.com", "www.msftconnecttest.com", "ipv6.msftconnecttest.com",
+    "msftncsi.com", "www.msftncsi.com", "ipv6.msftncsi.com", "dns.msftncsi.com",
+    "ctldl.windowsupdate.com", "crl.microsoft.com",
     "ocsp.digicert.com", "crl3.digicert.com", "crl4.digicert.com",
     "connectivity-check.ubuntu.com", "ntp.ubuntu.com", "motd.ubuntu.com",
 )
+# And the name of an address, whole: what `ping` and `netstat` ask for each
+# peer. "data.4.3.2.1.in-addr.arpa" is no address, and so the program's own.
+_REVERSE = re.compile(r"(?:\d{1,3}\.){4}in-addr\.arpa|(?:[0-9a-f]\.){32}ip6\.arpa")
+# Of the link-local range only its broadcast: 169.254.169.254 hands out a cloud
+# machine's credentials, and no library of the guest asks it.
 DEFAULT_EXCLUDE_NETWORKS = (
-    "0.0.0.0/32", "255.255.255.255/32", "224.0.0.0/4", "169.254.0.0/16",
+    "0.0.0.0/32", "255.255.255.255/32", "224.0.0.0/4", "169.254.255.255/32",
     "::/128", "ff00::/8", "fe80::/10",
 )
 
 
 class NetworkFilter:
-    """Which domains and addresses the map records. A domain pattern is a
+    """Which domains and addresses the map records. A configured domain is a
     glob over the lowercased name that also covers every name under it
-    ("windowsupdate.com" is "ctldl.windowsupdate.com" too); a network is a
-    CIDR. An include wins over an exclude. What is left out is counted."""
+    ("windowsupdate.com" is "ctldl.windowsupdate.com" too); the defaults are
+    the names they say and no others. A network is a CIDR. An include wins
+    over an exclude. What is left out is counted, and named."""
 
-    def __init__(self, exclude_domains=DEFAULT_EXCLUDE_DOMAINS, exclude_networks=DEFAULT_EXCLUDE_NETWORKS,
+    # Names listed of each kind, and characters of one: the sample chooses both
+    MAX_NAMED = 200
+    MAX_NAME = 300
+
+    def __init__(self, exclude_domains=None, exclude_networks=DEFAULT_EXCLUDE_NETWORKS,
                  include_domains=(), include_networks=()):
+        self.defaults = exclude_domains is None
         self.exclude_domains = [d.lower().lstrip("*.") if d.startswith("*.") else d.lower()
-                                for d in exclude_domains]
+                                for d in exclude_domains or ()]
         self.include_domains = [d.lower() for d in include_domains]
         self.exclude_networks = [ipaddress.ip_network(n, strict=False) for n in exclude_networks]
         self.include_networks = [ipaddress.ip_network(n, strict=False) for n in include_networks]
         self.filtered = defaultdict(int)
+        self.named = defaultdict(dict)      # what -> its names, as keys
+        self.unnamed = defaultdict(int)     # what -> how many found no room among them
 
     @staticmethod
     def _domain_in(name, patterns):
@@ -195,11 +216,27 @@ class NetworkFilter:
     def _address_in(address, networks):
         return any(address.version == n.version and address in n for n in networks)
 
+    def left_out(self, what, name) -> None:
+        """Count and name something the map does not record."""
+        self.filtered[what] += 1
+        name, names = str(name)[:self.MAX_NAME], self.named[what]
+        if len(names) < self.MAX_NAMED:
+            names[name] = None
+        elif name not in names:
+            self.unnamed[what] += 1
+
     def keeps(self, value, what) -> bool:
-        """Whether the map records `value`, a domain or an address (an
-        address literal where a name could be is judged as an address)."""
+        """Whether the map records `value`, a domain or an address."""
         if not value:
             return False
+        if self.excludes(value):
+            self.left_out(what, value)
+            return False
+        return True
+
+    def excludes(self, value) -> bool:
+        """Whether `value` is one of what is left out (an address literal
+        where a name could be is judged as an address)."""
         value = str(value).strip().strip("[]").lower()
         try:
             address = ipaddress.ip_address(value)
@@ -210,10 +247,9 @@ class NetworkFilter:
                     or not self._address_in(address, self.exclude_networks))
         else:
             kept = (self._domain_in(value, self.include_domains)
-                    or not self._domain_in(value, self.exclude_domains))
-        if not kept:
-            self.filtered[what] += 1
-        return kept
+                    or not (self.defaults and (value in DEFAULT_EXCLUDE_DOMAINS or _REVERSE.fullmatch(value))
+                            or self._domain_in(value, self.exclude_domains)))
+        return not kept
 
 
 def parse_endpoint(value) -> Optional[Tuple[str, str, Optional[int]]]:
@@ -350,6 +386,12 @@ class NetworkMap:
         self._handles = defaultdict(dict)
         self._curl = defaultdict(lambda: defaultdict(dict))
         self._seen_requests = set()
+        # A request in bytes the process sent, whose Host header names one of
+        # the hosts left out: decided at the end (`_claimed`). (PID, URL,
+        # method) -> its process, call, source, agent, host and peers
+        self._claims = {}
+        self._library_urls = set()      # (PID, URL) a library was asked for, and left out
+        self._their_addresses = defaultdict(set)    # a name left out -> what it resolved to
 
     # -- recording ----------------------------------------------------------
 
@@ -357,9 +399,9 @@ class NetworkMap:
     def _pinfo(process):
         return {"process_id": process.get("process_id"), "process_name": process.get("process_name", "")}
 
-    def _host(self, host, process, source):
+    def _host(self, host, process, source, judge=True):
         host = _norm_domain(host)
-        if not host or not self.filter.keeps(_bare_host(host), "hosts"):
+        if not host or judge and not self.filter.keeps(_bare_host(host), "hosts"):
             return
         pinfo = dict(self._pinfo(process), source=source)
         if pinfo not in self.http_host_map[host]:
@@ -375,6 +417,7 @@ class NetworkMap:
         except ValueError:
             pass
         if not self.filter.keeps(domain, "dns"):
+            self._their_addresses[domain].update(answers)
             return
         for address in answers:
             if address not in self.dns_answers[domain]:
@@ -398,21 +441,23 @@ class NetworkMap:
             if pinfo not in self.user_agents[agent.strip()]:
                 self.user_agents[agent.strip()].append(pinfo)
 
-    def _request(self, process, call, source, url, method="", user_agent="", host=""):
+    def _request(self, process, call, source, url, method="", user_agent="", host="", judge=True):
         url = (url or "").strip()
         if not url:
             return
         if "://" not in url and host:
             url = f"http://{host}{url if url.startswith('/') else '/' + url}"
         host = host or _host_from_url(url) or ""
-        if host and not self.filter.keeps(_bare_host(host), "requests"):
+        if judge and host and self.filter.excludes(_bare_host(host)):
+            self._library_urls.add((process.get("process_id"), url))
+            self.filter.left_out("requests", url)
             return
         key = (process.get("process_id"), url, method)
         if key in self._seen_requests:
             return
         self._seen_requests.add(key)
         if host:
-            self._host(host, process, source)
+            self._host(host, process, source, judge)
         if user_agent:
             self._user_agent(user_agent, process, source)
         self.http_requests.append({
@@ -421,11 +466,45 @@ class NetworkMap:
             "time": call.get("timestamp"), "api": call.get("api") or call.get("syscall") or "",
             "source": source})
 
-    def _payload(self, text, process, call, source):
+    def _payload(self, text, process, call, source, peer=None):
+        """A request in the bytes a process sent. Its Host header is text of
+        the sample's own, and says nothing of where the bytes went: "Host:
+        crl.microsoft.com" to a C2 is a request to the C2."""
         request = parse_http_request(text)
-        if request:
-            self._request(process, call, source, request["target"], request["method"],
-                          request["user_agent"], request["host"])
+        if not request:
+            return
+        url = request["target"]
+        if "://" not in url and request["host"]:
+            url = f"http://{request['host']}{url if url.startswith('/') else '/' + url}"
+        host = _bare_host(request["host"] or _host_from_url(url) or "")
+        if not host or not self.filter.excludes(host):
+            self._request(process, call, source, url, request["method"], request["user_agent"], request["host"], judge=False)
+            return
+        claim = self._claims.setdefault((process.get("process_id"), url, request["method"]), (
+            process, {k: call.get(k) for k in ("timestamp", "api", "syscall")}, source, request["user_agent"], request["host"], set()))
+        if peer:
+            claim[-1].add(peer)
+
+    def _claimed(self):
+        """Leave out of the claims the guest libraries' own: the request a
+        library was asked for with that URL (the certificate check's WinHTTP
+        call and its bytes are one request), and bytes that went where the
+        name leads. The rest is the sample's, and recorded."""
+        recorded = len(self.http_requests)
+        for (pid, url, method), (process, call, source, agent, host, peers) in self._claims.items():
+            name = _bare_host(host or _host_from_url(url) or "").lower()
+            if (pid, url) in self._library_urls or peers and all(self._leads_to(name, p) for p in peers):
+                self.filter.left_out("requests", url)
+            else:
+                self._request(process, call, source, url, method, agent, host, judge=False)
+        self._claims.clear()
+        if len(self.http_requests) > recorded:
+            self.http_requests.sort(key=lambda r: _timestamp({"timestamp": r["time"]}) or 0.0)
+
+    def _leads_to(self, name, address) -> bool:
+        if name == "localhost":
+            return ipaddress.ip_address(address).is_loopback
+        return address in self._their_addresses.get(name, ())
 
     def _endpoint(self, value, event, process, call, source):
         parsed = parse_endpoint(value)
@@ -511,7 +590,7 @@ class NetworkMap:
         # The process's requests are in what it sends; what it receives is
         # another's (a sample serving gets the requests made of it)
         if event == "send" and call.get("value"):
-            self._payload(call["value"], process, call, plugin)
+            self._payload(call["value"], process, call, plugin, _addresses(ip)[0] if _addresses(ip) else None)
             # A name asked of a resolver over the process's own socket, no
             # resolver API in between: a static program's DNS (a bot's
             # `lkol.dyn` to eight servers, 2026-11-12)
@@ -631,6 +710,7 @@ class NetworkMap:
     # -- result ---------------------------------------------------------------
 
     def run(self):
+        self._claimed()
         for intents in self.dns_intents.values():
             intents.sort(key=lambda x: (x["ts_epoch"] is None, x["ts_epoch"] or 0.0))
 
@@ -661,8 +741,11 @@ class NetworkMap:
             "winhttp_sessions": winhttp_finalize_sessions(self._winhttp_state),
             "com_activations": self.com_activations,
             "remote_files": list(self.remote_files.values()),
-            # What NetworkFilter left out, by kind: none of it silently
+            # What NetworkFilter left out, by kind: how many, their names, and
+            # how many of them found no room among the names
             "filtered": dict(self.filter.filtered),
+            "filtered_names": {k: list(v) for k, v in self.filter.named.items()},
+            "filtered_unnamed": dict(self.filter.unnamed),
         }
 
 
