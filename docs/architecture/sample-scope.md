@@ -232,7 +232,10 @@ processes outside the sample**. How many went, per kind, is
 
 **What no plugin attributed to anyone stays.** A flow the instrumentation
 missed is still on the wire, and dropping it would turn a hooking gap into a
-clean report.
+clean report. The report page follows the same rule and marks it
+*unattributed* (`Report._cut_network`, `Report.unattributed` in
+`platform/sandbox_platform/cape.py`); until 2026-12-24 it listed only far ends
+the sample was seen to use.
 
 **What a Windows service fetched is not dropped but told apart**
 (`service_transfers.py`). BITS, WebClient and the SMB redirector connect for

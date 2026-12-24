@@ -2,9 +2,10 @@
   The sample's network, top to bottom: the capture's downloads, the
   endpoints its processes talked to (each opening who, how and from which
   plugin in place), what it listened on, its DNS and HTTP, then what the
-  capture itself shows of the same hosts. From CAPE's network map, which
-  reads every plugin with network data; the capture rows are kept where they
-  meet an address or name the sample used.
+  capture itself shows. From CAPE's network map, which reads every plugin
+  with network data. The capture's last rows are the ones no process is
+  credited with (`Report.unattributed`): a sample can use a gap in the
+  instrumentation, and that must not read as silence.
 
   **Each detection opens its own timeline in place** (operator, 2026-11-14):
   the rows of the whole timeline naming its address, name or host -- the
@@ -21,7 +22,7 @@
   {% if 'wireshark_key_file.txt' in job.artifacts %}<a class="button" href="{{ job.artifacts['wireshark_key_file.txt'] }}" rel="noopener nofollow">TLS keys</a>
     <span class="dim small">Wireshark: Preferences → TLS → (Pre)-Master-Secret log</span>{% endif %}
 </p>
-<p class="sub">The whole capture, every process's traffic. Everything below is the sample's.</p>
+<p class="sub">The whole capture, every process's traffic. Everything below is the sample's, but what is marked unattributed.</p>
 {% else %}{{ nothing('No capture was uploaded for this run.') }}{% endif %}
 </section>
 
@@ -148,24 +149,39 @@
 {% endif %}
 
 {% set net = report.network %}
-{% if net.tcp or net.udp or net.dns or net.http %}
+{% set mine = (('TCP', net.tcp | rejectattr('process_id', 'none') | list), ('UDP', net.udp | rejectattr('process_id', 'none') | list)) %}
+{% set others = report.unattributed %}
+{% if mine[0][1] or mine[1][1] or others.rows or others.names or others.spread %}
 <section class="section">
-{{ head('In the capture', (net.tcp | length) + (net.udp | length), 'Flows to the hosts above, as the capture and the kernel saw them.') }}
+{{ head('In the capture', (mine[0][1] | length) + (mine[1][1] | length) + others.total, 'The sample\'s flows as the capture and the kernel saw them, then what no process is credited with: the guest\'s own, or the sample\'s where the monitor missed it.') }}
+{% if mine[0][1] or mine[1][1] or others.rows %}
 <div class="table-wrap">
 <table class="grid">
   <thead><tr><th>Proto</th><th>From</th><th class="fill">To</th><th>Process</th><th>Source</th><th></th></tr></thead>
   <tbody>
-  {% for proto, flows in (('TCP', net.tcp), ('UDP', net.udp)) %}{% set outer = loop.index0 %}{% for f in flows %}
+  {% for proto, flows in mine %}{% set outer = loop.index0 %}{% for f in flows %}
   {% set id = 'flow-' ~ outer ~ '-' ~ loop.index0 %}
   <tr class="xr" data-x="{{ id }}"><td class="mono">{{ proto }}</td><td class="mono nowrap dim">{{ f.src }}:{{ f.sport }}</td>
       <td class="mono">{{ f.dst }}:{{ f.dport }} <span class="dim">{{ port_name(f.dport) }}</span></td>
-      <td>{% if f.process_id is not none %}{{ proc(pid=f.process_id) }}{% endif %}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
+      <td>{{ proc(pid=f.process_id) }}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
       <td class="nowrap">{% if f.dst %}{{ toggle(id, 'timeline ▾', matches_url(f.dst)) }}{% endif %}</td></tr>
   {% if f.dst %}{{ xrow(id, 6, f.dst ~ ' in the timeline') }}{% endif %}
   {% endfor %}{% endfor %}
+  {% for r in others.rows %}
+  {% set id = 'wire-' ~ loop.index0 %}
+  <tr class="xr" data-x="{{ id }}"><td class="mono">{{ r.proto }}</td><td class="mono nowrap dim">{{ r.src }}</td>
+      <td class="mono break">{{ r.to }} <span class="dim">{{ port_name(r.port) }}</span>{% if r.count > 1 and r.port is not none %} <span class="dim nowrap">× {{ '{:,}'.format(r.count) }}</span>{% endif %}</td>
+      <td>{{ proc() }}</td><td><span class="chip">pcap</span></td>
+      <td class="nowrap">{% if r.needle %}{{ toggle(id, 'timeline ▾', matches_url(r.needle)) }}{% endif %}</td></tr>
+  {% if r.needle %}{{ xrow(id, 6, r.needle ~ ' in the timeline') }}{% endif %}
+  {% endfor %}
   </tbody>
 </table>
 </div>
+{% endif %}
+{% if others.more %}<p class="sub">Unattributed and not listed: {% for k, n in others.more.items() %}{{ '{:,}'.format(n) }} {{ k }}{% if not loop.last %} · {% endif %}{% endfor %}. The first and the last ones are; capture.pcap has all.</p>{% endif %}
+{% if others.names %}<p class="sub">Unattributed, names asked for on the wire: {% for n in others.names %}<span class="mono break">{{ n }}</span>{% if not loop.last %} · {% endif %}{% endfor %}.</p>{% endif %}
+{% if others.spread %}<p class="sub">Unattributed, to multicast and broadcast addresses: {% for r in others.spread[:20] %}<span class="mono">{{ r.to }}</span>{% if r.count > 1 %} × {{ '{:,}'.format(r.count) }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% if others.spread | length > 20 %} · and {{ '{:,}'.format(others.spread | length - 20) }} more{% endif %}.</p>{% endif %}
 </section>
 {% endif %}
 

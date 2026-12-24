@@ -29,6 +29,7 @@ marks report text `| safe`; `tests/test_ui.py` counts the marks.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
@@ -65,6 +66,11 @@ TRUNCATED = "…[truncated]"
 # characters of each text. Both can come from the sample.
 MAX_INCOMPLETE = 50
 MAX_REASON = 300
+
+#: Entries of one kind (TCP, UDP, DNS, HTTP) the Network tab has of what the
+#: capture shows and no process is credited with. The sample chooses how many
+#: there are and which come first, so they are the first half and the last.
+MAX_UNATTRIBUTED = 100
 
 
 class _Lenient(BaseModel):
@@ -352,6 +358,7 @@ class DnsRecord(_Lenient):
 class PcapHttp(_Lenient):
     uri: str | None = None
     host: str = ""
+    dst: str = ""
     method: str = ""
     user_agent: str = Field("", alias="user-agent")
     process_id: int | None = None
@@ -842,6 +849,38 @@ def marks(signature: Signature) -> list[Mark]:
 
 # --- the report -------------------------------------------------------------------
 
+@dataclass
+class CaptureRow:
+    """One far end of the capture no process is credited with."""
+    proto: str
+    to: str
+    needle: str                 # what finds it in the timeline
+    src: str = ""
+    port: int | None = None
+    count: int = 0
+
+
+@dataclass
+class Unattributed:
+    total: int = 0
+    rows: list[CaptureRow] = field(default_factory=list)
+    # The guest's own telemetry asks for a dozen in every Windows job: a line
+    # of names, not a row each
+    names: list[str] = field(default_factory=list)
+    more: dict[str, int] = field(default_factory=dict)      # protocol -> how many are not among them
+    spread: list[CaptureRow] = field(default_factory=list)  # to everybody: discovery, DHCP
+
+
+def _to_many(flow: Flow) -> bool:
+    """Multicast and broadcast: a guest's own housekeeping (DHCP, mDNS,
+    LLMNR, NetBIOS), and no address a conversation has."""
+    try:
+        address = ipaddress.ip_address(flow.dst)
+    except ValueError:
+        return False
+    return address.is_multicast or flow.dst == "255.255.255.255" or flow.dport in (137, 138) and flow.dst.endswith(".255")
+
+
 class Report:
     """The sections the page renders, each validated on its own and cut to
     the sample's processes."""
@@ -897,10 +936,10 @@ class Report:
                           if a.name == "kernel" or mine(a.pid)]
         self.encrypted = [b for b in self._many(EncryptedBuffer, behavior.get("encryptedbuffers"),
                                                 "encryptedbuffers") if mine(b.pid)]
-        self.network_map = self._cut_network_map(
-            self._one(NetworkMap, behavior.get("network_map") or {}, "network_map"))
+        everyones = self._one(NetworkMap, behavior.get("network_map") or {}, "network_map")
+        self.network_map = self._cut_network_map(everyones)
         self.network = self._cut_network(
-            self._one(Network, document.get("network") or {}, "network"))
+            self._one(Network, document.get("network") or {}, "network"), everyones)
         self.dropped = [d for d in (d.written_by(mine) for d in self._many(Dropped, document.get("dropped"), "dropped"))
                         if d is not None]
         self.procdump = [d for d in self._many(ProcDump, document.get("procdump"), "procdump")
@@ -1009,28 +1048,75 @@ class Report:
             "http_requests": [r for r in nm.http_requests if self._mine(r.process_id)],
         })
 
-    def _cut_network(self, net: Network) -> Network:
-        """The capture's view, kept where it meets the sample: a flow or a
-        record a process is credited with, the sample's; one the capture
-        alone saw, kept when its far end is an address or name the sample
-        used. The whole capture is a download on the same tab."""
-        ips = {e.ip for e in self.network_map.endpoint_map}
-        names = {d.domain for d in self.network_map.dns_intents}
-        for a in self.network_map.dns_answers:
-            ips.update(a.answers)
+    def _cut_network(self, net: Network, everyones: NetworkMap) -> Network:
+        """The capture's view, cut by the host's rule (sandboxd's
+        `Network._drop_background`, docs/architecture/sample-scope.md 4.1):
+        what a process is credited with when it is the sample's, and what
+        nobody is credited with unless only the guest's other processes used
+        its far end. Until 2026-12-24 the page kept only far ends the sample
+        was seen to use, and what the instrumentation had missed -- a C2
+        spoken to in raw frames -- was in the results and not on the page."""
+        def used(nm: NetworkMap) -> set[str]:
+            names = {d.domain.lower() for d in nm.dns_intents}
+            answers = {ip for a in nm.dns_answers if a.domain.lower() in names for ip in a.answers}
+            return names | answers | {e.ip for e in nm.endpoint_map}
+
+        flows = [f for f in (*net.tcp, *net.udp) if f.process_id is not None]
+        # The guest's own address is the near end of everybody's flows
+        ours = used(self.network_map) | {f.dst for f in flows if self._mine(f.process_id)} | {f.src for f in flows}
+        theirs = (used(everyones) | {f.dst for f in flows}) - ours - {""}
 
         def keep(pid, *ends) -> bool:
-            if pid is not None:
-                return self._mine(pid)
-            return any(e and (e in ips or e in names) for e in ends)
+            return self._mine(pid) if pid is not None else theirs.isdisjoint(e.lower() for e in ends)
 
         return net.model_copy(update={
-            "tcp": [f for f in net.tcp if keep(f.process_id, f.dst)],
-            "udp": [f for f in net.udp if keep(f.process_id, f.dst)],
+            "tcp": [f for f in net.tcp if keep(f.process_id, f.dst, f.src)],
+            "udp": [f for f in net.udp if keep(f.process_id, f.dst, f.src)],
             "dns": [d for d in net.dns if keep(d.process_id, d.request)],
-            "http": [h for h in net.http if keep(h.process_id, h.host)],
-            "hosts": [h for h in net.hosts if h.ip in ips or h.hostname in names],
+            "http": [h for h in net.http if keep(h.process_id, h.host, h.dst)],
+            "hosts": [h for h in net.hosts if keep(None, h.ip, h.hostname)],
         })
+
+    @cached_property
+    def unattributed(self) -> Unattributed:
+        """What of the capture no process is credited with, a row for each far
+        end and port, or name, or request. An answer to a flow that is listed
+        is no flow of its own, and a request the sample's calls have is in
+        the HTTP table already."""
+        net, rows, spread = self.network, {k: {} for k in ("TCP", "UDP", "HTTP", "DNS")}, {}
+        seen = {(f.src, f.sport, f.dst, f.dport) for f in net.udp if f.process_id is not None}
+        for proto, flows in (("TCP", net.tcp), ("UDP", net.udp)):
+            for f in flows:
+                if f.process_id is not None:
+                    continue
+                if proto == "UDP":
+                    if (f.dst, f.dport, f.src, f.sport) in seen:
+                        continue
+                    seen.add((f.src, f.sport, f.dst, f.dport))
+                table = spread if _to_many(f) else rows[proto]
+                row = table.setdefault((f.src, f.dst, f.dport), CaptureRow(proto, f"{f.dst}:{f.dport}", f.dst, f.src, f.dport))
+                row.count += 1
+        for d in net.dns:
+            if d.process_id is None and d.request:
+                rows["DNS"].setdefault(d.request.lower(), CaptureRow("DNS", _line(d.request), _line(d.request))).count += 1
+        listed = {r.url for r in self.network_map.http_requests}
+        for h in net.http:
+            if h.process_id is None and h.uri and h.uri not in listed:
+                rows["HTTP"].setdefault((h.method, h.uri), CaptureRow(
+                    "HTTP", _line(f"{h.method} {h.uri}"), _line(h.host))).count += 1
+        out = Unattributed(total=sum(len(rows[k]) for k in ("TCP", "UDP", "HTTP")))
+        half = MAX_UNATTRIBUTED // 2
+        for proto, table in rows.items():
+            found = list(table.values())
+            if len(found) > MAX_UNATTRIBUTED:
+                out.more[proto] = len(found) - MAX_UNATTRIBUTED
+                found = found[:half] + found[-half:]
+            if proto == "DNS":
+                out.names = [r.to for r in found]
+            else:
+                out.rows += found
+        out.spread = sorted(spread.values(), key=lambda r: -r.count)
+        return out
 
     def _summary_from_sample(self) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {k: [] for k in SUMMARY_KEYS}
@@ -1191,7 +1277,8 @@ class Report:
             filled.add("summary")
         nm = self.network_map
         if (nm.endpoint_map or nm.listeners or nm.unix_sockets or nm.dns_intents
-                or nm.http_requests or self.network.tcp or self.network.udp):
+                or nm.http_requests or self.unattributed.rows
+                or any(f.process_id is not None for f in (*self.network.tcp, *self.network.udp))):
             filled.add("network")
         if self.dropped:
             filled.add("dropped")
