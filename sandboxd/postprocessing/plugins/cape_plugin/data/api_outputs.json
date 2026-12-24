@@ -1,5 +1,5 @@
 {
- "_generated": "scripts/gen-api-categories.py -- do not edit by hand; re-run it",
+ "_generated": "scripts/gen-cape-api-tables.py -- do not edit by hand; re-run it",
  "sources": {
   "capemon": "0803997"
  },
@@ -36,6 +36,7 @@
    "lpBuffer": "u32"
   },
   "LdrGetDllHandle": {
+   "DllHandle": "ptr",
    "ModuleHandle": "ptr",
    "pHModule": "ptr"
   },
@@ -43,13 +44,17 @@
    "DllHandle": "ptr"
   },
   "LdrGetProcedureAddress": {
-   "FunctionAddress": "ptr"
+   "FunctionAddress": "ptr",
+   "ProcedureAddress": "ptr"
   },
   "LdrGetProcedureAddressForCaller": {
-   "FunctionAddress": "ptr"
+   "FunctionAddress": "ptr",
+   "ProcedureAddress": "ptr"
   },
   "LdrLoadDll": {
    "BaseAddress": "ptr",
+   "DllCharacteristics": "u32",
+   "DllHandle": "ptr",
    "Flags": "u32",
    "ModuleHandle": "ptr"
   },
@@ -167,12 +172,15 @@
    "BaseAddress": "ptr",
    "NumberOfBytesProtected": "ptr",
    "NumberOfBytesToProtect": "ptr",
-   "OldAccessProtection": "u32"
+   "OldAccessProtection": "u32",
+   "OldProtection": "u32",
+   "RegionSize": "ptr"
   },
   "NtQueryLicenseValue": {
    "Type": "ptr"
   },
   "NtResumeThread": {
+   "PreviousSuspendCount": "u32",
    "SuspendCount": "u32"
   },
   "NtSuspendThread": {
@@ -196,8 +204,22 @@
    "phkResult": "ptr"
   },
   "RegQueryInfoKey": {
+   "MaxClassLength": "u32",
    "MaxSubKeyLength": "u32",
-   "lpcMaxSubKeyLen": "u32"
+   "MaxValueLength": "u32",
+   "MaxValueNameLength": "u32",
+   "SubKeyCount": "u32",
+   "ValueCount": "u32",
+   "lpcMaxClassLen": "u32",
+   "lpcMaxSubKeyLen": "u32",
+   "lpcMaxValueLen": "u32",
+   "lpcMaxValueNameLen": "u32",
+   "lpcSubKeys": "u32",
+   "lpcValues": "u32",
+   "lpcbMaxClassLen": "u32",
+   "lpcbMaxSubKeyLen": "u32",
+   "lpcbMaxValueLen": "u32",
+   "lpcbMaxValueNameLen": "u32"
   },
   "RegQueryValueEx": {
    "DataLength": "u32",

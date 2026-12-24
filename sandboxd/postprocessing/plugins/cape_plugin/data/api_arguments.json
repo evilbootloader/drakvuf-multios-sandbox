@@ -1,5 +1,5 @@
 {
- "_generated": "scripts/gen-api-categories.py -- do not edit by hand; re-run it",
+ "_generated": "scripts/gen-cape-api-tables.py -- do not edit by hand; re-run it",
  "sources": {
   "capemon": "0803997"
  },
@@ -65,7 +65,8 @@
    "dwClsContext": "ClsContext"
   },
   "CoCreateInstanceEx": {
-   "dwClsContext": "ClsContext"
+   "dwClsContext": "ClsContext",
+   "dwClsCtx": "ClsContext"
   },
   "CoGetClassObject": {
    "dwClsContext": "ClsContext"
@@ -149,7 +150,9 @@
    "dwServiceType": "ServiceType",
    "dwStartType": "StartType",
    "dwErrorControl": "ErrorControl",
-   "lpBinaryPathName": "BinaryPathName"
+   "lpBinaryPathName": "BinaryPathName",
+   "lpServiceStartName": "ServiceStartName",
+   "lpPassword": "Password"
   },
   "CreateThread": {
    "lpStartAddress": "StartRoutine",
@@ -166,12 +169,16 @@
    "lpWindowName": "WindowName",
    "nWidth": "Width",
    "nHeight": "Height",
-   "dwStyle": "Style"
+   "dwStyle": "Style",
+   "X": "x",
+   "Y": "y"
   },
   "CryptAcquireContext": {
    "pszContainer": "Container",
    "pszProvider": "Provider",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "szContainer": "Container",
+   "szProvider": "Provider"
   },
   "CryptCreateHash": {
    "hKey": "CryptKey",
@@ -220,7 +227,8 @@
   },
   "CryptEnumProviders": {
    "dwIndex": "Index",
-   "pszProvName": "ProviderName"
+   "pszProvName": "ProviderName",
+   "szProvName": "ProviderName"
   },
   "CryptExportKey": {
    "hKey": "CryptKey",
@@ -287,15 +295,18 @@
   },
   "DnsQuery_A": {
    "lpstrName": "Name",
-   "wType": "Type"
+   "wType": "Type",
+   "pszName": "Name"
   },
   "DnsQuery_UTF8": {
    "lpstrName": "Name",
-   "wType": "Type"
+   "wType": "Type",
+   "pszName": "Name"
   },
   "DnsQuery_W": {
    "lpstrName": "Name",
-   "wType": "Type"
+   "wType": "Type",
+   "pszName": "Name"
   },
   "DownloadFile": {
    "url": "URL",
@@ -504,7 +515,8 @@
    "lpszUsername": "Username",
    "lpszPassword": "Password",
    "dwService": "Service",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "lpszUserName": "Username"
   },
   "InternetCrackUrl": {
    "lpszUrl": "Url"
@@ -514,7 +526,8 @@
    "dwAccessType": "AccessType",
    "lpszProxyName": "ProxyName",
    "lpszProxyBypass": "ProxyBypass",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "lpszProxy": "ProxyName"
   },
   "InternetOpenUrl": {
    "hInternet": "ConnectionHandle",
@@ -548,18 +561,26 @@
    "sourceUrl": "Source"
   },
   "LdrGetDllHandle": {
-   "DllHandle": "ModuleHandle",
    "ModuleFileName": "FileName",
-   "pHModule": "ModuleHandle"
+   "pHModule": "ModuleHandle",
+   "DllHandle": "ModuleHandle"
   },
   "LdrGetProcedureAddress": {
-   "ProcedureName": "FunctionName"
+   "ProcedureName": "FunctionName",
+   "DllHandle": "ModuleHandle",
+   "ProcedureNumber": "Ordinal",
+   "ProcedureAddress": "FunctionAddress"
+  },
+  "LdrGetProcedureAddressForCaller": {
+   "DllHandle": "ModuleHandle",
+   "ProcedureNumber": "Ordinal",
+   "ProcedureAddress": "FunctionAddress"
   },
   "LdrLoadDll": {
+   "ModuleHandle": "BaseAddress",
    "DllCharacteristics": "Flags",
    "DllHandle": "BaseAddress",
-   "DllPath": "PathToFile",
-   "ModuleHandle": "BaseAddress"
+   "DllPath": "PathToFile"
   },
   "LdrpCallInitRoutine": {
    "DllHandle": "BaseAddress"
@@ -601,17 +622,17 @@
    "szName": "Name"
   },
   "MoveFileWithProgress": {
-   "lpExistingFileName": "ExistingFileName",
    "lpNewFileName": "NewFileName",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "lpExistingFileName": "ExistingFileName"
   },
   "MoveFileWithProgressTransacted": {
-    "lpExistingFileName": "ExistingFileName",
-    "lpNewFileName": "NewFileName",
-    "lpProgressRoutine": "ProgressRoutine",
-    "lpData": "Data",
-    "dwFlags": "Flags",
-    "hTransaction": "TransactionHandle"
+   "lpNewFileName": "NewFileName",
+   "dwFlags": "Flags",
+   "hTransaction": "TransactionHandle",
+   "lpExistingFileName": "ExistingFileName",
+   "lpProgressRoutine": "ProgressRoutine",
+   "lpData": "Data"
   },
   "MsgWaitForMultipleObjectsEx": {
    "dwMilliseconds": "Milliseconds"
@@ -694,7 +715,9 @@
   "NtCreateThreadEx": {
    "hThread": "ThreadHandle",
    "lpStartAddress": "StartAddress",
-   "lpParameter": "Parameter"
+   "lpParameter": "Parameter",
+   "StartRoutine": "StartAddress",
+   "Argument": "Parameter"
   },
   "NtCreateTransaction": {
    "Uow": "UnitOfWork"
@@ -702,6 +725,9 @@
   "NtCreateUserProcess": {
    "ProcessObjectAttributes": "ProcessFileName",
    "ThreadObjectAttributes": "ThreadName"
+  },
+  "NtMapViewOfSection": {
+   "PageProtection": "Win32Protect"
   },
   "NtOpenEvent": {
    "EventHandle": "Handle"
@@ -719,13 +745,18 @@
    "NumberOfBytesToProtect": "NumberOfBytesProtected",
    "NewProtectWin32": "NewAccessProtection",
    "NewProtection": "NewAccessProtection",
-   "NewProtect": "NewAccessProtection"
+   "NewProtect": "NewAccessProtection",
+   "RegionSize": "NumberOfBytesProtected",
+   "OldProtection": "OldAccessProtection"
   },
   "NtQueryAttributesFile": {
    "ObjectAttributes": "FileName"
   },
   "NtQueryFullAttributesFile": {
    "ObjectAttributes": "FileName"
+  },
+  "NtQueryLicenseValue": {
+   "ValueName": "Name"
   },
   "NtRaiseHardError": {
    "ValidResponseOptions": "ResponseOptions"
@@ -735,6 +766,9 @@
   },
   "NtReleaseMutant": {
    "MutantHandle": "Handle"
+  },
+  "NtResumeThread": {
+   "PreviousSuspendCount": "SuspendCount"
   },
   "NtSetValueKey": {
    "Data": "Buffer",
@@ -779,7 +813,9 @@
   },
   "RasValidateEntryName": {
    "lpszPhonebook": "Phonebook",
-   "lpszEntry": "Entry"
+   "lpszEntry": "Entry",
+   "param0": "Phonebook",
+   "param1": "Entry"
   },
   "ReadProcessMemory": {
    "hProcess": "ProcessHandle",
@@ -841,15 +877,23 @@
    "hKey": "KeyHandle",
    "lpClass": "Class",
    "lpcSubKeys": "SubKeyCount",
-   "lpcMaxSubKeyLen": "MaxSubKeyLength"
+   "lpcMaxSubKeyLen": "MaxSubKeyLength",
+   "lpcMaxClassLen": "MaxClassLength",
+   "lpcValues": "ValueCount",
+   "lpcMaxValueNameLen": "MaxValueNameLength",
+   "lpcMaxValueLen": "MaxValueLength",
+   "lpcbMaxSubKeyLen": "MaxSubKeyLength",
+   "lpcbMaxClassLen": "MaxClassLength",
+   "lpcbMaxValueNameLen": "MaxValueNameLength",
+   "lpcbMaxValueLen": "MaxValueLength"
   },
   "RegQueryValueEx": {
    "hKey": "Handle",
-   "Key": "key",
    "lpValueName": "ValueName",
    "lpData": "Data",
    "lpType": "Type",
-   "lpcbData": "DataLength"
+   "lpcbData": "DataLength",
+   "Key": "key"
   },
   "RegSetValueEx": {
    "hKey": "Handle",
@@ -865,7 +909,9 @@
    "UncompressedBuffer": "UncompressedBufferAddress"
   },
   "RtlCreateUserProcess": {
-   "ParentProcess": "ParentHandle"
+   "ParentProcess": "ParentHandle",
+   "NtImagePathName": "ImagePath",
+   "ExtendedParameters": "ObjectAttributes"
   },
   "RtlDecompressBuffer": {
    "UncompressedBuffer": "UncompressedBufferAddress",
@@ -884,7 +930,8 @@
   },
   "SHGetFolderPath": {
    "nFolder": "Folder",
-   "pszPath": "Path"
+   "pszPath": "Path",
+   "csidl": "Folder"
   },
   "SHGetKnownFolderPath": {
    "dwFlags": "Flags"
@@ -927,7 +974,8 @@
    "idHook": "HookIdentifier",
    "lpfn": "ProcedureAddress",
    "hMod": "ModuleAddress",
-   "dwThreadId": "ThreadId"
+   "dwThreadId": "ThreadId",
+   "hmod": "ModuleAddress"
   },
   "SizeofResource": {
    "hModule": "ModuleHandle",
@@ -1052,7 +1100,8 @@
    "lpPassword": "Password",
    "lpUserID": "UserID",
    "lpAccessName": "AccessName",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "lpUserId": "UserID"
   },
   "WSAAccept": {
    "s": "socket"
@@ -1065,22 +1114,22 @@
    "servicename": "ServiceName"
   },
   "WSARecv": {
-   "lpBuffers": "Buffer",
    "s": "socket",
-   "lpNumberOfBytesRecvd": "NumberOfBytesReceived"
+   "lpNumberOfBytesRecvd": "NumberOfBytesReceived",
+   "lpBuffers": "Buffer"
   },
   "WSARecvFrom": {
-   "lpBuffers": "Buffer",
    "s": "socket",
-   "lpNumberOfBytesRecvd": "NumberOfBytesReceived"
+   "lpNumberOfBytesRecvd": "NumberOfBytesReceived",
+   "lpBuffers": "Buffer"
   },
   "WSASend": {
-   "lpBuffers": "Buffer",
-   "s": "Socket"
+   "s": "Socket",
+   "lpBuffers": "Buffer"
   },
   "WSASendTo": {
-   "lpBuffers": "Buffer",
-   "s": "socket"
+   "s": "socket",
+   "lpBuffers": "Buffer"
   },
   "WSAStartup": {
    "wVersionRequested": "VersionRequested"
@@ -1107,14 +1156,14 @@
    "lpcwszUrl": "Url"
   },
   "WinHttpOpen": {
-   "pszAgentW": "UserAgent",
-   "pszProxyBypassW": "ProxyBypass",
-   "pszProxyW": "ProxyName",
    "pwszUserAgent": "UserAgent",
    "pwszProxyName": "ProxyName",
    "pwszProxyBypass": "ProxyBypass",
    "dwAccessType": "AccessType",
-   "dwFlags": "Flags"
+   "dwFlags": "Flags",
+   "pszAgentW": "UserAgent",
+   "pszProxyW": "ProxyName",
+   "pszProxyBypassW": "ProxyBypass"
   },
   "WinHttpOpenRequest": {
    "hConnect": "InternetHandle",
@@ -1131,9 +1180,9 @@
   },
   "WinHttpSendRequest": {
    "hRequest": "InternetHandle",
-   "lpszHeaders": "Headers",
    "pwszHeaders": "Headers",
-   "lpOptional": "Optional"
+   "lpOptional": "Optional",
+   "lpszHeaders": "Headers"
   },
   "WinHttpSetOption": {
    "hInternet": "InternetHandle",
@@ -1145,7 +1194,11 @@
    "dwResolveTimeout": "ResolveTimeout",
    "dwConnectTimeout": "ConnectTimeout",
    "dwSendTimeout": "SendTimeout",
-   "dwReceiveTimeout": "ReceiveTimeout"
+   "dwReceiveTimeout": "ReceiveTimeout",
+   "nResolveTimeout": "ResolveTimeout",
+   "nConnectTimeout": "ConnectTimeout",
+   "nSendTimeout": "SendTimeout",
+   "nReceiveTimeout": "ReceiveTimeout"
   },
   "WriteConsole": {
    "hConsoleOutput": "ConsoleHandle",
@@ -1219,7 +1272,8 @@
    "s": "socket"
   },
   "system": {
-   "command": "Command"
+   "command": "Command",
+   "_Command": "Command"
   },
   "timeSetEvent": {
    "uDelay": "Delay",

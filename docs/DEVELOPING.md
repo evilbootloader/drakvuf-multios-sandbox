@@ -406,6 +406,23 @@ It is **not** one of the three suite-enforced generators, for that reason. See
 its module docstring for why the DLL names come from Microsoft's metadata and
 what is deliberately left out.
 
+**After `hooks.txt`, the tables read from capemon.** CAPE's signatures ask for
+an argument under the name capemon logs it under (`StartAddress`), apimon
+prints the prototype's (`StartRoutine`). `cape_plugin/data/api_arguments.json`
+maps one to the other and is read out of capemon's own source, by name and,
+where the two spell a parameter differently, by position:
+
+```bash
+# DEV CONTAINER -- capemon at the revision the tables name in `sources`
+git clone https://github.com/kevoreilly/capemon /tmp/capemon && git -C /tmp/capemon checkout 0803997
+platform/.venv/bin/python scripts/gen-cape-api-tables.py --capemon /tmp/capemon --arguments-only
+```
+
+Correct an entry in the generator (`_HAND_ARGUMENTS`), not in the JSON:
+sixteen APIs had been edited in the file, and the next run would have lost
+them. `sandboxd/tests/test_cape_argument_names.py` fails when a hooked API
+gets a parameter whose CAPE name nothing produces.
+
 **vivisect is not a separate install.** The static pass over memory dumps runs
 capa's vivisect backend, and vivisect
 is a core dependency of `flare-capa`, so the `pip install` above brings it

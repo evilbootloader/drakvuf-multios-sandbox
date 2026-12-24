@@ -7,6 +7,8 @@ its category, and the names CAPE gives its arguments.
         --win32json <win32json> --phnt <phnt>
     scripts/gen-cape-api-tables.py ... --check    # exit 1 if a table is stale
     scripts/gen-cape-api-tables.py ... --report   # coverage and unresolved names
+    scripts/gen-cape-api-tables.py --capemon <capemon> --arguments-only [--check]
+                                                  # what comes from capemon alone
 
 Writes `cape_plugin/data/api_categories.json` and `api_arguments.json` (under
 sandboxd/postprocessing/plugins/), read by `cape_plugin/api_tables.py`. **Not one of the suite-enforced
@@ -44,6 +46,12 @@ parameters, as it stands, maps that parameter to the name CAPE logs it under
 not here. The format string says how many values each name takes
 (`_LOQ_ARITY`, from capemon's log.c `loq`); for a buffer, the parameter is
 the last of them, after its length.
+
+Where the two spell a parameter differently (`StartRoutine` in phnt,
+`lpStartAddress` in capemon; `pszName` and `lpstrName`), the name does not
+match and the argument would silently have no CAPE name: hooks.txt's
+parameters are therefore also paired with capemon's BY POSITION, when both
+prototypes have the same number of them (`_by_position`).
 """
 from __future__ import annotations
 
@@ -62,6 +70,7 @@ OUT = CAPE / "data" / "api_categories.json"
 OUT_ARGS = CAPE / "data" / "api_arguments.json"
 OUT_OUTPUTS = CAPE / "data" / "api_outputs.json"
 HOOKS = ROOT / "sandboxd" / "data" / "hooks.txt"
+GENERATED = "scripts/gen-cape-api-tables.py -- do not edit by hand; re-run it"
 
 _spec = importlib.util.spec_from_file_location("_api_tables", CAPE / "api_tables.py")
 _api_tables = importlib.util.module_from_spec(_spec)
@@ -164,15 +173,87 @@ def _balanced(text: str) -> str:
     return text
 
 
+# What reading capemon does not give, by hand. APIs it does not hook but whose
+# arguments signatures ask for (it hooks the Nt* service under them), values
+# it copies into a local first, and hooks.txt's earlier spellings, which a
+# stored trace still has.
+_HAND_ARGUMENTS = {
+    "LdrGetDllHandle": {"DllHandle": "ModuleHandle"},
+    "LdrGetProcedureAddress": {"ProcedureName": "FunctionName"},
+    "LdrLoadDll": {"DllCharacteristics": "Flags", "DllHandle": "BaseAddress", "DllPath": "PathToFile"},
+    "LoadLibrary": {"lpLibFileName": "FileName"},
+    "LoadLibraryEx": {"dwFlags": "Flags", "lpLibFileName": "FileName"},
+    "MoveFileWithProgress": {"lpExistingFileName": "ExistingFileName"},
+    "MoveFileWithProgressTransacted": {"lpExistingFileName": "ExistingFileName",
+                                       "lpProgressRoutine": "ProgressRoutine", "lpData": "Data"},
+    "NtAllocateVirtualMemory": {"PageProtection": "Protection"},
+    # The new protection is a local there; three spellings of the parameter
+    "NtProtectVirtualMemory": {"NewProtectWin32": "NewAccessProtection", "NewProtection": "NewAccessProtection",
+                               "NewProtect": "NewAccessProtection"},
+    "OpenProcess": {"dwDesiredAccess": "DesiredAccess", "dwProcessId": "ProcessId"},
+    "RegQueryValueEx": {"Key": "key"},
+    "VirtualProtectEx": {"flNewProtect": "Protection"},
+    **dict.fromkeys(("WSARecv", "WSARecvFrom", "WSASend", "WSASendTo"), {"lpBuffers": "Buffer"}),
+    "WinHttpOpen": {"pszAgentW": "UserAgent", "pszProxyW": "ProxyName", "pszProxyBypassW": "ProxyBypass"},
+    "WinHttpSendRequest": {"lpszHeaders": "Headers"},
+}
+# Paired by position and yet not the same thing: `nfds`, which Windows
+# ignores, is what capemon's select logs as `socket`.
+_NOT_THE_SAME = {("select", "nfds")}
+# hooks.txt types whose value apimon prints as a bare number: where capemon
+# logs a text under a name, an address must not get that name.
+_PRINTED_AS_ADDRESS = {"lpvoid", "phkey", "lpdword", "pdword"}
+_LOQ_NUMBERS = set("hHiIlLpPxX")
+
 _HOOKDEF_START = re.compile(r"^HOOKDEF(?:_ALT)?\(\s*[^,]+,\s*[^,]+,\s*(\w+)|"
                             r"^HOOKDEF_NOTAIL\(\s*[^,]+,\s*(\w+)", re.M)
 
 
-def capemon_arguments(capemon: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+def _expanded(fmt: str) -> str:
+    """A LOQ format with its repeat digits written out, as log.c's `loq`
+    reads them: `pS6I` is a pointer, a string and six DWORDs."""
+    return re.sub(r"([2-9])(.)", lambda m: m.group(2) * int(m.group(1)), fmt)
+
+
+def hooked_parameters(hooks: Path) -> list[tuple[str, list[tuple[str, str]]]]:
+    """[(canonical api, [(name, type)])] for every hook line with arguments."""
+    out = []
+    for line in hooks.read_text().splitlines():
+        fields = line.strip().split(",")
+        if line.startswith("#") or len(fields) < 4:
+            continue
+        parameters = [(f.partition(":")[0], f.partition(":")[2]) for f in fields[3:] if ":" in f]
+        if parameters:
+            out.append((canonical(fields[1]), parameters))
+    return out
+
+
+def _by_position(hooked, prototypes, logged, names, outputs) -> None:
+    """Give hooks.txt's own spelling of a parameter the name capemon logs
+    the parameter in the same place under."""
+    for api, parameters in hooked:
+        theirs = next((p for p in prototypes.get(api, ()) if len(p) == len(parameters)), None)
+        if theirs is None:
+            continue
+        for (mine, kind), other in zip(parameters, theirs):
+            cape, letter = logged.get(api, {}).get(other, (None, ""))
+            if cape is None or mine == other or (api, mine) in _NOT_THE_SAME:
+                continue
+            if letter not in _LOQ_NUMBERS and kind in _PRINTED_AS_ADDRESS:
+                continue
+            if mine != cape:
+                names.setdefault(api, {}).setdefault(mine, cape)
+            if letter in _LOQ_DEREF:
+                outputs[api].setdefault(mine, _LOQ_DEREF[letter])
+
+
+def capemon_arguments(capemon: Path, hooks: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
     """`{canonical api: {parameter: CAPE's name}}`, where they differ, and
     `{canonical api: {name: width}}` for the output arguments -- under the
     parameter's name and under CAPE's."""
     out: dict[str, dict[str, str]] = {}
+    prototypes: dict[str, list[list[str]]] = {}
+    logged: dict[str, dict[str, tuple[str, str]]] = {}
     outputs: dict[str, dict[str, str]] = {}
     for src in sorted(capemon.glob("hook_*.c")):
         text = src.read_text(errors="replace")
@@ -183,14 +264,15 @@ def capemon_arguments(capemon: Path) -> tuple[dict[str, dict[str, str]], dict[st
             # HOOKDEF(ret, conv, name, params...) -- the rest of the macro's
             # arguments are the parameters, each `[annotations] type name`.
             sig = _balanced(body)
-            params = {mm.group(1) for p in _split_top(sig)
-                      if (mm := re.search(r"(\w+)\s*(?:\[\s*\])?\s*$", p))}
+            params = [mm.group(1) for p in _split_top(sig)
+                      if (mm := re.search(r"(\w+)\s*(?:\[\s*\])?\s*$", p))]
             names = out.setdefault(canonical(api), {})
+            prototypes.setdefault(canonical(api), []).append(params)
             for loq in re.finditer(r"\bLOQ_\w+\(", body[len(sig):]):
                 args = _split_top(_balanced(body[len(sig) + loq.end():]))
                 if len(args) < 2 or not args[1].startswith('"'):
                     continue
-                fmt, values = args[1].strip('"'), args[2:]
+                fmt, values = _expanded(args[1].strip('"')), args[2:]
                 for ch in fmt:
                     n = _LOQ_ARITY.get(ch, 1)
                     if len(values) < 1 + n:
@@ -205,8 +287,13 @@ def capemon_arguments(capemon: Path) -> tuple[dict[str, dict[str, str]], dict[st
                         outs.setdefault(name, _LOQ_DEREF[ch])
                         if is_param:
                             outs.setdefault(expr, _LOQ_DEREF[ch])
-                    if is_param and expr != name:
-                        names.setdefault(expr, name)
+                    if is_param:
+                        logged.setdefault(canonical(api), {}).setdefault(expr, (name, ch))
+                        if expr != name:
+                            names.setdefault(expr, name)
+    for api, more in _HAND_ARGUMENTS.items():
+        out.setdefault(api, {}).update(more)
+    _by_position(hooked_parameters(hooks), prototypes, logged, out, outputs)
     return ({api: names for api, names in sorted(out.items()) if names},
             {api: dict(sorted(o.items())) for api, o in sorted(outputs.items())})
 
@@ -426,7 +513,7 @@ def build(args) -> tuple[dict, dict[str, list[str]]]:
             by_layer.setdefault("unresolved", []).append(name)
 
     doc = {
-        "_generated": "scripts/gen-api-categories.py -- do not edit by hand; re-run it",
+        "_generated": GENERATED,
         "sources": {
             "capemon": rev(args.capemon),
             "cuckoo-monitor": rev(args.cuckoo_monitor),
@@ -443,39 +530,33 @@ def build(args) -> tuple[dict, dict[str, list[str]]]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--capemon", type=Path, required=True, help="kevoreilly/capemon checkout")
-    ap.add_argument("--cuckoo-monitor", type=Path, required=True, help="cuckoosandbox/monitor checkout")
-    ap.add_argument("--logtbl", type=Path, required=True, help="CAPEv2 lib/cuckoo/common/logtbl.py")
+    ap.add_argument("--cuckoo-monitor", type=Path, help="cuckoosandbox/monitor checkout")
+    ap.add_argument("--logtbl", type=Path, help="CAPEv2 lib/cuckoo/common/logtbl.py")
     ap.add_argument("--logtbl-rev", default="CAPEv2 revision UNRECORDED",
                     help="the CAPEv2 revision logtbl.py was taken from")
-    ap.add_argument("--win32json", type=Path, required=True, help="marlersoft/win32json checkout")
-    ap.add_argument("--phnt", type=Path, required=True, help="winsiderss/phnt checkout")
+    ap.add_argument("--win32json", type=Path, help="marlersoft/win32json checkout")
+    ap.add_argument("--phnt", type=Path, help="winsiderss/phnt checkout")
+    ap.add_argument("--arguments-only", action="store_true",
+                    help="only the tables read from capemon: argument names and outputs")
     ap.add_argument("--hooks", type=Path, default=HOOKS)
     ap.add_argument("--check", action="store_true", help="exit 1 if the table is stale")
     ap.add_argument("--report", action="store_true", help="print coverage per source")
     args = ap.parse_args()
+    if not args.arguments_only:
+        for name in ("cuckoo_monitor", "logtbl", "win32json", "phnt"):
+            if getattr(args, name) is None:
+                ap.error(f"--{name.replace('_', '-')} is required, except with --arguments-only")
 
-    doc, by_layer = build(args)
-    arguments, api_outputs = capemon_arguments(args.capemon)
-    # capemon's name for NtProtectVirtualMemory's new protection is computed
-    # (a local), so no parameter maps to it mechanically; both of DRAKVUF's
-    # spellings of the parameter do.
-    arguments.setdefault("NtProtectVirtualMemory", {}).update(
-        {"NewProtectWin32": "NewAccessProtection", "NewProtection": "NewAccessProtection",
-         "NewProtect": "NewAccessProtection"})
-    arguments.setdefault("VirtualProtectEx", {}).setdefault("flNewProtect", "Protection")
-    args_doc = {
-        "_generated": doc["_generated"],
-        "sources": {"capemon": doc["sources"]["capemon"]},
-        "arguments": arguments,
-    }
+    arguments, api_outputs = capemon_arguments(args.capemon, args.hooks)
+    head = {"_generated": GENERATED, "sources": {"capemon": rev(args.capemon)}}
     outputs = {
-        OUT: json.dumps(doc, indent=1, sort_keys=False) + "\n",
-        OUT_ARGS: json.dumps(args_doc, indent=1, sort_keys=False) + "\n",
-        OUT_OUTPUTS: json.dumps({"_generated": doc["_generated"],
-                                 "sources": {"capemon": doc["sources"]["capemon"]},
-                                 "outputs": api_outputs}, indent=1) + "\n",
+        OUT_ARGS: json.dumps({**head, "arguments": arguments}, indent=1, sort_keys=False) + "\n",
+        OUT_OUTPUTS: json.dumps({**head, "outputs": api_outputs}, indent=1) + "\n",
     }
-    if args.report:
+    if not args.arguments_only:
+        doc, by_layer = build(args)
+        outputs[OUT] = json.dumps(doc, indent=1, sort_keys=False) + "\n"
+    if args.report and not args.arguments_only:
         for layer, names in by_layer.items():
             print(f"{layer:16} {len(names)}")
         hooked = load_hooks(args.hooks)
@@ -493,8 +574,7 @@ def main() -> int:
     for path, text in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    print(f"wrote {OUT.relative_to(ROOT)}: {len(doc['categories'])} names; "
-          f"{OUT_ARGS.relative_to(ROOT)}: {len(arguments)} APIs")
+    print("wrote " + ", ".join(str(p.relative_to(ROOT)) for p in outputs))
     return 0
 
 
