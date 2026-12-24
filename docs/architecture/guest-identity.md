@@ -287,8 +287,10 @@ on the reinstalled one too.
   Windows installs (`Enum\ROOT\vdrvroot` is there from setup). Worked out by
   elimination, not seen: al-khaser on a real Windows 11 PC would confirm it.
 - **14010, RDTSC Locky**: detected in every run with Xen's RDTSC compensation
-  as deployed, and in one of four with `RDTSC_USER_PURE=1`. Whether a real
-  Windows 11 passes it has not been measured (`rdtsc-poc.md`).
+  as deployed until 2026-11-15, and in one of four with `RDTSC_USER_PURE=1`.
+  With `RDTSC_USER_WORK` and `RDTSC_USER_XVCPU`, the default since then, clean
+  in 12 runs of 12 (`rdtsc-poc.md`). Whether a real Windows 11 passes it has
+  not been measured.
 - **CPUID from kernel mode** still finds Xen's leaves. On Linux `dmesg`
   says `Hypervisor detected: Xen HVM` for it, with `nopv` too;
   `/sys/hypervisor/type` read `xen` until `nopv` (§4).

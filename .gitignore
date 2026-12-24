@@ -114,8 +114,10 @@ samples/*
 # matches the flare-capa pin in sandboxd/requirements.txt (~1,000 YAML files).
 # Cloned onto Dom0 by the step in docs/DEVELOPING.md 6, never committed.
 sandboxd/postprocessing/data/
-# FLIRT sets made from published toolchains' libraries (scripts/fetch-flirt-sets.py):
-# data rebuilt by running it, not source
+# FLIRT sets: Hex-Rays' (ida/flirt/, scripts/install-ida-flirt.py), and any
+# made from toolchains' libraries (scripts/fetch-flirt-sets.py): data
+# installed by running those, not source. Which are loaded is
+# sandboxd/data/flirt-sets.txt's to say, and that is tracked.
 sandboxd/data/flirt/
 
 misc/iso

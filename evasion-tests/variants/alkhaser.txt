@@ -1,12 +1,14 @@
 # Variants for alkhaser_search.sh, in the format of rdtsc.txt (README.md, "Variants").
 #
 # The patch as shipped: Windows executables (0x7ff600000000-0x7ff800000000) compressed,
-# RDTSC_USER_PURE off. On the i9-13900KF dom0 (2026-11-02, guests with the identity) check 14011
-# (RDTSC around CPUID) passed and 14010 (Locky) was detected
+# RDTSC_USER_PURE off, RDTSC_USER_XVCPU and RDTSC_USER_WORK on (since 2026-11-15, see below)
 baseline
+# The patch until 2026-11-15, all three off. On the i9-13900KF dom0 (2026-11-02, guests with the
+# identity) check 14011 (RDTSC around CPUID) passed and 14010 (Locky) was detected
+off                      RDTSC_USER_XVCPU=0 RDTSC_USER_WORK=0
 # Exit-free pairs return the guest's own work: Locky expected to pass, 14011 to keep passing.
-# Measured: Locky detected in 1 run of 4
-pure                     RDTSC_USER_PURE=1
+# Measured with the other two off: Locky detected in 1 run of 4
+pure                     RDTSC_USER_PURE=1 RDTSC_USER_XVCPU=0 RDTSC_USER_WORK=0
 #
 # 2026-11-14, after job aa879b03 (the platform's plugin set, upstream al-khaser) failed both
 # checks. 14011: the guest moved the thread from vCPU 1 to vCPU 3 inside the first of the ten
@@ -14,9 +16,12 @@ pure                     RDTSC_USER_PURE=1
 # on Windows 11 (ten NtClose(0) in that trace), so Locky's second pair has DRAKVUF's exits in
 # it and got the fixed step, as its first did.
 # A program read continues the timeline of the vCPU its thread came from:
-xvcpu                    RDTSC_USER_XVCPU=1
-# and a close pair in a Windows executable returns its own run time, exits between or not:
-xvcpu_work               RDTSC_USER_XVCPU=1 RDTSC_USER_WORK=1
+xvcpu                    RDTSC_USER_WORK=0
+# and a close pair in a Windows executable returns its own run time, exits between or not: the
+# baseline since 2026-11-15. Timing checks, 6 tests (alkhaser-search/20261115-175722): this
+# clean in 12 runs of 12; Locky detected in 11 of 12 with both off, in 12 of 12 with
+# RDTSC_USER_XVCPU alone. 14011 passed in all three: the move job aa879b03 caught did not happen
+# under the search's plugin sets
 #
 # Only the timing checks, a test in minutes instead of half an hour:
 #   ALKHASER_ARGS='--check TIMING_ATTACKS --sleep 1' DRAKVUF_TIMEOUT=300 TESTS=6 ./alkhaser_search.sh

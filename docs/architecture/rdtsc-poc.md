@@ -108,8 +108,8 @@ detects.
   hardware the second interval is a system call against a read of the PEB,
   and the check passes there; under DRAKVUF the system call is trapped, the
   pair has exits in it, and neither the fixed step nor `RDTSC_USER_PURE`
-  gives it its length. `RDTSC_USER_WORK` (in the patch, **off**, never
-  booted) returns a close pair's run time less the cost of each exit, at most
+  gives it its length. `RDTSC_USER_WORK` (in the patch, **on since
+  2026-11-15**) returns a close pair's run time less the cost of each exit, at most
   2000 cycles, in Windows executables only: the red pill's SIDT on Linux has
   the kernel's UMIP emulation and its exits between the reads, and must stay
   under 100.
@@ -120,12 +120,19 @@ detects.
   rest are 0.03 ms apart: one pair of real length, and the check's mean went
   over its 1000 cycles. The same check passed in the searches of
   2026-11-02; under the platform's full plugin set the guest moves threads
-  more. `RDTSC_USER_XVCPU` (in the patch, **off**, never booted) lets a
+  more. `RDTSC_USER_XVCPU` (in the patch, **on since 2026-11-15**) lets a
   program read that is not close on its own vCPU continue the timeline of
   the domain's last program read, when another vCPU made it for the same CR3
   within 6M host cycles. Two threads of one process timing themselves on two
   vCPUs can then share a timeline for as long as `RDTSC_USER_LAG_MAX` allows.
-  `evasion-tests/variants/alkhaser.txt` has both as variants to measure.
+  **Measured 2026-11-15** (al-khaser search, timing checks only, 6 tests of
+  `dev-syscalls` and `dev-all` each, `alkhaser-search/20261115-175722`): with
+  both, clean in 12 runs of 12; with both off, Locky detected in 11 of 12;
+  with `RDTSC_USER_XVCPU` alone, in 12 of 12. 14011 passed in all three, so
+  this run shows `RDTSC_USER_WORK` fixing Locky, not `RDTSC_USER_XVCPU`
+  fixing the move job `aa879b03` caught. Both made the default then
+  (operator). **Not yet measured: the Linux red pill with
+  `RDTSC_USER_XVCPU` on** (`variants/rdtsc.txt`, `xvcpu_off`).
 - **A program timing up to ~0.33 ms of its own work with RDTSC sees almost no
   time pass**, and a busy wait on RDTSC runs up to 10 ms late. Compression
   cannot tell a red pill from a short benchmark.

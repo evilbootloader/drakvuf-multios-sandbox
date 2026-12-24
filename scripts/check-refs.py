@@ -88,9 +88,12 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 
 _SKIP_SCHEME = ("http://", "https://", "mailto:", "ftp://", "#")
 
-# Directories with nothing worth checking, or nothing we own.
+# Directories with nothing worth checking, or nothing we own. `audits` holds
+# local, git-ignored security-audit output whose `path:line` references are
+# pinned to the audited commit, not to the working tree, so they go stale by
+# design.
 _PRUNE = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache",
-          "build", "dist", ".mypy_cache"}
+          "build", "dist", ".mypy_cache", "audits"}
 
 
 def _submodule_paths() -> frozenset[Path]:

@@ -9,6 +9,9 @@ baseline
 # Exit-free pairs return the guest's own work. The red pill's pair has SIDT's exit in it, so
 # expected unchanged
 pure                     RDTSC_USER_PURE=1
+# RDTSC_USER_XVCPU is on since 2026-11-15 (variants/alkhaser.txt) and applies to Linux programs
+# too; RDTSC_USER_WORK is Windows executables only. The baseline without it, as measured above:
+xvcpu_off                RDTSC_USER_XVCPU=0
 #
 # Scaling the run-time window and the hidden-time cap to another TSC rate (README.md, "TSC
 # rate"). The shipped values are 1M and 30M cycles at a ~3 GHz TSC, about 0.33 ms and 10 ms. For

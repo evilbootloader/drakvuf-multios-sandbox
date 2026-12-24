@@ -563,7 +563,6 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
             report.append({**entry, "skipped": "no code of the program in the dump"})
             continue
         located = locate(image, data, flirt_dir, yara_dir, listing)
-        print(located)
         # The minidump can omit Rust identifier strings present in the
         # original executable, which we already matched to this dump.
         is_rust = image.toolchain == "rust" or bool(own and own.toolchain == "rust")
