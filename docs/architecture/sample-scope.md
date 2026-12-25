@@ -530,6 +530,10 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   for the parts of `A.*B.*C` one after the other. For a new pattern: no
   repeated group (`(?:\S+\s+)*`) before the last `.*`, no `|` outside a
   group, and a line for it in `HOSTILE` of `test_command_patterns.py`.
+- **Six Windows command and path patterns too**, among them the two Defender
+  ones that began with `.*` under `re.search`: 2.5 s for each string of
+  64 K characters. Other upstream patterns are still quadratic; the time
+  limit is what holds those.
 - **`similarity_match` disabled by default**: it needs a family database that
   is not here and raised on every job.
 - **`write_keys` needs a write.**

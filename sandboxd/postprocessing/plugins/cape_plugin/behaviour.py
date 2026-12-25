@@ -24,7 +24,7 @@ from .api_kernel import (
 )
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
-from .incomplete import module_failed
+from .incomplete import module_failed, note
 from .api_tables import category as api_category
 from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
@@ -2025,6 +2025,12 @@ class _UniqueList:
         """The backing list, for serialisation at the reporting boundary."""
         return self._items
 
+#: Characters of a command in `executed_commands`. Windows runs none longer (32,767
+#: with its NUL); what a sample hands to ShellExecuteExW, or a Linux program to an
+#: exec, can be longer, and dozens of signatures go over each of these with `re`.
+MAX_COMMAND_CHARS = 32767
+
+
 class Summary:
     """Generates summary information."""
 
@@ -2045,6 +2051,8 @@ class Summary:
         self.started_services = _UniqueList()
         self.created_services = _UniqueList()
         self.executed_commands = _UniqueList()
+        # How many calls named a command longer than is kept
+        self.commands_cut = 0
         self.resolved_apis = _UniqueList()
         self.options = options
         self._names = options.file_names
@@ -2106,6 +2114,9 @@ class Summary:
         """`value` into one of the lists once, and into the current
         process's copy of it once -- a file two processes wrote is each
         one's."""
+        if target is self.executed_commands and value and len(value) > MAX_COMMAND_CHARS:
+            value = value[:MAX_COMMAND_CHARS]
+            self.commands_cut += 1
         if value not in target:
             self._filtering_helper(target, value)
         name = self._list_names.get(id(target))
@@ -3948,6 +3959,10 @@ class BehaviorAnalysis(Processing):
             except Exception as e:
                 log.exception('Failed to run partial behavior class "%s" due to "%s"', instance.key, e)
                 module_failed(self.results, f"behavior.{instance.key}", e)
+            if getattr(instance, "commands_cut", 0):
+                note(self.results, "commands in the summary, and what signatures look for in them",
+                     "a command is longer than is kept of one (characters); the trace has all of it",
+                     MAX_COMMAND_CHARS, instance.commands_cut)
 
         for instance in instances:
             if isinstance(instance, Summary):
