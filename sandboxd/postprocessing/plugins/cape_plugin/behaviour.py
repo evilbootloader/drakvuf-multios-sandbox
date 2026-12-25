@@ -2311,6 +2311,7 @@ class Summary:
 
     _LINUX_FILE_RENAME = frozenset(("rename", "renameat", "renameat2"))
     _LINUX_FILE_LINK = frozenset(("link", "linkat"))
+    _LINUX_FILE_SYMLINK = frozenset(("symlink", "symlinkat"))
 
     # The device of the volume Windows is on (`\\Device\\HarddiskVolume2`),
     # from the processes' image paths: BehaviorAnalysis.run sets it per run.
@@ -2339,7 +2340,10 @@ class Summary:
         `newname` (the record's `newpath`) the new one; hooked at the VFS
         function, a rename's FileName is the new name and `old_name` the old
         one, a link's FileName the file linked to and `link_name` the new
-        name. A call that failed touched the file and changed nothing.
+        name. A symlink's `newname` is the link, and its FileName the text in
+        it, which is no file the call touched; hooked at the VFS function its
+        FileName is the link. A call that failed touched the file and changed
+        nothing.
 
         **A file the process tried to read and could not is in the read
         list** (2026-11-14, operator): an open that failed and was not to
@@ -2363,6 +2367,8 @@ class Summary:
         if api in self._LINUX_FILE_LINK:
             new = self.get_argument(call, "link_name") or new
             return [(new, ("write_files",))] if isinstance(new, str) and new and not failed else []
+        if api in self._LINUX_FILE_SYMLINK and isinstance(new, str) and new:
+            return [(new, () if failed else ("write_files",))]
         if api in self._LINUX_FILE_PROBE:
             return [(filename, ("read_files",) if failed else ())]
         if failed and api in self._LINUX_FILE_READ:
@@ -2412,10 +2418,12 @@ class Summary:
                 if isinstance(path, str) and path:
                     self._note_file(process, self._dos_name(path), (kind,))
             return
-        if not isinstance(filename, str) or not filename:
-            return
         if self._linux:
-            for path, kinds in self._linux_files(call, filename, api):
+            # Without a FileName too: linkat(fd, "", ..., AT_EMPTY_PATH) names
+            # its file by the descriptor, and what it writes is `newname`
+            for path, kinds in self._linux_files(call, filename if isinstance(filename, str) else "", api):
+                if not path:
+                    continue
                 if "write_files" in kinds:
                     m = self._LINUX_SERVICE_FILE.match(path)
                     if m:
@@ -2425,6 +2433,8 @@ class Summary:
                 if not path.startswith(self._LINUX_EXCLUDED) or (
                         "delete_files" in kinds and path.startswith("/var/log/")):
                     self._note_file(process, path, kinds)
+            return
+        elif not isinstance(filename, str) or not filename:
             return
         else:
             # `\??\HGFS`, `\??\VBoxMiniRdrDN`, `\??\PhysicalDrive0`: a device
