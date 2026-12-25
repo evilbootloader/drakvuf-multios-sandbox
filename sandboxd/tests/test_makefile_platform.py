@@ -6,6 +6,7 @@ systemctl that does what the real one does with a running unit.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
 
 SYSTEMCTL = """#!/bin/sh
+PATH=/usr/bin:/bin
 cd "$(dirname "$0")/.."
 now= ; for word in "$@"; do [ "$word" = --now ] && now=1; done
 start() { cp unit running; }
@@ -41,9 +43,12 @@ def test_the_api_runs_the_deployed_code_afterwards(tmp_path, before):
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "systemctl").write_text(SYSTEMCTL)
     (tmp_path / "bin" / "systemctl").chmod(0o755)
+    if not os.access(tmp_path / "bin" / "systemctl", os.X_OK):
+        pytest.skip("no file in the temporary directory can be run here (noexec): set TMPDIR")
     (tmp_path / "file").write_text("new")
     (tmp_path / "unit").write_text("old")
     if before:
         (tmp_path / "running").write_text(before)
-    subprocess.run(["bash", "-c", recipe()], check=True, timeout=60, env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin"})
+    # Nothing else on PATH: where files in tmp_path cannot be run (noexec), the shell would go on to the real systemctl
+    subprocess.run([shutil.which("bash"), "-c", recipe()], check=True, timeout=60, env={"PATH": f"{tmp_path}/bin"})
     assert (tmp_path / "running").read_text() == "new"
