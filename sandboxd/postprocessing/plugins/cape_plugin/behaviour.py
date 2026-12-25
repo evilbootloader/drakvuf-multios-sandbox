@@ -2468,6 +2468,8 @@ class Summary:
                 kinds = tuple(k for k, names in (("write_files", self._WIN_FILE_ACCESS_WRITE),
                                                  ("read_files", self._WIN_FILE_ACCESS_READ))
                               if any(access & DESIRED_ACCESS[n] for n in names))
+                if _opens_to_delete(call):
+                    kinds += ("delete_files",)
                 # filetracer prints every object NtCreateFile opens; a file
                 # has a drive (or is a UNC or device path under \Device).
                 if len(filename) < 3 or filename[1] != ":":
@@ -2615,6 +2617,10 @@ class Summary:
                 self._handle_registry(call, process)
             if canonical(name) in ("NtCreateMutant", "NtOpenMutant"):
                 self._handle_mutex(call, process)
+            # filetracer has no record of it, and apimon none of a call that
+            # went past ntdll
+            if name == "NtDeleteFile" and not _call_failed(call):
+                self._handle_DeleteFile(call, process)
             return
 
         api = call["api"]
@@ -3053,6 +3059,10 @@ class Enhanced:
         if "filetracer" in sources:
             out.extend(self._file_events(call))
         name = canonical(call.get("syscall") or call.get("api") or "")
+        if call.get("syscall") == "NtDeleteFile" and not _call_failed(call):
+            path = _call_argument(call, "FileName")
+            if isinstance(path, str) and path:
+                out.append(("delete", "file", {"file": self._names.listed(path)}))
         if "procmon" in sources and name in ("NtCreateUserProcess", "NtCreateProcessEx", "do_execveat_common") \
                 and call.get("status") is not False:
             command = _call_argument(call, "CommandLine") or _call_argument(call, "ImagePathName")
@@ -3106,11 +3116,15 @@ class Enhanced:
             return [("read", "file", {"file": filename})]
         if service == "NtSetInformationFile" and _file_deleted(call):
             return [("delete", "file", {"file": filename})]
-        if service == "NtCreateFile" and _parse_int(call.get("information")) == self._FILE_CREATED:
-            options = _parse_int(_call_argument(call, "CreateOptions")) or 0
-            if options & CREATE_OPTIONS["FILE_DIRECTORY_FILE"]:
-                return [("create", "dir", {"file": filename})]
-        return []
+        out = []
+        if service in ("NtCreateFile", "NtOpenFile"):
+            options = _parse_int(_call_argument(call, "CreateOptions") or _call_argument(call, "OpenOptions")) or 0
+            directory = options & CREATE_OPTIONS["FILE_DIRECTORY_FILE"]
+            if directory and service == "NtCreateFile" and _parse_int(call.get("information")) == self._FILE_CREATED:
+                out.append(("create", "dir", {"file": filename}))
+            if _opens_to_delete(call):
+                out.append(("delete", "dir" if directory else "file", {"file": filename}))
+        return out
 
     @staticmethod
     def _event_key(process, event):
@@ -3593,6 +3607,24 @@ def _call_argument(call, name):
 # CreateHardLink's, after which the file has both names
 _WIN_RENAMES = frozenset(("FileRenameInformation", "FileRenameInformationEx"))
 _WIN_LINKS = frozenset(("FileLinkInformation", "FileLinkInformationEx"))
+
+
+def _call_failed(call):
+    """Whether the call is known to have failed: its own outcome, or the
+    `Status` filetracer read at the return of an open, which a trace without
+    returns has too."""
+    status = _parse_int(_call_argument(call, "Status"))
+    return call.get("status") is False or (status is not None and (status & 0xFFFFFFFF) >= 0x80000000)
+
+
+def _opens_to_delete(call):
+    """Whether an NtCreateFile or NtOpenFile opened its file to be deleted when
+    the last handle closes (FILE_FLAG_DELETE_ON_CLOSE): no other call says so."""
+    options = str(_call_argument(call, "CreateOptions") or _call_argument(call, "OpenOptions") or "")
+    value = _parse_int(options)
+    if value is None:
+        value = flags_to_int(options, CREATE_OPTIONS) or 0
+    return bool(value & CREATE_OPTIONS["FILE_DELETE_ON_CLOSE"]) and not _call_failed(call)
 
 
 def _file_deleted(call):
