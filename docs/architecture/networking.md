@@ -487,9 +487,11 @@ later, a tunnel or a second NIC, would have reached the listeners (review L-2).
 
 #### `tor`: one process for each VLAN
 
-Since 2026-12-25. **The tests of the rules and of the teardown ran in the
-development container; no tor has run this way yet.** What is said below about
-tor itself is marked where it was measured.
+Since 2026-12-25. **Tested in a VM with real tor processes (0.4.9.11), the
+shipped unit, rules and `sandboxd/tor.py`, and two network namespaces for the
+clones, without a connection to the Tor network.** Before: a clone connected
+through the address another one's lookup had made. After: 44 checks, none
+failed. Not yet run with a real clone and the real network.
 
 tor answers a lookup of a `.onion` name with an address from `10.192.0.0/10`
 and maps that address back to the name for whoever connects to it. The map
@@ -508,10 +510,12 @@ restarted by `sandboxd` (`sandboxd/tor.py`):
 | When | What | Who waits |
 |---|---|---|
 | the daemon starts, after the sweep | every VLAN's is restarted. A daemon that died left its last jobs' names behind, and nothing says where | the start, 1 restart per VLAN |
-| a job asks for `tor` | its VLAN's is used as it is if it was restarted in the last half hour, nobody used it since, and it accepts connections. If not, it is restarted first | the job, before the guest's network is configured |
+| a job asks for `tor` | its VLAN's is used as it is if it was restarted in the last half hour, nobody used it since, and it listens. If not, it is restarted first | the job, before the guest's network is configured |
 | that job's clone is gone | restarted, before the VLAN is given back. Not after a job in another mode | the job, before it collects its results |
 
-A restart returns when tor has its ports open. tor then connects to its network
+A restart returns when tor has its ports open and one lookup of an ordinary name
+was sent to it, without which a refused connection ends it (TROUBLESHOOTING,
+"tor dies with signal 11"). tor then connects to its network
 by itself, while the next clone is made, and holds a connection that comes
 sooner. How long that takes with the kept directory is **not measured**; tor
 gives a held connection 120 seconds. The half hour is because tor gives up its
@@ -527,7 +531,7 @@ from the VLAN's number, and the check at the launch asks about that VLAN only.
 The other modes go on working on the VLAN.
 
 **What the exit list says.** `tor` is offered when at least one VLAN's tor could
-be restarted and accepts connections. A Dom0 that has only the one tor of
+be restarted and listens. A Dom0 that has only the one tor of
 before (`tor.service`, port 9040) does **not** offer `tor`; the log has
 `Unit drakvuf-tor@1.service not found` and says that `make sandboxd` installs it.
 

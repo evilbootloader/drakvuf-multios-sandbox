@@ -11,6 +11,8 @@ import dataclasses
 import logging
 import re
 import shutil
+import socket
+import struct
 import subprocess
 from pathlib import Path
 
@@ -323,3 +325,60 @@ def test_no_other_mode_leads_to_a_tor(exit_):
     named = {p for vlan in VLANS for p in ports(vlan).values()}
     for argv in argv_apply(7, exit_):
         assert not named & set(argv), argv
+
+
+# --- a tor that a refused connection would end ------------------------------
+#
+# tor 0.4.9.11 dies when the first connection it gets is one it refuses: one to a private address, which sandboxd's own
+# check from 127.0.0.1 was, or to a .onion address nobody looked up.
+
+def listen(address: str) -> socket.socket:
+    s = socket.create_server((address, 0))
+    s.settimeout(0.3)
+    return s
+
+
+def test_the_check_does_not_connect():
+    with listen("0.0.0.0") as s:
+        assert egress.listener_ready(s.getsockname()[1])
+        with pytest.raises(TimeoutError):
+            s.accept()
+
+
+def test_the_check_wants_a_listener_that_a_redirect_reaches():
+    """A REDIRECT leads to the VLAN interface's address, so one on loopback alone would refuse every clone."""
+    with listen("127.0.0.1") as s:
+        assert not egress.listener_ready(s.getsockname()[1])
+    with listen("0.0.0.0") as s:
+        port = s.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port)) as c:
+            assert not egress.listener_ready(c.getsockname()[1]), "a connected socket is no listener"
+    assert not egress.listener_ready(port), "closed again"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
+def test_each_tor_gets_a_lookup_before_a_clone_can_reach_it():
+    """The unit's own command, as systemd hands it to the shell. An ordinary name: a .onion one makes tor no stream."""
+    shell, flag, command = re.fullmatch(r"(/bin/bash) (-c) '(.*)'", unit()["ExecStartPost"]).groups()
+    for vlan in (1, 9, MAX_VLAN):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("127.0.0.1", int(ports(vlan)["udp"])))
+            s.settimeout(5)
+            subprocess.run([shell, flag, command.replace("\\\\", "\\").replace("$$", "$").replace("%i", str(vlan))], check=True)
+            data = s.recv(600)
+            s.settimeout(0.2)
+            with pytest.raises(TimeoutError):
+                s.recv(600)                         # one datagram, not one for each piece of it
+        assert struct.unpack(">HHHHH", data[2:12]) == (0x0100, 1, 0, 0, 0), "one question, recursion wanted"
+        labels, at = [], 12
+        while data[at]:
+            labels.append(data[at + 1:at + 1 + data[at]].decode())
+            at += 1 + data[at]
+        assert data[at + 1:] == struct.pack(">HH", 1, 1)
+        assert len(labels) >= 2 and labels[-1] not in ("onion", "exit", "local", "localhost"), labels
+
+
+def test_no_tor_goes_dormant():
+    """A dormant one has no directory and no circuit when a job comes, and a restart does not wake it."""
+    options = dict(line.split(None, 1) for line in (AUTOMATION / "torrc").read_text().splitlines() if line and line[0] != "#")
+    assert options.get("DormantTimeoutEnabled") == "0"

@@ -872,28 +872,54 @@ accepts it (Dom0, 2026-11-12). Since 2026-12-25 every VLAN has a tor of its own
 that nobody uses between its jobs, so `sandboxd` restarts one that is older than
 half an hour when a job asks for it (`REFRESH_AFTER` in `sandboxd/tor.py`),
 before the guest's network is configured. How long tor had is in its log:
-`vlan <n>: its tor goes to a job <seconds> s after its restart`. **Unmeasured**:
-whether either removes the wait. If not, the next option is a warm-up through
-`DNSPort` before the sample launches.
+`vlan <n>: its tor goes to a job <seconds> s after its restart`. Since then
+each tor also gets one lookup as it starts, which makes it build a circuit, and
+never goes dormant. **Unmeasured**: whether any of this removes the wait.
 
-### tor logs `Possible loop in your NAT rules?` once per job
+### tor dies with signal 11, or logs `Possible loop in your NAT rules?`
 
-**Symptom.** `journalctl -u drakvuf-tor@<vlan>` (`tor@default` until 2026-12-25)
-shows, about once per analysis:
+**Symptom.** The tor's journal (`journalctl -u 'drakvuf-tor@*'`, `tor@default`
+until 2026-12-25) has the first line, and often the others right after it:
 
 ```
 Rejecting request for anonymous connection to private address [scrubbed] on a TransPort or NATDPort.  Possible loop in your NAT rules?
+Tor 0.4.9.11 died: Caught signal 11
+tor@default.service: Main process exited, code=dumped, status=6/ABRT
 ```
 
-**Cause.** sandboxd's own listener probe, `egress.listener_ready`. It opens a
-plain TCP connection to that tor's port on `127.0.0.1` at startup and at each launch
-before offering `tor`. tor asks the kernel for that connection's original
-destination, gets `127.0.0.1`, and refuses it as private. The timestamps
-matched one per job on 2026-11-10 and 11-11.
+**Not a NAT loop.** The first line is tor refusing a connection to a private
+address. It is harmless by itself.
 
-**Not a NAT loop, and nothing to fix.** The probe only needs the connection
-accepted, and it was. A clone's redirected connection carries its real
-destination and is not refused this way.
+**Cause of the crash.** A fault in tor. It makes its list of waiting streams
+(`pending_entry_connections`) with the first stream it takes. When a stream that
+it *refuses* comes before that, closing it reads the list that does not exist
+yet (`connection_ap_about_to_close`, `connection_edge.c:1125`). 0.4.9.18 has the
+same code. Refused are connections to a private address, and to an address in
+`10.192.0.0/10` that no `.onion` lookup made.
+
+Two things did that here. `sandboxd`'s own check whether tor was up connected
+from `127.0.0.1`, which is private. And a sample can: its connections go to tor
+whatever their address. A tor that is dormant, or was when it was stopped, stays
+in this state until its first real stream: on Dom0 for days. Its journal has 17
+such ends between 2026-11-02 and 12-22, each after the first line above.
+systemd started tor again each time, and the jobs' other connections were lost.
+
+**Fix (2026-12-25).** The check reads the kernel's list of sockets and connects
+to nothing (`egress.listener_ready`). `drakvuf-tor@.service` sends each new tor
+one ordinary lookup before a clone can reach it (`ExecStartPost`), and
+`automation/torrc` keeps tor from going dormant. In a VM, tor 0.4.9.11, 15
+connections of each kind, each to a tor that had just started:
+
+| Connection | ended tor before | after |
+|---|---|---|
+| from Dom0 itself, closed at once or held (the old check) | 30 of 30 | 0 of 30 |
+| from the clone to a private address or its gateway | 45 of 45 | 0 of 45 |
+| from the clone to a `.onion` address nobody looked up | 15 of 15 | 0 of 15 |
+| from the clone to a public address | 0 of 30 | 0 of 30 |
+
+If it comes back, look whether the unit still has its `ExecStartPost`. What is
+left is the moment between tor's start and that lookup, which a clone can only
+meet when its own tor ended during the job and was started again.
 
 ### `sandboxd` does not offer `tor`, or a job that asked for it ran `offline`
 

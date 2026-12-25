@@ -343,8 +343,12 @@ OFFLINE_EXIT = Exit(
 )
 
 
-def listener_ready(port: int, *, host: str = "127.0.0.1",
-                   timeout: float = 2.0) -> bool:
+#: The kernel's lists of TCP sockets, and the state LISTEN in them.
+_TCP_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
+_LISTEN = "0A"
+
+
+def listener_ready(port: int) -> bool:
     """Is something accepting connections on this port right now?
 
     **The check that stops a redirect mode becoming a black hole.** Installing
@@ -354,24 +358,30 @@ def listener_ready(port: int, *, host: str = "127.0.0.1",
     sample that was blocked, and worse than a sample that had no network at
     all. At least `offline` is honest about it.
 
-    A TCP connect rather than parsing `ss` or `systemctl is-active`: it asks
-    the question the rules actually depend on. tor can be running, enabled and
-    healthy while bound to the wrong address, and a unit-file check would call
-    that fine.
+    The kernel's list of listening sockets rather than `systemctl is-active`:
+    it answers the question the rules actually depend on. tor can be running,
+    enabled and healthy while bound to the wrong address, and a unit-file check
+    would call that fine. A REDIRECT leads to the VLAN interface's own address,
+    so only a listener on every address counts.
 
-    127.0.0.1 because the listener binds 0.0.0.0, so loopback proves it is up
-    without depending on any VLAN interface existing yet -- this runs at
-    startup, before a clone has ever been built.
+    **It does not connect, because that ended tor.** Until 2026-12-25 this
+    opened a connection from 127.0.0.1. tor refuses a private destination, and
+    tor 0.4.9.11 dies of a refusal that comes before its first real stream
+    (docs/TROUBLESHOOTING.md, "tor dies with signal 11"): the check that asked
+    whether tor was up could take it down. Dom0's tor died so 17 times between 2026-11-02 and
+    12-22.
     """
-    import socket
-
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        # Refused, unreachable, or timed out. All mean the same thing for this
-        # decision: do not offer the mode.
-        return False
+    for table in _TCP_TABLES:
+        try:
+            with open(table) as f:
+                rows = [line.split() for line in f][1:]
+        except OSError:
+            continue            # no IPv6 in this kernel
+        for row in rows:
+            address, _, number = row[1].partition(":")
+            if row[3] == _LISTEN and int(number, 16) == port and not int(address, 16):
+                return True
+    return False
 
 
 #: How stale a WireGuard handshake may be before the tunnel counts as down.
@@ -390,8 +400,8 @@ def argv_tunnel_handshakes(interface: str) -> list[str]:
 
     An interface can be UP with no peer reachable behind it -- exactly the
     state that would send a clone's traffic into a hole while the report said
-    `routed`. Same reasoning as `listener_ready` being a TCP connect rather
-    than `systemctl is-active`.
+    `routed`. Same reasoning as `listener_ready` reading the kernel's sockets
+    rather than `systemctl is-active`.
     """
     return ["wg", "show", interface, "latest-handshakes"]
 

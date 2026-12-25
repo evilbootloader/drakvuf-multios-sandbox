@@ -84,9 +84,18 @@ ExitRelay 0
 # with no activity at all, have not been observed yet. Since 2026-12-25 every
 # job gets a tor that nobody has used since its restart, so sandboxd restarts
 # it again at the launch when that was over half an hour ago
-# (sandboxd/tor.py, REFRESH_AFTER). If a clone's first connection still waits,
-# a warm-up probe through DNSPort before launch is the next option.
+# (sandboxd/tor.py, REFRESH_AFTER), and drakvuf-tor@.service asks each tor for
+# one name as it starts, so that it builds a circuit before a clone needs one.
 CircuitsAvailableTimeout 24 hours
+
+# Never dormant.
+#
+# After 24 hours without a client tor stops building circuits and fetching the
+# directory, and a restart does not wake it: the state file says how it was. A
+# Dom0 without `tor` jobs for a day then gave its next one a tor that had to
+# begin with the directory (Dom0's journal has "Tor is no longer dormant" at the
+# first connection of each of ten starts between 2026-12-04 and 12-22).
+DormantTimeoutEnabled 0
 
 # Log to syslog at notice. Enough to see circuits built and exits chosen --
 # which is what makes "the sample could not connect" distinguishable from

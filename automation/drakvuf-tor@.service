@@ -41,6 +41,18 @@ User=debian-tor
 # network-setup.sh. /dev/null: the distribution's defaults file is about the
 # distribution's instance (its DataDirectory, its control socket).
 ExecStart=/bin/sh -c 'exec /usr/bin/tor --defaults-torrc /dev/null -f /etc/tor/drakvuf.torrc --DataDirectory /var/lib/drakvuf-tor/%i --TransPort 0.0.0.0:$$((19000 + %i)) --DNSPort 0.0.0.0:$$((19500 + %i))'
+
+# One lookup through the new tor's own DNSPort, before `systemctl restart`
+# returns and before any clone can reach it. tor makes its list of waiting
+# streams with the first one it takes, and 0.4.9.11 (0.4.9.18 has the same code)
+# dies of a NULL pointer when a stream it REFUSES comes first: one to a private
+# address, or to an address of the .onion range that nobody looked up. A sample
+# that looks around its network does exactly that. 90 of 90 such connections
+# ended a new tor in a VM (2026-12-25; docs/TROUBLESHOOTING.md, "tor dies with
+# signal 11"). Here and not in sandboxd, because systemd starts a tor again by
+# itself. An ordinary name: a .onion one is answered from the map, makes no
+# stream and stays in the map. It also has tor build a circuit at once.
+ExecStartPost=/bin/bash -c 'printf "\\x4e\\x56\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01" > /dev/udp/127.0.0.1/$$((19500 + %i))'
 TimeoutStartSec=30
 TimeoutStopSec=10
 
