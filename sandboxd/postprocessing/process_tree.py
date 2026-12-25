@@ -399,6 +399,23 @@ def _text(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
+# What the kernel starts a console host with, and what is there once the handle
+# it is to use exists in the new process (seen 2026-12-25 at each of 11, Windows
+# 10). g_strescape'd, as in the records.
+_CONSOLE_HOST = r"\\\\\?\?\\\\[a-z]:\\\\windows\\\\system32\\\\conhost\.exe 0x"
+_CONSOLE_GIVEN = re.compile(_CONSOLE_HOST + "ffffffff( -forcev1)?", re.IGNORECASE)
+_CONSOLE_RUN = re.compile(_CONSOLE_HOST + "[0-9a-f]{1,8}( -forcev1)?", re.IGNORECASE)
+
+
+def _console_handle(process: Process, run: Optional[str]) -> bool:
+    """Whether `run` is the console host's own command line with its handle put
+    in, which Windows does to every one. Both texts are matched whole, so there
+    is no room in either for anything a creator might want to hide."""
+    return bool(run is not None and process.command_given is not None
+                and on_disk(process.image or process.procname) == "\\windows\\system32\\conhost.exe"
+                and _CONSOLE_GIVEN.fullmatch(process.command_given.strip()) and _CONSOLE_RUN.fullmatch(run.strip()))
+
+
 def _set_args(process: Process) -> None:
     process.args = split_commandline(process.command) if process.command else []
 
@@ -412,7 +429,10 @@ def parse_process_start_entry(pstree: ProcessTree, entry: Dict[str, Any]) -> Non
     process = pstree.get_process(entry["PID"])
     if process is None or process.command_run is not None:
         return
-    process.command_run = _text(entry.get("CommandLine"))
+    run = _text(entry.get("CommandLine"))
+    # The text it was made with stays: it is in every trace of before, and
+    # signatures know a console host by its 0xffffffff (lolbas.py)
+    process.command_run = process.command_given if _console_handle(process, run) else run
     process.command_unread = process.command_run is None
     _set_args(process)
 

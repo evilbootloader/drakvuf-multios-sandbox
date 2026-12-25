@@ -344,6 +344,40 @@ def test_an_ordinary_program_claims_nothing(tmp_path, image, command, old):
     assert commands(results)[-1] == (command.strip() or image) == executed(results)[-1]
 
 
+CONSOLE = "\\??\\C:\\Windows\\system32\\conhost.exe"
+CONSOLE_FILE = "\\Device\\HarddiskVolume2\\Windows\\System32\\conhost.exe"
+
+
+@pytest.mark.parametrize("ran", ("0x4", "0x4 -ForceV1", "0x1a8"))
+def test_a_console_host_with_its_handle_put_in_claims_nothing(tmp_path, ran):
+    """Windows writes the handle over the 0xffffffff of every one (each of 11 in a clone, 2026-12-25). The report has the text
+    it always had, by which signatures know a console host."""
+    def run(name, old):
+        trace = the_sample(old=old)
+        trace.create(SAMPLE, CHILD, CONSOLE, f"{CONSOLE} 0xffffffff -ForceV1", ran=f"{CONSOLE} {ran}", runs=CONSOLE_FILE)
+        trace.loads(CHILD)
+        results = trace.run(tmp_path / name)
+        assert not NEW_KEYS & set(process(results)) and not said(results)
+        return line(results), commands(results), executed(results)
+    assert run("new", False) == run("old", True)
+
+
+@pytest.mark.parametrize("image, given, ran", (
+    # It hosts a program: that is a command line someone wrote
+    (CONSOLE_FILE, f"{CONSOLE} 0xffffffff -ForceV1", f"{CONSOLE} --headless cmd.exe /c exit 3"),
+    (CONSOLE_FILE, f"{CONSOLE} 0xffffffff -ForceV1", f"{CONSOLE} 0x4 cmd.exe"),
+    (CONSOLE_FILE, f"{CONSOLE} 0xffffffff -ForceV1 & calc", f"{CONSOLE} 0x4"),
+    # Another program by that name
+    (f"{DESKTOP}\\conhost.exe", f"{CONSOLE} 0xffffffff -ForceV1", f"{CONSOLE} 0x4")))
+def test_any_other_change_to_a_console_hosts_command_line_is_shown(tmp_path, image, given, ran):
+    trace = the_sample()
+    trace.create(SAMPLE, CHILD, image, given, ran=ran, runs=image)
+    trace.loads(CHILD)
+    results = trace.run(tmp_path)
+    assert process(results)["created_command_line"] == given
+    assert line(results).split() == ran.split()
+
+
 def test_a_service_is_an_ordinary_program(tmp_path):
     trace = the_sample()
     trace.create(SERVICES_PID, 9000, SVCHOST, f"{SVCHOST} -k netsvcs -p -s BITS")
