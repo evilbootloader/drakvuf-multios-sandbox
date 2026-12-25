@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from sandboxd.postprocessing.plugins.cape_plugin import api_tables  # noqa: E402
 from sandboxd.tests.apimon_records import called  # noqa: E402
-from sandboxd.tests.test_cape_noise import SAMPLE, signed  # noqa: E402
+from sandboxd.tests.test_cape_noise import SAMPLE, created, signed  # noqa: E402
 from sandboxd.tests.test_cape_split import rec  # noqa: E402
 
 VICTIM = 4242
@@ -164,6 +164,19 @@ def test_a_program_that_reads_itself_and_then_another_file(tmp_path):
     other = opened_file(0x21, "NtCreateFile", "\\??\\C:\\Users\\u\\settings.ini", 0x2C0, CreateDisposition=1)
     found, _ = signed(tmp_path, own, other, read(0x22))
     assert "reads_self" not in found
+
+
+def test_the_console_s_icon_is_no_self_read(tmp_path):
+    """conhost.exe opens and reads its own file whenever a console program starts: the header, the sections, the icon."""
+    def icon(conhost):
+        return [created(0x20, 130, 140, conhost, f"{conhost} 0xffffffff -ForceV1"),
+                called(0x21, 140, "NtOpenFile", outputs={"FileHandle": 0x25C},
+                       resolved={"ObjectAttributes": ["FileName=\\??\\" + conhost]}),
+                called(0x22, 140, "NtReadFile", FileHandle=0x25C, Length=0x40,
+                       resolved={"FileHandle": ["FileName=\\Device\\HarddiskVolume2" + conhost[2:]]})]
+    assert "reads_self" not in signed(tmp_path, *icon("C:\\Windows\\System32\\conhost.exe"))[0]
+    # a program of that name elsewhere is not Windows'
+    assert "reads_self" in signed(tmp_path, *icon("C:\\Users\\u\\conhost.exe"))[0]
 
 
 def test_a_program_that_opens_itself_by_its_pid(tmp_path):
