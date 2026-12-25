@@ -2376,8 +2376,8 @@ class Summary:
         elif api in self._LINUX_FILE_READ:
             kinds = ("read_files",)
         elif api in self._LINUX_FILE_OPEN:
-            flags = _parse_int(self.get_argument(call, "flags")) or 0
-            if flags & (os.O_CREAT | os.O_TRUNC):
+            flags = call.get("open_flags")      # linux_paths.open_flags; None: may have been to write
+            if flags & (os.O_CREAT | os.O_TRUNC) if flags is not None else not failed:
                 kinds = ("write_files",)
             else:
                 # opened and read is the read's record; not opened is this one

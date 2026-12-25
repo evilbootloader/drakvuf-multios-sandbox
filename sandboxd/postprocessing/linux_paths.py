@@ -37,7 +37,7 @@ from .forkmap import ForkMap
 
 AT_FDCWD = -100
 AT_EMPTY_PATH = 0x1000
-O_CLOEXEC = 0o2000000
+O_WRONLY, O_CREAT, O_TRUNC, O_CLOEXEC = 0o1, 0o100, 0o1000, 0o2000000
 RESOLVE_IN_ROOT = 0x10
 F_DUPFD, F_DUPFD_CLOEXEC = 0, 1030
 CLONE_FS, CLONE_FILES, CLONE_NEWNS, CLONE_NEWUSER = 0x200, 0x400, 0x20000, 0x10000000
@@ -54,12 +54,12 @@ _NAMING = frozenset((
     "unlink", "rmdir", "mkdir", "chmod", "readlink", "chdir", "unlinkat", "mkdirat", "fchmodat", "faccessat",
     "readlinkat", "rename", "link", "renameat", "renameat2", "linkat"))
 _SYMLINKS = frozenset(("symlink", "symlinkat"))
-_OPENS = frozenset(("open", "openat", "openat2", "creat"))
+OPENS = frozenset(("open", "openat", "openat2", "creat"))
 _DUPS = frozenset(("dup", "dup2", "dup3"))
 _FCNTLS = frozenset(("fcntl", "fcntl64"))
 # The calls after which a name may start elsewhere: a reader that leaves
 # calls out must not leave these out
-STATE_CALLS = _OPENS | _DUPS | _FCNTLS | {"chdir", "fchdir", "close", "unshare", "setns", "pivot_root"}
+STATE_CALLS = OPENS | _DUPS | _FCNTLS | {"chdir", "fchdir", "close", "unshare", "setns", "pivot_root"}
 
 _PATH_TEXT = re.compile(r"^[\w./+\-@~ ,:#%()\[\]{}!^&']+$")
 
@@ -76,6 +76,20 @@ def number(value, bits: int = 32) -> Optional[int]:
         return None
     value &= (1 << bits) - 1
     return value - (1 << bits) if value >> (bits - 1) else value
+
+
+def open_flags(call: str, args: dict, kernel: Optional[dict] = None) -> Optional[int]:
+    """The O_* bits of an open, by the syscall plugin's record or filetracer's;
+    None when neither says, and then it may have been a write. openat2 has
+    them in a struct in the process's memory: filetracer's `how_flags`, where
+    it could read that. Its `flags`, before 2026-12-24, was the struct's
+    ADDRESS."""
+    kernel = kernel or {}
+    if call == "creat":
+        return O_CREAT | O_WRONLY | O_TRUNC
+    if call == "openat2":
+        return number(kernel.get("how_flags"), 64)
+    return number(args.get("flags", kernel.get("flags")), 64)
 
 
 def _absolute(path) -> Optional[str]:
@@ -259,9 +273,9 @@ class Paths:
         if call not in STATE_CALLS or (ret is not None and ret < 0):
             return
         task, kernel = self._task(pid, tid), kernel or {}
-        if call in _OPENS:
+        if call in OPENS:
             if ret is not None:
-                flags = number(args.get("flags", kernel.get("how_flags")), 64) or 0
+                flags = open_flags(call, args, kernel) or 0
                 task.fds[ret] = (_absolute(files.get("filename")), bool(flags & O_CLOEXEC))
         elif call == "chdir":
             task.fs.cwd = _absolute(files.get("filename"))

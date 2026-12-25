@@ -142,6 +142,9 @@ EVENT_ARGS: Dict[str, List[ArgSpec]] = {
     "open": [("name", "pathname", "path"), ("flags", "flags", "oflags"), ("mode", "mode", "mode")],
     "openat": [("dirfd", "dirfd", "fd"), ("name", "pathname", "path"),
                ("flags", "flags", "oflags"), ("mode", "mode", "mode")],
+    # the mode is in a struct, which filetracer reads (linux_paths.open_flags)
+    "openat2": [("dirfd", "dfd", "fd"), ("name", "filename", "path"),
+                ("flags", "how_flags", "oflags"), ("mode", "how_mode", "mode")],
     "creat": [("name", "pathname", "path"), ("mode", "mode", "mode")],
     "close": [("fd", "fd", "fd")],
     "chmod": [("filename", "pathname", "path"), ("mode", "mode", "mode")],
@@ -194,7 +197,7 @@ EVENT_ARGS: Dict[str, List[ArgSpec]] = {
 # Which file descriptor an event's `fd.*` fields describe: the one it
 # returned ("res"), or the one named by an argument.
 EVENT_FD = {
-    "open": "res", "openat": "res", "creat": "res", "memfd_create": "res",
+    "open": "res", "openat": "res", "openat2": "res", "creat": "res", "memfd_create": "res",
     "socket": "res", "accept": "res", "accept4": "res",
     "connect": "fd", "bind": "fd", "listen": "fd", "sendto": "fd",
     "sendmsg": "fd", "recvfrom": "fd", "recvmsg": "fd", "close": "fd",

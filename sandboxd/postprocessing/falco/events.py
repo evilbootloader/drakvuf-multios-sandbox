@@ -38,7 +38,7 @@ import orjson
 
 from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, unescape_drakvuf
 from ..forkmap import ForkMap
-from ..linux_paths import STATE_CALLS, Paths
+from ..linux_paths import OPENS, STATE_CALLS, Paths, open_flags
 from . import linux
 from .condition import UNKNOWN
 
@@ -634,6 +634,8 @@ class Trace:
                 args[target] = ft["FileName"]
             if isinstance(ft.get("newpath"), str) and "newpath" in args:
                 args["newpath"] = ft["newpath"]
+            if t == "openat2":
+                args.update((k, ft[k]) for k in ("how_flags", "how_mode") if k in ft)
         p = _Pending(t, rec.get("Syscall"), uid, float(rec.get("TimeStamp") or 0), tid,
                      proc.pid, proc, rec.get("ThreadName") or proc.comm,
                      _uid(rec.get("UserId")), args, files, ft)
@@ -754,15 +756,15 @@ class Trace:
         fd_info, fd_num = None, None
         self.paths.returned(p.pid, p.tid, t, p.args, res if isinstance(res, int) else None, p.files, p.kernel)
 
-        if t in ("open", "openat", "creat"):
-            flags = ints.get("flags", 0o1101 if t == "creat" else 0)
-            raw_path, path = p.args.get("pathname"), p.files.get("filename", "")
-            directory = bool(flags & linux.O_DIRECTORY)
+        if t in OPENS:
+            flags = open_flags(t, p.args, p.kernel)
+            raw_path, path = p.args.get("pathname", p.args.get("filename")), p.files.get("filename", "")
+            directory = bool((flags or 0) & linux.O_DIRECTORY)
             fd_info = FdInfo(name=path if path.startswith("/") else UNKNOWN,
                              nameraw=raw_path if isinstance(raw_path, str) else UNKNOWN,
                              typechar="d" if directory else "f",
                              type_="directory" if directory else "file",
-                             flags=flags, cloexec=bool(flags & linux.O_CLOEXEC))
+                             flags=flags, cloexec=bool((flags or 0) & linux.O_CLOEXEC))
             if isinstance(res, int):
                 fd_num = res if res >= 0 else -1
                 if res >= 0:

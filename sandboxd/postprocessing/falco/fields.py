@@ -226,7 +226,7 @@ def _open_flags(test: Callable[[int], bool]) -> Extractor:
         if ev.type not in ("open", "openat", "openat2", "creat"):
             return None
         info = ev.fd
-        if not isinstance(info, FdInfo):
+        if not isinstance(info, FdInfo) or info.flags is None:
             return UNKNOWN
         return test(info.flags)
     return get

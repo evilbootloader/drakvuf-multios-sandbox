@@ -40,7 +40,7 @@ import orjson
 
 from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
-from ...linux_paths import Paths, number
+from ...linux_paths import OPENS, Paths, named_by, number, open_flags
 from ...process_tree import Process, ProcessTree, split_commandline, split_linux_commandline, tree_from_log
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
@@ -834,31 +834,30 @@ class _LinuxEvidence:
                 if name is None or not isinstance(rec.get("PID"), int):
                     continue
                 for f in by_name.get(posixpath.basename(name), ()):
-                    if self._names(name, rec.get("Cwd"), f):
+                    if self._names(name, f):
                         out.setdefault(f, {}).setdefault(rec["PID"], float(rec.get("TimeStamp") or 0))
         return {f: sorted(who.items(), key=lambda w: w[1]) for f, who in out.items()}
 
     def _written_name(self, rec: dict) -> Optional[str]:
-        call, name = rec.get("Syscall"), rec.get("FileName")
-        if call in self._NAMES:
-            name = rec.get("newpath")
-        elif call in self._OPENS:
-            try:
-                if not int(str(rec.get("flags") or "0"), 0) & 3:        # O_WRONLY, O_RDWR
-                    return None
-            except ValueError:
+        call = rec.get("Syscall")
+        if call in self._OPENS:
+            flags = open_flags(call, rec, rec)
+            if flags is not None and not flags & 3:     # O_WRONLY, O_RDWR; not known, it may have been
+                return None
+        elif call in self._NAMES:
+            if not isinstance(rec.get("newpath"), str):
                 return None
         elif call not in self._WRITES:
             return None
-        return name if isinstance(name, str) else None
+        return named_by(rec) or None
 
     @staticmethod
-    def _names(name: str, cwd, path: str) -> bool:
-        """Whether `name`, as a call gave it, is `path`. A relative one whose
-        directory the trace does not have is compared by its end, and not
+    def _names(name: str, path: str) -> bool:
+        """Whether `name` (linux_paths.named_by) is `path`. One whose
+        directory the record does not say is compared by its end, and not
         with the guest's own programs."""
-        if name.startswith("/") or isinstance(cwd, str):
-            return posixpath.normpath(posixpath.join(str(cwd or "/"), name)) == path
+        if name.startswith("/"):
+            return name == path
         name = re.sub(r"\A(?:\.\./)+", "", posixpath.normpath(name))
         return path.endswith("/" + name) and not path.startswith(_SYSTEM_DIRS)
 
@@ -1454,8 +1453,9 @@ class _CallMerger:
     Linux: filetracer hooks the syscall entry and shares its EventUID; it is
     held until the syscall of that EventUID and attached to it, and libmon's
     record takes the syscall by `api_kernel.LIBC_SERVICES`. Each record that
-    names a file gets `Paths`, the names as linux_paths resolves them: here
-    alone every process's calls pass in the order they were made."""
+    names a file gets `Paths`, the names as linux_paths resolves them, and an
+    open its mode: here alone every process's calls pass in the order they
+    were made."""
 
     # Kernel-side records remembered per thread, for a wrapper to look back
     # through. CreateProcessInternalW issues its NtCreateUserProcess some
@@ -1493,6 +1493,8 @@ class _CallMerger:
         call, args, kernel = self._readings(rec)
         if isinstance(call, str):
             files = self.paths.entered(rec.get("PID"), rec.get("TID"), call, args, kernel)
+            if call in OPENS:
+                files["open_flags"] = open_flags(call, args, kernel)
             if files:
                 # On filetracer's record where there is one: an API's copy of
                 # it (_kernel_view) has them too
