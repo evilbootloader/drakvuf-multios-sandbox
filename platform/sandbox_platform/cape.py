@@ -103,6 +103,8 @@ Line = Annotated[str, BeforeValidator(_line)]
 
 #: The same where "" says something and nothing (None) says something else.
 MaybeLine = Annotated[str | None, BeforeValidator(lambda value: _line(value) if isinstance(value, str) else None)]
+#: A text as long as it is (`_cut` has cut it), None for anything else
+MaybeText = Annotated[str | None, BeforeValidator(lambda value: value if isinstance(value, str) else None)]
 #: A number, None for anything else
 MaybeCount = Annotated[int | None, BeforeValidator(_count)]
 
@@ -164,6 +166,28 @@ class Process(_Lenient):
     #: The program its creator said it was, where Windows ran another file;
     #: "" when the creator gave no name or had wiped it. None: the same file.
     claimed_path: MaybeLine = None
+    #: The command line its creator's memory had when the call returned, where
+    #: Windows had given the process another, or nobody can tell
+    claimed_command_line: MaybeText = None
+    #: The one Windows gave it, where that was replaced before the program ran
+    created_command_line: MaybeText = None
+    #: Its own could not be read: `command_line` is then "", which says nothing
+    command_line_unread: bool = False
+
+    @field_validator("command_line_unread", mode="before")
+    @classmethod
+    def _only_true(cls, value):
+        return value is True
+
+    @property
+    def command_line_doubt(self) -> str:
+        """What the tree's line says where the command line is not simply the
+        one the process was created with; "" for every ordinary process."""
+        if self.command_line_unread:
+            return "command line not known"
+        if self.created_command_line is not None:
+            return "command line replaced before it ran"
+        return "another command line claimed" if self.claimed_command_line is not None else ""
 
     @property
     def basename(self) -> str:

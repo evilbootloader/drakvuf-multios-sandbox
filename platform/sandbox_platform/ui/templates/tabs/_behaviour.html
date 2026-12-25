@@ -62,6 +62,7 @@
       {%- if p.seqid in report.roots %} <span class="chip" data-kind="sample">injected</span>{% endif %}
       {%- if p.seqid in report.followed_seqids %} <span class="chip" data-kind="followed">taken over</span>{% endif %}
       {%- if p.claimed_path is not none %} <span class="chip" title="{{ p.claimed_path }}">started {% if p.claimed_name %}as <span class="filename">{{ p.claimed_name }}</span>{% else %}without a name{% endif %}</span>{% endif %}
+      {%- if p.command_line_doubt %} <span class="chip">{{ p.command_line_doubt }}</span>{% endif %}
       {%- if p.command_line %} <code class="cmd" title="{{ p.command_line }}">{{ p.command_line }}</code>{% endif %}
       {%- if p.exit_code_str %} <span class="exit{% if p.exited_with_error %} error{% endif %}" title="0x{{ '%08x' | format(p.exit_code) }}">{{ p.exit_code_str }}</span>
       {%- elif p.ended %} <span class="exit">exited</span>{% endif %}

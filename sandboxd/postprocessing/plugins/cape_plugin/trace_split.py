@@ -39,7 +39,7 @@ import mslex
 import orjson
 
 from ....guests import TargetOs
-from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf
+from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf, unescape_glib
 from ...linux_paths import OPENS, Paths, named_by, number, open_flags
 from ...process_tree import (
     Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
@@ -56,6 +56,8 @@ TRACE_LOG = "trace.log"
 
 # The calls Windows procmon reports a new process at
 CREATIONS = ("NtCreateUserProcess", "NtCreateProcessEx")
+# ... and says what it was started with, when it begins to run. Not a call
+START = "ProcessStart"
 
 # The plugins `behaviour.JsonParser` turns into calls, with the order of two
 # records under one EventUID -- falco's (`falco/events.py::_KIND_RANK`): a
@@ -379,7 +381,7 @@ class _WindowsEvidence:
     # What every line with one of HINTS (or _TRANSFER_HINTS) has: most
     # lines fail these five tests and are spared the eleven
     COARSE = (b"Thread", b"Nt", b"Service", b"ptracemon", b"heuristic")
-    PROCMON = (b'"NtOpenProcess"', b'"NtOpenThread"', b'"NtCreateUserProcess"')
+    PROCMON = (b'"NtOpenProcess"', b'"NtOpenThread"', b'"NtCreateUserProcess"', b'"ProcessStart"')
     _CLOSE = re.compile(rb'"PID":\s*(\d+),.*"Method":\s*"NtClose".*"Handle":\s*"(0x[0-9a-fA-F]+)"')
 
     def __init__(self):
@@ -394,6 +396,9 @@ class _WindowsEvidence:
         # TID -> [first, last procmon line, PID]: whose thread it was, when
         self.threads: Dict[int, List[list]] = {}
         self.procmon_lines = 0
+        # PID of a process that has not begun to run -> (its creation, the
+        # creator's PID, TimeStamp, the program and command line it was read with)
+        self.starting: Dict[int, tuple] = {}
         self.finished = False
         # thread -> [call, TimeStamp, target PID or None, counted, by_thread's
         # answer for its handle]: entered; kept once counted, so apimon's
@@ -443,7 +448,24 @@ class _WindowsEvidence:
             if rec["NewPid"] not in (0, pid):
                 for name in ("NewProcessHandle", "NewThreadHandle"):
                     self._opened(pid, rec.get(name), rec["NewPid"])
+            # What the creator's memory says is its word (process_tree)
+            child = rec["ChildPid"] if isinstance(rec.get("ChildPid"), int) else None
+            if child is not None:
+                rec = {**rec, "NewPid": child, "ImagePathName": rec.get("ImagePathName") or rec.get("ChildImagePathName")}
+            if isinstance(rec.get("ChildCommandLine"), str):
+                rec["CommandLine"] = rec["ChildCommandLine"]
+            if child is not None:
+                self.starting[child] = (rec, pid, ts, self._ran(rec))
             self._created(rec, pid, ts)
+        elif method == START:
+            # Kept while it could not be read: a later record may have it
+            made = self.starting.pop(pid, None) if isinstance(rec.get("CommandLine"), str) else None
+            if made is not None:
+                # The program is the kernel's here, and the command line the
+                # one it runs with: another than it was created with, maybe
+                started = {**made[0], "ImagePathName": rec.get("ProcessName"), "CommandLine": rec["CommandLine"]}
+                if self._ran(started) != made[3]:
+                    self._created(started, made[1], made[2])
         elif method == "NtOpenThread" and rec.get("ClientID") == pid and isinstance(rec.get("UniqueThread"), int):
             handle = _hex(rec.get("ThreadHandle"))
             if handle:
@@ -582,6 +604,10 @@ class _WindowsEvidence:
         if before:
             how += " after " + " and ".join(sorted(before))
         self.transfers.append((pid, ts, target, how))
+
+    @staticmethod
+    def _ran(rec: dict) -> Tuple[str, str]:
+        return on_disk(rec.get("ImagePathName") or ""), rec.get("CommandLine") or ""
 
     def _created(self, rec: dict, pid: int, ts: float) -> None:
         """A creation: something a requester asks a broker through
@@ -1642,6 +1668,7 @@ def _header(proc: Process, os_: TargetOs, parent: Optional[Process]) -> dict:
         cmdline = (mslex.join(proc.args) if windows else shlex.join(proc.args)) if proc.args else ""
     except Exception:  # noqa: BLE001 - a name mslex will not quote is still a name
         cmdline = " ".join(proc.args)
+    claimed, replaced = proc.claimed_command, proc.replaced_command
     return {
         "Plugin": "__process__",
         "Seqid": proc.seqid,
@@ -1657,6 +1684,12 @@ def _header(proc: Process, os_: TargetOs, parent: Optional[Process]) -> dict:
         # The path its creator gave, where the kernel ran another file
         "ClaimedPath": proc.claimed,
         "CommandLine": cmdline,
+        # What its creator's memory said, the one it was created with and did
+        # not run with, and whether nobody could read its own
+        # (process_tree.Process.command)
+        "ClaimedCommandLine": unescape_glib(claimed) if claimed is not None else None,
+        "CreatedCommandLine": unescape_glib(replaced) if replaced is not None else None,
+        "CommandLineUnread": proc.command_unread,
         "TimeStamp": proc.ts_from or 0.0,
         # How it ended, as procmon saw it: the report's process facts
         "ExitTimeStamp": proc.ts_to,
@@ -1799,7 +1832,9 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
               and on_disk(prelude.injected_files.get(prelude.tree.processes[s].pid, "")) == on_disk(launch[0])}
     launcher = launch_seqids(
         ({"seqid": p.seqid, "parent_seqid": h["ParentSeqid"], "module_path": h["ModulePath"],
-          "process_name": h["ProcessName"], "command_line": h["CommandLine"]}
+          "process_name": h["ProcessName"],
+          # The launch's creator is sandboxd: its word is good where the process's own could not be read
+          "command_line": h["CommandLine"] or h["CommandLineUnread"] and h["ClaimedCommandLine"] or ""}
          for p, h in ((p, _header(p, os_, _parent_in(sample, p)))
                       for p in (prelude.tree.processes[s] for s in sorted(sample)))),
         *launch, shells) if shells else set()
@@ -1816,14 +1851,36 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     merger = _CallMerger(pairer, linux=os_ != TargetOs.WINDOWS, stats=stats)
     writers = _Writers(out_dir, os_, sample)
     # What procmon saw created, by the creation's EventUID
-    created = {p.evtid_from: p for p in prelude.tree.processes if p.image}
+    created = {p.evtid_from: p for p in prelude.tree.processes if p.evtid_from}
 
     def name_child(rec: dict, uid: int) -> None:
-        """Give a creation whose record names no program, or not the one the
-        child runs, that one (process_tree.name_by_kernel)."""
-        child = created.get(uid) if rec.get("Plugin") == "procmon" else None
-        if child is not None and (rec.get("Method") == "NtCreateProcessEx" or child.claimed is not None):
+        """Give a creation the program and the command line the child runs,
+        where its record names none or others: everything that reads a creation
+        (the summary, the timeline, the signatures) reads this record."""
+        if rec.get("Plugin") != "procmon" or rec.get("Method") not in CREATIONS:
+            return
+        given = {key: rec.pop(key, None) for key in ("ChildPid", "ChildImagePathName", "ChildCommandLine")}
+        child = created.get(uid)
+        if child is None:
+            return
+        # process_tree.name_by_kernel
+        if child.image and (rec["Method"] == "NtCreateProcessEx" or child.claimed is not None):
             rec["KernelImagePath"] = child.image
+        if isinstance(given["ChildPid"], int) and given["ChildPid"] != rec.get("NewPid"):
+            rec["ChildPid"] = given["ChildPid"]
+        if not rec.get("ImagePathName") and isinstance(given["ChildImagePathName"], str):
+            rec["ImagePathName"] = given["ChildImagePathName"]
+        # Where nobody could read the child's own, the creator's stays: a
+        # signature that matches on its word is worth more than none, and
+        # `incomplete` says whose word it is (cape_analysis)
+        if child.command is not None:
+            rec["CommandLine"] = child.command
+            # Read from the process itself: over what apimon read (behaviour)
+            if child.command_given is not None or child.command_run is not None:
+                rec["OwnCommandLine"] = True
+        for key, command in (("ClaimedCommandLine", child.claimed_command), ("CreatedCommandLine", child.replaced_command)):
+            if command is not None:
+                rec[key] = command
 
     # The running programs of the whole guest: the sample's may all be elsewhere than in \Windows
     volumes = Volumes(p.procname for p in prelude.tree.processes) if os_ == TargetOs.WINDOWS else None
@@ -1867,6 +1924,9 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                     stats.before_takeover[proc.seqid] += 1
                     if stats.before_takeover[proc.seqid] == 1:
                         writers.write(proc, None)
+                continue
+            if rec.get("Plugin") == "procmon" and rec.get("Method") == START:
+                writers.write(proc, None)       # what it says is in the header, and no call was made
                 continue
             name_child(rec, uid)
             if volumes is not None and rec.get("Plugin") == "filetracer":

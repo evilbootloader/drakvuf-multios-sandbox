@@ -304,7 +304,8 @@ part of the report. `parent_id` is still the PID Windows shows; `parent_seqid`,
 which the process tree links by, is the creator where that one is the sample's.
 A creation whose returned handles were overwritten names its process by the
 thread it started; with both handles gone and another parent named, nothing does,
-and the report's `incomplete` says how many.
+and the report's `incomplete` says how many. Since the engine of 2026-12-25 the
+record has the process from the kernel (`ChildPid`), whatever the handles say.
 
 **A write or a section mapping alone never counts.** `NtWriteVirtualMemory`
 and `NtResumeThread` on another process are every process creation, and an
@@ -467,6 +468,7 @@ last thread.
 | a relative path said nothing of what it was relative to | a `Cwd` field on relative paths; for one relative to a descriptor, since 2026-12-24, the descriptor's path: `dirfd_path`, `olddirfd_path`, `newdirfd_path`. procmon prints `Cwd` of an exec |
 | `openat2`'s `flags` was the address of its `struct open_how` (2026-12-24) | `how`, the address, and from the struct `how_flags`, `how_mode`, `how_resolve`; a record without them is one whose struct could not be read |
 | procmon joined an exec's variables with commas and escaped nothing (2026-12-24) | `Environment` is a JSON list, each variable as it was given |
+| Windows: the command line of a new process was read from its creator's memory after the call, where the creator can have another by then, or none (2026-12-25) | procmon reads the new process's own, at `PspInsertThread` as the kernel made it (`ChildPid`, `ChildImagePathName`, `ChildCommandLine` of `NtCreateUserProcess`) and at `DbgkCreateThread` as its first thread is let run: the record `ProcessStart`, which is no call. `null` is "could not be read"; it is tried again at the process's own `NtProtectVirtualMemory` and `NtTerminateProcess`, and a later `ProcessStart` then has it. A 32-bit process has its 32-bit copy read. **Not run against a guest yet: here the plugin ran over a made-up one** |
 | fileextractor "extracted" sockets, pipes and character devices as `unknown_fd_N` | skipped by inode type |
 | `--fileextractor-exclude-list` was ignored on Linux | honoured |
 | Windows: a hard link, and a rename through `FileRenameInformationEx`, printed nothing: a file put into the Startup folder that way was in no list (2026-12-24) | filetracer's `NtSetInformationFile` prints both names for classes 11, 65 and 72 as it does for 10; the report files a link as a write of the new name |

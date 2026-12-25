@@ -496,6 +496,12 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                             "the record of the creation names no process, for the handles it returned were changed "
                             "before they were read, and none was seen starting under the sample: what such a process "
                             "did is not here", count=unnamed)
+        unread = sum(split.tree.processes[seqid].command_unread for seqid in split.sample - split.launcher)
+        if unread:
+            incomplete.note(results, "the command line of some processes",
+                            "it could not be read from the process itself: `command_line_unread` marks them, and where "
+                            "the commands, the timeline and the signatures have one, it is only their creator's word",
+                            count=unread)
         if split.tree.unread:
             incomplete.note(results, "the process tree",
                             "procmon records that could not be read were left out: a process, its end or its "

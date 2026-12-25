@@ -32,6 +32,16 @@ class Process:
     image: Optional[str] = None
     # What its creator called it, where that is another file (`name_by_kernel`)
     claimed: Optional[str] = None
+    # Windows: its command line, as the records have it (g_strescape'd). In its
+    # creator's memory after the call, "" where nothing could be read there;
+    # in the process's own as the kernel made it, and as it began to run. None:
+    # no record says. `args` are of the last of the three that is known, and
+    # none when an engine that reads the process's own could not
+    # (`command_unread`): the creator puts what it likes where its own was.
+    command_by_creator: Optional[str] = None
+    command_given: Optional[str] = None
+    command_run: Optional[str] = None
+    command_unread: bool = False
     # When a sample process made this one, which ran before, run its code
     # (trace_split.follow_transfers): what it did until then is its own
     sample_since: Optional[float] = None
@@ -46,6 +56,32 @@ class Process:
     # and what every record of the child then carries as its PPID.
     creator: Optional["Process"] = field(default=None, repr=False, compare=False)
     created: List["Process"] = field(default_factory=list, repr=False, compare=False)
+
+    @property
+    def command(self) -> Optional[str]:
+        """The command line it is known to have, in the form of the records."""
+        if self.command_unread:
+            return None
+        return next((c for c in (self.command_run, self.command_given, self.command_by_creator) if c is not None), None)
+
+    @property
+    def claimed_command(self) -> Optional[str]:
+        """What its creator's memory said, where that is not what the kernel had
+        copied from there, or nobody can tell."""
+        own = self.command_given if self.command_given is not None else self.command_run
+        if not self.command_by_creator or own is None and not self.command_unread:
+            return None
+        return None if own is not None and _same_command(own, self.command_by_creator) else self.command_by_creator
+
+    @property
+    def replaced_command(self) -> Optional[str]:
+        """What the kernel gave it, where it began to run with another or with
+        one that could not be read."""
+        if self.command_given is None:
+            return None
+        if self.command_run is None:
+            return self.command_given if self.command_unread else None
+        return None if _same_command(self.command_given, self.command_run) else self.command_given
 
     def created_by(self, creator: Optional["Process"]) -> None:
         if creator is not None and creator is not self:
@@ -92,6 +128,10 @@ class Process:
         # What tree_from_log compares the next line's PPID against: anything
         # else makes every later line for this process read as another rebind.
         self.ppid = new_parent.pid
+
+
+def _same_command(one: str, other: str) -> bool:
+    return one.strip() == other.strip()
 
 
 class ProcessTree:
@@ -223,6 +263,13 @@ def split_commandline(cmdline: str) -> [str]:
         return [cmdline]
 
 
+def _kernels_pid(entry: Dict[str, Any]) -> Optional[int]:
+    """The PID of the process a creation made, where the engine took it from
+    the kernel and not from the handle its creator has."""
+    pid = entry.get("ChildPid")
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+
+
 def unidentified_creation(pstree: ProcessTree, entry: Dict[str, Any]) -> bool:
     """Whether a successful creation names no new process: its own creator, PID
     0, or a process that is running under another parent. procmon looks NewPid
@@ -232,7 +279,12 @@ def unidentified_creation(pstree: ProcessTree, entry: Dict[str, Any]) -> bool:
     creator's node and everything it did from then on was nobody's; with a
     handle of explorer.exe it would make that one the sample's. It is kept
     aside until the child's own records say who it is (`identified`), which
-    is also what settles a PID used again whose end nobody saw."""
+    is also what settles a PID used again whose end nobody saw.
+
+    An engine that has the process from the kernel (`ChildPid`) leaves no
+    question."""
+    if _kernels_pid(entry) is not None:
+        return False
     if entry["NewPid"] not in (0, entry["PID"]):
         there = pstree.get_process(entry["NewPid"])
         if there is None or there.ts_to is not None or there.ppid == entry["PID"]:
@@ -315,7 +367,7 @@ def parse_nt_create_user_process_entry(
     if int(entry["Status"], 16) != 0 or unidentified_creation(pstree, entry):
         # Ignore unsuccessful entries.
         return
-    process_pid = entry["NewPid"]
+    process_pid = _kernels_pid(entry) or entry["NewPid"]
     process_ppid = entry["PID"]
     evtid = int(entry["EventUID"], 16)
     parent = pstree.get_process(process_ppid)
@@ -330,11 +382,39 @@ def parse_nt_create_user_process_entry(
         ppid=process_ppid,
         ts_from=float(entry["TimeStamp"]),
         evtid_from=evtid,
-        procname=entry["ImagePathName"],
+        # A creator that wiped its own copy of the name has given one all the same
+        procname=entry["ImagePathName"] or entry.get("ChildImagePathName") or "",
         parent=parent,
-        args=split_commandline(entry["CommandLine"]) if entry["CommandLine"] else [],
     )
-    pstree.unnamed[process_pid].created_by(parent)
+    process = pstree.unnamed[process_pid]
+    process.created_by(parent)
+    process.command_by_creator = entry["CommandLine"]
+    if "ChildCommandLine" in entry:         # an engine that reads the new process
+        process.command_given = _text(entry["ChildCommandLine"])
+        process.command_unread = process.command_given is None
+    _set_args(process)
+
+
+def _text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _set_args(process: Process) -> None:
+    process.args = split_commandline(process.command) if process.command else []
+
+
+def parse_process_start_entry(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
+    """procmon's record of what a process has for a command line as it begins to
+    run, `CommandLine` null where it could not be read; a later record then has
+    it, if a later try could. For a process made suspended this is after all
+    its creator did to it, and for one made from a section (NtCreateProcessEx)
+    it is the only one there is."""
+    process = pstree.get_process(entry["PID"])
+    if process is None or process.command_run is not None:
+        return
+    process.command_run = _text(entry.get("CommandLine"))
+    process.command_unread = process.command_run is None
+    _set_args(process)
 
 
 def parse_nt_create_process_ex_entry(
@@ -547,6 +627,8 @@ _WINDOWS_METHOD_PARSERS: Dict[str, Callable[[ProcessTree, Dict[str, Any]], None]
     # Process has been created after the analysis started.
     "NtCreateUserProcess": parse_nt_create_user_process_entry,
     "NtCreateProcessEx": parse_nt_create_process_ex_entry,
+    # ... and begins to run.
+    "ProcessStart": parse_process_start_entry,
     # Process has been terminated.
     "MmCleanProcessAddressSpace": parse_mm_clean_process_address_space_entry,
     "NtTerminateProcess": parse_mm_terminate_process,
@@ -605,7 +687,9 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
                 if created is not None:
                     name_by_kernel(created, entry)
                 parser = parsers.get(entry["Method"])
-                if parser is not None:
+                # A start is the process's own record like any other: whose
+                # child it is is read from it first
+                if parser is not None and parser is not parse_process_start_entry:
                     parser(pstree, entry)
                 elif "PID" in entry and "PPID" in entry:
                     pid = entry["PID"]
@@ -627,6 +711,8 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
                         new_parent = pstree.get_process(ppid)
                         if new_parent is not None:
                             process.change_parent(new_parent)
+                    if parser is not None:
+                        parser(pstree, entry)
         except json.JSONDecodeError as e:
             logger.warning(f"Line cannot be parsed as JSON\n{e}")
             continue

@@ -25,7 +25,19 @@
       <div class="dim">The name its parent process gave. Windows ran the file above, so this name and the command line may be a disguise.</div>
       {%- else %}no name
       <div class="dim">Its parent process gave none, or had wiped it when it was read. Windows ran the file above.</div>{% endif %}</dd>{% endif %}
-  {% if process.command_line %}<dt>Command line</dt><dd><pre class="cmdline">{{ process.command_line }}</pre></dd>{% endif %}
+  {% if process.command_line_unread %}<dt>Command line</dt><dd>not known
+      <div class="dim">It could not be read from the process itself.</div></dd>
+  {% elif process.command_line %}<dt>Command line</dt><dd><pre class="cmdline">{{ process.command_line }}</pre></dd>{% endif %}
+  {#- Beside its own (sandboxd's process_tree.Process.command): the one it was
+      created with and did not run with, and its creator's word #}
+  {% if process.created_command_line is not none %}<dt>Created with</dt>
+  <dd><pre class="cmdline">{{ process.created_command_line or '(empty)' }}</pre>
+      <div class="dim">{% if process.command_line_unread %}What Windows gave the process. What it had when the program began to run could not be read.
+      {%- else %}What Windows gave the process. It was replaced before the program ran, which reads the one above.{% endif %}</div></dd>{% endif %}
+  {% if process.claimed_command_line is not none %}<dt>Claimed command line</dt>
+  <dd><pre class="cmdline">{{ process.claimed_command_line }}</pre>
+      <div class="dim">{% if process.command_line_unread and process.created_command_line is none %}Its parent process's word for it, which nothing confirms.
+      {%- else %}What its parent process had in its memory after the call. Windows had given the process another.{% endif %}</div></dd>{% endif %}
   <dt>Parent</dt>
   <dd>{% if process.parent_seqid in report.by_seqid %}{{ proc(seqid=process.parent_seqid) }}
       {% else %}<span class="mono">pid {{ process.parent_id }}</span> <span class="dim">— not one of the sample's</span>{% endif %}</dd>

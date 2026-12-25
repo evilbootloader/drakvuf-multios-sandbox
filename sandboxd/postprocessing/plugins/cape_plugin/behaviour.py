@@ -161,6 +161,8 @@ _COMMON_KEYS = frozenset((
     "NArgs", "PreviousMode", "FromModule", "FromParentModule", "Ret", "Info",
     "Event", "Caller", "ParentCaller", "ReturnValue", "Arguments", "Library", "CLSID", "Outputs",
     "Resolved", "Kernel", "Paths",
+    # The CommandLine of a creation is the new process's own (trace_split)
+    "OwnCommandLine",
     # Where a Windows syscall was made from (syscall_origin)
     "Bitness", "FromModuleCopy", "FromParentModuleCopy", "StubSyscall", "ParentCallTarget",
     "ParentCallTargetModule",
@@ -237,6 +239,11 @@ _OWN_PROCESS_HANDLES = frozenset((0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF))
 _PROCESS_HANDLE_OUT_APIS = frozenset(("NtOpenProcess", "NtCreateUserProcess", "NtCreateProcess",
                                       "NtCreateProcessEx", "RtlCreateUserProcess"))
 
+# A process creation's command line: the one the process has, what its creator
+# said it was and the one it had before it ran, where they are others
+# (trace_split.split_by_process). Windows procmon g_strescape's each.
+_COMMAND_LINES = frozenset(("CommandLine", "ClaimedCommandLine", "CreatedCommandLine"))
+
 # The APIs that create a process, whose `CommandLine` signatures read
 # without asking whether it is there (capemon always logs it).
 _PROCESS_CREATION_APIS = frozenset(("NtCreateUserProcess", "CreateProcessInternal",
@@ -256,7 +263,9 @@ def _created_ids(rec):
     not."""
     out = []
     for name, key in (("ProcessId", "NewPid"), ("ThreadId", "NewTid")):
-        value = rec.get(key)
+        # `ChildPid`: the process that was made, where the handle its creator
+        # was left with is another's
+        value = rec.get("ChildPid", rec.get(key)) if key == "NewPid" else rec.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             out.append({"name": name, "value": str(value)})
     return out
@@ -826,9 +835,15 @@ class ParseProcessLog(list):
         if header.get("SampleSince") is not None:
             self.identity["sample_since"] = number("SampleSince")
         # Only where the creator named another file than the one that runs:
-        # `module_path` is the kernel's, this and the command line the creator's
+        # `module_path` is the kernel's, this the creator's
         if isinstance(header.get("ClaimedPath"), str):
             self.identity["claimed_path"] = header["ClaimedPath"]
+        # And only where they are not the command line it has, or none is known
+        for key, name in (("ClaimedCommandLine", "claimed_command_line"), ("CreatedCommandLine", "created_command_line")):
+            if isinstance(header.get(key), str):
+                self.identity[name] = header[key]
+        if header.get("CommandLineUnread") is True:
+            self.identity["command_line_unread"] = True
 
     def log_thread(self, context, pid):
         pass
@@ -1562,9 +1577,17 @@ class ParseProcessLog(list):
             if api in _PROCESS_CREATION_APIS:
                 returned("ProcessHandle", rec.get("NewProcessHandle"))
                 returned("ThreadHandle", rec.get("NewThreadHandle"))
+                # apimon reads the command line from the creator's memory too,
+                # as the call is entered. A Win32 function's own argument can
+                # be another for good reason -- of a batch file it is the
+                # file, and cmd.exe runs -- so there it is replaced only where
+                # somebody replaced it
+                if rec.get("OwnCommandLine") and (
+                        api == "NtCreateUserProcess" or not _COMMAND_LINES.isdisjoint(set(rec) - {"CommandLine"})):
+                    returned("CommandLine", unescape_glib(rec["CommandLine"]))
             for arg in self._record_arguments(rec):
                 value = arg["value"]
-                if (arg["name"] == "CommandLine" and isinstance(value, str)
+                if (arg["name"] in _COMMAND_LINES and isinstance(value, str)
                         and self.platform == TargetOs.WINDOWS):
                     # Windows procmon g_strescape's it (drakvuf_records.unescape_glib).
                     value = unescape_glib(value)
@@ -1612,7 +1635,7 @@ class ParseProcessLog(list):
         for arg in arguments:
             if arg["name"] == "Environment":
                 arg["value"] = ",".join(extra["environment"])
-            if (arg["name"] == "CommandLine" and isinstance(arg["value"], str)
+            if (arg["name"] in _COMMAND_LINES and isinstance(arg["value"], str)
                     and self.platform == TargetOs.WINDOWS):
                 # Windows procmon g_strescape's it (drakvuf_records.unescape_glib);
                 # Linux procmon prints it through the JSON escaper, which the
