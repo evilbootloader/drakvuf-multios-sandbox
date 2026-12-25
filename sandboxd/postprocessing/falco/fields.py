@@ -104,16 +104,14 @@ def _of_ancestor(attr: Callable[[Proc], object], index: Optional[str]) -> Extrac
 
 def _env(ev: Event, name: Optional[str], env_filter) -> object:
     env = ev.proc.env
+    if not isinstance(env, list):
+        return UNKNOWN
     if name is None:
-        if not isinstance(env, dict):
-            return UNKNOWN
-        return Environment([f"{k}={v}" for k, v in env.items()], env_filter)
-    if isinstance(env, dict):
-        if name in env:
-            return env[name]
-        if name in env_filter:
-            return None
-    return UNKNOWN
+        return Environment(env, env_filter)
+    values = [variable[len(name) + 1:] for variable in env if variable.startswith(name + "=")]
+    if values:
+        return values[0] if len(values) == 1 else Multi(values)     # which one counts is the program's to say
+    return None if name in env_filter else UNKNOWN
 
 
 def _duration(ev: Event):

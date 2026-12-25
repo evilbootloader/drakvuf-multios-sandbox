@@ -36,7 +36,7 @@ from typing import Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tup
 
 import orjson
 
-from ..drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
+from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, unescape_drakvuf
 from ..forkmap import ForkMap
 from ..linux_paths import STATE_CALLS, Paths
 from . import linux
@@ -123,7 +123,7 @@ class Proc:
         self.exepath = exepath
         self.exe = UNKNOWN            # argv[0]
         self.args = UNKNOWN           # argv[1:], space-joined, as Falco's proc.args
-        self.env = UNKNOWN            # dict of the variables procmon printed
+        self.env = UNKNOWN            # `NAME=value` of the variables procmon printed
         self.uid = uid
         self.pgid = UNKNOWN
         self.start = UNKNOWN
@@ -196,20 +196,6 @@ class TraceStats:
     libmon: bool = False
     unpaired: int = 0          # syscall entries whose result never came
     results_from_libmon: int = 0
-
-
-# `K=V,K=V` as procmon's map_to_str writes it; a value may itself contain a
-# comma, so split only where a new NAME= starts.
-_ENV_SPLIT = re.compile(r",(?=[A-Za-z_][A-Za-z0-9_]*=)")
-
-
-def parse_environment(text: str) -> Dict[str, str]:
-    out = {}
-    for item in _ENV_SPLIT.split(text or ""):
-        k, sep, v = item.partition("=")
-        if sep:
-            out[k] = v
-    return out
 
 
 def parse_libmon_arguments(args: Iterable[str]) -> Tuple[Dict[str, object], List[object]]:
@@ -601,8 +587,7 @@ class Trace:
         proc.comm = _basename(filename)[:15] if isinstance(filename, str) else UNKNOWN
         image = rec.get("ImagePathName")
         proc.exepath = image if isinstance(image, str) and image else UNKNOWN
-        env = rec.get("Environment")
-        proc.env = parse_environment(env) if isinstance(env, str) else {}
+        proc.env = environment(rec.get("Environment"), self.config.env_filter)
         euid = rec.get("euid", rec.get("UserId"))
         proc.uid = _uid(euid)
         proc.pgid = rec.get("PGID", UNKNOWN)

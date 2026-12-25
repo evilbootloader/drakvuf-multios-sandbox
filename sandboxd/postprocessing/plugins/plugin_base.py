@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, NamedTuple, Optional, Protocol
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ..drakvuf_records import procmon_variables
 from ..process_tree import ProcessTree
 from ...guests import TargetOs
 
@@ -32,14 +33,6 @@ class YaraConfigSection(BaseModel):
 _DATA = pathlib.Path(__file__).parent.parent.parent.absolute() / "data"
 
 
-def _procmon_envs() -> List[str]:
-    from ...guests import PROCMON_ENVS_LIST
-    try:
-        return [n.strip() for n in PROCMON_ENVS_LIST.read_text().splitlines() if n.strip()]
-    except OSError:
-        return ["LD_PRELOAD", "PWD", "OLDPWD"]
-
-
 class FalcoConfigSection(BaseModel):
     """Falco rules over the Linux trace (`falco_analysis`).
 
@@ -63,7 +56,7 @@ class FalcoConfigSection(BaseModel):
     max_alerts: int = 10000
     # The variables procmon prints: the list `argv_trace` passes as
     # --procmon-envs-list. `proc.env` is unknown outside them.
-    procmon_env_filter: List[str] = Field(default_factory=_procmon_envs)
+    procmon_env_filter: List[str] = Field(default_factory=procmon_variables)
 
 
 class CapeConfigSection(BaseModel):

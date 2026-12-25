@@ -14,7 +14,9 @@ from typing import Dict, Optional, Set
 import orjson
 
 from ....guests import TargetOs
-from ...drakvuf_records import DRAKVUF_ADDRESSED_STRING, unescape_drakvuf, unescape_glib
+from ...drakvuf_records import (
+    DRAKVUF_ADDRESSED_STRING, environment, procmon_variables, unescape_drakvuf, unescape_glib,
+)
 from .abstracts import Processing
 from .capa_integration import HAVE_FLARE_CAPA, flare_capa_details
 from .api_kernel import KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name
@@ -141,6 +143,8 @@ def check_deny_pattern(container: list, pattern: str):
 
 # Keys every DRAKVUF record carries that describe the event rather than the
 # call: never arguments. `Ret`/`Info` are sysret's, merged in by trace_split.
+_PROCMON_VARIABLES = procmon_variables()
+
 _COMMON_KEYS = frozenset((
     "Plugin", "TimeStamp", "PID", "PPID", "TID", "UserId", "UserName", "ProcessName",
     "Method", "EventUID", "ThreadName", "Module", "vCPU", "VCPU", "CR3", "Syscall",
@@ -1558,7 +1562,13 @@ class ParseProcessLog(list):
         status = dec.get("Status")
         ok = (_parse_int(status) & 0xFFFFFFFF) < 0x80000000 if _parse_int(status) is not None else True
         arguments = self._record_arguments(dec)
+        extra = dict(dec.get("Paths") or {})        # `cwd`, where an exec's relative words start (linux_paths)
+        if "Environment" in dec:
+            # The variables one by one, for a reader; joined, the argument to look at
+            extra["environment"] = environment(dec["Environment"], _PROCMON_VARIABLES)
         for arg in arguments:
+            if arg["name"] == "Environment":
+                arg["value"] = ",".join(extra["environment"])
             if (arg["name"] == "CommandLine" and isinstance(arg["value"], str)
                     and self.platform == TargetOs.WINDOWS):
                 # Windows procmon g_strescape's it (drakvuf_records.unescape_glib);
@@ -1573,8 +1583,7 @@ class ParseProcessLog(list):
         linux = self.platform != TargetOs.WINDOWS
 
         return {
-            # Linux: `cwd`, where an exec's relative words start (linux_paths)
-            **(dec.get("Paths") or {}),
+            **extra,
             "timestamp": timestamp,
             "thread_id": thread_id,
             "plugin": mtype,

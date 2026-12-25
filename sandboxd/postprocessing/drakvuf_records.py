@@ -5,6 +5,9 @@ top: `falco` reads libmon's string arguments the same way and must not pay
 for capa to do it.
 """
 import re
+from typing import Iterable, List
+
+from ..guests import PROCMON_ENVS_LIST
 
 # `[0xADDR:]"escaped string"` -- what DRAKVUF's string printers emit for an
 # argument (`libusermode/printers/printers.cpp::StringPrinterInterface::print`).
@@ -54,3 +57,28 @@ def unescape_glib(text: str) -> str:
         return _GLIB_SIMPLE.get(token, token)
 
     return _GLIB_ESCAPE.sub(sub, text.encode("utf-8", "surrogateescape")).decode("utf-8", "replace")
+
+
+def procmon_variables() -> List[str]:
+    """The environment variables procmon is told to print (`--procmon-envs-list`)."""
+    try:
+        return [n.strip() for n in PROCMON_ENVS_LIST.read_text().splitlines() if n.strip()]
+    except OSError:
+        return ["LD_PRELOAD", "PWD", "OLDPWD"]
+
+
+def environment(raw, names: Iterable[str]) -> List[str]:
+    """The `NAME=value` strings of a Linux exec's `Environment`, as they were
+    given; a name given twice is there twice, and a reader looks at both.
+
+    DRAKVUF prints a list since 2026-12-24. Before, it joined them with commas
+    and escaped nothing: such a text is cut where one of `names`, the
+    variables it was told to print, begins after a comma. A value that holds
+    `,NAME=` itself makes one entry too many there, which hides no other; but
+    what follows it in that value is under the wrong name
+    (`LD_PRELOAD=libc.so.6,PWD=:/tmp/x.so`), and no reader can tell."""
+    if isinstance(raw, list):
+        return [v for v in raw if isinstance(v, str)]
+    if not isinstance(raw, str) or not raw:
+        return []
+    return re.split(",(?=(?:" + "|".join(re.escape(n) for n in names) + ")=)", raw)

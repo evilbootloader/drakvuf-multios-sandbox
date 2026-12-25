@@ -75,7 +75,7 @@ both ways: the variable would have been printed had it been set.
 | `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace |
 | `proc.exepath` | the exec's `ImagePathName` | as above |
 | `proc.p*`, `proc.a*[n]` | the process table | the parent was not seen |
-| `proc.env`, `proc.env[NAME]` | the exec's `Environment` | NAME is not on procmon's list |
+| `proc.env`, `proc.env[NAME]` | the exec's `Environment`, a JSON list of `NAME=value` since DRAKVUF of 2026-12-24 (one comma-joined string before); a name given twice has both values | NAME is not on procmon's list |
 | `proc.cwd` | the thread's: the last `Cwd` filetracer or procmon printed of it, then `chdir`/`fchdir`, and its parent's at the clone. Never the exec's `PWD`, which the sample chooses | never seen |
 | `user.uid`, `user.name` | `UserId`; names from `FALCO_PROFILES` (Debian's static base-passwd uids, and the golden image's 1000) | a uid not in that map |
 | `fd.*` (files) | the fd table: opens, `dup*`, `fcntl`, `close`, inherited on clone, `O_CLOEXEC` dropped on exec | a descriptor opened before the trace; its name, also when it was opened by a relative one from a directory not known |

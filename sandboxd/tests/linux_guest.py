@@ -9,7 +9,7 @@ The records are printed as these lines print them, not as an older fixture has t
   syscall     drakvuf/src/plugins/syscalls/linux.cpp, print_syscall (numbers in hex, strings as read)
   procmon     drakvuf/src/plugins/procmon/linux.cpp, print_info and map_to_str
 `Guest(said=False)` is the engine from before 2026-12-24, which prints neither a descriptor's path (`dirfd_path`) nor an
-exec's Cwd: the traces of those jobs are read again.
+exec's Cwd, and an exec's Environment as one string: the traces of those jobs are read again.
 """
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ NR = {"read": 0, "write": 1, "open": 2, "close": 3, "stat": 4, "fcntl": 72, "chd
 
 
 def environment(envp):
-    """procmon's Environment of an exec: parse_environment_variable (linux_utils.cpp 106-131), the filter, std::map's
-    emplace (the first of a name stays) and map_to_str."""
+    """procmon's Environment of an exec before 2026-12-24: the value cut at a \\1 byte and its leading blanks and `=` gone,
+    the first of a name kept, all joined with commas. Since then: the listed variables, each as it was given."""
     kept = {}
     for text in envp:
         key, sep, value = text.partition("=")
@@ -138,7 +138,7 @@ class Guest:
     def execve(self, image, argv, envp, on=None):
         on = on or self.pid
         self.uid += 1
-        env = environment(envp)
+        env = [e for e in envp if e.partition("=")[0] in ENVS] if self.said else environment(envp)
         before = self.image.get(on)
         self.image[on], self.comm[on] = image, posixpath.basename(image)[:15]
         self._record("procmon", on, "do_execveat_common", ThreadName="sh", CommandLine=" ".join(argv), ImagePathName=image,
