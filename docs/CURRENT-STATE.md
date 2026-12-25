@@ -446,7 +446,7 @@ accurate as dated evidence.
 
 | Component | Command | Service |
 |---|---|---|
-| `sandboxd` | **source the env file first**, then `python -m sandboxd.daemon` in the foreground — see §1.2 for the exact Dom0 invocation. Exits immediately without `SANDBOXD_API`, `WORKER_TOKEN`, `SANDBOXD_TOTAL_MIB`. | unit: fakenet.service, xen-rdtsc-poc.service |
+| `sandboxd` | **source the env file first**, then `python -m sandboxd.daemon` in the foreground — see §1.2 for the exact Dom0 invocation. Exits immediately without `SANDBOXD_API`, `WORKER_TOKEN`, `SANDBOXD_TOTAL_MIB`. | unit: drakvuf-tor@.service, fakenet.service, xen-rdtsc-poc.service |
 
 ### Environment read by `sandboxd.daemon`
 
@@ -456,8 +456,8 @@ accurate as dated evidence.
 
 | | |
 |---|---|
-| sandboxd modules | 22 |
-| test files | 83 sandboxd, 55 platform |
+| sandboxd modules | 23 |
+| test files | 86 sandboxd, 59 platform |
 | documents under `docs/` | 50 |
 
 <!-- END GENERATED -->
