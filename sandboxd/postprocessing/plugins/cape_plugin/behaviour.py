@@ -2404,10 +2404,12 @@ class Summary:
         into): what CAPE's read/write/delete file lists hold."""
         filename = call.get("filename")
         api = call.get("service") or call.get("syscall") or call.get("api")
-        if call.get("operation") == "FileRenameInformation":
+        operation = call.get("operation")
+        if operation in _WIN_RENAMES or operation in _WIN_LINKS:
             # Windows: no FileName, the two ends. CAPE's MoveFile: the old
-            # name deleted, the new one written.
-            for name, kind in (("FileSrc", "delete_files"), ("FileDst", "write_files")):
+            # name deleted, the new one written. A link leaves the old one.
+            ends = (("FileSrc", "delete_files"), ("FileDst", "write_files"))
+            for name, kind in ends if operation in _WIN_RENAMES else ends[1:]:
                 path = self.get_argument(call, name)
                 if isinstance(path, str) and path:
                     self._note_file(process, self._names.listed(path), (kind,))
@@ -3069,8 +3071,11 @@ class Enhanced:
 
     def _file_events(self, call):
         service = call.get("service") or call.get("syscall") or call.get("api")
-        if call.get("operation") == "FileRenameInformation":
+        operation = call.get("operation")
+        if operation in _WIN_RENAMES or operation in _WIN_LINKS:
             src, dst = _call_argument(call, "FileSrc"), _call_argument(call, "FileDst")
+            if dst and operation in _WIN_LINKS:
+                return [("write", "file", {"file": self._names.listed(dst)})]
             if src and dst:
                 return [("move", "file", {"from": self._names.listed(src), "to": self._names.listed(dst)})]
             return []
@@ -3581,6 +3586,13 @@ def _timestamp_key(timestamp):
 
 def _call_argument(call, name):
     return next((a["value"] for a in call["arguments"] if a["name"] == name), None)
+
+
+# filetracer's NtSetInformationFile records that give a file another name
+# (`FileSrc`, `FileDst`): MoveFileEx's and the POSIX rename of Windows 10, and
+# CreateHardLink's, after which the file has both names
+_WIN_RENAMES = frozenset(("FileRenameInformation", "FileRenameInformationEx"))
+_WIN_LINKS = frozenset(("FileLinkInformation", "FileLinkInformationEx"))
 
 
 def _file_deleted(call):
