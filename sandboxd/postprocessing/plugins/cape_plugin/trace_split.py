@@ -44,6 +44,7 @@ from ...linux_paths import OPENS, Paths, named_by, number, open_flags
 from ...process_tree import (
     Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
 )
+from . import bits_jobs
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
@@ -79,6 +80,9 @@ SOURCES: Dict[str, int] = {
 # unixsocketmon are both calls and, for the network module, records.
 AUX_PLUGINS = frozenset(("fileextractor", "memdump", "tlsmon", "procdump2", "procdump",
                          "inject", "socketmon", "unixsocketmon", "rootkitmon"))
+# And apimon's records of the functions a program gives BITS its jobs through,
+# every process's (bits_jobs.py): `<out>/../aux/bits_jobs.log`
+_BITS_RECORD = b'"' + bits_jobs.FUNCTIONS[0].encode()
 
 # 2026-11-03, job 88b44209: the worst EventUID out of place in a per-plugin
 # log was 110; `falco/events.py::TraceConfig.reorder_window` has the numbers.
@@ -1198,11 +1202,13 @@ def _records_of(trace, stats, aux_dir, aux, last_uid, last_rank, skip_pids=None)
                 continue
             plugin = m.group(1).decode("ascii")
             stats.plugins[plugin] += 1
-            if aux_dir is not None and plugin in AUX_PLUGINS:
-                handle = aux.get(plugin)
+            log_name = plugin if plugin in AUX_PLUGINS else (
+                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else None)
+            if aux_dir is not None and log_name:
+                handle = aux.get(log_name)
                 if handle is None:
                     aux_dir.mkdir(parents=True, exist_ok=True)
-                    handle = aux[plugin] = (aux_dir / f"{plugin}.log").open("wb")
+                    handle = aux[log_name] = (aux_dir / f"{log_name}.log").open("wb")
                 handle.write(line if line.endswith(b"\n") else line + b"\n")
             rank = SOURCES.get(plugin)
             if rank is None:

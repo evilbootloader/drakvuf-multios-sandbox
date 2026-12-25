@@ -376,6 +376,8 @@ class Flow(_Lenient):
     time: Number | None = None
     process_id: int | None = None
     process_name: str | None = None
+    #: The Windows service that connected for the process, as `BITS (PID 730)`
+    service: Line = ""
     source: str = ""
 
 
@@ -426,6 +428,12 @@ class ServiceRequest(_Lenient):
     uri: Line = ""
 
 
+class Requester(_Lenient):
+    process_id: MaybeCount = None
+    process_name: Line = ""
+    url: Line = ""
+
+
 class ServiceTransfer(_Lenient):
     """One of `network.services`: a connection a Windows service made while
     the sample ran, which nothing in the trace says the sample asked for."""
@@ -442,6 +450,8 @@ class ServiceTransfer(_Lenient):
     requests_more: int = 0
     #: The sample used the service, so this may be its transfer
     note: Line = ""
+    #: The other process that gave BITS this job, where its call was seen
+    requested_by: Requester | None = None
 
     @model_validator(mode="before")
     @classmethod

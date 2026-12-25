@@ -52,7 +52,7 @@ from .abstracts import Processing
 from .filetype import sniff
 from .incomplete import note
 from .pcap import MAX_ENTRIES, MORE, Bounded, read_pcap, zone
-from . import service_transfers
+from . import bits_jobs, service_transfers
 
 log = logging.getLogger(__name__)
 
@@ -677,6 +677,7 @@ class Network(_Module):
                  "port": 0, "path": "", "data": "", "body": "", "user-agent": r.get("user_agent") or "",
                  "version": "", "count": 1,
                  "process_id": r.get("process_id"), "process_name": r.get("process_name"),
+                 **({"service": service_transfers.BITS} if str(r.get("api")).startswith(bits_jobs.PREFIX) else {}),
                  "source": "behavior"}
                 for r in nmap.get("http_requests", [])]
         # Endpoints an API call named that the kernel's plugins did not
@@ -711,10 +712,20 @@ class Network(_Module):
             http += [{"uri": q["uri"], "host": entry["host"], "method": q["method"], "port": entry["dport"],
                       "path": _path_and_port(q["uri"])[0], "data": "", "body": "",
                       "user-agent": entry["user_agent"], "version": "", "count": 1, **by} for q in entry["requests"]]
+        # A URL given to BITS and the service's request for it are one; what
+        # BITS never came to, or sent encrypted, has the call alone
+        made = {r["uri"]: r for r in http if r.get("service") not in (None, service_transfers.BITS)}
+        http = [r for r in http if r.get("service") != service_transfers.BITS or r["uri"] not in made]
+        theirs = {q["uri"] for e in net.get("services", ()) if "requested_by" in e for q in e["requests"]}
         # A peer the sample reached through a service alone is on this list
         # by the service's own records: the wire's other entries of the
         # address may be anybody's
-        self._drop_background(net, others - direct - own, other_names - asked.keys(), {e["host"] for e in carried})
+        self._drop_background(net, others - direct - own, other_names - asked.keys(), {e["host"] for e in carried},
+                              theirs - {r["uri"] for r in http})
+        for request in net["http"]:
+            if request["uri"] in made:
+                for key in ("process_id", "process_name", "service"):
+                    request.setdefault(key, made[request["uri"]][key])
         wire_dns = {d["request"].lower(): d for d in net["dns"]}
         for entry in dns:
             seen = wire_dns.get(entry["request"].lower())
@@ -748,6 +759,8 @@ class Network(_Module):
                     net[kind].append(entry)
                     continue
                 for flow in same:
+                    if "service" in entry and "process_id" not in flow:
+                        flow["service"] = entry["service"]
                     flow.setdefault("process_id", entry["process_id"])
                     flow.setdefault("process_name", entry["process_name"])
                 # All of them have a process now: the next entry of this
@@ -764,6 +777,8 @@ class Network(_Module):
         hosts = getattr(self.options, "service_hosts", None)
         if self.platform != TargetOs.WINDOWS or not hosts or getattr(self.options, "scope", "sample") != "sample":
             return []
+        jobs = bits_jobs.requests(aux_records(self.aux_path, bits_jobs.LOG), self._in_scope, self._process_name)
+        self._bits_gaps(jobs)
         answers = defaultdict(list)
         for entry in net.get("dns", []):
             answers[str(entry.get("request") or "").lower().rstrip(".")] += [
@@ -774,7 +789,7 @@ class Network(_Module):
             (r for r in aux_records(self.aux_path, "socketmon")
              if not self._in_scope(self._owner(r), r.get("TimeStamp"))),
             self._owner, hosts, self.results.get("behavior") or {}, answers,
-            getattr(self.options, "sample_since", None) or 0.0)
+            getattr(self.options, "sample_since", None) or 0.0, jobs.asked)
         others = [e for e in found if "asked_by" not in e]
         if others:
             net["services"] = others
@@ -784,7 +799,21 @@ class Network(_Module):
                      f"{entry['note']}; it is listed under the connections by Windows services (network.services), not as the sample's")
         return [e for e in found if "asked_by" in e]
 
-    def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset()) -> None:
+    def _bits_gaps(self, jobs: bits_jobs.Seen) -> None:
+        """What is not known of the sample's own calls to BITS."""
+        for (pid, name), missing in jobs.unread.items():
+            note(self.results, f"what {name} (PID {pid}) gave the BITS service",
+                 "a part of its messages could not be read, or was past the limit for one (64 KiB) or for all (16 MiB); the "
+                 "number is of bytes", count=missing)
+        keys = ((self.results.get("behavior") or {}).get("summary") or {}).get("keys", [])
+        if jobs.placed and not jobs.called and service_transfers.opened_bits(keys):
+            note(self.results, "what the sample gave the BITS service",
+                 "it opened the BITS class, and none of its calls of " + " and ".join(bits_jobs.FUNCTIONS) + " gave the service "
+                 "a file, a name or a command: it only asked about jobs, it sent the message another way, or the hook does not "
+                 "see it on this Windows")
+
+    def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset(),
+                         uris: set = frozenset()) -> None:
         """Take out of the wire's entries the ones the guest's other
         processes made: the pcap is the clone's whole interface, and a
         browser's, an updater's and the resolver's own traffic were listed
@@ -792,10 +821,11 @@ class Network(_Module):
         11 HTTP requests each, none a sample process's). `addresses` are
         peers a socket plugin saw only processes outside the sample talk
         to, `names` ones only they asked the resolver for, but `wanted`,
-        the names a service was asked by the sample to reach. What no plugin
+        the names a service was asked by the sample to reach. `uris` are
+        requests BITS made for another process. What no plugin
         attributed to anyone stays: a flow the instrumentation missed is
         still on the wire. How many went is `background`."""
-        if getattr(self.options, "scope", "sample") != "sample" or not (addresses or names):
+        if getattr(self.options, "scope", "sample") != "sample" or not (addresses or names or uris):
             return
         dropped = Counter()
 
@@ -816,7 +846,7 @@ class Network(_Module):
         keep("hosts", net.get("hosts", []), lambda e: e.get("ip") in addresses)
         for kind in ("tcp", "udp"):
             keep(kind, net.get(kind, []), lambda e: e.get("dst") in addresses or e.get("src") in addresses)
-        keep("http", net.get("http", []), lambda e: e.get("dst") in addresses)
+        keep("http", net.get("http", []), lambda e: e.get("dst") in addresses or e.get("uri") in uris)
         keep("tls", net.get("tls", []), lambda e: e.get("dst") in addresses)
         keep("dns", net.get("dns", []), resolved_elsewhere)
         keep("domains", net.get("domains", []),

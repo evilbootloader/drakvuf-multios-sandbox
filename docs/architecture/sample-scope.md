@@ -240,12 +240,42 @@ the sample was seen to use.
 **What a Windows service fetched is not dropped but told apart**
 (`service_transfers.py`). BITS, WebClient and the SMB redirector connect for
 the program that asked. Where a sample process named the host — in a UNC path
-it opened, on a `bitsadmin` or `Start-BitsTransfer` command line, or by asking
-the resolver for the name BITS or WebClient then used — the connection is the
-sample's, with `service` naming who made it. Every other connection a service
-host or the kernel made from the sample's start on is in
-**`network.services`**: a BITS job made through COM names its URL in no
-record, and the entry then says that the sample used BITS.
+it opened, on a `bitsadmin` or `Start-BitsTransfer` command line, by asking
+the resolver for the name BITS or WebClient then used, or in its own call to
+BITS — the connection is the sample's, with `service` naming who made it.
+Every other connection a service host or the kernel made from the sample's
+start on is in **`network.services`**, with the program that gave BITS the job
+where its call was seen (`requested_by`), or with a note where the sample used
+BITS and nothing says whose job it was.
+
+**The call to BITS** (`bits_jobs.py`, 2026-12-25). A job made through COM
+(`IBackgroundCopyJob::AddFile`) names its URL in the RPC message between the
+two processes alone. apimon reads it there: `hooks.txt` has rpcrt4's
+`I_RpcSend` and `I_RpcSendReceive`, which every COM call to another process
+goes through, with the argument type `bits_rpc_message`. DRAKVUF's
+`BitsMessagePrinter` reports only the calls on a BITS interface that carry a
+string; every other call costs a breakpoint and two small reads. Which job a
+request of the service belongs to is decided by its URL, then by host and
+port, then by host, among the calls made before it. An encrypted connection
+has no URL: it goes by the name the service asked the resolver for in the ten
+seconds before, and where two programs are possible it is not the sample's
+and says so.
+
+What that leaves:
+
+- **a redirect** to a host nobody named is in `network.services`, with a note;
+- a job is the sample's **after its processes are gone**, for as long as the
+  trace runs; one that BITS had not come to by then has the call alone;
+- a call that failed (a URL BITS refuses) looks like one that worked: it is
+  reported when it is made;
+- a program that talks to the service **without these two functions** (an ALPC
+  client of its own), or through another program (WMI, a scheduled task),
+  leaves no such record. Where the BITS class was opened, the hooks were in
+  place and no call was seen, `incomplete` says so;
+- the process of a record is DRAKVUF's word, everything else the caller's
+  memory: a program can claim a transfer for itself, not for another.
+
+**Not yet seen in a guest**: the record's code ran over made-up memory only.
 
 **Why.** The three Windows jobs listed 18 hosts and 11 HTTP requests each,
 none a sample process's (the method's own docstring) — a browser's, an

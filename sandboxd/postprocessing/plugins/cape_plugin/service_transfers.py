@@ -10,19 +10,26 @@ the SMB redirector in the kernel. The connection is then the service's, and
 neither listed).
 
 * **Asked for by the sample**: the service sent to the host a sample process
-  named, in the UNC path it opened or on a command line for the service. It is
-  the sample's network, with the service named.
+  named, in the UNC path it opened, on a command line for the service, or in
+  its own call to BITS (bits_jobs.py). It is the sample's network, with the
+  service named.
 * **Everything else a service host sent** goes to `network.services`, apart
-  from the sample's: a BITS job made through COM names its URL in a message
-  between the two processes, which no record has. Where the sample used BITS
-  that is said with the entry.
+  from the sample's: with the process that gave BITS the job where a call of
+  it was seen (`requested_by`), and where the sample used BITS and nothing
+  says whose job it was, with a note that says so.
+
+Whose a BITS request is, is decided request by request, since one connection
+carries those of several jobs: the process that gave BITS this URL before,
+else one that gave it a URL on this host. A connection whose requests are
+encrypted goes by the name the service asked the resolver for just before.
 """
 import ipaddress
 import re
 from pathlib import PureWindowsPath
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ...process_tree import Process
+from . import bits_jobs
 from .network_map import _bare_host, parse_http_request, remote_hosts
 from .network_utils import _host_from_url
 
@@ -39,7 +46,14 @@ _BITS_CLASSES = re.compile(
     r"659cdea7-489e-11d9-a9cd-000d56965251)\}", re.IGNORECASE)
 _BITS_COMMAND = re.compile(r"\bbitsadmin\b|bitstransfer", re.IGNORECASE)
 _SERVICE = re.compile(r"\A-s\Z", re.IGNORECASE)
+# How long after a lookup a connection is taken to be for that name: later, it
+# may be for one the service still knew the address of
+_LOOKUP_SECONDS = 10
 _URL = re.compile(r"\bhttps?://[^\s\"'|<>]+", re.IGNORECASE)
+
+
+def opened_bits(keys: Iterable[str]) -> bool:
+    return any(_BITS_CLASSES.search(k) for k in keys)
 
 
 def hosts_of(processes: Iterable[Process]) -> List[Tuple[int, float, float, str]]:
@@ -101,14 +115,44 @@ def _resolves(entry: dict) -> bool:
     return entry["dport"] == 53 and entry["service"].lower() in ("", "dnscache") and not entry["requests"]
 
 
+class _Jobs:
+    """Who gave BITS a URL, a host and port, a host: the first to do so, of the
+    sample and of the guest's others. A URL both gave it is the sample's."""
+
+    def __init__(self, asked: Iterable[bits_jobs.Asked]):
+        self.first: Dict[tuple, bits_jobs.Asked] = {}
+        for a in sorted(asked, key=lambda a: a.time):
+            for what in (("url", *bits_jobs.same_url(a.url)), ("port", a.host, a.port), ("host", a.host)):
+                self.first.setdefault((a.of_sample, what), a)
+
+    def __bool__(self):
+        return bool(self.first)
+
+    def by(self, host: str, port: int, ts: float, uri: str = "") -> Tuple[Optional[bits_jobs.Asked], bool]:
+        """The call before `ts` that a request for `uri`, or a connection to
+        `host`, is for, and whether it named that very URL."""
+        host = bits_jobs.same_host(host)
+        for what in (("url", *bits_jobs.same_url(uri)), ("port", host, port), ("host", host)):
+            for of_sample in (True, False):
+                a = self.first.get((of_sample, what))
+                if a is not None and a.time <= ts:
+                    return a, what[0] == "url"
+        return None, False
+
+
 def transfers(records: Iterable[dict], owner, hosts: List[Tuple[int, float, float, str]], behavior: dict,
-              answers: Dict[str, List[str]], since: float) -> List[dict]:
-    """One entry per service process, peer and URL of `records` (socketmon's),
-    from `since` on. `answers` is what the names on the wire resolved to; an
-    entry the sample asked for has `asked_by` {process_id, what}."""
+              answers: Dict[str, List[str]], since: float, given: Sequence[bits_jobs.Asked] = ()) -> List[dict]:
+    """One entry per service process, peer, host and requester of `records`
+    (socketmon's), from `since` on. `answers` is what the names on the wire
+    resolved to, `given` every process's calls to BITS; an entry the sample
+    asked for has `asked_by` {process_id, what}, one another process gave BITS
+    `requested_by` {process_id, process_name, url}."""
     asked = _asked(behavior)
-    # In order: [PID, service, connection, host of its requests, requests, user agent]
+    jobs = _Jobs(given)
+    # In order: [PID, service, connection, host of its requests, requests, user
+    # agent, name looked up for it]
     made: List[list] = []
+    looked_up: Dict[int, Tuple[str, float]] = {}    # PID -> the name it asked the resolver for last, and when
     latest: Dict[tuple, list] = {}      # (PID,) and (PID, peer) -> its latest one
 
     def service_of(pid, ts) -> Optional[str]:
@@ -119,6 +163,8 @@ def transfers(records: Iterable[dict], owner, hosts: List[Tuple[int, float, floa
         service = service_of(pid, ts)
         if service is None or ts < since:
             continue
+        if rec.get("DnsName"):
+            looked_up[pid] = (str(rec["DnsName"]).lower().rstrip("."), ts)
         # A send's record names no peer: it is the service's latest connection
         # to the host its request names, else its latest
         request = parse_http_request(rec.get("Value"))
@@ -127,41 +173,74 @@ def transfers(records: Iterable[dict], owner, hosts: List[Tuple[int, float, floa
             to = next((latest[pid, peer] for peer in (host, *answers.get(host, ())) if (pid, peer) in latest),
                       latest[(pid,)])
             if to[3] not in ("", host):     # one connection, another host: FakeNet, a proxy
-                to = latest[(pid,)] = latest[pid, to[2]["dst"]] = [*to[:3], "", [], ""]
+                to = latest[(pid,)] = latest[pid, to[2]["dst"]] = [*to[:3], "", [], "", to[6]]
                 made.append(to)
             uri = request["target"] if "://" in request["target"] else f"http://{request['host']}{request['target']}"
             to[3], to[5] = host, request["user_agent"]
-            to[4].append((request["method"], uri))
+            to[4].append((request["method"], uri, ts))
         ip, port = rec.get("RemoteIp"), rec.get("RemotePort") or 0
         udp = str(rec.get("Protocol") or "").upper().startswith("UDP")
         if ip and _worth_listing(ip, port, udp):
+            name, asked_at = looked_up.get(pid, ("", 0.0))
             made.append([pid, service, {
                 "protocol": "udp" if udp else "tcp", "src": rec.get("LocalIp") or "", "sport": rec.get("LocalPort") or 0,
-                "dst": ip, "dport": port, "time": ts}, "", [], ""])
+                "dst": ip, "dport": port, "time": ts}, "", [], "",
+                name if ts - asked_at <= _LOOKUP_SECONDS and ip in answers.get(name, ()) else ""])
             latest[(pid,)] = latest[pid, ip] = made[-1]
 
-    flows: Dict[tuple, dict] = {}
-    for pid, service, connection, host, requests, agent in made:
+    # -> [entry, who gave BITS the job, whether that was by its very URL; without
+    # a who, whether there were several]
+    flows: Dict[tuple, list] = {}
+    for pid, service, connection, host, requests, agent, name in made:
         service = service or next((s for a, s in _AGENTS.items() if agent.startswith(a)), "")
-        entry = flows.setdefault(
-            (pid, connection["protocol"], connection["dst"], connection["dport"], host),
-            {"service": service, "process_id": pid, **connection, "host": host, "user_agent": agent,
-             "count": 0, "requests": {}})
-        entry["service"] = entry["service"] or service
-        entry["count"] += 1
-        entry["requests"].update(dict.fromkeys(requests))
+        port, shares = connection["dport"], [(None, False, host, requests)]
+        if jobs and service == BITS and requests:
+            shares = [(*jobs.by(host, port, ts, uri), host, [(method, uri, ts)]) for method, uri, ts in requests]
+        elif jobs and not requests and (service == BITS or not service and name):
+            # Encrypted, or nothing sent: the name just looked up, else every
+            # name of the address -- under FakeNet that is all there are, and
+            # then only one process may have given BITS any of them
+            names = [name] if name else [connection["dst"], *(n for n, a in answers.items() if connection["dst"] in a)]
+            found = {n: by for n, by in ((n, jobs.by(n, port, connection["time"])[0]) for n in names) if by}
+            if len({(by.of_sample, by.of_sample or by.process_id) for by in found.values()}) == 1:
+                host, by = next(iter(found.items()))
+                service, shares = BITS, [(by, False, host, [])]
+            elif service:
+                shares = [(None, bool(found), name, [])]
+        counted = set()
+        for by, exact, host, requests in shares:
+            key = (pid, connection["protocol"], connection["dst"], port, host, by and (by.of_sample, by.process_id))
+            entry = flows.setdefault(
+                key,
+                [{"service": service, "process_id": pid, **connection, "host": host, "user_agent": agent,
+                  "count": 0, "requests": {}}, by, False])
+            entry[2] = entry[2] or exact
+            entry[0]["service"] = entry[0]["service"] or service
+            entry[0]["count"] += key not in counted     # connections, not requests
+            counted.add(key)
+            entry[0]["requests"].update(dict.fromkeys((method, uri) for method, uri, _ in requests))
 
-    used_bits = any(_BITS_CLASSES.search(k) for k in (behavior.get("summary") or {}).get("keys", []))
-    for entry in flows.values():
+    used_bits = any(a.of_sample for a in given) or opened_bits((behavior.get("summary") or {}).get("keys", []))
+    for entry, by, exact in flows.values():
         entry["requests"] = [{"method": m, "uri": u} for m, u in entry["requests"]]
+        if by is not None and by.of_sample:
+            entry["asked_by"] = {"process_id": by.process_id, "what": by.url}
+            continue
         names = [entry["host"]] if entry["host"] else sorted(n for n, a in answers.items() if entry["dst"] in a)
-        for host in (*names, entry["dst"]):
-            by = next((a for a in asked.get(host, ())
-                       if a[0] == entry["service"] or not a[0] and entry["service"] in (WEBCLIENT, SMB)), None)
-            if by is not None:
-                entry.update(host=host, asked_by={"process_id": by[1], "what": by[2]})
+        unclear = by is None and exact
+        for host in (*names, entry["dst"]) if by is None or not exact else ():
+            named = next((a for a in asked.get(host, ())
+                          if a[0] == entry["service"] or not a[0] and entry["service"] in (WEBCLIENT, SMB)), None)
+            if named is not None:
+                entry.update(host=host, asked_by={"process_id": named[1], "what": named[2]})
                 break
         else:
-            if entry["service"] == BITS and used_bits:
-                entry["note"] = "the sample used BITS; no record says whose job this was"
-    return sorted((e for e in flows.values() if not _resolves(e)), key=lambda e: e["time"])
+            if by is not None:
+                entry["requested_by"] = {"process_id": by.process_id, "process_name": by.process_name, "url": by.url}
+            elif entry["service"] == BITS and used_bits:
+                entry["note"] = (
+                    "the sample used BITS; no record says whose job this was" if not jobs else
+                    "the sample and another program gave BITS a URL at this address, and the connection is encrypted" if unclear
+                    else "the sample used BITS, and no program was seen to give BITS this host: a redirect, or a job from "
+                         "before the trace")
+    return sorted((e for e, _, _ in flows.values() if not _resolves(e)), key=lambda e: e["time"])

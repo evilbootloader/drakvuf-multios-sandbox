@@ -21,6 +21,7 @@ import re
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
+from . import bits_jobs
 from .api_tables import canonical
 from .pcap import _parse_dns
 from .network_utils import (
@@ -435,6 +436,10 @@ class NetworkMap:
             "process": self._pinfo(process), "ts_epoch": _timestamp(call),
             "api": api, "apis": [api], "sources": [source], "answers": list(answers)})
 
+    def _remote_file(self, host, path, process, call):
+        self.remote_files.setdefault((host, process.get("process_id")), {
+            "host": host, "path": path, **self._pinfo(process), "first_seen": _timestamp(call)})
+
     def _user_agent(self, agent, process, source):
         if isinstance(agent, str) and agent.strip():
             pinfo = dict(self._pinfo(process), source=source)
@@ -531,8 +536,7 @@ class NetworkMap:
         if name in REMOTE_FILE_CALLS:
             path = str(args.get("filename") or "")
             for host in remote_hosts(path)[:1]:
-                self.remote_files.setdefault((host, process.get("process_id")), {
-                    "host": host, "path": path, **self._pinfo(process), "first_seen": _timestamp(call)})
+                self._remote_file(host, path, process, call)
 
         sock = SOCKADDR_ARGUMENTS.get(name)
         if sock:
@@ -557,6 +561,15 @@ class NetworkMap:
         url = URL_ARGUMENTS.get(name)
         if url:
             self._request(process, call, source, _first(args, url))
+
+        # What a process gave the BITS service to fetch or send (bits_jobs.py):
+        # each file of it, whether BITS came to it or not
+        if name.startswith(bits_jobs.PREFIX):
+            for given, _ in bits_jobs.files(call.get("arguments", [])):
+                if bits_jobs.is_web(given):
+                    self._request(process, call, source, given)
+                for host in remote_hosts(given)[:1]:
+                    self._remote_file(host, given, process, call)
 
         tls = TLS_NAME_ARGUMENTS.get(name)
         if tls:

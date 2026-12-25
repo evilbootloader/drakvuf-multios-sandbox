@@ -165,7 +165,7 @@
   {% set id = 'flow-' ~ outer ~ '-' ~ loop.index0 %}
   <tr class="xr" data-x="{{ id }}"><td class="mono">{{ proto }}</td><td class="mono nowrap dim">{{ f.src }}:{{ f.sport }}</td>
       <td class="mono">{{ f.dst }}:{{ f.dport }} <span class="dim">{{ port_name(f.dport) }}</span></td>
-      <td>{{ proc(pid=f.process_id) }}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
+      <td>{{ proc(pid=f.process_id) }}{% if f.service %} <span class="dim">through {{ f.service }}</span>{% endif %}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
       <td class="nowrap">{% if f.dst %}{{ toggle(id, 'timeline ▾', matches_url(f.dst)) }}{% endif %}</td></tr>
   {% if f.dst %}{{ xrow(id, 6, f.dst ~ ' in the timeline') }}{% endif %}
   {% endfor %}{% endfor %}
@@ -204,6 +204,7 @@
   {% call xrow(id, 5, s.service or 'a service') %}
   <dl class="kv">
     {% if s.note %}<dt>Whose it is</dt><dd>{% if s.service == 'BITS' %}Not known. The sample used BITS, Windows' download service, and nothing in the trace says which program this download was for.{% else %}{{ s.note }}{% endif %}</dd>{% endif %}
+    {% if s.requested_by %}<dt>Asked for by</dt><dd>{{ s.requested_by.process_name or 'a process' }} <span class="dim">(PID {{ s.requested_by.process_id if s.requested_by.process_id is not none else '?' }})</span>, which is not the sample's{% if s.requested_by.url %}<div class="mono break">{{ s.requested_by.url }}</div>{% endif %}</dd>{% endif %}
     {% if s.requests %}<dt>Requests</dt><dd>{% for r in s.requests %}<div class="mono break"><b>{{ r.method }}</b> {{ r.uri }}</div>{% endfor %}
       {%- if s.requests_more %}<div class="dim">and {{ '{:,}'.format(s.requests_more) }} more, in cape_results.json</div>{% endif %}</dd>
     {% else %}<dt>Requests</dt><dd class="dim">none could be read: the connection is encrypted, or is not HTTP</dd>{% endif %}

@@ -25,6 +25,7 @@ from .api_kernel import (
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
 from .incomplete import module_failed, note
+from . import bits_jobs
 from .api_tables import category as api_category
 from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
@@ -459,6 +460,10 @@ class JsonParser:
             if dec.get("Event") == "api_called":
                 apiname, retval, caller, parentcaller = dec["Method"], dec.get("ReturnValue", None), dec.get("Caller", None), dec.get("ParentCaller", None)
                 arguments = self.get_api_arguments(dec.get("Arguments", []))
+                bits = bits_jobs.read(apiname, arguments)
+                if bits is not None:
+                    # Reported at the entry: what is there for a return is no HRESULT
+                    (apiname, arguments), retval = bits, 0
                 context[2] = retval
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
@@ -2076,6 +2081,7 @@ class Summary:
         self.executed_commands = _UniqueList()
         # How many calls named a command longer than is kept
         self.commands_cut = 0
+        self._bits_types = {}       # process -> the type of the BITS job it made last
         self.resolved_apis = _UniqueList()
         self.options = options
         self._names = options.file_names
@@ -2738,6 +2744,20 @@ class Summary:
         if cmdline and not _ADDRESS.match(cmdline):
             self._add(self.executed_commands, cmdline)
 
+    def _handle_bits(self, call, process):
+        """A job given to BITS (bits_jobs.read): the service writes the file
+        or reads it, and runs the command. A call names no job, so a file is
+        taken to be for the job this process made last."""
+        api, arguments = call["api"], call["arguments"]
+        if api.endswith("::CreateJob"):
+            self._bits_types[process["process_id"]] = self.get_argument(call, "Type")
+        for _, path in bits_jobs.files(arguments):
+            if path:
+                download = "UPLOAD" not in (self._bits_types.get(process["process_id"]) or "")
+                self._note_file(process, self._names.listed(path), ("write_files",) if download else ())
+        if api.endswith("::SetNotifyCmdLine"):
+            self._add(self.executed_commands, bits_jobs.command(arguments))
+
     def _handle_MoveFile(self, call, process):
         origname = self._arg(call, "ExistingFileName", "lpExistingFileName")
         newname = self._arg(call, "NewFileName", "lpNewFileName")
@@ -2807,6 +2827,8 @@ class Summary:
             self._handle_CreateService(call, process)
         elif api.startswith("NtCreateProcess"):
             self._handle_NtCreateProcess(call, process)
+        elif api.startswith(bits_jobs.PREFIX):
+            self._handle_bits(call, process)
 
         # Check
         """

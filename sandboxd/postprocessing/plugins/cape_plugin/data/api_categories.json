@@ -572,6 +572,8 @@
   "IWbemServices_ExecMethodAsync": "misc",
   "IWbemServices_ExecQuery": "misc",
   "IWbemServices_ExecQueryAsync": "misc",
+  "I_RpcSend": "system",
+  "I_RpcSendReceive": "system",
   "Icmp6CreateFile": "network",
   "Icmp6SendEcho2": "network",
   "IcmpCloseHandle": "network",
