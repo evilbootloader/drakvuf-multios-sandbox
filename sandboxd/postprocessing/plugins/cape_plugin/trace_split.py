@@ -108,10 +108,14 @@ _LINE_UID = re.compile(rb'"EventUID":\s*(?:"(0x[0-9a-fA-F]+)"|(\d+))')
 # How every record begins. A line that does not is the rest of a record cut
 # by a raw newline inside one of its strings: regmon prints a REG_SZ as it
 # is, and a JSON document stored in the registry is a value of twenty lines
-# (6 records over 105 more lines in one Windows job, 2026-11-12).
+# (6 records over 105 more lines in one Windows job, 2026-11-12). DRAKVUF
+# escapes control characters since 2026-12-24, so this is for older traces.
 _RECORD_START = re.compile(rb'\{\s*"Plugin"')
-# Lines of one record at most; a cut record longer than this is bad_json
-MAX_CONTINUATION_LINES = 64
+# Bytes of a cut record after its first line, at most; one longer than this is
+# bad_json. A registry value is a megabyte by its documentation
+MAX_CONTINUATION_BYTES = 8 << 20
+# Ends tried of a cut record with lines after it that are not its own
+JOIN_ATTEMPTS = 8
 
 
 @dataclass
@@ -1094,36 +1098,62 @@ def _records(trace: Path, stats: SplitStats,
 def _whole_lines(f, stats: SplitStats) -> Iterator[bytes]:
     """The lines of `f`, with a record cut over several lines (_RECORD_START)
     put together again -- the raw newlines stay in it, and _decode escapes
-    them as it does any raw control character. Put together only when the
-    first line is not a record by itself and the lines up to one ending in
-    `}` are: anything else goes out line by line, as it came."""
-    held: List[bytes] = []
+    them as it does any raw control character. A record ends where the next
+    one begins: what its lines end with is the sample's to choose (`x }`,
+    newline, in a registry value)."""
+    first = None                # a record's first line, held until the next line is seen
+    rest = bytearray()          # the lines since, which begin no record
     for line in f:
         stats.lines += 1
-        if not held and line.endswith(b"}\n"):
-            yield line          # nearly every line: a whole record
-            continue
-        if held:
-            if _RECORD_START.match(line) or len(held) >= MAX_CONTINUATION_LINES:
-                yield from held         # never completed: each line as it was
-                held = []
-            else:
-                held.append(line)
-                if line.rstrip().endswith(b"}"):
-                    whole = b"".join(held)
-                    counted = (stats.bad_json, stats.bad_utf8, stats.bad_control)
-                    complete = _decode(whole, stats) is not None
-                    stats.bad_json, stats.bad_utf8, stats.bad_control = counted
-                    if complete:
-                        stats.joined += 1
-                        held = []
-                        yield whole
-                continue
-        if _RECORD_START.match(line) and not line.rstrip().endswith(b"}"):
-            held = [line]       # cut short: wait for the rest
-            continue
-        yield line
-    yield from held
+        if line.startswith(b'{"Plugin"') or _RECORD_START.match(line):
+            if rest:
+                yield from _joined(first, bytes(rest), stats)
+                rest.clear()
+            elif first is not None:
+                yield first     # nearly every line: a whole record
+            first = line
+        elif first is None:
+            yield line
+        elif len(rest) + len(line) > MAX_CONTINUATION_BYTES:
+            yield first         # no record is this long: each line as it was
+            yield from rest.splitlines(keepends=True)
+            yield line
+            first = None
+            rest.clear()
+        else:
+            rest += line
+    if rest:
+        yield from _joined(first, bytes(rest), stats)
+    elif first is not None:
+        yield first
+
+
+def _joined(first: bytes, rest: bytes, stats: SplitStats) -> Iterator[bytes]:
+    """A line that begins a record and the lines up to the next one: the
+    record they make, and what is left of them. As they came where they make
+    none: DRAKVUF was stopped in the middle of the record, or the first line
+    is whole and the others are not the trace's."""
+    if _decode(first, SplitStats()) is not None:
+        ends = []
+    else:
+        # All of it, or up to one of the last `}` at the end of a line
+        ends = [len(rest)]
+        at = len(rest)
+        while len(ends) <= JOIN_ATTEMPTS:
+            at = max(rest.rfind(b"}\n", 0, at), rest.rfind(b"}\r\n", 0, at))
+            if at < 0:
+                break
+            ends.append(rest.index(b"\n", at) + 1)
+    for end in dict.fromkeys(ends):
+        whole = first + rest[:end]
+        if _decode(whole, SplitStats()) is not None:
+            stats.joined += 1
+            yield whole
+            break
+    else:
+        yield first
+        end = 0
+    yield from rest[end:].splitlines(keepends=True)
 
 
 def _line_uid(line: bytes) -> int:

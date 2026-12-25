@@ -524,7 +524,11 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
 - **`similarity_match` disabled by default**: it needs a family database that
   is not here and raised on every job.
 - **`write_keys` needs a write.**
-- **Cut regmon records are rejoined** (`trace_split.joined`).
+- **Cut regmon records are rejoined** (`trace_split.joined`), whatever stands
+  before the newline: a record ends where the next one begins (2026-12-25; it
+  was at the first line ending in `}`, so a value `x }`, newline, was lost).
+  Only traces from before DRAKVUF escaped control characters have any. A
+  record that stays unreadable is counted in `incomplete`.
 - **Falco coverage per rule.**
 - **Device-named paths are normalised to the drive** (`cape_plugin/winpaths.py`),
   so the file §7.1 now names `\Device\HarddiskVolume2\x` is `C:\x` in the summary

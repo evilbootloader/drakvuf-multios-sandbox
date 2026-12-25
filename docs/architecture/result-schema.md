@@ -326,7 +326,7 @@ not show.
 | `trace_split.followed` | `[{pid, target_pid, time, how}]`: a process made the sample's by a sample process making it run code, or by a broker starting it from a command the sample named | no transfer was seen |
 | `trace_split.launcher_followed` | seqids of launcher processes a sample process took over: the sample's after all, and scored | — |
 | `trace_split.transfers_unresolved` | `[{pid, time, call}]`: threads the sample started through a handle the trace never saw opened, and processes it created whose record names none (`call` is then the creation's; `incomplete` has their number). **A target nobody could follow** | every transfer was resolved, or none was made |
-| `trace_split.joined` | regmon records a raw newline had cut over several lines, rejoined | — |
+| `trace_split.joined` | regmon records a raw newline had cut over several lines, rejoined (traces from before 2026-12-24) | — |
 | `statistics.capa` | `completed`, `error` when it did not, `repeat_cap`, `calls_seen`, `calls_fed` | capa did not run. **`capa_summary: {}` with `completed: false` is "capa failed", not "no capabilities"** |
 | `statistics.signature_failures[]` | `{name, error, stage, …}`; `stage` is `run`, `on_complete` or `on_call`. Always present, `[]` when every signature ran | — |
 | `signatures[].call_marks` | calls the signature marked in all; `data` holds the first 100 | — |

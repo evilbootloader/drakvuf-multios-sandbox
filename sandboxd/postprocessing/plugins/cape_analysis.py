@@ -453,6 +453,9 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                 "named relative to a directory the trace does not show; they are listed as the sample gave them, "
                 "without a leading /, and no signature or rule takes them for a full path",
                 count=s.names_unresolved)
+        if s.bad_json:
+            incomplete.note(results, "records of the trace", "cut short or damaged, not JSON: what they told is missing",
+                            count=s.bad_json)
         for seqid, count in s.before_takeover.items():
             p = split.tree.processes[seqid]
             if not p.started_for_sample:
