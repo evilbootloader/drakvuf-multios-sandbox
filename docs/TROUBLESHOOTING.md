@@ -715,8 +715,8 @@ reason: simulated responder not listening on 127.0.0.1:38926 at launch
 
 If the report shows `applied: simulated` and the traffic still went nowhere,
 the listener was up but not answering, which is a FakeNet or tor problem rather
-than a firewall one. `journalctl -u tor` and FakeNet's own stdout are the next
-stop, not `iptables -S`.
+than a firewall one. `journalctl -u drakvuf-tor@<vlan>` and `journalctl -u
+fakenet` are the next stop, not `iptables -S`.
 
 **If the pcap has no SYN and no DNS query at all** — only `BOOTP/DHCP, Request`
 from `0.0.0.0` — the clone never had an address, and neither tor nor the rules
@@ -848,7 +848,8 @@ query goes to `1.1.1.1:53` and the `tor` rules redirect it to tor's
 
 **Symptom.** A clone in `tor` resolves names, and every SYN gets a SYN-ACK
 within microseconds, but no data comes back for the first minute or two. Then
-it starts working. `journalctl -u tor@default` has:
+it starts working. The tor's journal (`journalctl -u drakvuf-tor@<vlan>`,
+`tor@default` until 2026-12-25) has:
 
 ```
 Tried for 120 seconds to get a connection to [scrubbed]:443. Giving up. (waiting for circuit)
@@ -866,22 +867,26 @@ idle for 3600 seconds; assuming established circuits no longer work"). On
 data came back from 14:49:31.
 
 **Fix — Candidate.** `automation/torrc` sets `CircuitsAvailableTimeout 24 hours`
-so that an unused circuit is kept open between analyses. `make sandboxd`
-installs it and restarts tor. `tor --verify-config` accepts it (Dom0,
-2026-11-12). **Unmeasured**: whether it removes the wait, especially after a
-restart with no activity. If it does not, the next option is a warm-up through
+so that an unused circuit is kept open between analyses. `tor --verify-config`
+accepts it (Dom0, 2026-11-12). Since 2026-12-25 every VLAN has a tor of its own
+that nobody uses between its jobs, so `sandboxd` restarts one that is older than
+half an hour when a job asks for it (`REFRESH_AFTER` in `sandboxd/tor.py`),
+before the guest's network is configured. How long tor had is in its log:
+`vlan <n>: its tor goes to a job <seconds> s after its restart`. **Unmeasured**:
+whether either removes the wait. If not, the next option is a warm-up through
 `DNSPort` before the sample launches.
 
 ### tor logs `Possible loop in your NAT rules?` once per job
 
-**Symptom.** `journalctl -u tor@default` shows, about once per analysis:
+**Symptom.** `journalctl -u drakvuf-tor@<vlan>` (`tor@default` until 2026-12-25)
+shows, about once per analysis:
 
 ```
 Rejecting request for anonymous connection to private address [scrubbed] on a TransPort or NATDPort.  Possible loop in your NAT rules?
 ```
 
 **Cause.** sandboxd's own listener probe, `egress.listener_ready`. It opens a
-plain TCP connection to `127.0.0.1:9040` at startup and again at each launch
+plain TCP connection to that tor's port on `127.0.0.1` at startup and at each launch
 before offering `tor`. tor asks the kernel for that connection's original
 destination, gets `127.0.0.1`, and refuses it as private. The timestamps
 matched one per job on 2026-11-10 and 11-11.
@@ -889,6 +894,29 @@ matched one per job on 2026-11-10 and 11-11.
 **Not a NAT loop, and nothing to fix.** The probe only needs the connection
 accepted, and it was. A clone's redirected connection carries its real
 destination and is not refused this way.
+
+### `sandboxd` does not offer `tor`, or a job that asked for it ran `offline`
+
+**Symptom.** One of these in `sandboxd`'s log, and on the job's page
+`applied: offline` with "an earlier job's addresses may still be in the tor of
+VLAN 1, which could not be restarted at launch":
+
+```
+vlan 1: its tor (drakvuf-tor@1.service) could not be restarted: Failed to restart drakvuf-tor@1.service: Unit drakvuf-tor@1.service not found.
+exit 'tor-default' (tor) is configured but no analysis VLAN has a working tor of its own (…) -- NOT offering it.
+```
+
+**Cause.** Since 2026-12-25 each VLAN has a tor of its own, which is restarted
+after every job that used it. A VLAN whose tor could not be restarted gets none:
+the old process may still hold the names the last job looked up. That
+`tor.service` runs and 9040 answers does not help; nothing uses that one.
+
+**Fix.** `Unit … not found`: run `make sandboxd`, which installs the unit, and
+start the daemon again. Anything else: `journalctl -u drakvuf-tor@1`. A port that
+is taken and an option tor does not know both end it at the start. The next job
+on that VLAN that asks for `tor` tries the restart again, so a cause that is gone
+needs nothing more. An exit that was not offered at the daemon's start is
+offered again only by the next start.
 
 ### A clone drops to an initramfs shell with `UNEXPECTED INCONSISTENCY`
 

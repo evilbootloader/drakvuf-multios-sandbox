@@ -284,12 +284,40 @@ _REDIRECT_MODES = frozenset({EgressMode.TOR, EgressMode.SIMULATED})
 #: all, and re-checked before it is applied to a clone.
 #:
 #: Kept as data because two things must agree with it and neither can see the
-#: other: `automation/torrc` and `automation/fakenet.ini` bind these, and the
-#: rule builders redirect to them. `dependency_reason` is what reads it.
+#: other: `automation/fakenet.ini` binds it, and the rule builder redirects to
+#: it. `dependency_reason` is what reads it. `tor` is not here: it has a port
+#: for each VLAN, `tor_ports`.
 LISTENER_PORT = {
-    EgressMode.TOR: config.TOR_TRANS_PORT,
     EgressMode.SIMULATED: config.FAKENET_PROXY_PORT,
 }
+
+
+def tor_ports(vlan: int) -> tuple[int, int]:
+    """TransPort and DNSPort of this VLAN's own tor."""
+    _vlan_ok(vlan)
+    return config.TOR_TRANS_BASE + vlan, config.TOR_DNS_BASE + vlan
+
+
+def tor_unit(vlan: int) -> str:
+    _vlan_ok(vlan)
+    return f"drakvuf-tor@{vlan}.service"
+
+
+def argv_tor_restart(vlan: int) -> list[list[str]]:
+    """In order; the LAST one says whether it worked. It returns once the new
+    process has its ports open (the unit is `Type=notify`), not once it can
+    reach the Tor network, and starts a tor that is not running. The first
+    resets the unit's count of starts and fails when systemd does not know the
+    unit yet: a tor that a sample made fail over and over would be refused."""
+    return [["systemctl", "reset-failed", tor_unit(vlan)],
+            ["systemctl", "restart", tor_unit(vlan)]]
+
+
+def argv_tor_ended(vlan: int) -> list[str]:
+    """How often systemd had to start this tor again by itself since the last
+    `argv_tor_restart`."""
+    return ["systemctl", "show", "--property=NRestarts", "--value", tor_unit(vlan)]
+
 
 #: Modes whose launch-time dependency failure DOWNGRADES a job to `offline`
 #: instead of failing it.
@@ -426,7 +454,7 @@ def tunnel_ready(interface: str, *,
 # saying why not when it is not. Returning the sentence rather than a bool is
 # what lets both callers say the same thing -- the daemon logs it when
 # withholding an exit, and the job report carries it when a run is downgraded.
-def _responder_dependency(exit_, *, probe, tunnel):
+def _responder_dependency(exit_, *, probe, tunnel, vlans):
     port = LISTENER_PORT[exit_.mode]
     if probe(port):
         return None
@@ -434,7 +462,19 @@ def _responder_dependency(exit_, *, probe, tunnel):
             f"127.0.0.1:{port}")
 
 
-def _tunnel_dependency(exit_, *, probe, tunnel):
+def _tor_dependency(exit_, *, probe, tunnel, vlans):
+    """One of `vlans` has a tor of its own that accepts connections. A launch
+    names the clone's VLAN alone, so another VLAN's tor never answers for it."""
+    if any(probe(tor_ports(vlan)[0]) for vlan in vlans):
+        return None
+    if not vlans:
+        return ("no analysis VLAN has a working tor of its own (a single tor "
+                "for all of them is not used: jobs would share its addresses)")
+    return "tor not listening on " + ", ".join(
+        f"127.0.0.1:{tor_ports(vlan)[0]} (VLAN {vlan})" for vlan in vlans)
+
+
+def _tunnel_dependency(exit_, *, probe, tunnel, vlans):
     if not exit_.interface:
         # argv_apply refuses this too, but refusing here means the exit is
         # never offered rather than failing at launch.
@@ -448,7 +488,8 @@ def _tunnel_dependency(exit_, *, probe, tunnel):
 #: Where an operator fixes each dependency, named in the withholding log line
 #: so "tor is not offered" arrives with the file that decides whether it is.
 _CONFIG_HINT = {
-    EgressMode.TOR: "automation/torrc",
+    EgressMode.TOR: "automation/drakvuf-tor@.service, which `make sandboxd` "
+                    "installs, and `journalctl -u 'drakvuf-tor@*'`",
     EgressMode.SIMULATED: "automation/fakenet.ini",
     EgressMode.ROUTED: "docs/architecture/routed-egress.md",
 }
@@ -457,14 +498,19 @@ _CONFIG_HINT = {
 #: installs no rules at all, and `direct` leaves by the host's own uplink,
 #: which is up whenever the host is.
 _DEPENDENCY = {
-    EgressMode.TOR: _responder_dependency,
+    EgressMode.TOR: _tor_dependency,
     EgressMode.SIMULATED: _responder_dependency,
     EgressMode.ROUTED: _tunnel_dependency,
 }
 
 
-def dependency_reason(exit_: Exit, *, probe=None, tunnel=None) -> str | None:
+def dependency_reason(exit_: Exit, *, probe=None, tunnel=None,
+                      vlans=()) -> str | None:
     """Why this exit cannot serve a job right now, or None if it can.
+
+    `vlans` are the VLANs asked about, which only `tor` depends on: every one
+    this host may use at registration, the clone's own at launch. A caller
+    that names none is told no.
 
     Asked twice per exit and deliberately so: once at registration, so a
     submitter is never offered a mode this host cannot serve, and again at
@@ -475,7 +521,7 @@ def dependency_reason(exit_: Exit, *, probe=None, tunnel=None) -> str | None:
     `monkeypatch.setattr(egress, "listener_ready", ...)` reaches this. A
     default bound at definition time captures the original function object and
     silently ignores the patch -- which made two stage tests pass for the wrong
-    reason: nothing listens on 9040 in the test container either, so "the probe
+    reason: nothing listens there in the test container either, so "the probe
     said down" and "the patch did nothing" were indistinguishable.
     """
     check = _DEPENDENCY.get(exit_.mode)
@@ -483,7 +529,8 @@ def dependency_reason(exit_: Exit, *, probe=None, tunnel=None) -> str | None:
         return None
     return check(exit_,
                  probe=probe if probe is not None else listener_ready,
-                 tunnel=tunnel if tunnel is not None else tunnel_ready)
+                 tunnel=tunnel if tunnel is not None else tunnel_ready,
+                 vlans=tuple(vlans))
 
 
 def available_exits(
@@ -493,8 +540,13 @@ def available_exits(
     uplink: str = config.UPLINK_BRIDGE,
     probe=None,
     tunnel=None,
+    vlans=(),
 ) -> list[Exit]:
     """What this host declares it can offer. The platform offers only this.
+
+    `vlans` are those whose own tor may be used. `tor` is offered if one of
+    them has it up: the daemon gives a `tor` job such a VLAN when it can
+    (`ResourceTable.acquire`), and says so on the job when it cannot.
 
     The gate on `direct` lives here rather than in the API because the host is
     the only party that knows what its uplink actually is. A platform-side
@@ -527,7 +579,8 @@ def available_exits(
         # Built before the check because what an exit depends on is a property
         # of the exit, not of its mode alone -- `routed` needs the interface
         # this spec names.
-        unhealthy = dependency_reason(candidate, probe=probe, tunnel=tunnel)
+        unhealthy = dependency_reason(candidate, probe=probe, tunnel=tunnel,
+                                      vlans=vlans)
         if unhealthy:
             log.warning(
                 "exit %r (%s) is configured but %s -- NOT offering it. Until "
@@ -709,7 +762,7 @@ def argv_apply(
 
 
 def _argv_responder_limits(vlan: int, ichain: str, iface: str) -> list[list[str]]:
-    """What one clone may take of a responder it shares with the others.
+    """What one clone may take of a responder on Dom0.
 
     One bucket for the interface and one count for the whole /24, not one per
     source address: a clone can send from any address of its own subnet.
@@ -745,6 +798,11 @@ def _argv_apply_tor(vlan: int, bridge: str) -> list[list[str]]:
       needed. That is not a gap: Tor carries TCP only, so a UDP permit would
       lead somewhere that cannot carry it.
 
+    **Both ports are this VLAN's own**, in the REDIRECT and again in the INPUT
+    accept. tor maps an address it gave out for a .onion name back to that name
+    for whoever connects to it, so a clone that reached another VLAN's tor
+    could use what the job there had looked up.
+
     The onion virtual range (10.192.0.0/10, per `automation/torrc`) sits inside
     the 10.0.0.0/8 that DRAKVUF_ISOLATION drops. Harmless, and worth writing
     down rather than rediscovering: nat PREROUTING rewrites the destination
@@ -754,8 +812,7 @@ def _argv_apply_tor(vlan: int, bridge: str) -> list[list[str]]:
     pchain = pre_chain(vlan)
     ichain = in_chain(vlan)
     iface = vlan_interface(vlan, bridge)
-    trans = str(config.TOR_TRANS_PORT)
-    dns = str(config.TOR_DNS_PORT)
+    trans, dns = map(str, tor_ports(vlan))
 
     return _waited([
         ["iptables", "-t", "nat", "-N", pchain],

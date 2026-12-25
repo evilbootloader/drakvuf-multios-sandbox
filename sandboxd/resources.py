@@ -187,8 +187,11 @@ class ResourceTable:
 
     # -- allocation --------------------------------------------------------
 
-    def acquire(self, job_id: str, need_mib: int) -> Held | None:
+    def acquire(self, job_id: str, need_mib: int, avoid=()) -> Held | None:
         """Take memory, a VLAN and a slot together, or take nothing.
+
+        `avoid`: VLANs this job should get only if no other is free, because
+        something it asked for does not work there (`tor.Instances.failed`).
 
         **All three or none.** A partial acquire -- memory reserved, no VLAN --
         would leave the host reporting less capacity than it has, with nothing
@@ -210,7 +213,9 @@ class ResourceTable:
             free = self._free_locked()
             if free.mib < need_mib or not self._available or free.slots < 1:
                 return None
-            vlan = self._available.pop(0)
+            vlan = next((v for v in self._available if v not in avoid),
+                        self._available[0])
+            self._available.remove(vlan)
             held = Held(job_id=job_id, vlan=vlan, mib=need_mib)
             self._held[job_id] = held
             return held

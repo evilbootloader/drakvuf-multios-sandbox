@@ -30,6 +30,7 @@ from sandboxd.egress import (
     filter_chain,
     in_chain,
     nat_chain,
+    tor_ports,
 )
 
 DIRECT = Exit(name="host-uplink", mode=EgressMode.DIRECT, interface="xenbr0")
@@ -309,7 +310,7 @@ def test_tor_redirects_all_tcp_regardless_of_destination():
     tcp = [a for a in argv_apply(3, TOR) if "tcp" in a and "REDIRECT" in a]
     assert len(tcp) == 1
     assert "-d" not in tcp[0] and "--dport" not in tcp[0]
-    assert tcp[0][tcp[0].index("--to-ports") + 1] == str(config.TOR_TRANS_PORT)
+    assert tcp[0][tcp[0].index("--to-ports") + 1] == str(tor_ports(3)[0])
 
 
 def test_tor_redirects_dns_by_port_not_by_resolver_address():
@@ -323,7 +324,7 @@ def test_tor_redirects_dns_by_port_not_by_resolver_address():
     assert len(udp) == 1
     assert udp[0][udp[0].index("--dport") + 1] == "53"
     assert "-d" not in udp[0]
-    assert udp[0][udp[0].index("--to-ports") + 1] == str(config.TOR_DNS_PORT)
+    assert udp[0][udp[0].index("--to-ports") + 1] == str(tor_ports(3)[1])
 
 
 def test_tor_grants_input_access_to_exactly_two_ports():
@@ -333,8 +334,7 @@ def test_tor_grants_input_access_to_exactly_two_ports():
     assert len(accepts) == 2
     for argv in accepts:
         assert argv[argv.index("-i") + 1] == "xenbr1.7"
-        assert argv[argv.index("--dport") + 1] in (
-            str(config.TOR_TRANS_PORT), str(config.TOR_DNS_PORT))
+        assert argv[argv.index("--dport") + 1] in map(str, tor_ports(7))
     # And the chain is terminal, so this VLAN's reach into Dom0 is decided
     # here rather than by whatever sits below the parent's jump.
     assert rules[[i for i, a in enumerate(rules)
@@ -348,7 +348,7 @@ def test_tor_leaves_udp_and_icmp_to_die_in_the_isolation_chain():
     udp_rules = [a for a in rules if "udp" in a]
     # Exactly one UDP rule, and it is the DNS redirect.
     assert len(udp_rules) == 2  # the REDIRECT and its INPUT accept
-    assert all("53" in a or str(config.TOR_DNS_PORT) in a for a in udp_rules)
+    assert all("53" in a or str(tor_ports(3)[1]) in a for a in udp_rules)
     assert not any("icmp" in a for a in rules)
 
 
@@ -955,25 +955,29 @@ def test_the_patch_still_carries_the_sni_guard():
         "unverified re-patch is how this change goes missing silently")
 
 
-def test_the_tor_ports_agree_with_the_torrc():
+def test_the_tor_ports_agree_with_the_unit():
     """Three copies of two numbers, and nothing else checks they match.
 
-    `automation/torrc` binds the listeners, `config.py` builds the redirect
-    rules, and `network-setup.sh` DROPs the ports on the uplink. Change one
-    alone and every clone's TCP goes to a port nothing listens on -- which
-    reads as a sample that tried to talk and got nowhere, not as a
-    misconfiguration.
+    `automation/drakvuf-tor@.service` binds the listeners, `config.py` builds
+    the redirect rules, and `network-setup.sh` DROPs the ports on the uplink.
+    Change one alone and every clone's TCP goes to a port nothing listens on --
+    which reads as a sample that tried to talk and got nowhere, not as a
+    misconfiguration. (test_tor_per_vlan.py runs the unit's command.)
     """
-    torrc = (Path(__file__).resolve().parents[2]
-             / "automation" / "torrc").read_text()
-    assert f"TransPort 0.0.0.0:{config.TOR_TRANS_PORT}" in torrc
-    assert f"DNSPort 0.0.0.0:{config.TOR_DNS_PORT}" in torrc
+    from sandboxd.naming import MAX_VLAN, MIN_VLAN
+
+    unit = (Path(__file__).resolve().parents[2]
+            / "automation" / "drakvuf-tor@.service").read_text()
+    assert f"--TransPort 0.0.0.0:$$(({config.TOR_TRANS_BASE} + %i))" in unit
+    assert f"--DNSPort 0.0.0.0:$$(({config.TOR_DNS_BASE} + %i))" in unit
 
     setup = (Path(__file__).resolve().parents[2]
              / "automation" / "network-setup.sh").read_text()
-    assert f"{config.TOR_TRANS_PORT} {config.TOR_DNS_PORT}" in setup, (
-        "network-setup.sh's DROP no longer covers both tor ports; "
-        "without it these listeners are reachable off the analysis VLANs")
+    trans, dns = (f"{first}:{last}" for first, last in
+                  zip(tor_ports(MIN_VLAN), tor_ports(MAX_VLAN)))
+    assert f"{trans} {dns}" in setup, (
+        "network-setup.sh's DROP no longer covers both ports of every VLAN's "
+        "tor; without it they are reachable off the analysis VLANs")
     for proto in ("tcp", "udp"):
         assert (f'! -i "$ANALYSIS_BRIDGE.+" -p {proto} --dport "$tor_port" -j DROP'
                 in setup), f"the tor {proto} DROP is not on every non-VLAN interface"
@@ -988,7 +992,7 @@ def test_tor_is_withheld_when_nothing_is_listening():
     and got nowhere -- worse than `offline`, which is at least honest.
     """
     exits = {"tor-default": {"mode": "tor"}}
-    names = [e.name for e in available_exits(exits=exits,
+    names = [e.name for e in available_exits(exits=exits, vlans=(1, 2),
                                              probe=lambda port: False)]
     assert "tor-default" not in names
     assert names == ["offline"]
@@ -996,7 +1000,8 @@ def test_tor_is_withheld_when_nothing_is_listening():
 
 def test_tor_is_offered_once_the_listener_is_up():
     exits = {"tor-default": {"mode": "tor", "caveats": ["tcp-only"]}}
-    offered = available_exits(exits=exits, probe=lambda port: True)
+    offered = available_exits(exits=exits, vlans=(1, 2),
+                              probe=lambda port: True)
     tor = [e for e in offered if e.name == "tor-default"]
     assert len(tor) == 1
     assert tor[0].mode is EgressMode.TOR
@@ -1018,8 +1023,8 @@ def test_the_probe_asks_about_each_redirect_modes_own_port():
     available_exits(
         exits={"tor-default": {"mode": "tor"},
                "sim-local": {"mode": "simulated"}},
-        probe=lambda port: asked.append(port) or True)
-    assert set(asked) == {config.TOR_TRANS_PORT, config.FAKENET_PROXY_PORT}
+        vlans=(1,), probe=lambda port: asked.append(port) or True)
+    assert set(asked) == {tor_ports(1)[0], config.FAKENET_PROXY_PORT}
 
 
 def test_the_probe_asks_about_the_transport_port():
@@ -1030,9 +1035,9 @@ def test_the_probe_asks_about_the_transport_port():
     question the rules actually depend on.
     """
     asked = []
-    available_exits(exits={"tor-default": {"mode": "tor"}},
+    available_exits(exits={"tor-default": {"mode": "tor"}}, vlans=(1,),
                     probe=lambda port: asked.append(port) or True)
-    assert asked == [config.TOR_TRANS_PORT]
+    assert asked == [tor_ports(1)[0]]
 
 
 def test_direct_is_not_probed():
@@ -1214,9 +1219,9 @@ def test_dependency_reason_names_the_thing_that_is_down():
     """
     from sandboxd.egress import dependency_reason
 
-    tor = dependency_reason(Exit(name="t", mode=EgressMode.TOR),
+    tor = dependency_reason(Exit(name="t", mode=EgressMode.TOR), vlans=(3,),
                             probe=lambda port: False)
-    assert str(config.TOR_TRANS_PORT) in tor and "tor" in tor
+    assert str(tor_ports(3)[0]) in tor and "tor" in tor
 
     routed = dependency_reason(ROUTED, tunnel=lambda iface: False)
     assert "wg0" in routed

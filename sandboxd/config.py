@@ -366,22 +366,23 @@ IPTABLES_WAIT_SECONDS = 5
 #: convenience for getting a sample online.
 ALLOW_DIRECT = False
 
-#: Tor's transparent-proxy ports, as `automation/torrc` configures them.
+#: Tor's transparent-proxy ports. Every analysis VLAN has a tor of its own
+#: (sandboxd/tor.py), which listens on these numbers plus the VLAN:
+#: 19001..19254 for TCP and 19501..19754 for DNS (`egress.tor_ports`).
 #:
-#: **These two numbers appear in three places and all three must agree**:
-#: here, in `automation/torrc`, and in `network-setup.sh`'s uplink DROP rules
+#: **They appear in three places and all three must agree**: here, in
+#: `automation/drakvuf-tor@.service`, and in `network-setup.sh`'s DROP rules
 #: (which are literals, because that script cannot import Python). Changing one
 #: alone gives a clone whose TCP is redirected to a port nothing listens on --
-#: every connection times out, and the report reads as a sample that tried to
-#: talk and got nowhere. `sandboxd/tests/test_egress.py` pins the pair against
-#: the torrc so the divergence fails a test instead of an analysis.
+#: every connection is refused, and the report reads as a sample that tried to
+#: talk and got nowhere. `sandboxd/tests/test_tor_per_vlan.py` runs the unit's
+#: command, so the divergence fails a test instead of an analysis.
 #:
-#: 9040/9053 rather than Tor's defaults (9050 SOCKS, 9051 control) so that a
-#: system tor started by the distribution's own unit cannot be mistaken for
-#: this one, and so a SOCKS client on the host cannot accidentally reach the
-#: transparent proxy.
-TOR_TRANS_PORT = 9040
-TOR_DNS_PORT = 9053
+#: Not 9040/9053, which one tor for all clones had until 2026-12-25: such a
+#: tor left running on a Dom0 cannot be mistaken for a VLAN's own. Below 32768
+#: for the reason at FAKENET_DNS_PORT.
+TOR_TRANS_BASE = 19000
+TOR_DNS_BASE = 19500
 
 #: FakeNet-NG's proxy listeners, as `automation/fakenet.ini` configures them.
 #: Both TCP and UDP use 38926, which is FakeNet's own default.
@@ -459,15 +460,15 @@ FAKENET_DNS_PORT = 5300
 #: observed nothing about whether the sample uses UDP.
 #:
 #: A declaration here is a statement of intent rather than a promise the daemon
-#: takes on trust: `tor` is withheld automatically when nothing is listening on
-#: TOR_TRANS_PORT, `simulated` when nothing answers on FAKENET_PROXY_PORT, and
+#: takes on trust: `tor` is withheld automatically when no VLAN has a tor of its
+#: own running, `simulated` when nothing answers on FAKENET_PROXY_PORT, and
 #: `routed` when its interface has no tunnel. Offering a mode whose responder
 #: is down would produce an analysis that reports a sample which could not
 #: connect, which is the false negative this whole file exists to avoid.
 #:
-#: `tor-default` below needs `automation/torrc` installed as `/etc/tor/torrc`
-#: and tor started; until then the entry stays and the exit is simply not
-#: offered.
+#: `tor-default` below needs `automation/drakvuf-tor@.service` and
+#: `automation/torrc` installed (`make sandboxd`); sandboxd starts one tor per
+#: VLAN from them. Until then the entry stays and the exit is simply not offered.
 EXITS: dict[str, dict] = {
     "tor-default": {
         "mode": "tor",
@@ -516,14 +517,16 @@ MAX_EGRESS_RATE_BURST = "6291824b"
 #: shows up as hundreds of simultaneous half-open SYNs.
 MAX_PARALLEL_CONNS = "50"
 
-#: The bounds for `tor` and `simulated`, whose clones all share one tor or one
-#: FakeNet on Dom0 (2026-12-24). They keep one clone from using up what the
-#: others need, and are not meant to shape a sample's traffic: what they drop
-#: is still in the capture. FakeNet stops at 1,021 connections (its limit of
-#: 1,024 open files); a clone that held them left another waiting 8 s for a
-#: page, and with a parallel limit there was no wait. tor keeps 2.4 KB for
-#: every name it is asked for until it restarts, and one clone asked for
-#: 489,000 in a minute.
+#: The bounds for `tor` and `simulated`, which end in a process on Dom0: one
+#: FakeNet for all clones, one tor for each VLAN (2026-12-24). They keep one
+#: clone from using up what the others need, and are not meant to shape a
+#: sample's traffic: what they drop is still in the capture. FakeNet stops at
+#: 1,021 connections (its limit of 1,024 open files); a clone that held them
+#: left another waiting 8 s for a page, and with a parallel limit there was no
+#: wait. tor keeps 2.4 KB for every name it is asked for until it restarts, and
+#: one clone asked for 489,000 in a minute. That one is not held by the rate,
+#: which counts new flows: its queries came from one UDP port. What holds it is
+#: that its tor is its own, with a memory limit (automation/drakvuf-tor@.service).
 RESPONDER_NEW_CONNS_PER_SEC = "50/sec"
 RESPONDER_NEW_CONNS_BURST = "200"
 RESPONDER_PARALLEL_CONNS = "128"

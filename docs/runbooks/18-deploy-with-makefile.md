@@ -1454,7 +1454,8 @@ cd /root/drakvuf-multios-sandbox && cp -a /etc/sandboxd/sandboxd.env /root/sandb
 Expect the libvmi `make install` lines, `git switch -C pr-650`, meson
 `--reconfigure` (a `build/` exists) then `ninja` building and installing
 `drakvuf` and `injector`, the six FakeNet `test` lines passing silently,
-`active` twice for `tor fakenet`, `lvmconfig --validate` without output and
+`active` twice for `drakvuf-tor@1 fakenet` (`tor fakenet` until 2026-12-25),
+`lvmconfig --validate` without output and
 `devices/global_filter` showing the allowlist that ends in `"r|.*|"` (the
 `-clone` reject until 2026-12-24), and no
 `sandboxd.env: unrendered placeholder`. Then:

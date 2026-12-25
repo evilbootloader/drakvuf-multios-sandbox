@@ -111,12 +111,15 @@ Then confirm the shape changed:
 iptables -S DRAKVUF_ISOLATION | grep -n EGRESS
 iptables -t nat -S DRAKVUF_NAT          # expect: the chain, and NO rules
 iptables -S DRAKVUF_EGRESS              # expect: the chain, and NO rules
-iptables -S DRAKVUF_INPUT | head -6     # expect: the uplink DROPs FIRST
+iptables -S DRAKVUF_INPUT | head -10    # expect: the DROPs FIRST
 ```
 
-The `DRAKVUF_INPUT` head must show 9040 and 9053 dropped on `xenbr0` **before**
-anything about analysis VLANs. Those two rules are what stop this host being an
+After the `RETURN` for `lo`, the `DRAKVUF_INPUT` head must show 19001:19254,
+19501:19754, 9040 and 9053 dropped for `! -i xenbr1.+`, tcp and udp, **before**
+anything about analysis VLANs. Those rules are what stop this host being an
 open proxy once tor is running; if they are missing, stop and fix that first.
+(The output below is from 2026-08-31, when one tor on 9040 and 9053 served
+every clone and the rules named `xenbr0`.)
 
 ```text
 root@dom0:~# cd drakvuf-multios-sandbox/
@@ -271,12 +274,22 @@ ping -c 2 172.16.1.1          # its gateway    -- expect: no reply
 
 ## Step 4 — install tor and offer the mode
 
+**Candidate since 2026-12-25**, when each VLAN got a tor of its own
+(`docs/architecture/networking.md`, "`tor`: one process for each VLAN"). The
+output at the end of this step is from 2026-08-31, with one tor on 9040 and 9053.
+`make sandboxd` does this part:
+
 ```sh
 apt-get install -y tor
-install -m 0644 automation/torrc /etc/tor/torrc
-systemctl restart tor
-ss -ltunp | grep -E '9040|9053'      # expect: tor listening on both
+install -m 0644 automation/torrc /etc/tor/drakvuf.torrc
+install -m 0644 automation/drakvuf-tor@.service /etc/systemd/system/
+systemctl disable --now tor.service && systemctl stop tor@default.service
+systemctl daemon-reload
+systemctl restart drakvuf-tor@1      # to see that it starts
+ss -ltunp | grep -E ':19[05]'        # expect: tor on tcp 19001 and udp 19501
 ```
+
+`sandboxd` starts one for each VLAN when it starts, so nothing is enabled here.
 
 Then declare the exit in `sandboxd/config.py`:
 
@@ -290,14 +303,18 @@ EXITS = {
 }
 ```
 
-Restart `sandboxd` and check the log says it is offering it:
+Restart `sandboxd` and check the log says it is offering it, after one line for
+each VLAN:
 
 ```
+vlan 1: its tor was restarted in <seconds> s
 egress exits offered: offline (offline), tor-default (tor)
 ```
 
-**If it says it is NOT offering tor**, the probe could not reach 9040 — that is
-the guard working, and `ss` above will say why.
+**If it says it is NOT offering tor**, no VLAN's tor could be restarted — that is
+the guard working, and the line `could not be restarted` above it says why:
+`Unit drakvuf-tor@1.service not found` on a Dom0 that still has only the one tor
+of before. `journalctl -u drakvuf-tor@1` has what tor said.
 
 ```text
 root@dom0:~/drakvuf-multios-sandbox# ss -ltnpu | grep -E '9040|9053'      # expect: tor listening on both
@@ -318,8 +335,9 @@ iptables -t nat -S DRAKVUF_EGRESS_PRE_V1
 iptables -S DRAKVUF_EGRESS_IN_V1
 ```
 
-Expect: TCP redirected to 9040, UDP/53 to 9053, and the INPUT chain admitting
-exactly those two ports for `xenbr1.1` and dropping the rest.
+Expect: TCP redirected to 19001, UDP/53 to 19501, and the INPUT chain admitting
+exactly those two ports for `xenbr1.1` and dropping the rest. A clone on VLAN 2
+has 19002 and 19502, and neither chain names the other's.
 
 In the guest:
 
@@ -334,6 +352,16 @@ whole capability, in one command.
 IsTor:true in the output
 
 ```
+
+**After the job** (Candidate): its tor is a new process, and nothing else is.
+
+```sh
+systemctl show 'drakvuf-tor@*' -p Id -p ActiveEnterTimestamp -p MemoryCurrent
+```
+
+Expect a start at the end of the job for `drakvuf-tor@1` and an earlier one for
+the other VLANs, and `vlan 1: its tor was restarted in …` in `sandboxd`'s log
+before the job's last line.
 
 ### 5a — the limitation, proven rather than asserted
 
@@ -1012,8 +1040,8 @@ came out of this execution, five of them FakeNet-NG behaviours under
 ### Findings worth carrying forward
 
 - **The uplink guard had never been tested.** `network-setup.sh` drops tor's
-  9040/9053 on `xenbr0` and has since DRAFT-028, but every probe of it had been
-  run from Dom0 against Dom0's own address, which routes over `lo` and cannot
+  ports (9040/9053 then) on `xenbr0` and has since DRAFT-028, but every probe
+  of it had been run from Dom0 against Dom0's own address, which routes over `lo` and cannot
   match `-i xenbr0`. Step 6c now probes from the platform DomU and reads the
   rule counters. The guard was correct; nothing had shown that it was.
 - **`simulated` discloses that HTTPS is refused.** The responder's certificate

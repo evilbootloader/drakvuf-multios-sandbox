@@ -547,14 +547,18 @@ sandboxd:
 	else meson setup build --native-file llvm.ini -Dthreadsafety=true; fi; \
 	ninja -C build; \
 	ninja -C build install; \
-	# Egress responders: tor for `tor`, FakeNet-NG for `simulated`, docs/runbooks/13-verify-egress-modes.md \
+	# Egress responders: tor, one for each VLAN, for `tor`, FakeNet-NG for `simulated`, docs/runbooks/13-verify-egress-modes.md \
 	# psmisc for `fuser` (2026-11-04): the evasion searches refuse to start \
 	# unless they can see whether sandboxd holds /run/lock/sandboxd.lock, and \
 	# no target installed it -- the first search stopped on that. \
 	# conntrack (2026-12-24) for the end of a job's network, sandboxd/egress.py argv_revoke \
 	apt-get install -y tor python3-pip python3-venv psmisc conntrack; \
-	install -m 0644 $(REPO_ROOT)/automation/torrc /etc/tor/torrc; \
-	install -D -m 0644 $(REPO_ROOT)/automation/tor-limits.conf /etc/systemd/system/tor@default.service.d/drakvuf.conf; \
+	install -m 0644 $(REPO_ROOT)/automation/torrc /etc/tor/drakvuf.torrc; \
+	install -m 0644 $(REPO_ROOT)/automation/drakvuf-tor@.service /etc/systemd/system/; \
+	# The package's own tor, which served every clone until 2026-12-25. Nothing uses it any more \
+	systemctl disable --now tor.service; \
+	systemctl stop tor@default.service; \
+	rm -f /etc/systemd/system/tor@default.service.d/drakvuf.conf; \
 	systemctl daemon-reload; \
 	python3 -m venv /opt/fakenet-ng; \
 	/opt/fakenet-ng/bin/pip install --require-hashes -r $(REPO_ROOT)/automation/fakenet-requirements.txt; \
@@ -578,8 +582,9 @@ sandboxd:
 	install -m 0644 $(REPO_ROOT)/automation/drakvuf-egress.target /etc/systemd/system/; \
 	systemctl daemon-reload; \
 	systemctl enable --now drakvuf-egress.target; \
-	systemctl restart tor fakenet; \
-	systemctl is-active tor fakenet; \
+	# VLAN 1's tor, to see that it starts with these files: sandboxd starts one for each VLAN \
+	systemctl restart drakvuf-tor@1 fakenet; \
+	systemctl is-active drakvuf-tor@1 fakenet; \
 	mkdir /etc/sandboxd/tls -p; \
 	# Each by its own name: into a directory, the other side could name the file \
 	scp $(VMIP):/etc/sandbox_platform/tls/ca.crt /etc/sandboxd/tls/ca.crt; \

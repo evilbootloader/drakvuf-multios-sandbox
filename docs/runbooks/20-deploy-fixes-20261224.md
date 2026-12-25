@@ -43,19 +43,25 @@ pull with the submodules, copy `/etc/sandboxd/sandboxd.env` aside,
 - `/etc/lvm/lvmlocal.conf` gets an allowlist in place of the denylist. Only
   whole disks and the golden Ubuntu's partitions are read. If `vg-root` is not
   found with it the target puts the old file back and stops.
-- `conntrack` is installed, and tor gets `MemoryMax=512M`.
+- `conntrack` is installed.
+- Every VLAN gets a tor of its own (`drakvuf-tor@.service`, 256 MiB each), and the
+  one tor of before is stopped and disabled. Stop the daemon first: a `tor` job
+  that runs meanwhile loses its connections. The daemon starts the tors, not
+  this target. Their first start downloads the directory, so give them a few
+  minutes before the first `tor` job.
 
 The network rule against forged addresses is set by `network-setup.sh`, which
 the daemon runs at its start.
 
 ```bash
 # DOM0 (Xen), as root. Read-only, after the daemon's start
-lvmconfig devices/global_filter; vgs vg-root; command -v conntrack; systemctl show tor@default -p MemoryMax; iptables -t raw -S PREROUTING; ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0.0.15; journalctl -u sandboxd -n 30 --no-pager
+lvmconfig devices/global_filter; vgs vg-root; command -v conntrack; systemctl show 'drakvuf-tor@*' -p Id -p ActiveState -p MemoryMax; systemctl is-active tor@default; iptables -t raw -S PREROUTING; ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0.0.15; journalctl -u sandboxd -n 30 --no-pager
 ```
 
 Expect the list that ends in `"r|.*|"`, `vg-root`, a path,
-`MemoryMax=536870912`, one rule with `rpfilter --invert -j DROP`, and today's
-date on both files.
+one block with `ActiveState=active` and `MemoryMax=268435456` for each VLAN
+(three with `SANDBOXD_MAX_CLONES=3`), `inactive`, one rule with
+`rpfilter --invert -j DROP`, and today's date on both files.
 
 ## 3. The platform VM
 
@@ -103,6 +109,8 @@ One Ubuntu and one Windows job through the website. In each report:
 
 - A clone's Dom0 connections end with its job, and in `tor` and `simulated` mode
   a clone has at most 128 at a time and 50 new ones a second.
+- A `tor` job's tor is restarted after it. One whose VLAN's tor cannot be
+  restarted runs without network, and its page says so.
 - A run is ended, and analysed, at 12 GiB of trace or 24 GiB in all; no job is
   taken with less than 24 GiB free on Dom0, or less than 100 GiB in the thin pool
   the clones share with the platform (a run is ended at 50 GiB).

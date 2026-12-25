@@ -408,7 +408,7 @@ the list below, which describes what was proposed and is kept for the rest.
 | `offline` | **Built, and it is the absence of a rule** rather than a rule |
 | `direct` | **Built**, host-gated behind `SANDBOXD_ALLOW_DIRECT=1`, never offered in the UI |
 | `simulated` | **Rules built.** Needs FakeNet-NG installed, patched and running; withheld automatically if not — see Phase 3 below |
-| `tor` | **Built.** Needs `automation/torrc` installed and tor running; withheld automatically if not |
+| `tor` | **Built.** One tor for each VLAN, from `automation/drakvuf-tor@.service` and `automation/torrc`; withheld automatically if none is up |
 | `routed` | **Rules built, routing not.** Fails closed today because nothing routes a VLAN into a tunnel. Design: [`routed-egress.md`](routed-egress.md) — Phase 4 |
 
 What changed in `network-setup.sh`: the unconditional `MASQUERADE` in
@@ -456,7 +456,8 @@ the chains. `tor` installs no `FORWARD` accept and no `MASQUERADE`. A
 `REDIRECT` in `nat PREROUTING` rewrites the destination to the clone's **own
 gateway**, so the packet stops being transit traffic and becomes traffic
 addressed to Dom0 — delivered to `INPUT`, where a per-VLAN sub-chain admits it
-on 9040 (TCP) and 9053 (DNS) and drops the rest.
+on the two ports of **that VLAN's own tor**, 19000 plus the VLAN (TCP) and 19500
+plus the VLAN (DNS), and drops the rest.
 
 Three things follow, and all three are wanted:
 
@@ -473,14 +474,90 @@ Three things follow, and all three are wanted:
   `FORWARD` is consulted, so the packet never reaches that rule. Written down
   so nobody "fixes" the overlap.
 
-`TransPort` and `DNSPort` bind `0.0.0.0`, because a `REDIRECT` targets the
-address of the interface the packet arrived on and that differs per VLAN.
-`network-setup.sh` therefore **drops both ports arriving on any interface
-that is not an analysis VLAN**, as the first rules in `DRAKVUF_INPUT` after a
-`RETURN` for loopback. Without those two rules this host is an open proxy for
-anyone who can reach it. Until 2026-11-04 the drop named the uplink bridge
-alone, so an interface added later, a tunnel or a second NIC, would have
-reached the listeners (review L-2).
+`TransPort` and `DNSPort` bind `0.0.0.0`: a `REDIRECT` targets the address of
+the interface the packet arrived on, which does not exist before
+`network-setup.sh` has run, and a tor that cannot bind does not start.
+`network-setup.sh` therefore **drops the ports of every VLAN's tor arriving on
+any interface that is not an analysis VLAN**, as the first rules in
+`DRAKVUF_INPUT` after a `RETURN` for loopback. Without those rules this host is
+an open proxy for anyone who can reach it. It drops 9040 and 9053 too, the
+ports of the one tor of before 2026-12-25, for a Dom0 where that still runs.
+Until 2026-11-04 the drop named the uplink bridge alone, so an interface added
+later, a tunnel or a second NIC, would have reached the listeners (review L-2).
+
+#### `tor`: one process for each VLAN
+
+Since 2026-12-25. **The tests of the rules and of the teardown ran in the
+development container; no tor has run this way yet.** What is said below about
+tor itself is marked where it was measured.
+
+tor answers a lookup of a `.onion` name with an address from `10.192.0.0/10`
+and maps that address back to the name for whoever connects to it. The map
+belongs to the process. Measured with tor 0.4.9.11 in a VM on 2026-12-24, with
+two clones on one tor: the second one's connection to an address the first had
+been given was rewritten to the first one's name and held open, a free address
+was refused at once, and `NEWNYM`, a reload and the end of the first job left
+the entry where it was. So a job could connect to what another job had looked
+up, and could tell which addresses were in use. (It could not read the name: a
+reverse lookup had no answer.) Stream isolation separates circuits, not the
+map, so the process is the only border there is.
+
+**The life of a VLAN's tor.** `drakvuf-tor@<vlan>.service` is run by systemd and
+restarted by `sandboxd` (`sandboxd/tor.py`):
+
+| When | What | Who waits |
+|---|---|---|
+| the daemon starts, after the sweep | every VLAN's is restarted. A daemon that died left its last jobs' names behind, and nothing says where | the start, 1 restart per VLAN |
+| a job asks for `tor` | its VLAN's is used as it is if it was restarted in the last half hour, nobody used it since, and it accepts connections. If not, it is restarted first | the job, before the guest's network is configured |
+| that job's clone is gone | restarted, before the VLAN is given back. Not after a job in another mode | the job, before it collects its results |
+
+A restart returns when tor has its ports open. tor then connects to its network
+by itself, while the next clone is made, and holds a connection that comes
+sooner. How long that takes with the kept directory is **not measured**; tor
+gives a held connection 120 seconds. The half hour is because tor gives up its
+circuits after an hour without traffic, and a clone then waited two minutes
+(TROUBLESHOOTING, "A `tor` clone's first connections hang").
+
+**When a restart fails**, the VLAN has no tor until one works. The process may
+still run and listen, with the last job's names in it, so that it answers is
+not enough. The next job that asks for `tor` gets another VLAN if one is free,
+and otherwise tries the restart again. If that fails too it runs `offline`, and
+its page says why. No VLAN is ever sent to another one's tor: the ports come
+from the VLAN's number, and the check at the launch asks about that VLAN only.
+The other modes go on working on the VLAN.
+
+**What the exit list says.** `tor` is offered when at least one VLAN's tor could
+be restarted and accepts connections. A Dom0 that has only the one tor of
+before (`tor.service`, port 9040) does **not** offer `tor`; the log has
+`Unit drakvuf-tor@1.service not found` and says that `make sandboxd` installs it.
+
+**Which ports a clone can reach.** Every TCP connection and every datagram to
+port 53 is redirected to its own tor, whatever address it was for. A datagram to
+another VLAN's DNSPort is not redirected and dies in the VLAN's `INPUT` chain,
+which names its own two ports and ends in a `DROP`.
+
+**Memory.** 256 MiB each and no swap; the unit has the arithmetic. A clone that
+fills its tor's map ends its own tor and no other's. systemd starts it again,
+empty, and the report's list of what is incomplete says that connections were
+lost. The limit on new connections does not prevent it, because many queries
+from one UDP port are one connection to the kernel.
+
+**Disk and the tor network.** The `DataDirectory` (`/var/lib/drakvuf-tor/<vlan>`)
+is kept over a restart: the consensus, the relay descriptors and the choice of
+guards. So a restart downloads nothing that is still valid, and each VLAN costs
+one tor client's directory traffic and disk space, some tens of MB (**not
+measured**). The map is not in it.
+
+**A unit of our own, not the distribution's `tor@.service`.** Its instances are
+part of `tor.service`: a restart, a reload by logrotate or an upgrade of that one
+reaches all of them, in the middle of jobs. Each also needs a system user that
+`tor-instance-create` has to make first. (From Debian's packaging, not read on
+Dom0.) `make sandboxd` stops and disables `tor.service`, which nothing uses any
+more.
+
+**Limits.** All instances run as `debian-tor`, so a clone that took over its tor
+could reach the other tor processes, as it could reach everything while there
+was one.
 
 #### `simulated` — DRAFT-057 Phase 3
 

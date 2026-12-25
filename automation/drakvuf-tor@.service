@@ -1,0 +1,94 @@
+# One tor for each analysis VLAN: drakvuf-tor@2.service is VLAN 2's.
+#
+# `make sandboxd` installs it on Dom0 with automation/torrc. By hand:
+#
+#     install -m 0644 automation/torrc /etc/tor/drakvuf.torrc
+#     install -m 0644 automation/drakvuf-tor@.service /etc/systemd/system/
+#     systemctl daemon-reload
+#
+# Not enabled, and not in drakvuf-egress.target: sandboxd (re)starts one for
+# each VLAN it has when it starts, so their number is always
+# SANDBOXD_MAX_CLONES, and restarts a VLAN's after each job that used it. What a
+# restart is for: sandboxd/tor.py. The process stays systemd's, so it outlives
+# the daemon, which runs in the foreground of somebody's terminal.
+#
+# Why not the distribution's own template, tor@.service with
+# /etc/tor/instances: its instances are PartOf=tor.service, so a restart or an
+# upgrade of the one takes every running job's tor with it, and each needs a
+# system user and a directory made by tor-instance-create beforehand. (From
+# Debian's packaging, not read on Dom0.) Most of what follows is what that
+# template has as well.
+
+[Unit]
+Description=Tor for the analysis clone on VLAN %i
+Documentation=file:/root/drakvuf-multios-sandbox/docs/architecture/networking.md
+After=network.target nss-lookup.target
+
+# A tor that cannot start stays failed after five attempts, and sandboxd then
+# gives no job of this VLAN tor and says why. sandboxd resets the count before
+# its own restarts: a sample that made its tor run into the memory limit five
+# times must not cost the next job its tor.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+# `systemctl restart` returns when tor has its ports open, or fails.
+Type=notify
+User=debian-tor
+
+# The shell adds the VLAN to the two port numbers, which are also
+# TOR_TRANS_BASE and TOR_DNS_BASE in sandboxd/config.py and in the DROP rules of
+# network-setup.sh. /dev/null: the distribution's defaults file is about the
+# distribution's instance (its DataDirectory, its control socket).
+ExecStart=/bin/sh -c 'exec /usr/bin/tor --defaults-torrc /dev/null -f /etc/tor/drakvuf.torrc --DataDirectory /var/lib/drakvuf-tor/%i --TransPort 0.0.0.0:$$((19000 + %i)) --DNSPort 0.0.0.0:$$((19500 + %i))'
+TimeoutStartSec=30
+TimeoutStopSec=10
+
+# Kept over a restart: the consensus, the relay descriptors and the guards, so
+# that a restart does not download the directory again. The map of .onion
+# addresses is in memory only.
+StateDirectory=drakvuf-tor/%i
+StateDirectoryMode=0700
+
+# Ends a tor that ran into its memory limit during a job, and that job goes on
+# with an empty one: connections open at that moment are lost.
+Restart=on-failure
+RestartSec=2s
+
+# ---------------------------------------------------------------------- memory
+#
+# The one tor for all clones had 512 MiB, because its map grew over many jobs.
+# This one starts empty with every job: 46 MiB, offline and without a directory
+# (2026-12-24; with one it needs more, UNMEASURED), and 2.4 KB for each .onion
+# name the job asks for, so 256 MiB have room for tens of thousands.
+#
+# Dom0 has 8 GiB. Three VLANs (SANDBOXD_MAX_CLONES=3) at their limit are 768 MiB,
+# which leaves about 1 GiB beside two postprocessing children at theirs (2 x
+# 3 GiB, POSTPROCESS_MAX_MIB). Three such children do not fit, with tor or
+# without.
+#
+# A sample can reach any limit: RESPONDER_NEW_CONNS_PER_SEC counts new flows,
+# and queries from one UDP port are one flow. It then loses its own tor, its
+# report says so (sandboxd/tor.py, give_back), and the other VLANs' go on.
+#
+# No swap: Dom0 has 8 GiB of it, and the limit alone would move a growing tor
+# there instead of ending it.
+MemoryMax=256M
+MemorySwapMax=0
+LimitNOFILE=65536
+
+# ----------------------------------------------------------------- confinement
+#
+# tor starts as its own user on ports that need no privilege, so it gets none.
+# Known limit: all instances are the one user debian-tor, so a clone that took
+# over its tor could signal another VLAN's and read its files. Not DynamicUser=,
+# which would separate them: it makes the state directory a symbolic link, and
+# tor is believed to refuse a DataDirectory that is one (not tried). Nor the
+# AppArmor profile that the distribution's unit names, system_tor, which is
+# believed to allow /var/lib/tor only (not read on Dom0).
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

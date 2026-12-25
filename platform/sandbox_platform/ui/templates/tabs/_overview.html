@@ -77,6 +77,7 @@
     {% if job.egress_applied %}
       {% if job.egress_applied.get('mode') != job.egress_mode %}
       <span class="state" data-state="failed">applied: {{ job.egress_applied.get('mode') }}</span>
+      {% if job.egress_applied.get('reason') %}<span class="note">{{ job.egress_applied.get('reason') }}</span>{% endif %}
       {% endif %}
       {% if job.egress_applied.get('country') %}<span class="mono">({{ job.egress_applied.get('country') }})</span>{% endif %}
     {% elif job.state not in ('received', 'admitted', 'queued', 'rejected') %}

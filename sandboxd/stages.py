@@ -51,7 +51,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, vnc
+from . import config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, tor, vnc
 from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
@@ -443,6 +443,9 @@ class Config:
     # out happened to be lying around.
     exits: tuple[Exit, ...] = field(
         default_factory=lambda: (egress.OFFLINE_EXIT,))
+    # The tor of each VLAN, and whether a job may use it. One object for every
+    # job of the daemon, `for_gpu`'s copies of this included.
+    tor: tor.Instances = field(default_factory=tor.Instances)
 
     def origin(self, os_: TargetOs) -> str:
         return f"{os_.value}_{self.template}"
@@ -890,7 +893,13 @@ class Analysis:
         # Falling back to `offline` is the maintainer's decision (2026-08-31)
         # and it only ever moves towards LESS egress. It is recorded rather
         # than silent: the report shows what was requested beside what ran.
-        unhealthy = egress.dependency_reason(exit_)
+        #
+        # `tor` asks more than whether something listens: this VLAN's own tor,
+        # without what an earlier job left in it.
+        if exit_.mode is egress.EgressMode.TOR:
+            unhealthy = self._cfg.tor.take(self._runner, vlan, exit_)
+        else:
+            unhealthy = egress.dependency_reason(exit_)
         if unhealthy:
             if exit_.mode in egress.DOWNGRADE_ON_FAILURE:
                 fallback_reason = (
@@ -1835,6 +1844,11 @@ class Analysis:
                 except Exception:
                     problems.append(what)
             clone.config_path.unlink(missing_ok=True)
+
+        # Not one of the problems: a tor that cannot be restarted takes tor
+        # from this VLAN, and every other mode still works on it.
+        if cut := self._cfg.tor.give_back(self._runner, vlan):
+            self._incomplete.append(cut)
 
         return problems + self._return_device()
 

@@ -1,8 +1,10 @@
 # Tor as the analysis network's transparent proxy. DRAFT-057 Phase 2.
 #
-# `make sandboxd` installs it on Dom0 as /etc/tor/torrc and restarts tor. By
-# hand, install it there (or as an include under /etc/tor/torrc.d/) and
-# `systemctl restart tor`.
+# What the tors of all analysis VLANs have in common. `make sandboxd` installs
+# it on Dom0 as /etc/tor/drakvuf.torrc, and drakvuf-tor@.service starts one tor
+# per VLAN with it, adding the three things that differ: DataDirectory,
+# TransPort and DNSPort. /etc/tor/torrc, which the distribution's own tor
+# reads, is not used.
 #
 # WHAT THIS IS FOR, AND WHAT IT COSTS
 #
@@ -27,34 +29,30 @@
 
 # --- the transparent proxy ---------------------------------------------------
 #
-# Bound on 0.0.0.0, and this needs justifying because it looks careless.
+# TransPort and DNSPort are on drakvuf-tor@.service's command line, because they
+# are different for every VLAN, and bound on 0.0.0.0, which looks careless.
 #
 # A REDIRECT rewrites a packet's destination to the address of the interface it
-# ARRIVED on -- which is a different gateway for every analysis VLAN
-# (172.16.1.1, 172.16.2.1, ...). Binding per VLAN would mean one TransPort line
-# per clone slot, regenerated and tor restarted whenever the clone count
-# changes, for no gain.
+# ARRIVED on, 172.16.1.1 for VLAN 1. That address does not exist until
+# network-setup.sh has run, and a tor that cannot bind does not start.
 #
 # The exposure that creates -- these ports also listening on the uplink -- is
-# closed in `automation/network-setup.sh`, which DROPs both ports arriving on
-# xenbr0 as the FIRST rules in DRAKVUF_INPUT. Without those two rules this host
-# is an open proxy for anyone who can reach it. They are not optional.
-#
-# **These port numbers appear in three places** -- here, `sandboxd/config.py`,
-# and network-setup.sh's DROP rules -- and all three must agree. Change one
-# alone and every clone's TCP is redirected to a port nothing listens on, which
-# reads as a sample that tried to talk and got nowhere.
-TransPort 0.0.0.0:9040
-DNSPort 0.0.0.0:9053
+# closed in `automation/network-setup.sh`, which DROPs them on every interface
+# that is no analysis VLAN, as the FIRST rules in DRAKVUF_INPUT. Without those
+# rules this host is an open proxy for anyone who can reach it. They are not
+# optional. A clone gets to its own VLAN's two ports and no others by the rules
+# of sandboxd/egress.py (_argv_apply_tor).
 
 # Onion addresses, for samples that use them.
 #
 # Tor hands out a synthetic address from this range for a .onion name and maps
-# it back on connect. 10.192.0.0/10 sits inside the 10.0.0.0/8 that
-# DRAKVUF_ISOLATION drops as RFC1918 -- harmless, because nat PREROUTING
-# rewrites the destination to the gateway before FORWARD is consulted, so the
-# packet never reaches that rule. Worth knowing before someone "fixes" the
-# overlap.
+# it back on connect, for whoever connects. That is why each VLAN has a tor of
+# its own, which is restarted when the job ends (sandboxd/tor.py).
+#
+# 10.192.0.0/10 sits inside the 10.0.0.0/8 that DRAKVUF_ISOLATION drops as
+# RFC1918 -- harmless, because nat PREROUTING rewrites the destination to the
+# gateway before FORWARD is consulted, so the packet never reaches that rule.
+# Worth knowing before someone "fixes" the overlap.
 AutomapHostsOnResolve 1
 VirtualAddrNetworkIPv4 10.192.0.0/10
 
@@ -83,9 +81,11 @@ ExitRelay 0
 #
 # This asks tor to keep an unused circuit open for 24 hours after activity.
 # **UNMEASURED**: that it removes the wait, and what it does after a restart
-# with no activity at all, have not been observed yet. If a clone's first
-# connection still waits after a long idle, this did not cover it, and a
-# warm-up probe through DNSPort before launch is the next option.
+# with no activity at all, have not been observed yet. Since 2026-12-25 every
+# job gets a tor that nobody has used since its restart, so sandboxd restarts
+# it again at the launch when that was over half an hour ago
+# (sandboxd/tor.py, REFRESH_AFTER). If a clone's first connection still waits,
+# a warm-up probe through DNSPort before launch is the next option.
 CircuitsAvailableTimeout 24 hours
 
 # Log to syslog at notice. Enough to see circuits built and exits chosen --

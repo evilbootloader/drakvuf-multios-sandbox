@@ -378,29 +378,6 @@ class Daemon:
                 "SANDBOXD_PLUGINS overrides the plugin set for EVERY job on "
                 "this host: %s. This is a measurement tool (DRAKVUF #108); "
                 "unset it when the measurement is done.", ", ".join(override))
-        # What this host can offer as a way out (DRAFT-057). Resolved once, at
-        # construction, for the same reason the plugin list is: a job is not
-        # the place to discover that the host's egress configuration is wrong.
-        #
-        # SANDBOXD_ALLOW_DIRECT is read here rather than in egress.py so that
-        # the environment is consulted in one place, and so `available_exits`
-        # stays a pure function of its arguments.
-        allow_direct = os.environ.get("SANDBOXD_ALLOW_DIRECT", "") == "1"
-        self._cfg.exits = tuple(egress.available_exits(allow_direct=allow_direct))
-        if allow_direct:
-            # WARNING, not INFO, and worth the noise. This is the switch that
-            # puts malware on the host's own uplink -- a residential line on
-            # this deployment, which is the entire subject of roadmap risk #13.
-            # It exists to reproduce pre-DRAFT-057 behaviour for a regression
-            # run, not to get a sample online.
-            log.warning(
-                "SANDBOXD_ALLOW_DIRECT=1: this host now offers 'direct', which "
-                "NATs clones out %s with no per-job control. On a residential "
-                "uplink that is the posture DRAFT-057 exists to replace. Unset "
-                "it when the regression run is done.", self._cfg.bridge)
-        log.info("egress exits offered: %s",
-                 ", ".join(f"{e.name} ({e.mode.value})" for e in self._cfg.exits))
-
         # The display card: whether jobs can ask for it, and which one has it.
         # Added to by the claim thread, taken from by the job's own.
         self._gpu_offered = False
@@ -489,6 +466,7 @@ class Daemon:
         # a stop of the daemon interrupted, which nothing resumes
         self._results.reclaim()
         self._check_rdtsc_compensation()
+        self._offer_exits(report.dirty_vlans)
 
         table = ResourceTable(total_mib=self._s.total_mib,
                               vlans=self._s.vlans,
@@ -541,6 +519,47 @@ class Daemon:
 
         self._table = table
         return table
+
+    def _offer_exits(self, dirty_vlans) -> None:
+        """What this host can offer as a way out (DRAFT-057). Resolved once, at
+        startup, for the same reason the plugin list is: a job is not the place
+        to discover that the host's egress configuration is wrong.
+
+        After the sweep, because of tor: a daemon that died left its last jobs'
+        names in the tor of their VLANs, and nothing here knows which VLANs
+        those are. So every one is restarted, once nothing on its VLAN can
+        reach it any more. This is also what starts them after a boot."""
+        vlans = [v for v in self._s.vlans if v not in dirty_vlans]
+        tor = any(spec["mode"] == egress.EgressMode.TOR.value
+                  for spec in config.EXITS.values())
+        usable = [v for v in vlans if tor and self._cfg.tor.restart(self._runner, v)]
+
+        # SANDBOXD_ALLOW_DIRECT is read here rather than in egress.py so that
+        # the environment is consulted in one place, and so `available_exits`
+        # stays a pure function of its arguments.
+        allow_direct = os.environ.get("SANDBOXD_ALLOW_DIRECT", "") == "1"
+        self._cfg.exits = tuple(egress.available_exits(
+            allow_direct=allow_direct, vlans=usable))
+        if allow_direct:
+            # WARNING, not INFO, and worth the noise. This is the switch that
+            # puts malware on the host's own uplink -- a residential line on
+            # this deployment, which is the entire subject of roadmap risk #13.
+            # It exists to reproduce pre-DRAFT-057 behaviour for a regression
+            # run, not to get a sample online.
+            log.warning(
+                "SANDBOXD_ALLOW_DIRECT=1: this host now offers 'direct', which "
+                "NATs clones out %s with no per-job control. On a residential "
+                "uplink that is the posture DRAFT-057 exists to replace. Unset "
+                "it when the regression run is done.", self._cfg.bridge)
+        log.info("egress exits offered: %s",
+                 ", ".join(f"{e.name} ({e.mode.value})" for e in self._cfg.exits))
+
+    def _avoided(self, lease: Lease) -> set[int]:
+        """VLANs this job should not get while there is another: those without
+        a working tor, for a job that asked for it."""
+        wants_tor = any(e.name == lease.egress_exit and e.mode is egress.EgressMode.TOR
+                        for e in self._cfg.exits)
+        return self._cfg.tor.failed() if wants_tor else set()
 
     def _pipelines(self) -> dict:
         """`required_mib` per OS, derived on Dom0 from each template's config.
@@ -701,7 +720,7 @@ class Daemon:
 
         assert isinstance(got, Lease)
         try:
-            held = table.acquire(got.job_id, got.required_mib)
+            held = table.acquire(got.job_id, got.required_mib, self._avoided(got))
         except Exhausted as exc:
             # The platform leased a job this host can NEVER run. It knows both
             # numbers, so it should not -- but "should not" is not "cannot",

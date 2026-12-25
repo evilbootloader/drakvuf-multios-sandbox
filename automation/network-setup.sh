@@ -721,15 +721,20 @@ iptables -C INPUT -j "$INPUT_CHAIN" 2>/dev/null ||
 
 # The transparent-proxy listeners must not be reachable from the uplink.
 #
-# `tor` binds its TransPort and DNSPort on 0.0.0.0 -- it has to, because a
-# REDIRECT rewrites the destination to the INCOMING interface's address, which
-# is a different gateway for every VLAN, and binding one port per VLAN would
-# mean a torrc regenerated and tor restarted whenever the clone count changes.
+# Every VLAN has a tor of its own, and each binds its TransPort and DNSPort on
+# 0.0.0.0: a REDIRECT rewrites the destination to the INCOMING interface's
+# address, which this script gives the VLAN, and a tor that is started before
+# it could not bind that one (automation/drakvuf-tor@.service).
 #
 # The cost of that choice is that the ports are also listening on xenbr0, so
-# these two rules are what stop the lab becoming an open proxy for anyone who
+# these rules are what stop the lab becoming an open proxy for anyone who
 # can reach the host. They come FIRST in the chain, above everything about
 # analysis VLANs, because their correctness must not depend on any rule below.
+#
+# The two ranges are TOR_TRANS_BASE and TOR_DNS_BASE of sandboxd/config.py plus
+# every VLAN there can be, whatever the clone count is. 9040 and 9053 were the
+# ports of the one tor for all clones until 2026-12-25. Nothing uses them any
+# more, and a Dom0 where that tor still runs must not open it to the LAN.
 #
 # Stated as a DROP on every interface that is not an analysis VLAN, rather
 # than an ACCEPT on the VLANs: this rule stays right even if a future mode
@@ -744,7 +749,7 @@ iptables -C INPUT -j "$INPUT_CHAIN" 2>/dev/null ||
 # host's own INPUT rules still apply to it, as they did when no rule here
 # matched lo.
 iptables -A "$INPUT_CHAIN" -i lo -j RETURN
-for tor_port in 9040 9053; do
+for tor_port in 19001:19254 19501:19754 9040 9053; do
     iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p tcp --dport "$tor_port" -j DROP
     iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$tor_port" -j DROP
 done

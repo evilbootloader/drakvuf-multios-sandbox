@@ -11,11 +11,14 @@
 # WHAT THIS IS FOR, AND WHAT IT IS DELIBERATELY NOT
 # ==========================================================================
 #
-# It starts the responders. It does NOT start `sandboxd`, and must not: that
-# would invert the relationship the egress design depends on. sandboxd probes
-# these for liveness and withholds a mode when one is down, which only works
-# while their health is a fact it observes rather than a consequence of its own
-# startup order.
+# It starts the responder every clone shares, FakeNet. **tor is not in it since
+# 2026-12-25**: each analysis VLAN has a tor of its own (drakvuf-tor@.service),
+# and sandboxd has systemd start one for each VLAN it has.
+#
+# It does NOT start `sandboxd`, and must not: that would invert the
+# relationship the egress design depends on. sandboxd probes these for liveness
+# and withholds a mode when one is down, which only works while their health is
+# a fact it observes rather than a consequence of its own startup order.
 #
 # Nothing here is required for the lab to run. `offline` needs no responder at
 # all -- it is the absence of a rule -- so a host where this target failed
@@ -35,11 +38,11 @@
 # The modes are independent by design; the target must not couple them.
 
 [Unit]
-Description=DRAKVUF analysis egress responders (tor, FakeNet-NG)
+Description=DRAKVUF analysis egress responders (FakeNet-NG)
 Documentation=file:/root/drakvuf-multios-sandbox/docs/architecture/networking.md
 
-Wants=tor.service fakenet.service
-After=tor.service fakenet.service
+Wants=fakenet.service
+After=fakenet.service
 
 # `routed` joins here as wg-quick@wg0.service once it exists -- see
 # docs/architecture/routed-egress.md. Deliberately not listed yet: a Wants= for
