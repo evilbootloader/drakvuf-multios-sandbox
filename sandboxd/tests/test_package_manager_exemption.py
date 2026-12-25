@@ -30,18 +30,18 @@ def run(trace, tmp_path):
     return {name: s for name, s in matched(results).items() if name.startswith("linux_")}
 
 
-def execs(trace, on, filename, cmdline, image=None, env="PWD=/"):
+def execs(trace, on, filename, cmdline, image=None, env="PWD=/", cwd="/"):
     """`filename` is execve's argument, `image` the program the kernel runs for it. Cwd as procmon prints it: a relative
     word of the command line starts there, and never at PWD (linux_paths)."""
     image = image or filename
     trace._record("procmon", on, "do_execveat_common", CommandLine=cmdline, ImagePathName=image, FileName=filename,
-                  ouid=0, osuid=0, oeuid=0, suid=0, euid=0, interp=image, Environment=env, Cwd="/")
+                  ouid=0, osuid=0, oeuid=0, suid=0, euid=0, interp=image, Environment=env, Cwd=cwd)
     trace.names[on] = image
 
 
-def runs(trace, child, filename, cmdline, image=None, by=None, env="PWD=/"):
+def runs(trace, child, filename, cmdline, image=None, by=None, env="PWD=/", cwd="/"):
     trace.clone(by or trace.pid, child)
-    execs(trace, child, filename, cmdline, image, env)
+    execs(trace, child, filename, cmdline, image, env, cwd)
     return child
 
 
@@ -390,8 +390,8 @@ def test_a_script_that_installs_and_removes_its_own_small_package(tmp_path, fres
     trace.syscall("chdir", path="/tmp/pkg.a1B2")
     writes(trace, "hello.deb")
     for pid, words in ((200, "-i hello.deb"), (300, "-r hello")):
-        runs(trace, pid, "/usr/bin/sudo", f"sudo -n dpkg {words}")
-        runs(trace, pid + 1, "/usr/bin/dpkg", f"dpkg {words}", by=pid, env="PWD=/tmp/pkg.a1B2")
+        runs(trace, pid, "/usr/bin/sudo", f"sudo -n dpkg {words}", cwd="/tmp/pkg.a1B2")
+        runs(trace, pid + 1, "/usr/bin/dpkg", f"dpkg {words}", by=pid, cwd="/tmp/pkg.a1B2")
         unpacks(trace, pid + 1, "/var/lib/dpkg/status")
         if pid == 200:
             unpacks(trace, pid + 1, "/usr/bin/hello", "/usr/share/man/man1/hello.1.gz", "/var/lib/dpkg/info/hello.list")
