@@ -92,6 +92,39 @@ def test_a_hollowed_child_is_found(tmp_path):
     assert "injection_runpe" not in found
 
 
+def started(uid, process, thread, pid):
+    """CreateProcess as apimon shows it (Windows 10, 2026-12-25): what it does in the child comes before its own record."""
+    at = iter(range(uid, uid + 8))
+    n = next(at)
+    kernel = rec("procmon", n, 130, Method="NtCreateUserProcess", NewProcessHandle=hex(process), NewPid=pid,
+                 NewThreadHandle=hex(thread), NewTid=pid + 4, CommandLine="tool.exe")
+    return [called(n, 130, "NtCreateUserProcess", outputs={"ProcessHandle": process, "ThreadHandle": thread}, kernel=[kernel]),
+            called(next(at), 130, "NtAllocateVirtualMemory", ProcessHandle=process, PageProtection=0x4,
+                   outputs={"BaseAddress": 0x200B1E80000, "RegionSize": 0x2000}),
+            called(next(at), 130, "NtWriteVirtualMemory", ProcessHandle=process, BaseAddress=0x200B1E80000, Buffer="x"),
+            called(next(at), 130, "NtWriteVirtualMemory", ProcessHandle=process, BaseAddress=0x458798B2D8, Buffer="x"),
+            called(next(at), 130, "NtResumeThread", ThreadHandle=thread),
+            called(next(at), 130, "CreateProcessInternalW", ret=1, lpCommandLine="tool.exe", kernel=[kernel])]
+
+
+def test_a_program_that_starts_one_child_after_another_injects_nothing(tmp_path):
+    """The handles of a benign run: closed, and their numbers given to the next child."""
+    children = [call for i, (process, thread) in enumerate(((0x104, 0x100), (0xF0, 0x100), (0x100, 0xF0), (0xF0, 0x100)))
+                for call in started(0x20 + 0x10 * i, process, thread, 5000 + 8 * i)]
+    found, _ = signed(tmp_path, *children)
+    assert "injection_runpe" not in found
+    # nor a program that had looked at another process before, under the same number
+    found, _ = signed(tmp_path, opened_process(0x10), *started(0x20, HANDLE, THREAD, 5000))
+    assert not {"injection_runpe", "injection_createremotethread"} & set(found)
+    # the last child hollowed out: that is one
+    hollow = [called(0x81, 130, "NtUnmapViewOfSection", ProcessHandle=0xF0),
+              called(0x82, 130, "NtWriteVirtualMemory", ProcessHandle=0xF0, Buffer="x"),
+              called(0x83, 130, "NtSetContextThread", ThreadHandle=0x100),
+              called(0x84, 130, "NtResumeThread", ThreadHandle=0x100)]
+    found, _ = signed(tmp_path, *children, *hollow)
+    assert "injection_runpe" in found
+
+
 def test_a_handle_s_number_used_again_is_another_file(tmp_path):
     """apimon does not hook NtClose: a signature that kept the first file of
     a handle would find an infection in any program that looked at an .exe,
