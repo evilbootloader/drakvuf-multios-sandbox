@@ -40,6 +40,7 @@ from .cape_plugin.shorten import shortened
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
 from .cape_plugin.trace_split import CREATIONS
+from .cape_plugin.winpaths import FileNames
 from .plugin_base import CapeConfigSection, PostprocessContext
 
 log = logging.getLogger(__name__)
@@ -484,6 +485,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             taken_over=split.taken_over,
             shared_pids=split.shared_pids,
             launcher=split.launcher,
+            file_names=FileNames(split.volumes.letters),
             yara_rules=str(context.config.yara.rules_directory),
             cape_yara_rules=str(cape_yara_rules(cfg)),
             scans=scans,

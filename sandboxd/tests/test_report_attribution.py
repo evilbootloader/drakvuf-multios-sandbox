@@ -312,6 +312,7 @@ def test_a_thread_opened_by_id_that_is_its_own_or_unknown_takes_nobody_over(tmp_
 # --- 43: a process made from a section, whose creation names no program -----------------------------
 
 DESKTOP = VOLUME + "\\Users\\u\\Desktop"
+BY_DRIVE = "C:\\Users\\u\\Desktop"        # as the report has it (winpaths.py)
 
 
 def from_section(uid, pid, new_pid, attributes="0x0", ppid=100):
@@ -340,7 +341,7 @@ def test_a_process_made_from_a_section_is_named_by_the_program_it_runs(tmp_path,
         *from_section(0x40, 50, 400, ppid=4),
         protects(0x45, 400, 854, ppid=50, image=VOLUME + "\\Windows\\notepad.exe")))
     named = {p["process_id"]: (p["process_name"], p["module_path"]) for p in results["behavior"]["processes"]}
-    assert named[140] == ("ghost.exe", DESKTOP + "\\ghost.exe")
+    assert named[140] == ("ghost.exe", BY_DRIVE + "\\ghost.exe")
     assert named[130][1] == SAMPLE and 400 not in named
     assert "ByTheGhost" in keys_written(results)
     behavior, ghost = results["behavior"], "C:\\Users\\u\\Desktop\\ghost.exe"
@@ -359,7 +360,7 @@ def test_a_child_is_named_by_the_kernel_and_the_creators_claim_is_kept_apart(tmp
         protects(0x21, 140, 700, ppid=130, image=DESKTOP + "\\payload.exe"),
         {**key_set(0x22, 140, "ByThePayload"), "PPID": 130}))
     child = next(p for p in results["behavior"]["processes"] if p["process_id"] == 140)
-    assert (child["process_name"], child["module_path"]) == ("payload.exe", DESKTOP + "\\payload.exe")
+    assert (child["process_name"], child["module_path"]) == ("payload.exe", BY_DRIVE + "\\payload.exe")
     assert child["claimed_path"] == claim and child["environ"]["CommandLine"] == command_line
     ran = [c for c in (command_line, "C:\\Users\\u\\Desktop\\payload.exe") if c]
     assert results["behavior"]["summary"]["executed_commands"] == ran
@@ -380,7 +381,8 @@ def test_the_same_file_by_another_name_is_no_claim(tmp_path, given, kernels):
         protects(0x21, 140, 700, ppid=130, image=VOLUME + kernels),
         {**key_set(0x22, 140, "ByTheChild"), "PPID": 130}))
     child = next(p for p in results["behavior"]["processes"] if p["process_id"] == 140)
-    assert child["module_path"] == given and "claimed_path" not in child
+    by_drive = given.removeprefix("\\??\\").removeprefix("\\\\?\\")
+    assert child["module_path"] == by_drive and "claimed_path" not in child
     assert len(results["behavior"]["summary"]["executed_commands"]) == 1
 
 

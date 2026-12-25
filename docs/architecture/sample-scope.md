@@ -524,8 +524,16 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
 - **`write_keys` needs a write.**
 - **Cut regmon records are rejoined** (`trace_split.joined`).
 - **Falco coverage per rule.**
-- **Device-named paths are normalised to the drive in the summary**, so the
-  file §7.1 now names `\Device\HarddiskVolume2\x` is listed once as `C:\x`.
+- **Device-named paths are normalised to the drive** (`cape_plugin/winpaths.py`),
+  so the file §7.1 now names `\Device\HarddiskVolume2\x` is `C:\x` in the summary
+  and the timeline, in the calls the signatures read, and in a process's
+  `module_path` (2026-12-24). CAPE takes any other name under
+  `\Device\Harddisk` for raw disk access: until then every program that wrote a
+  file matched `direct_hdd_access` and `physical_drive_access`. A handle on a
+  whole disk or volume (`\Device\Harddisk0\DR0`, `\Device\HarddiskVolume2`)
+  keeps its device and still matches. C: is the volume the running programs
+  under `\Windows` are on; another volume's letter is taken from a file the
+  sample opened by it, and a volume without one keeps its device.
 
 The result keys these add are in `result-schema.md` §4.1a.
 

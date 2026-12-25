@@ -8,7 +8,7 @@ import struct
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, Optional, Set
 
 import orjson
@@ -26,6 +26,7 @@ from .api_tables import category as api_category
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
 from .syscall_origin import classify as syscall_origin
+from .winpaths import FileNames
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,8 @@ class CapeOptions:
     # (service_transfers.hosts_of), and when the sample started
     service_hosts: Optional[list] = None
     sample_since: Optional[float] = None
+    # A Windows guest's files by drive (SplitResult.volumes)
+    file_names: FileNames = field(default_factory=FileNames)
 
 
 # -- from CAPEv2 lib/cuckoo/common/{path_utils,utils,replace_patterns_utils}.py
@@ -265,7 +268,6 @@ _PATH_ARGUMENTS = ("FileName", "HandleName", "ExistingFileName", "NewFileName", 
 
 
 _REPEATED_SEPARATORS = re.compile(r"\\{2,}")
-_SYSTEM_DEVICE = re.compile(r"(\\Device\\HarddiskVolume\d+)\\Windows\\", re.I)
 
 
 def resolved_path(path: str) -> str:
@@ -1279,13 +1281,16 @@ class ParseProcessLog(list):
             if filename:
                 put("HandleName", filename)
 
-        # A path as capemon logs it: `C:\x`, not the NT `\??\C:\x` that
-        # filetracer and apimon resolve. The NT path stays under its own
-        # name where one was given (`filename` on the call).
+        # A path as capemon logs it: `C:\x`, not the NT `\??\C:\x` or
+        # `\Device\HarddiskVolume2\x` that filetracer and apimon resolve,
+        # which a signature takes for raw disk access (winpaths.py). The NT
+        # path stays under its own name where one was given (`filename` on
+        # the call).
         for n in _PATH_ARGUMENTS:
             arg = by_name.get(n)
             if arg is not None and isinstance(arg["value"], str):
-                arg["value"] = _NT_DOS_PREFIX.sub("", arg["value"])
+                arg["value"] = (self.options.file_names.by_drive(arg["value"])
+                                or _NT_DOS_PREFIX.sub("", arg["value"]))
 
         if name in _PROCESS_CREATION_APIS:
             put("CommandLine", "")
@@ -1915,7 +1920,10 @@ class Processes:
                     "process_id": current_log.process_id,
                     "process_name": bytes2str(current_log.process_name),
                     "parent_id": current_log.parent_id,
-                    "module_path": _clean_path(bytes2str(current_log.module_path), self.options.replace_patterns),
+                    # By drive, as capemon has it: signatures compare it with
+                    # the files a call names (deletes_self, copies_self)
+                    "module_path": _clean_path(self.options.file_names.listed(bytes2str(current_log.module_path) or ""),
+                                               self.options.replace_patterns),
                     "first_seen": logtime(current_log.first_seen),
                     "calls": current_log.calls,
                     "threads": current_log.threads,
@@ -2002,6 +2010,7 @@ class Summary:
         self.executed_commands = _UniqueList()
         self.resolved_apis = _UniqueList()
         self.options = options
+        self._names = options.file_names
         # The lists again, per process: what the platform's Summary shows,
         # one section per process of the sample. seqid (as text, a JSON key)
         # -> list name -> items, each process's own in the order it made
@@ -2316,24 +2325,6 @@ class Summary:
     _LINUX_FILE_LINK = frozenset(("link", "linkat"))
     _LINUX_FILE_SYMLINK = frozenset(("symlink", "symlinkat"))
 
-    # The device of the volume Windows is on (`\\Device\\HarddiskVolume2`),
-    # from the processes' image paths: BehaviorAnalysis.run sets it per run.
-    system_device = None
-
-    @staticmethod
-    def _dos_name(path):
-        """`\\??\\C:\\x` is the NT name of `C:\\x`, which is how CAPE reports it.
-        So is `\\Device\\HarddiskVolume2\\x`, the name DRAKVUF gives a file it
-        resolved from a handle (after 9722578; before, that name had no volume
-        at all and the same file was listed twice): the system volume is the
-        system drive, C: on every guest image here."""
-        if path.startswith("\\??\\"):
-            return path[4:]
-        device = Summary.system_device
-        if device and path[:len(device) + 1].lower() == device.lower() + "\\":
-            return "C:" + path[len(device):]
-        return path
-
     def _deletes(self, call):
         return _file_deleted(call)
 
@@ -2419,7 +2410,7 @@ class Summary:
             for name, kind in (("FileSrc", "delete_files"), ("FileDst", "write_files")):
                 path = self.get_argument(call, name)
                 if isinstance(path, str) and path:
-                    self._note_file(process, self._dos_name(path), (kind,))
+                    self._note_file(process, self._names.listed(path), (kind,))
             return
         if self._linux:
             # Without a FileName too: linkat(fd, "", ..., AT_EMPTY_PATH) names
@@ -2449,7 +2440,7 @@ class Summary:
                     and self._DOS_DEVICE.match(filename[4:])):
                 self._note_file(process, filename, ())
                 return
-            filename = self._dos_name(filename)
+            filename = self._names.listed(filename)
             if api == "NtWriteFile":
                 kinds = ("write_files",)
             elif api == "NtReadFile":
@@ -2500,7 +2491,7 @@ class Summary:
             self._service_commands(cmdline)
         # The program that runs, where the record names none (a process made
         # from a section) or another one (trace_split.split_by_process)
-        image = self._dos_name(self.get_argument(call, "KernelImagePath") or "")
+        image = self._names.listed(self.get_argument(call, "KernelImagePath") or "")
         if image:
             self._add(self.executed_commands, image)
 
@@ -2719,11 +2710,12 @@ class Enhanced:
 
     key = "enhanced"
 
-    def __init__(self, details=False, linux=False):
+    def __init__(self, details=False, linux=False, names=None):
         """
         @param details: Also add some (not so relevant) Details to the log
         """
         self._linux = linux
+        self._names = names or FileNames()
         self.eid = 0
         self.details = details
         self.modules = {}
@@ -3062,7 +3054,7 @@ class Enhanced:
         if "procmon" in sources and name in ("NtCreateUserProcess", "NtCreateProcessEx", "do_execveat_common") \
                 and call.get("status") is not False:
             command = _call_argument(call, "CommandLine") or _call_argument(call, "ImagePathName")
-            for ran in (command, Summary._dos_name(_call_argument(call, "KernelImagePath") or "")):
+            for ran in (command, self._names.listed(_call_argument(call, "KernelImagePath") or "")):
                 if isinstance(ran, str) and ran.strip():
                     out.append(("execute", "file", {"file": ran.strip()}))
         if "regmon" in sources and name in self._REGISTRY_EVENTS:
@@ -3080,7 +3072,7 @@ class Enhanced:
         if call.get("operation") == "FileRenameInformation":
             src, dst = _call_argument(call, "FileSrc"), _call_argument(call, "FileDst")
             if src and dst:
-                return [("move", "file", {"from": Summary._dos_name(src), "to": Summary._dos_name(dst)})]
+                return [("move", "file", {"from": self._names.listed(src), "to": self._names.listed(dst)})]
             return []
         filename = call.get("filename")
         if not isinstance(filename, str) or not filename:
@@ -3102,7 +3094,7 @@ class Enhanced:
                     found[0] == "delete" and filename.startswith("/var/log/")):
                 return []
             return [(found[0], found[1], {"file": filename})]
-        filename = Summary._dos_name(filename)
+        filename = self._names.listed(filename)
         if service == "NtWriteFile":
             return [("write", "file", {"file": filename})]
         if service == "NtReadFile":
@@ -3711,14 +3703,11 @@ class BehaviorAnalysis(Processing):
                 self.options.capa_seqids = set(self.options.capa_seqids) - {p["seqid"] for p in launcher}
 
         linux = self.platform != TargetOs.WINDOWS
-        Summary.system_device = next(
-            (m.group(1) for m in (_SYSTEM_DEVICE.match(str(p.get("module_path") or ""))
-                                  for p in behavior["processes"]) if m), None)
         instances = [
             Anomaly(getattr(self, "aux_path", None)),
             ProcessTree(),
             Summary(self.options, linux=linux),
-            Enhanced(linux=linux),
+            Enhanced(linux=linux, names=self.options.file_names),
             EncryptedBuffers(),
             NetworkMap(self.options),
         ]

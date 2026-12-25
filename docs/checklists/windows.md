@@ -261,6 +261,10 @@ the easier way to look.
   (`\Device\HarddiskVolumeN\…`), **and the summary lists each file once**, as
   `C:\…`. Observable: both forms of one file in the trace, one entry in
   `behavior.summary`.
+- [ ] **A program that writes a file is no disk writer, one that writes to a
+  volume is.** Observable: neither `direct_hdd_access` nor
+  `physical_drive_access` on a benign program that writes a file; the first on
+  one that writes to `\\.\C:` or another volume.
 - [ ] **`LdrGetProcedureAddress`'s `ProcedureName` is printed as text**
   (`pansi_string`), not as a pointer. Observable: an apimon record with a
   function name in that argument. A pointer there means the hook list and the

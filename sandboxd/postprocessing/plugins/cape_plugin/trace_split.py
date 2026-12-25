@@ -48,6 +48,7 @@ from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
 from .launch import is_handoff, launch_seqids
+from .winpaths import Volumes
 
 log = logging.getLogger(__name__)
 
@@ -1698,6 +1699,8 @@ class SplitResult:
     # saw opened, and processes it created that no record names: (PID,
     # TimeStamp, call), transfers nobody could follow
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
+    # Windows: the drive letters of the guest's volumes
+    volumes: Volumes = field(default_factory=Volumes)
 
     @property
     def sample_pids(self) -> Set[int]:
@@ -1792,6 +1795,9 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
         if child is not None and (rec.get("Method") == "NtCreateProcessEx" or child.claimed is not None):
             rec["KernelImagePath"] = child.image
 
+    # The running programs of the whole guest: the sample's may all be elsewhere than in \Windows
+    volumes = Volumes(p.procname for p in prelude.tree.processes) if os_ == TargetOs.WINDOWS else None
+
     now = 0.0       # of the last record that had a time
 
     def in_scope(proc: Process, rec: dict) -> bool:
@@ -1833,6 +1839,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
                         writers.write(proc, None)
                 continue
             name_child(rec, uid)
+            if volumes is not None and rec.get("Plugin") == "filetracer":
+                volumes.feed(rec)
             for p, r in merger.feed(proc, rec):
                 writers.write(p, r)
         for p, r in merger.flush():
@@ -1844,4 +1852,4 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     files = {s: out_dir / f"{s}.log" for s in sorted(writers.started)}
     stats.processes = len(files)
     return SplitResult(prelude.tree, sample, files, stats, aux_dir, followed, attribute.roots,
-                       launcher, launch_processes - launcher, unresolved)
+                       launcher, launch_processes - launcher, unresolved, volumes or Volumes())
