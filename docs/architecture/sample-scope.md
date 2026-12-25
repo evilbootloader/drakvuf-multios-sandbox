@@ -275,7 +275,12 @@ What that leaves:
 - the process of a record is DRAKVUF's word, everything else the caller's
   memory: a program can claim a transfer for itself, not for another.
 
-**Not yet seen in a guest**: the record's code ran over made-up memory only.
+**Seen in a guest** (2026-12-25, a Windows clone with FakeNet, one run on each
+engine): a program that gives BITS two jobs through COM, one with `AddFile` and
+one with `AddFileSet`. Before, both hosts were in `network.services` with "no
+record says whose job this was". After, all four requests have the program's PID
+and `BITS (PID …)` as their service, and the two files are among its written
+files. The four records were the only ones of these two functions in the trace.
 
 **Why.** The three Windows jobs listed 18 hosts and 11 HTTP requests each,
 none a sample process's (the method's own docstring) — a browser's, an

@@ -557,15 +557,15 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/sample-scope.md:157` — [3. The launch is sandboxd's, not the sample's](architecture/sample-scope.md#3-the-launch-is-sandboxds-not-the-samples)
   - `docs/architecture/sample-scope.md:220` — [4. The wire, and the processes the sample takes over](architecture/sample-scope.md#4-the-wire-and-the-processes-the-sample-takes-over)
     - `docs/architecture/sample-scope.md:222` — [4.1 `network` is the sample's](architecture/sample-scope.md#41-network-is-the-samples)
-    - `docs/architecture/sample-scope.md:294` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
-  - `docs/architecture/sample-scope.md:384` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
-  - `docs/architecture/sample-scope.md:444` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
-  - `docs/architecture/sample-scope.md:469` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
-    - `docs/architecture/sample-scope.md:475` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
-    - `docs/architecture/sample-scope.md:514` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
-    - `docs/architecture/sample-scope.md:599` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
-  - `docs/architecture/sample-scope.md:633` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
-  - `docs/architecture/sample-scope.md:651` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
+    - `docs/architecture/sample-scope.md:299` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
+  - `docs/architecture/sample-scope.md:389` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
+  - `docs/architecture/sample-scope.md:449` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
+  - `docs/architecture/sample-scope.md:474` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
+    - `docs/architecture/sample-scope.md:480` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
+    - `docs/architecture/sample-scope.md:519` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
+    - `docs/architecture/sample-scope.md:604` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
+  - `docs/architecture/sample-scope.md:638` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
+  - `docs/architecture/sample-scope.md:656` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
 
 ## `docs/architecture/screenshots.md`
 
@@ -588,9 +588,9 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 
 - `docs/architecture/upstream-drakvuf.md:1` — [Upstream DRAKVUF — comparison, provenance, and repository strategy](architecture/upstream-drakvuf.md#upstream-drakvuf--comparison-provenance-and-repository-strategy)
   - `docs/architecture/upstream-drakvuf.md:10` — [Upstream `dirwatch.c` — direct comparison](architecture/upstream-drakvuf.md#upstream-dirwatchc--direct-comparison)
-  - `docs/architecture/upstream-drakvuf.md:285` — [`lfreijo/drakvuf`, `memdump` branch — provenance](architecture/upstream-drakvuf.md#lfreijodrakvuf-memdump-branch--provenance)
-  - `docs/architecture/upstream-drakvuf.md:307` — [Repository strategy recommendation](architecture/upstream-drakvuf.md#repository-strategy-recommendation)
-  - `docs/architecture/upstream-drakvuf.md:347` — [DRAKVUF Sandbox (CERT-Polska) — what's reusable](architecture/upstream-drakvuf.md#drakvuf-sandbox-cert-polska--whats-reusable)
+  - `docs/architecture/upstream-drakvuf.md:284` — [`lfreijo/drakvuf`, `memdump` branch — provenance](architecture/upstream-drakvuf.md#lfreijodrakvuf-memdump-branch--provenance)
+  - `docs/architecture/upstream-drakvuf.md:306` — [Repository strategy recommendation](architecture/upstream-drakvuf.md#repository-strategy-recommendation)
+  - `docs/architecture/upstream-drakvuf.md:346` — [DRAKVUF Sandbox (CERT-Polska) — what's reusable](architecture/upstream-drakvuf.md#drakvuf-sandbox-cert-polska--whats-reusable)
 
 ## `docs/checklists/android.md`
 
@@ -1642,9 +1642,9 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 - `docs/runbooks/20-deploy-fixes-20261224.md:1` — [20. Deploy the fixes of 2026-12-24](runbooks/20-deploy-fixes-20261224.md#20-deploy-the-fixes-of-2026-12-24)
   - `docs/runbooks/20-deploy-fixes-20261224.md:11` — [1. Commit and push, innermost first](runbooks/20-deploy-fixes-20261224.md#1-commit-and-push-innermost-first)
   - `docs/runbooks/20-deploy-fixes-20261224.md:21` — [2. Dom0](runbooks/20-deploy-fixes-20261224.md#2-dom0)
-  - `docs/runbooks/20-deploy-fixes-20261224.md:66` — [3. The platform VM](runbooks/20-deploy-fixes-20261224.md#3-the-platform-vm)
-  - `docs/runbooks/20-deploy-fixes-20261224.md:99` — [4. One job of each kind](runbooks/20-deploy-fixes-20261224.md#4-one-job-of-each-kind)
-  - `docs/runbooks/20-deploy-fixes-20261224.md:108` — [5. What behaves differently](runbooks/20-deploy-fixes-20261224.md#5-what-behaves-differently)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:67` — [3. The platform VM](runbooks/20-deploy-fixes-20261224.md#3-the-platform-vm)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:100` — [4. One job of each kind](runbooks/20-deploy-fixes-20261224.md#4-one-job-of-each-kind)
+  - `docs/runbooks/20-deploy-fixes-20261224.md:109` — [5. What behaves differently](runbooks/20-deploy-fixes-20261224.md#5-what-behaves-differently)
 
 ## `docs/workflow-ci.md`
 

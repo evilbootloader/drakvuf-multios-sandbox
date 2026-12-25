@@ -55,12 +55,13 @@ the daemon runs at its start.
 
 ```bash
 # DOM0 (Xen), as root. Read-only, after the daemon's start
-lvmconfig devices/global_filter; vgs vg-root; command -v conntrack; systemctl show 'drakvuf-tor@*' -p Id -p ActiveState -p MemoryMax; systemctl is-active tor@default; iptables -t raw -S PREROUTING; ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0.0.15; journalctl -u sandboxd -n 30 --no-pager
+lvmconfig devices/global_filter; vgs vg-root; command -v conntrack; systemctl show 'drakvuf-tor@*' -p Id -p ActiveState -p MemoryMax; systemctl is-active tor@default; journalctl -u 'drakvuf-tor@*' --no-pager | grep -c 'died: Caught'; iptables -t raw -S PREROUTING; ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0.0.15; journalctl -u sandboxd -n 30 --no-pager
 ```
 
 Expect the list that ends in `"r|.*|"`, `vg-root`, a path,
 one block with `ActiveState=active` and `MemoryMax=268435456` for each VLAN
-(three with `SANDBOXD_MAX_CLONES=3`), `inactive`, one rule with
+(three with `SANDBOXD_MAX_CLONES=3`), `inactive`, `0` (tor no longer dies of
+sandboxd's own check, TROUBLESHOOTING "tor dies with signal 11"), one rule with
 `rpfilter --invert -j DROP`, and today's date on both files.
 
 ## 3. The platform VM
@@ -118,6 +119,15 @@ One Ubuntu and one Windows job through the website. In each report:
   every event.
 - A process the sample took over is reported from that moment on, not with what
   it did before.
+- A Windows process's command line is the one it ran with, read from the process.
+  Where its creator claimed another, or replaced it before the process ran, the
+  page shows that beside it. Traces of the older engine give the report they
+  gave before.
+- A file the sample has the BITS service fetch, through COM as well, is the
+  sample's: its URL has the sample's PID and `BITS` as the service.
+- The engine keeps LibVMI's lock while it reads a UDP datagram a Windows guest
+  sends. It lost it there before, which can end the engine in the middle of a
+  run (`drakvuf exited -11` in the notes of a job that says completed).
 - Only the owner of a job can cancel it or use its console.
 - A request body over 64 KiB is refused with 413 (a worker's over 4 MiB). Samples
   and results are not affected: they go to the object store.

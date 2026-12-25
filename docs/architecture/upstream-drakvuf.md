@@ -273,8 +273,7 @@ runs, preserving the agentless design.
 > matrix pattern from `docs/checklists/android.md` §0.4. DRAFT-050 owns both.
 
 > **2026-12-25 — an argument can decide whether a call is reported.
-> Candidate: compiled with g++ and run over made-up guest memory, not yet run
-> on a guest.** `ArgumentPrinter::selects`/`select`, asked by apimon before it
+> Run in a Windows clone the same day.** `ArgumentPrinter::selects`/`select`, asked by apimon before it
 > does anything else for a call: for a function every program calls all the
 > time. The one user is the hook-list type `bits_rpc_message` on rpcrt4's
 > `I_RpcSend` and `I_RpcSendReceive`
