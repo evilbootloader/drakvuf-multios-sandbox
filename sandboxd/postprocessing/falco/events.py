@@ -34,9 +34,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tuple
 
-import orjson
-
-from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, unescape_drakvuf
+from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, read_record, unescape_drakvuf
 from ..forkmap import ForkMap
 from ..linux_paths import OPENS, STATE_CALLS, Paths, open_flags
 from . import linux
@@ -279,11 +277,8 @@ class _Pending:
 def _read_jsonl(path: pathlib.Path, keep) -> Iterator[dict]:
     with path.open("rb") as f:
         for line in f:
-            try:
-                rec = orjson.loads(line)
-            except orjson.JSONDecodeError:
-                continue
-            if isinstance(rec, dict) and keep(rec):
+            rec, _ = read_record(line)
+            if rec is not None and keep(rec):
                 yield rec
 
 

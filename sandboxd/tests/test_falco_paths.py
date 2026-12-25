@@ -34,7 +34,7 @@ def evaluate(g, directory, *rules, env_filter=("LD_PRELOAD", "PWD", "OLDPWD", "G
     for line in g.lines:
         logs.setdefault(json.loads(line)["Plugin"], []).append(line)
     for plugin, lines in logs.items():
-        (directory / f"{plugin}.log").write_text("".join(line + "\n" for line in lines))
+        (directory / f"{plugin}.log").write_bytes(b"".join(line + b"\n" for line in lines))
     result, _ = test_falco.evaluate(directory, [{"rule": name, "condition": text} for name, text in rules], env_filter=env_filter)
     return sorted({a["rule"] for a in result.alerts}), {name: o.undetermined for name, o in result.outcomes.items() if o.undetermined}
 

@@ -67,7 +67,7 @@ class Guest:
         self.parent = {pid: 1}          # what every record prints as PPID: Falco's proc.p*, proc.a* follow it
         self.fs, self.files, self.comm = {pid: Fs(cwd)}, {pid: {}}, {pid: posixpath.basename(image)[:15]}
         self.links = {}                 # a symbolic link's path -> where it leads
-        self.lines = []                 # str or bytes
+        self.lines = []                 # bytes, one record each
         self.syscalls = True            # False: a trace without the syscall plugin
         self._raw({"Plugin": "inject", "TimeStamp": "1000.0", "Method": "ExecProc", "Status": "Success",
                    "ProcessName": "/usr/bin/sh", "InjectedPid": pid, "InjectedTid": pid})
@@ -78,7 +78,8 @@ class Guest:
     # -- printing ---------------------------------------------------------------------------------------------------
 
     def _raw(self, record):
-        self.lines.append(json.dumps(record, separators=(",", ":"), ensure_ascii=False))
+        # A byte that is no UTF-8, "\\udcff" here, goes out as it is: json-c does not look at it
+        self.lines.append(json.dumps(record, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogateescape"))
 
     def _record(self, plugin, on, method, tid=None, **extra):
         self._raw({"Plugin": plugin, "TimeStamp": f"{1000 + self.uid / 1000:.6f}", "PID": on, "PPID": self.parent.get(on, 1),
@@ -232,7 +233,7 @@ class Guest:
         directory.mkdir(parents=True, exist_ok=True)
         with (directory / "trace.log").open("wb") as f:
             for line in self.lines:
-                f.write((line if isinstance(line, bytes) else line.encode()) + b"\n")
+                f.write(line + b"\n")
         return directory
 
     def report(self, directory):

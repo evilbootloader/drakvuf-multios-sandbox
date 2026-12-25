@@ -5,7 +5,9 @@ top: `falco` reads libmon's string arguments the same way and must not pay
 for capa to do it.
 """
 import re
-from typing import Iterable, List
+from typing import Iterable, List, Optional, Tuple
+
+import orjson
 
 from ..guests import PROCMON_ENVS_LIST
 
@@ -57,6 +59,33 @@ def unescape_glib(text: str) -> str:
         return _GLIB_SIMPLE.get(token, token)
 
     return _GLIB_ESCAPE.sub(sub, text.encode("utf-8", "surrogateescape")).decode("utf-8", "replace")
+
+
+_CONTROL = re.compile(r"[\x00-\x1f]")
+
+
+def read_record(line: bytes) -> Tuple[Optional[dict], str]:
+    """(the record on a line of the trace, what had to be mended). None is a
+    line that is no JSON object however it is read. Mended: "utf8", a raw byte
+    DRAKVUF copied out of guest memory into a string, U+FFFD here -- Linux
+    allows any byte in a file's and in a thread's name, so a reader that skips
+    such a line is one the sample can hide from; "control", a raw control
+    character in a string, which DRAKVUF printed until 2026-12-24 (a6ab42de):
+    a file called `\x01` made ten such lines in one Windows trace."""
+    mended = ""
+    try:
+        rec = orjson.loads(line)
+    except orjson.JSONDecodeError:
+        text = line.decode("utf-8", "replace")
+        try:
+            rec, mended = orjson.loads(text), "utf8"
+        except orjson.JSONDecodeError:
+            try:
+                rec = orjson.loads(_CONTROL.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text.rstrip("\r\n")))
+                mended = "control"
+            except orjson.JSONDecodeError:
+                return None, ""
+    return (rec, mended) if isinstance(rec, dict) else (None, "")
 
 
 def procmon_variables() -> List[str]:

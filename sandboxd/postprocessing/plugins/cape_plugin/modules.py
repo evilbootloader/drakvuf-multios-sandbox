@@ -44,9 +44,8 @@ from pathlib import Path, PureWindowsPath
 from typing import Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 
-import orjson
-
 from ....guests import TargetOs
+from ...drakvuf_records import read_record
 from ...procdumps import dumped
 from .abstracts import Processing
 from .filetype import sniff
@@ -74,11 +73,8 @@ def aux_records(aux_path, plugin: str) -> Iterator[dict]:
         return
     with path.open("rb") as f:
         for line in f:
-            try:
-                rec = orjson.loads(line)
-            except orjson.JSONDecodeError:
-                continue
-            if isinstance(rec, dict):
+            rec, _ = read_record(line)
+            if rec is not None:
                 yield rec
 
 
@@ -892,11 +888,8 @@ class Falco(_Module):
                 def stream():
                     with (trace.dir / "trace.log").open("rb") as f:
                         for line in f:
-                            try:
-                                rec = orjson.loads(line)
-                            except orjson.JSONDecodeError:
-                                continue
-                            if not isinstance(rec, dict):
+                            rec, _ = read_record(line)
+                            if rec is None:
                                 continue
                             entry = keep.get(rec.get("Plugin"))
                             if entry is None or not entry[1](rec):

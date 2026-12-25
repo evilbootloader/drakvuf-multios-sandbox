@@ -39,7 +39,7 @@ import mslex
 import orjson
 
 from ....guests import TargetOs
-from ...drakvuf_records import DRAKVUF_STRING_ARG, unescape_drakvuf
+from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf
 from ...linux_paths import OPENS, Paths, named_by, number, open_flags
 from ...process_tree import Process, ProcessTree, split_commandline, split_linux_commandline, tree_from_log
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
@@ -106,7 +106,6 @@ _LINE_UID = re.compile(rb'"EventUID":\s*(?:"(0x[0-9a-fA-F]+)"|(\d+))')
 _RECORD_START = re.compile(rb'\{\s*"Plugin"')
 # Lines of one record at most; a cut record longer than this is bad_json
 MAX_CONTINUATION_LINES = 64
-_CONTROL = re.compile(r"[\x00-\x1f]")
 
 
 @dataclass
@@ -171,34 +170,10 @@ def _compact(obj) -> bytes:
 
 
 def _decode(line: bytes, stats: SplitStats) -> Optional[dict]:
-    try:
-        rec = orjson.loads(line)
-    except orjson.JSONDecodeError:
-        # A raw byte DRAKVUF copied out of guest memory into a string: the
-        # line is JSON, just not UTF-8. split_drakvuf_log dropped these
-        # (parse_errors.log); a process's call is worth more than the byte.
-        text = line.decode("utf-8", "replace")
-        try:
-            rec = orjson.loads(text)
-            stats.bad_utf8 += 1
-        except orjson.JSONDecodeError:
-            # A raw control character inside a string. The output formatter
-            # quotes a value it is handed unescaped (`fmt::Rstr`, jsonfmt.h:
-            # std::quoted, which escapes `"` and `\` and nothing else), and
-            # apimon appends the names it resolves -- FileName, Key,
-            # CommandLine -- that way: a file called `\x01` made ten such
-            # lines in one Windows trace (2026-11-11). Escaped, the line is
-            # the JSON it was meant to be.
-            try:
-                rec = orjson.loads(_CONTROL.sub(
-                    lambda m: f"\\u{ord(m.group(0)):04x}", text.rstrip("\r\n")))
-                stats.bad_control += 1
-            except orjson.JSONDecodeError:
-                stats.bad_json += 1
-                return None
-    if not isinstance(rec, dict):
-        stats.bad_json += 1
-        return None
+    rec, mended = read_record(line)
+    stats.bad_json += rec is None
+    stats.bad_utf8 += mended == "utf8"
+    stats.bad_control += mended == "control"
     return rec
 
 
@@ -434,11 +409,10 @@ class _WindowsEvidence:
                 self.handles.pop(closed, None)
                 self.by_thread.pop(closed, None)
             return
-        try:
-            rec = orjson.loads(line)
-        except orjson.JSONDecodeError:
+        rec, _ = read_record(line)
+        if rec is None:
             return
-        pid = rec.get("PID") if isinstance(rec, dict) else None
+        pid = rec.get("PID")
         if not isinstance(pid, int):
             return
         getattr(self, "_" + plugin.decode("ascii"))(rec, pid, float(rec.get("TimeStamp") or 0))
@@ -684,11 +658,10 @@ class _LinuxEvidence:
         return plugin == b"procmon" and b'"do_execveat_common"' in line
 
     def feed(self, plugin: bytes, line: bytes) -> None:
-        try:
-            rec = orjson.loads(line)
-        except orjson.JSONDecodeError:
+        rec, _ = read_record(line)
+        if rec is None:
             return
-        if isinstance(rec, dict) and isinstance(rec.get("PID"), int) and isinstance(rec.get("FileName"), str):
+        if isinstance(rec.get("PID"), int) and isinstance(rec.get("FileName"), str):
             command = rec.get("CommandLine")
             try:
                 args = split_linux_commandline(command) if command not in (None, "(null)") else []
@@ -785,9 +758,8 @@ class _LinuxEvidence:
                 its = package.encode() in line or thread.encode() in line
                 if key in seen and (key[0] in uids or not its):
                     continue
-                try:
-                    rec = orjson.loads(line)
-                except orjson.JSONDecodeError:
+                rec, _ = read_record(line)
+                if rec is None:
                     continue
                 node = forked(key[1], float(rec.get("TimeStamp") or 0))
                 if node is None:
@@ -826,9 +798,8 @@ class _LinuxEvidence:
             for line in linescan.lines(kept):
                 if b'"filetracer"' not in line:
                     continue
-                try:
-                    rec = orjson.loads(line)
-                except orjson.JSONDecodeError:
+                rec, _ = read_record(line)
+                if rec is None:
                     continue
                 name = self._written_name(rec)
                 if name is None or not isinstance(rec.get("PID"), int):
@@ -901,19 +872,17 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                 elif plugin == b"procmon":
                     yield line.decode("utf-8", "replace")
                 elif plugin == b"inject":
-                    try:
-                        rec = orjson.loads(line)
-                    except orjson.JSONDecodeError:
+                    rec, _ = read_record(line)
+                    if rec is None:
                         continue
                     pid = rec.get("InjectedPid")
                     if rec.get("Status") == "Success" and isinstance(pid, int) and pid > 0:
                         injected.append((pid, float(rec.get("TimeStamp") or 0)))
                 elif hint and plugin in (b"ptracemon", b"memdump"):
-                    try:
-                        rec = orjson.loads(line)
-                    except orjson.JSONDecodeError:
+                    rec, _ = read_record(line)
+                    if rec is None:
                         continue
-                    found = _control_transfer(rec) if isinstance(rec, dict) else None
+                    found = _control_transfer(rec)
                     if found:
                         transfers.append((found[0], float(rec.get("TimeStamp") or 0), found[1], found[2]))
 
