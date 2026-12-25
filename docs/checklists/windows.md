@@ -265,6 +265,9 @@ the easier way to look.
   volume is.** Observable: neither `direct_hdd_access` nor
   `physical_drive_access` on a benign program that writes a file; the first on
   one that writes to `\\.\C:` or another volume.
+- [ ] **A file put into the Startup folder by its short name is seen there.**
+  Observable: a write to `…\MICROS~1\Windows\STARTM~1\Programs\Startup\x` is in
+  `write_files` under the long path and `persistence_autorun` names it.
 - [ ] **`LdrGetProcedureAddress`'s `ProcedureName` is printed as text**
   (`pansi_string`), not as a pointer. Observable: an apimon record with a
   function name in that argument. A pointer there means the hook list and the

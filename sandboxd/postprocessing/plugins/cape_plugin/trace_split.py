@@ -1699,7 +1699,7 @@ class SplitResult:
     # saw opened, and processes it created that no record names: (PID,
     # TimeStamp, call), transfers nobody could follow
     unresolved: List[Tuple[int, float, str]] = field(default_factory=list)
-    # Windows: the drive letters of the guest's volumes
+    # Windows: the drive letters of the guest's volumes, and its users
     volumes: Volumes = field(default_factory=Volumes)
 
     @property

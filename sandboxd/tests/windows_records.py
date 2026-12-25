@@ -164,11 +164,17 @@ class Trace:
     def text(self):
         return "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in self.records)
 
-    def run(self, tmp_path, signatures=True, text=None):
+    def run(self, tmp_path, signatures=True, text=None, extracted=()):
         job = tmp_path / f"job{len(list(tmp_path.iterdir()))}"
         job.mkdir()
         (job / "trace.log").write_text(self.text() if text is None else text, newline="")
         self.job = job
+        for n, name in enumerate(extracted, 1):
+            # fileextractor's copy of a file and its sidecar
+            (job / "extracted").mkdir(exist_ok=True)
+            (job / "extracted" / f"file.{n:06}.mm").write_bytes(b"content %d" % n)
+            (job / "extracted" / f"file.{n:06}.metadata").write_text(json.dumps(
+                {"FileName": name, "PID": 100, "ProcessName": VOLUME + self.image, "SequenceNumber": n}))
         return cape_analysis.run_cape(PostprocessContext(job, PostprocessingConfig(), TargetOs.WINDOWS),
                                       CapeConfigSection(capa=False, signatures=signatures, compress_trace=False))
 

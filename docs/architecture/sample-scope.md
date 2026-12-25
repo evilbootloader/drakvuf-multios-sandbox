@@ -536,6 +536,11 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   keeps its device and still matches. C: is the volume the running programs
   under `\Windows` are on; another volume's letter is taken from a file the
   sample opened by it, and a volume without one keeps its device.
+- **The other spellings of a Windows path are the same path** (2026-12-24):
+  `\GLOBAL??\C:\x`, `\??\GLOBALROOT\…`, `\SystemRoot\x`, a volume's GUID, a
+  trailing backslash, `x::$DATA`. Of 8.3 short names, those of Program Files,
+  ProgramData, `AppData\…\Microsoft`, the Start Menu, and of a user a program
+  ran from; a file under any other short name keeps it, and `incomplete` says so.
 
 The result keys these add are in `result-schema.md` §4.1a.
 
@@ -582,6 +587,7 @@ these, so the Linux list lives here.
 | **Windows fileextractor names are not device-prefixed**, unlike handle-resolved names elsewhere (§7.1) | `sandboxd/data/fileextractor-exclusions.txt` is anchored on volume-relative names; prefix the names and the list stops matching. Change both together |
 | **Children started through COM are not followed**: `IWbemServices::ExecMethod` (PowerShell, a script's `GetObject`), `ITaskService`, `ShellExecute` via explorer or DllHost | a record naming the command. None exists; §4.2's rule is an equality and has nothing to compare |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
+| **A Windows file used by an 8.3 short name of a folder outside Windows' own** (`C:\MYFOLD~1\x`) is listed by that name, and a signature that looks for the long one does not match it; `incomplete` counts them | the guest: a golden image without short names (`fsutil 8dot3name set 1`, then `fsutil 8dot3name strip /s` over the profile and Program Files), or the list of them (`dir /x /s`) recorded when the image is made |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |
 | **python-magic is absent from Dom0's sandboxd environment** — it is in `platform/requirements.txt` only, not `sandboxd/requirements.txt` | `filetype.py` (§7.2) answers instead, knowing far less than libmagic. Adding the dependency also needs the system library (`docs/checklists/platform.md` records that trap for the platform) |
 | **`clock_gettime` was 58 % of all syscalls** in the first Linux job: the vDSO fell back to a real syscall (records show `FromModule` `[vdso]`); no `clocksource=` on the Xen or guest command line | a guest setting to test. **Interaction with the RDTSC work is unknown** — the guests keep the `xen` clocksource on purpose (`rdtsc-poc.md` §1.1), so this is not a setting to change by reflex |

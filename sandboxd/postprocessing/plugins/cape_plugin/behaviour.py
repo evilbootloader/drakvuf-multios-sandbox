@@ -2224,11 +2224,17 @@ class Summary:
 
     def gaps(self):
         """[(what, why, limit, count)] for `incomplete`."""
-        out = [(f"the values of the registry key {key}",
-                f"{service} took them from {hive or 'a file the trace does not name'}, whose contents are not in the trace",
-                None, None)
-               for (key, hive), service in list(self._filled_keys.items())[:self.MAX_FILLED_KEYS]]
-        more = len(self._filled_keys) - len(out)
+        out = []
+        short = [] if self._linux else [f for f in self.files if self._names.has_short(f)]
+        if short:
+            out.append((f"the full names of files used by a short (8.3) one, such as {short[0]}",
+                        "only the guest knows the long name, which is what a signature looks for", None, len(short)))
+        filled = [(f"the values of the registry key {key}",
+                   f"{service} took them from {hive or 'a file the trace does not name'}, whose contents are not in the trace",
+                   None, None)
+                  for (key, hive), service in list(self._filled_keys.items())[:self.MAX_FILLED_KEYS]]
+        out += filled
+        more = len(self._filled_keys) - len(filled)
         if more > 0:
             out.append(("the values of further registry keys filled from hive files", "only their names are in the trace",
                         self.MAX_FILLED_KEYS, more))
@@ -2483,6 +2489,7 @@ class Summary:
     #: What follows `\??\` in a device's DOS name: one component, no drive.
     #: `C:\x` is a file, `pipe\x`, `UNC\x` and `Volume{..}\x` are paths.
     _DOS_DEVICE = re.compile(r"[^\\:]+\Z")
+    _PREFETCH = re.compile(r"\\SystemRoot\\Prefetch\\[^\\]+\.pf\Z", re.I)
 
     def _handle_filetracer(self, call, process):
         """A file the kernel saw opened, read, written or deleted, classified
@@ -2541,7 +2548,7 @@ class Summary:
                 # GetFileAttributes, PathFileExists: is it there. Found or not
                 # it is a file of the process; not found, one it tried to read
                 # (_linux_files has why).
-                if len(filename) < 3 or filename[1] != ":":
+                if not self._names.is_file(filename):
                     return
                 kinds = ("read_files",) if call.get("status") is False else ()
             elif api in ("NtCreateFile", "NtOpenFile"):
@@ -2557,8 +2564,11 @@ class Summary:
                 if _opens_to_delete(call):
                     kinds += ("delete_files",)
                 # filetracer prints every object NtCreateFile opens; a file
-                # has a drive (or is a UNC or device path under \Device).
-                if len(filename) < 3 or filename[1] != ":":
+                # has a drive, or a volume no letter is known of.
+                if not self._names.is_file(filename):
+                    return
+                # The kernel's own read, at the start of every process
+                if "write_files" not in kinds and self._PREFETCH.match(call["filename"]):
                     return
             else:
                 return
@@ -2579,6 +2589,9 @@ class Summary:
         if cmdline:
             self._add(self.executed_commands, cmdline)
             self._service_commands(cmdline)
+            # and with the long names, by which the file lists have the same
+            # program (deletes_executed_files looks for one in the other)
+            self._add(self.executed_commands, self._names.expand(cmdline))
         # The program that runs, where the record names none (a process made
         # from a section) or another one (trace_split.split_by_process)
         image = self._names.listed(self.get_argument(call, "KernelImagePath") or "")

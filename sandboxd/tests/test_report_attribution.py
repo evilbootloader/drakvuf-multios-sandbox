@@ -381,7 +381,7 @@ def test_the_same_file_by_another_name_is_no_claim(tmp_path, given, kernels):
         protects(0x21, 140, 700, ppid=130, image=VOLUME + kernels),
         {**key_set(0x22, 140, "ByTheChild"), "PPID": 130}))
     child = next(p for p in results["behavior"]["processes"] if p["process_id"] == 140)
-    by_drive = given.removeprefix("\\??\\").removeprefix("\\\\?\\")
+    by_drive = given.removeprefix("\\??\\").removeprefix("\\\\?\\").replace("\\SystemRoot", "C:\\Windows")
     assert child["module_path"] == by_drive and "claimed_path" not in child
     assert len(results["behavior"]["summary"]["executed_commands"]) == 1
 

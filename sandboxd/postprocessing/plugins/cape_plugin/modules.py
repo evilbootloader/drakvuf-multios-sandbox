@@ -308,7 +308,9 @@ class Dropped(_Module):
                     continue
                 data = sidecar.with_suffix(".mm")
                 if data.exists():
-                    yield {"file": data, "guest_path": meta.get("FileName") or "",
+                    # Its name on the volume, as the sample spelled it
+                    names, path = self.options.file_names, meta.get("FileName") or ""
+                    yield {"file": data, "guest_path": names.by_drive(path) or names.expand(path),
                            "pid": meta.get("PID"), "process_path": meta.get("ProcessName") or "",
                            "reason": self.INCOMPLETE if meta.get("Incomplete") else ""}
             return
