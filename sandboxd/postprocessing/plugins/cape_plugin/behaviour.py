@@ -19,10 +19,13 @@ from ...drakvuf_records import (
 )
 from .abstracts import Processing
 from .capa_integration import HAVE_FLARE_CAPA, flare_capa_details
-from .api_kernel import KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name
+from .api_kernel import (
+    KEY_FILLERS, KEY_MOVES, KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name,
+)
 from .api_tables import canonical, cape_aliases, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, flags_to_int, symbolic_to_hex
 from .api_tables import category as api_category
+from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
 from .syscall_origin import classify as syscall_origin
@@ -476,7 +479,8 @@ class JsonParser:
 
         elif mtype == "regmon":
             apiname, key, valuename, value = dec["Method"], dec.get("Key"), dec.get("ValueName"), dec.get("Value")
-            self.fd.log_regmon(context, apiname, key, valuename, value)
+            self.fd.log_regmon(context, apiname, key, valuename, value,
+                               {n: dec[n] for n in ("NewName", "FileName") if isinstance(dec.get(n), str)})
 
         elif mtype == "filetracer":
             apiname, operation, filehandle, filename = dec["Method"], dec.get("Operation", ""), dec.get("FileHandle", ""), dec.get("FileName")
@@ -931,19 +935,20 @@ class ParseProcessLog(list):
             [time, tid, mtype, "cpuid"] + arguments
         )
 
-    def log_regmon(self, context, apiname, key, valuename, value):
+    def log_regmon(self, context, apiname, key, valuename, value, given=None):
         """log an api call from data file
         @param context: containing additional api info
         @param apiname: name of the api
         @param key: Registry Key
         @param valuename: Value Name of the registry key
         @param value: value inside Value Name
+        @param given: what a key is renamed to or filled from (KEY_MOVES)
         """
 
         index, repeated, returnval, tid, time, pid, ppid, mtype = context
 
         self.lastcall = self._parse_regmon(
-            [time, tid, mtype, apiname, key, valuename, value]
+            [time, tid, mtype, apiname, key, valuename, value, given or {}]
         )
 
     def log_filetracer(self, context, apiname, operation, filehandle, filename, dec=None):
@@ -1250,6 +1255,8 @@ class ParseProcessLog(list):
                 resolved = text("FileName")
                 if resolved and resolved.upper().startswith("\\REGISTRY"):
                     key = resolved
+            if not key and name in KEY_FILLERS:
+                key = text("TargetKeyName")
             handle_key = text("Key")
             if handle_key and not handle_key.startswith("\\"):
                 handle_key = None
@@ -1447,7 +1454,7 @@ class ParseProcessLog(list):
             "timestamp": timestamp,
             "thread_id": thread_id,
             "plugin": mtype,
-            "category": api_category(syscall_name, mtype, linux),
+            "category": "registry" if syscall_name in KEY_MOVES else api_category(syscall_name, mtype, linux),
             "syscall": syscall_name,
             "status": True if status is None else status,
             "return": return_value,
@@ -1521,6 +1528,8 @@ class ParseProcessLog(list):
             key, valuename, value = rec.get("Key"), rec.get("ValueName"), rec.get("Value")
             call.update({"key": key, "valuename": valuename, "value": value})
             add("Key", key)
+            for name in ("NewName", "FileName"):
+                add(name, rec.get(name))
         elif plugin == "procmon":
             # The handle NtOpenProcess gave: procmon prints it under the
             # name of the argument it was written through, which the call
@@ -1674,6 +1683,7 @@ class ParseProcessLog(list):
             key = row[4]
             valuename = row[5]
             value = row[6]
+            given = row[7]
         except IndexError as e:
             log.debug("Unable to parse process log row: %s", e)
             return None
@@ -1688,6 +1698,7 @@ class ParseProcessLog(list):
         data_name = _REGMON_DATA_ARGUMENT.get(syscall_name)
         if data_name and value is not None:
             arguments.append({"name": data_name, "value": value})
+        arguments += [{"name": n, "value": v} for n, v in given.items()]
         # call = self._call(timestamp, thread_id, mtype, api_name, None, arguments)
 
         thread_id = str(thread_id)
@@ -2011,6 +2022,13 @@ class Summary:
         self.resolved_apis = _UniqueList()
         self.options = options
         self._names = options.file_names
+        # Registry keys renamed or filled from a hive file (_handle_key_move):
+        # {(key, hive): service}, the calls that named no key, by service, and
+        # the renames whose values were not looked for any more
+        self._filled_keys = {}
+        self._unnamed_moves = Counter()
+        self._renames_cut = 0
+        self._rename_lookups = 0
         # The lists again, per process: what the platform's Summary shows,
         # one section per process of the sample. seqid (as text, a JSON key)
         # -> list name -> items, each process's own in the order it made
@@ -2135,6 +2153,9 @@ class Summary:
         for a value, its name. A name that is not a full path -- a sub-key
         alone, where no handle could be resolved -- is left out: the
         kernel-side record of the same operation has the full one."""
+        if call.get("syscall") in KEY_MOVES:
+            self._handle_key_move(call)
+            return
         name = self.get_argument(call, "FullName")
         if not name or not name.startswith(("HKEY_", "\\")):
             return
@@ -2143,15 +2164,80 @@ class Summary:
         kind = self._REGISTRY_KINDS.get(api)
         if api in self._REGISTRY_CREATES and not self._key_written(call):
             kind = None
-        if kind:
-            self._add(getattr(self, kind), name)
         if kind == "write_keys":
-            # A service installed by writing its key, not through
-            # CreateService (which services.exe, not the sample, turns into
-            # these writes)
-            m = self._SERVICE_IMAGE_PATH.search(name)
-            if m:
-                self._add_service(self.created_services, m.group(1))
+            self._write_key(name)
+        elif kind:
+            self._add(getattr(self, kind), name)
+
+    def _write_key(self, name):
+        self._add(self.write_keys, name)
+        # A service installed by writing its key, not through
+        # CreateService (which services.exe, not the sample, turns into
+        # these writes)
+        m = self._SERVICE_IMAGE_PATH.search(name)
+        if m:
+            self._add_service(self.created_services, m.group(1))
+
+    #: Written keys looked through for the values of renamed ones, in all: some
+    #: seconds. A program renames a handful; renames in a loop, each carrying
+    #: what the ones before it did, end here
+    MAX_RENAME_LOOKUPS = 2_000_000
+
+    def _handle_key_move(self, call):
+        """A key renamed: the old name deleted, and the new one written with
+        every value the report has under the old. One filled from a hive
+        file: written, and `gaps` says that its values are not known."""
+        service = call["syscall"]
+        # The syscall plugin has the handle alone, regmon the key: a record
+        # each in a trace without returns, one call in a trace with them
+        if not _call_failed(call):
+            named = bool(self.get_argument(call, "FullName"))
+            if not named or "syscall" not in (call.get("sources") or (call["plugin"],)):
+                self._unnamed_moves[service] += -1 if named else 1
+        move = _key_move(call)
+        if move is None:
+            return
+        old, new, hive = move
+        self._add(self.keys, new)
+        if service in KEY_FILLERS:
+            self._write_key(new)
+            # An application's private hive (RegLoadAppKey) is no part of
+            # the registry others read
+            if not new.upper().startswith("\\REGISTRY\\A\\"):
+                self._filled_keys.setdefault((new, self._names.listed(hive)), service)
+            return
+        self._add(self.keys, old)
+        self._add(self.delete_keys, old)
+        carried = []
+        if self._rename_lookups < self.MAX_RENAME_LOOKUPS:
+            self._rename_lookups += len(self.write_keys)
+            under = old.lower() + "\\"        # one call's path is in capitals, another's not
+            carried = [new + key[len(old):] for key in self.write_keys if key.lower().startswith(under)]
+        else:
+            self._renames_cut += 1
+        for key in [new, *carried]:
+            self._add(self.keys, key)
+            self._write_key(key)
+
+    #: Filled keys named in `incomplete` one by one
+    MAX_FILLED_KEYS = 20
+
+    def gaps(self):
+        """[(what, why, limit, count)] for `incomplete`."""
+        out = [(f"the values of the registry key {key}",
+                f"{service} took them from {hive or 'a file the trace does not name'}, whose contents are not in the trace",
+                None, None)
+               for (key, hive), service in list(self._filled_keys.items())[:self.MAX_FILLED_KEYS]]
+        more = len(self._filled_keys) - len(out)
+        if more > 0:
+            out.append(("the values of further registry keys filled from hive files", "only their names are in the trace",
+                        self.MAX_FILLED_KEYS, more))
+        out += [(f"registry keys changed by {service}", "the trace has the key's handle and not its name", None, count)
+                for service, count in self._unnamed_moves.items() if count > 0]
+        if self._renames_cut:
+            out.append(("the values of renamed registry keys", "too many renames to look for the values each key had",
+                        self.MAX_RENAME_LOOKUPS, self._renames_cut))
+        return out
 
     # A service's binary, which the service control manager starts
     _SERVICE_IMAGE_PATH = re.compile(
@@ -3077,6 +3163,13 @@ class Enhanced:
                 if content and self._REGISTRY_EVENTS[name] != "delete":
                     data["content"] = _call_argument(call, content)
                 out.append((self._REGISTRY_EVENTS[name], "registry", data))
+        move = _key_move(call)
+        if move:
+            old, new, hive = move
+            content = f"renamed from {old}" if new != old else f"from {self._names.listed(hive)}" if hive else ""
+            out.append(("write", "registry", {"regkey": new, "content": content}))
+            if new != old:
+                out.append(("delete", "registry", {"regkey": old}))
         return out
 
     def _file_events(self, call):
@@ -3609,6 +3702,22 @@ _WIN_RENAMES = frozenset(("FileRenameInformation", "FileRenameInformationEx"))
 _WIN_LINKS = frozenset(("FileLinkInformation", "FileLinkInformationEx"))
 
 
+def _key_move(call):
+    """(the key, its name after the call, the hive file its values came from)
+    of a system call that renamed a key or filled it from a file, else None."""
+    name, key = call.get("syscall"), _call_argument(call, "FullName")
+    if name not in KEY_MOVES or not isinstance(key, str) or not key.startswith(("HKEY_", "\\")) or _call_failed(call):
+        return None
+    if name in KEY_FILLERS:
+        hive = next((h for h in (_call_argument(call, n) for n in ("FileName", "NewFileName", "SourceFileName"))
+                     if h and not _ADDRESS.match(h)), "")
+        return key, key, hive
+    new = _call_argument(call, "NewName")
+    if not new or _ADDRESS.match(new):
+        return None
+    return key, key.rpartition("\\")[0] + "\\" + new, ""
+
+
 def _call_failed(call):
     """Whether the call is known to have failed: its own outcome, or the
     `Status` filetracer read at the return of an open, which a trace without
@@ -3792,6 +3901,11 @@ class BehaviorAnalysis(Processing):
                 behavior[instance.key] = instance.run()
             except Exception as e:
                 log.exception('Failed to run partial behavior class "%s" due to "%s"', instance.key, e)
+
+        for instance in instances:
+            if isinstance(instance, Summary):
+                for gap in instance.gaps():
+                    note(self.results, *gap)
 
         # Enrich processtree nodes with COM logical parent relationships
         com_acts = (behavior.get("network_map") or {}).get("com_activations") or []

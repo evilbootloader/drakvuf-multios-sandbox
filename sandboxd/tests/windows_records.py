@@ -152,7 +152,7 @@ class Trace:
         """NtSetValueKey of a REG_SZ: regmon.cpp print_registry_call_info."""
         return self.service("NtSetValueKey", {"KeyHandle": handle, "ValueName": name, "TitleIndex": "0x0", "Type": "0x1",
                                               "Data": "0x5ffd30", "DataSize": hex(2 * len(value) + 2)},
-                            ("regmon", {"Key": key, "ValueName": name, "Value": value, "RegOptions": ""}))
+                            ("regmon", {"Key": key, "ValueName": name or "(Default)", "Value": value, "RegOptions": ""}))
 
     def ran(self, image):
         """A process of `image`, started by the sample."""

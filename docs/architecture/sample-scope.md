@@ -467,6 +467,7 @@ last thread.
 | fileextractor "extracted" sockets, pipes and character devices as `unknown_fd_N` | skipped by inode type |
 | `--fileextractor-exclude-list` was ignored on Linux | honoured |
 | Windows: a hard link, and a rename through `FileRenameInformationEx`, printed nothing: a file put into the Startup folder that way was in no list (2026-12-24) | filetracer's `NtSetInformationFile` prints both names for classes 11, 65 and 72 as it does for 10; the report files a link as a write of the new name |
+| Windows: a registry key renamed, restored or replaced was a handle number, so a value written under `…\Tmp` and renamed to `…\Run` was in the report as `…\Tmp` (2026-12-24) | regmon names the key of `NtRenameKey`, `NtRestoreKey` and `NtReplaceKey`. The report files a renamed key, with the values it saw written, under the new name; a key filled from a hive file (also by the `NtLoadKey` services) is written, and `incomplete` says that its values are not known |
 
 **Elsewhere**
 

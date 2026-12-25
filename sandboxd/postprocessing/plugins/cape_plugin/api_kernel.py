@@ -124,6 +124,13 @@ OBJECT_NAME_KEYS = ("FileName", "Key", "MutexName", "EventName", "PipeName", "Ma
 KEY_OPEN_SERVICES = frozenset(("NtCreateKey", "NtCreateKeyTransacted", "NtOpenKey",
                                "NtOpenKeyEx", "NtOpenKeyTransacted", "NtOpenKeyTransactedEx"))
 
+# The services that give a key another name, or its values from a hive file: what
+# they write passes no NtSetValueKey. No API is hooked for them; regmon names
+# the key (`Key`, with `NewName` or the hive's `FileName`), and the syscall
+# plugin that of the NtLoadKey family (`TargetKeyName`, `SourceFileName`).
+KEY_FILLERS = frozenset(("NtRestoreKey", "NtReplaceKey", "NtLoadKey", "NtLoadKey2", "NtLoadKey3", "NtLoadKeyEx"))
+KEY_MOVES = KEY_FILLERS | {"NtRenameKey"}
+
 # Services whose kernel record names a registry VALUE: an API call is only
 # given one whose value name is its own.
 VALUE_SERVICES = frozenset(("NtSetValueKey", "NtQueryValueKey", "NtDeleteValueKey",
