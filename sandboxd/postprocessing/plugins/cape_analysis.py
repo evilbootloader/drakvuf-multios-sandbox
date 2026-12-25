@@ -21,6 +21,7 @@ import logging
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path, PureWindowsPath
 from typing import Optional
 
@@ -373,6 +374,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
               sample: Optional[Path], compress) -> dict:
     """`compress` starts the trace's compression: called once the split's
     first pass, which forks, is over (trace_split.split_by_process)."""
+    began = time.monotonic()
     analysis_dir = context.analysis_dir
     sample = sample or getattr(context, "sample", None)
     started, ended = _trace_times(analysis_dir)
@@ -510,7 +512,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         if cfg.signatures:
             loaded = load_signatures(cfg.community)
             if loaded["signatures"]:
-                RunSignatures(context=context, results=results).run()
+                RunSignatures(context=context, results=results, began=began).run()
 
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,
                       jit=clrjit.Timeline(sample, (analysis_dir / EXTRACTED_DIR, analysis_dir / DUMPS_DIR)))

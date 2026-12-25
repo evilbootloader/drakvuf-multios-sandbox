@@ -521,6 +521,15 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   `encrypted_ioc` wrote 56,534 marks into one report.
 - **`run`/`on_complete` signature failures are recorded** in
   `statistics.signature_failures`, beside the `on_call` ones.
+- **Each signature has a time limit** (2026-12-24, `cape_plugin/deadline.py`):
+  30 s, by a timer signal that also ends a running `re.search`. One command
+  line of 128 KB kept a pattern like `socat\s+.*exec:.*(?:sh|bash)` busy for
+  hours, and the job had no report.
+- **The command patterns of the Linux signatures take a time that grows with
+  the command, not with its square or cube**: `drakvuf_utils.in_order` looks
+  for the parts of `A.*B.*C` one after the other. For a new pattern: no
+  repeated group (`(?:\S+\s+)*`) before the last `.*`, no `|` outside a
+  group, and a line for it in `HOSTILE` of `test_command_patterns.py`.
 - **`similarity_match` disabled by default**: it needs a family database that
   is not here and raised on every job.
 - **`write_keys` needs a write.**

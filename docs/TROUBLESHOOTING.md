@@ -4435,6 +4435,12 @@ its clones and its heartbeats. The limit bounds the damage; it does not make
 the pass succeed on a trace that needs more — that is the work on the passes
 themselves (fewer fields kept per record, streaming instead of sorting).
 
+**And since 2026-12-24** each signature has a time limit inside that budget
+(`cape_plugin/deadline.py`), so that one that hangs on a string the sample
+chose is itself missing from the report and not the report from the job. The
+report says so: `error: TimeUp` in `statistics.signature_failures`, and a line
+in `incomplete`.
+
 **How to see it next time.** `journalctl -k --no-pager | grep -iE 'oom-kill|Killed process'`;
 the daemon's high-water mark while it runs,
 `for p in $(fuser /run/lock/sandboxd.lock 2>/dev/null); do grep -E '^VmHWM' /proc/$p/status; done`;

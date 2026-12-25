@@ -9,6 +9,7 @@ import logging
 import os
 import pkgutil
 import sys
+import time
 import timeit
 from collections import defaultdict
 from contextlib import suppress
@@ -17,7 +18,8 @@ from packaging.version import Version
 
 from . import cape_compat
 from .cape_compat import CUCKOO_VERSION, add_family_detection, mapTTP
-from .incomplete import module_failed, raised
+from .deadline import TimeUp, Watch
+from .incomplete import module_failed, note, raised
 from .scoring import calc_scoring
 from .abstracts import Auxiliary, Feed, LibVirtMachinery, Machinery, Processing, Report, Signature
 
@@ -36,6 +38,15 @@ config_mapper = {
     "reporting": reporting_cfg,
 }
 """
+# Seconds by the clock. One signature, over all the calls it is given: on real
+# traces the slowest takes 0.1 (2026-12-24). All of them, counted from the start of
+# the analysis: over the calls, and to their end. The child has 1800
+# (timing.POSTPROCESS_BUDGET), and the report has to be written in it.
+SIGNATURE_SECONDS = 30
+CALLS_BY = 1350
+SIGNATURES_BY = 1500
+# What each of the two gets where the analysis was late before it
+AT_LEAST = 60
 # CAPE reads this from its blocklist config; there is none here yet.
 banned_signatures = []
 
@@ -453,8 +464,13 @@ class RunSignatures:
         run(test_signature=False): Runs all evented and non-evented signatures, optionally testing a specific signature.
     """
 
-    def __init__(self, context, results):
-        """@param context: the job's PostprocessContext."""
+    def __init__(self, context, results, began=None):
+        """@param context: the job's PostprocessContext.
+        @param began: time.monotonic() when the analysis began: now, if not given."""
+        self.began = time.monotonic() if began is None else began
+        self.watch = Watch()
+        # Seconds -> the names of the signatures stopped at that limit
+        self.stopped = {}
         # CAPE's task dict, as far as this class reads it. `platform` is
         # matched against the signature's module path (modules.signatures.
         # windows / .linux), so Ubuntu and Android are both "linux".
@@ -660,7 +676,7 @@ class RunSignatures:
             # Run the signature and if it gets matched, extract key information
             # from it and append it to the results container.
             pretime = timeit.default_timer()
-            data = signature.run()
+            data = self.watch.run(SIGNATURE_SECONDS, signature.run)
             timediff = timeit.default_timer() - pretime
             self.results["statistics"]["signatures"].append(
                 {
@@ -678,11 +694,21 @@ class RunSignatures:
             self._failed(signature, "run", e)
         except NotImplementedError:
             return None
+        except TimeUp as e:
+            self._out_of_time(signature, "run", e)
         except Exception as e:
             log.exception('Failed to run signature "%s": %s', signature.name, e)
             self._failed(signature, "run", e)
 
         return None
+
+    def _out_of_time(self, signature, stage, error):
+        """Stopped: said once in `incomplete`, at the end (_run), for all of them."""
+        log.warning('Signature "%s" (%s) %s', signature.name, stage, error)
+        self._failed(signature, stage, error)
+        names = self.stopped.setdefault(SIGNATURES_BY if self.watch.over() else SIGNATURE_SECONDS, [])
+        if signature.name not in names:
+            names.append(signature.name)
 
     def _failed(self, signature, stage, error):
         """A signature whose `run` or `on_complete` raised did not say "no
@@ -692,6 +718,16 @@ class RunSignatures:
             {"name": signature.name, "stage": stage, **raised(error)})
 
     def run(self, test_signature: str = False):
+        """Run the signatures, each of them under its time limit."""
+        with self.watch:
+            self._run(test_signature)
+        for limit, names in self.stopped.items():
+            some = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+            note(self.results, f"what the signatures look for that were stopped: {some}",
+                 f"their time was up, {'each its own' if limit == SIGNATURE_SECONDS else 'that of all together'} (seconds); "
+                 "what they had found by then counts", limit, len(names))
+
+    def _run(self, test_signature: str = False):
         """Run evented signatures.
         test_signature: signature name, Ex: cape_detected_threat, to test unique signature
         """
@@ -729,7 +765,12 @@ class RunSignatures:
             # Iterate calls and tell interested signatures about them.
             evented_set = set(self.evented_list)
             always = frozenset(evented_set.intersection(self.call_always))
+            self.watch.end = max(self.began + CALLS_BY, time.monotonic() + AT_LEAST)
+            stopped, ended = set(), False
             for proc in self.results["behavior"]["processes"]:
+                if ended or self.watch.over():
+                    ended = True
+                    break
                 # sandboxd's own launch (behaviour.mark_launcher)
                 if proc.get("launcher"):
                     continue
@@ -746,6 +787,9 @@ class RunSignatures:
                 self.api_sigs.clear()
 
                 for idx, call in enumerate(calls):
+                    if self.watch.over():
+                        ended = True
+                        break
                     api = call.get("api")
                     kernel = not api
                     if kernel:
@@ -771,14 +815,20 @@ class RunSignatures:
                         sig.call = call
                         sig.pid = process_id
 
-                        if sig.matched:
+                        if sig.matched or sig in stopped:
                             continue
+                        pretime = timeit.default_timer()
                         try:
-                            pretime = timeit.default_timer()
-                            result = sig.on_call(call, proc)
-                            stats[sig.name] += timeit.default_timer() - pretime
+                            result = self.watch.run(SIGNATURE_SECONDS - stats[sig.name], sig.on_call, call, proc)
                         except NotImplementedError:
                             result = False
+                        except TimeUp as e:
+                            result = False
+                            if self.watch.over():
+                                ended = True
+                            else:
+                                stopped.add(sig)
+                                self._out_of_time(sig, "on_call", e)
                         except Exception as e:
                             # Once per signature and exception type: a
                             # signature that cannot read DRAKVUF's form of a
@@ -802,6 +852,12 @@ class RunSignatures:
                                 #            sig.name, type(e).__name__, e)
                             call_failures[key] += 1
                             result = False
+                        # A call that raised took its time as well
+                        stats[sig.name] += timeit.default_timer() - pretime
+                        # Many calls, none of them long enough for the timer
+                        if stats[sig.name] > SIGNATURE_SECONDS and sig not in stopped and not result:
+                            stopped.add(sig)
+                            self._out_of_time(sig, "on_call", TimeUp("stopped, its time was up"))
 
                         if result:
                             if hasattr(sig, "on_complete"):
@@ -812,12 +868,17 @@ class RunSignatures:
                                 self.mbcs[sig.name] = sig.mbcs
                             sig.matched = True
 
+            if ended:
+                note(self.results, "the calls the signatures were given",
+                     "looking at them was ended for its time (seconds)", CALLS_BY)
             # What still misreads DRAKVUF's form of a call, for the report.
             self.results["statistics"].setdefault("signature_failures", []).extend(
                 {"name": name, "error": error, "stage": "on_call", "calls": count}
                 for (name, error), count in sorted(call_failures.items()))
 
-            # Call the stop method on all remaining instances.
+            # Call the stop method on all remaining instances: one stopped on a
+            # call too, what it had seen before the call that took so long counts
+            self.watch.end = max(self.began + SIGNATURES_BY, time.monotonic() + AT_LEAST)
             for sig in self.evented_list:
                 if sig.matched:
                     continue
@@ -826,7 +887,7 @@ class RunSignatures:
                 sig.set_path(self.analysis_path)
                 try:
                     pretime = timeit.default_timer()
-                    result = sig.on_complete()
+                    result = self.watch.run(SIGNATURE_SECONDS, sig.on_complete)
                     timediff = timeit.default_timer() - pretime
                     stats[sig.name] += timediff
                 except NotImplementedError:
@@ -834,6 +895,8 @@ class RunSignatures:
                 except (KeyError, TypeError, AttributeError) as e:
                     log.debug('Failed to run signature "%s": %s', sig.name, e)
                     self._failed(sig, "on_complete", e)
+                except TimeUp as e:
+                    self._out_of_time(sig, "on_complete", e)
                 except Exception as e:
                     log.exception('Failed run on_complete() method for signature "%s": %s', sig.name, e)
                     self._failed(sig, "on_complete", e)
@@ -853,6 +916,7 @@ class RunSignatures:
         for key, value in stats.items():
             if value:
                 self.results["statistics"]["signatures"].append({"name": key, "time": round(value, 3)})
+        self.watch.end = max(self.began + SIGNATURES_BY, time.monotonic() + AT_LEAST)
         # Compat loop for old-style (non evented) signatures.
         if self.non_evented_list:
             if hasattr(self.non_evented_list, "sort"):

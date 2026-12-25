@@ -22,11 +22,12 @@ BEFORE = re.compile(r"\b[\w.+-]{2,}@[\w-]+(?:\.[\w-]+)+\b")
 
 @contextmanager
 def seconds(limit: float):
-    """The block may take this much processor time, on a timer of its own."""
+    """The block may take this much processor time, on a timer of its own;
+    then again each second, for what catches it and goes on."""
     def late(*_):
         raise AssertionError(f"not through after {limit} s")
     before = signal.signal(signal.SIGVTALRM, late)
-    signal.setitimer(signal.ITIMER_VIRTUAL, limit)
+    signal.setitimer(signal.ITIMER_VIRTUAL, limit, 1)
     try:
         yield
     finally:

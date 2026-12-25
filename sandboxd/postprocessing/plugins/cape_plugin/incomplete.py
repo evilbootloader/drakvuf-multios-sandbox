@@ -9,6 +9,7 @@ postprocessing arrive through `incomplete.json` beside the staged sample
 from __future__ import annotations
 
 import os
+import re
 
 
 def note(results: dict, what: str, why: str, limit: int | None = None, count: int | None = None) -> None:
@@ -22,10 +23,13 @@ def note(results: dict, what: str, why: str, limit: int | None = None, count: in
 
 def raised(error: BaseException) -> dict:
     """What a failure's entry in `statistics` says of the exception, and where it was raised."""
-    tb = error.__traceback__
-    while tb is not None and tb.tb_next:
+    where, tb = "", error.__traceback__
+    while tb is not None:
+        path = tb.tb_frame.f_code.co_filename
+        # Of a TimeUp, the line that began the search: not the timer's, nor `re`'s own
+        if os.path.basename(path) != "deadline.py" and path != re.__file__:
+            where = f"{os.path.basename(path)}:{tb.tb_lineno}"
         tb = tb.tb_next
-    where = f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}" if tb is not None else ""
     return {"error": type(error).__name__, "message": str(error)[:200], "where": where}
 
 
