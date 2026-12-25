@@ -424,6 +424,13 @@ def test_a_process_tool_reading_its_parent_is_not_antidebug(tmp_path, fresh_load
     assert "linux_argv0_spoofing" not in names
 
 
+def test_an_unread_command_line_is_no_name(tmp_path, fresh_loader):
+    """procmon's "(null)": 113 of the 191 execs of a package install, and each a program under a false name (2026-12-25)."""
+    t = Trace(image="/usr/bin/dash")
+    spawn(t, 201, "(null)", "/usr/bin/rm")
+    assert "linux_argv0_spoofing" not in run(t, tmp_path)
+
+
 def test_argv0_spoofing_still_found(tmp_path, fresh_loader):
     t = Trace(image="/usr/bin/dash")
     spawn(t, 201, "sshd: /usr/sbin/sshd -D [listener]", "/tmp/payload")
