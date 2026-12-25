@@ -477,7 +477,8 @@ web_sandbox:
 	"[Install]" \
 	"WantedBy=multi-user.target" > /etc/systemd/system/sandbox-api.service
 	systemctl daemon-reload; \
-	systemctl enable --now sandbox-api; \
+	systemctl enable sandbox-api; \
+	systemctl restart sandbox-api; \
 	systemctl status sandbox-api --no-pager | head -5; \
 	apt-get install -y nginx; \
 	rm -f /etc/nginx/sites-enabled/default; \

@@ -1234,6 +1234,10 @@ does not stop the API before the migrations nor restart it after
 > schema. Until the recipe restarts `sandbox-api` itself, do it by hand as
 > below. Candidate fix: a `systemctl restart sandbox-api` after
 > `enable --now`.
+>
+> **The recipe restarts it since 2026-12-25.** Before, the deployment of
+> 2026-12-24 left the process of 2026-12-23 running. The migrations still run
+> under the old code, so the stop below stays right.
 
 ```bash
 # DOM0 (Xen), as root. The platform is down from here to the restart below

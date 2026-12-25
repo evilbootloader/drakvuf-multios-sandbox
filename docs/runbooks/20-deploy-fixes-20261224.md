@@ -77,6 +77,19 @@ nothing about caching until now, and the edge treated them as cacheable
 systemctl cat sandbox-api | grep -E 'loop|http |ws-max|LimitNOFILE'; systemctl is-active sandbox-api; grep -c 'if (\$args' /etc/nginx/conf.d/objects.conf
 ```
 
+**Is the new code running?** On 2026-12-25 it was not: `make web_sandbox` did not
+restart a running `sandbox-api` (it does since that day), so the files were new
+and the process was the one of 2026-12-23. The unit's text does not show that;
+the process does:
+
+```bash
+# PLATFORM VM, as root. Read-only
+P=$(systemctl show sandbox-api -p MainPID --value); ps -o lstart= -p $P; tr '\0' ' ' < /proc/$P/cmdline; echo; grep 'open files' /proc/$P/limits
+```
+
+Expect a start after the deployment, `--loop sandbox_platform.server:new_loop`
+and a limit of 8192. Otherwise `systemctl restart sandbox-api`.
+
 ## 4. One job of each kind
 
 One Ubuntu and one Windows job through the website. In each report:
