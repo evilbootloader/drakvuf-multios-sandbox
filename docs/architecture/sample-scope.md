@@ -431,7 +431,9 @@ last thread.
 |---|---|
 | 32-bit processes were invisible: **0 filetracer records against 245k opens** of the i386 bot | all three also hook the compat dispatcher (`plugins/helpers/linux_compat_syscall.h`, new) |
 | fd paths lacked their mount: `/null` for `/dev/null` | mount-aware paths, as the kernel resolves them |
-| a relative path said nothing of what it was relative to | a `Cwd` field on relative paths |
+| a relative path said nothing of what it was relative to | a `Cwd` field on relative paths; for one relative to a descriptor, since 2026-12-24, the descriptor's path: `dirfd_path`, `olddirfd_path`, `newdirfd_path`. procmon prints `Cwd` of an exec |
+| `openat2`'s `flags` was the address of its `struct open_how` (2026-12-24) | `how`, the address, and from the struct `how_flags`, `how_mode`, `how_resolve`; a record without them is one whose struct could not be read |
+| procmon joined an exec's variables with commas and escaped nothing (2026-12-24) | `Environment` is a JSON list, each variable as it was given |
 | fileextractor "extracted" sockets, pipes and character devices as `unknown_fd_N` | skipped by inode type |
 | `--fileextractor-exclude-list` was ignored on Linux | honoured |
 

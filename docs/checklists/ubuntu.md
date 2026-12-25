@@ -233,6 +233,12 @@ Three things the same run surfaced that are **not** fixed:
     4th argument) with the value the sample passed.
   - [ ] **`/dev/null` is printed in full**, not `/null`, in filetracer's and
     the syscalls plugin's paths; a relative path carries `Cwd`.
+  - [ ] **The kernel says which directory a name is relative to, how
+    `openat2` opens, and every variable of an exec** (run-2 findings 01,
+    13, 14, 16, 30; engine changes of 2026-12-24, compiled and run
+    natively, never on a guest). Observable: `dirfd_path` on an `openat`
+    by a descriptor opened before the trace, `how_flags` on an `openat2`,
+    `Cwd` and a list for `Environment` on a `do_execveat_common`.
   - [ ] **`execve` prints `filename` on a failed exec.** Observable: a syscall
     record of an `execve` that returned an error, naming what was tried.
     `linux_exec_format_error_loop` is the signature that needs it.
