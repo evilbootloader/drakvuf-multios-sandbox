@@ -457,7 +457,7 @@ accurate as dated evidence.
 | | |
 |---|---|
 | sandboxd modules | 22 |
-| test files | 48 sandboxd, 43 platform |
+| test files | 82 sandboxd, 55 platform |
 | documents under `docs/` | 50 |
 
 <!-- END GENERATED -->
