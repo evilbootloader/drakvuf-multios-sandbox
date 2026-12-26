@@ -64,6 +64,26 @@ def test_a_delete_file_that_failed_deletes_nothing_where_the_trace_tells(tmp_pat
     assert summary(results)["delete_files"] == [] and events(results, "delete") == []
 
 
+@pytest.mark.parametrize("name, runs", [
+    ("stage2.exe", True), ("stage2.DLL", True), ("run.ps1", True), ("run.cmd", True), ("a.b.vbs", True),
+    # What a script sorts, unpacks or types and then clears away (admin.bat of the benign set, 2026-12-25)
+    ("found.txt", False), ("all.tar", False), ("bench", False), ("exe", False), ("notes.exe.txt", False)])
+def test_a_deleted_file_that_a_command_names_is_executed_only_if_it_can_run(tmp_path, fresh_loader, name, runs):
+    path = TEMP + "\\" + name
+    trace = Trace()
+    trace._created(100, VOLUME + trace.image, 0x200, "C:\\Windows\\System32\\tool.exe", f'tool.exe "C:{path}"')
+    results = by_disposition(trace, path).run(tmp_path)
+    assert summary(results)["delete_files"] == ["C:" + path]
+    assert [d["file"] for d in matched(results).get("deletes_executed_files", {"data": []})["data"]] == ["C:" + path] * runs
+
+
+def test_a_program_that_ran_is_executed_whatever_its_name(tmp_path, fresh_loader):
+    """Inno Setup's inno.tmp, and a payload called x.dat."""
+    path = TEMP + "\\x.dat"
+    results = by_disposition(Trace().ran("C:" + path), path).run(tmp_path)
+    assert [d["file"] for d in matched(results)["deletes_executed_files"]["data"]] == ["C:" + path]
+
+
 def test_an_ordinary_open_deletes_nothing(tmp_path, fresh_loader):
     """The access DELETE asks for the right to (MoveFileW opens its source with it), not for the deed."""
     trace = Trace().ran("C:" + STAGE).open("\\??\\C:" + STAGE, access=DELETE, options=PLAIN)
