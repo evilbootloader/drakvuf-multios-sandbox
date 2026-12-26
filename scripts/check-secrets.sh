@@ -105,6 +105,7 @@ __pycache__/
 ^misc/Artifacts/source-manifest\.xml$
 ^sandboxd/data/cape-community/data/mitre/enterprise_attck_json\.json$
 ^sandboxd/data/cape-community/data/yara/
+^sandboxd/tests/
 EOF
 
     # What was found, as detector and file:line -- never the value. CI runs this
