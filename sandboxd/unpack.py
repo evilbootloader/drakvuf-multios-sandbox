@@ -49,6 +49,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from .guests import TargetOs, zip_names
 from .naming import archive_path
@@ -306,34 +307,52 @@ def plan(archive: _Zip | _SevenZip, member: tuple[str, ...], windows: bool,
 
 def unpack(path: Path, member: tuple[str, ...], os_: TargetOs, sample_out: Path, tar_out: Path,
            password: str, max_bytes: int, max_files: int = MAX_FILES) -> dict:
-    """Write the chosen file and the tar of all of them; what was done."""
+    """Write the chosen file and the tar of all of them; what was done.
+
+    **The chosen file is the last one in the tar.** Two names of an archive can
+    be one file to the guest: Windows compares them without case (`run.exe`,
+    `RUN.EXE`), and by a long name's short form too (`INVOIC~1.EXE`). Its `tar`
+    writes the later one over the earlier, so what is started has to come last,
+    or the guest runs another file than the one analysed here."""
     archive = opened(path, password, max_files)
     paths, wanted, chosen, left_out = plan(archive, member, os_ is TargetOs.WINDOWS, max_bytes)
     with open(sample_out, "wb") as sample, tarfile.open(tar_out, "w", format=tarfile.PAX_FORMAT) as tar:
         for entry, data in archive.contents(wanted):
             name = "/".join(paths[id(entry)])
-            if entry is chosen:
-                data = _copied(data, sample)
-            info = tarfile.TarInfo(name)
-            # Executable, as `writefile` leaves a sample (sandboxd/guests.py)
-            info.size, info.mode, info.mtime = entry.size, 0o755, entry.mtime
             body = io.BufferedReader(_Reader(data), CHUNK)
             try:
-                tar.addfile(info, body)
+                if entry is chosen:
+                    _copy(body, sample, entry.size)
+                else:
+                    tar.addfile(_header(name, entry), body)
             except OSError as exc:
                 if exc.errno:           # the disk's, not `tarfile`'s "unexpected end of data"
                     raise
                 raise Refused(f"{name!r} is damaged: {exc}") from None
             if body.read(1):            # reads to the end, which is where the checks are
                 raise Refused(f"{name!r} is longer than the {archive.kind} says")
+        sample.flush()
+        with open(sample_out, "rb") as fh:
+            tar.addfile(_header("/".join(paths[id(chosen)]), chosen), fh)
     return {"files": len(wanted), "bytes": sum(entry.size for entry in wanted),
             "left_out_count": len(left_out), "left_out": left_out[:KEPT_NAMES]}
 
 
-def _copied(data: Iterator[bytes], to) -> Iterator[bytes]:
-    for piece in data:
+def _copy(body: io.BufferedReader, to: BinaryIO, size: int) -> None:
+    """`size` bytes and no more; fewer end as `tarfile`'s own copy does."""
+    while size:
+        piece = body.read(min(size, CHUNK))
+        if not piece:
+            raise OSError("unexpected end of data")
         to.write(piece)
-        yield piece
+        size -= len(piece)
+
+
+def _header(name: str, entry: Entry) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    # Executable, as `writefile` leaves a sample (sandboxd/guests.py)
+    info.size, info.mode, info.mtime = entry.size, 0o755, entry.mtime
+    return info
 
 
 #: 1980-01-01, a ZIP's first day, for a file without a date

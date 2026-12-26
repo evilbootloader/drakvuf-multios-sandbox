@@ -390,7 +390,9 @@ A row has a launch command or a command line, never both.
 5. **On Dom0 a child unpacks it** (`sandboxd/unpack.py`): in Python, with 512 MiB
    of memory, before a clone exists. The first bytes say which format it is. Only
    the chosen file becomes a file there, under its own last name. The others go
-   into one tar, so `../../etc/x` in an archive is text and never a path. Wrong
+   into one tar, so `../../etc/x` in an archive is text and never a path. The chosen
+   file is the last one in it: `run.exe` and `RUN.EXE`, or a long name and its
+   short form, are one file on Windows, and there the later one stays. Wrong
    password, damaged, over 1024 MiB unpacked or over 5,000 files: the job fails
    with that reason and costs no VM. A link, or a name the guest cannot hold, is
    left out, and the notes say so. Of a ZIP, AES and the old cipher are read, and

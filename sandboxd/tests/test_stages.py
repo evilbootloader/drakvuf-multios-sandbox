@@ -1736,7 +1736,7 @@ def test_a_zips_files_are_all_there_before_its_sample_starts(tmp_path):
     outcome, api, r, seen = _zip_run(tmp_path, says=(None, b"", b"tar: a warning\nOK\n"), archive_password="s3cret")
     assert outcome.state == "completed", outcome.failure_reason
     with tarfile.open(fileobj=io.BytesIO(seen["sent"])) as t:
-        assert t.getnames() == ["app/run.bin", "app/lib.so"]
+        assert t.getnames() == ["app/lib.so", "app/run.bin"]        # the one that is started last (unpack.unpack)
     order = [next((w for w in ("writefile", "/usr/bin/tar", "readfile", "/usr/bin/rm") if any(w in x for x in a)), None)
              for a in r.argvs() if a[0] == "injector"]
     assert order[:6] == ["writefile", "/usr/bin/tar", "readfile", "readfile", "readfile", "/usr/bin/rm"]

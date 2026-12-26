@@ -86,6 +86,16 @@ def test_the_chosen_file_and_all_the_others_beside_it(tmp_path):
     assert done == {"files": 3, "bytes": len(EXE) + len(DLL), "left_out_count": 0, "left_out": []}
 
 
+@pytest.mark.parametrize("chosen,other", [("run.exe", "RUN.EXE"), ("app/run.exe", "APP/Run.exe"), ("invoice-2026.exe", "INVOIC~1.EXE")])
+@pytest.mark.parametrize("first", [True, False])
+def test_the_chosen_file_is_the_last_the_guest_unpacks(tmp_path, chosen, other, first):
+    """To Windows the two names are one file, and its tar keeps the later one: the sample analysed here was `chosen`, and
+    the one started there `other` (2026-12-26)."""
+    files = [(chosen, EXE), (other, DLL)]
+    _, sample, unpacked = run(tmp_path, make(tmp_path / "a.zip", files if first else files[::-1]), chosen)
+    assert sample == EXE and list(unpacked.items()) == [(other, DLL), (chosen, EXE)]
+
+
 @pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
 def test_the_other_compressions(tmp_path, method):
     big = bytes(range(256)) * 12_000            # over two of the reader's pieces
