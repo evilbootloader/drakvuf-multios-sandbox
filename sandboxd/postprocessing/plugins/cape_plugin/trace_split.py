@@ -719,7 +719,6 @@ class _LinuxEvidence:
 
     def finish(self, trace: Path, prelude: TracePrelude, workers: Optional[int]) -> None:
         roots, _ = sample_roots(prelude)
-        linked: Set[int] = set()        # what is found here to be the sample's too
         own: Dict[str, Tuple[int, float]] = {}
         for pid, injected in prelude.injected:
             first = next(((ts, self._ran(path, args)) for p, ts, path, args in self.execs
@@ -727,28 +726,40 @@ class _LinuxEvidence:
             own.update((f, (pid, first[0])) for f in first[1] if not f.startswith(_SYSTEM_DIRS))
         by_pid = _instances(prelude.tree)
 
-        def lineage(pid: int, ts: float) -> List[Process]:
-            nodes = [p for p in by_pid.get(pid, ()) if (p.ts_from or 0) <= ts]
-            out = nodes[-1:]
-            while out and out[-1].parent is not None:
-                out.append(out[-1].parent)
-            return out
+        # The injected processes, what is found here to be the sample's too, and
+        # all under them. Kept, not looked up from each exec: the sample chooses
+        # how long a line of forks is and how many execs come at its end, and
+        # 20,000 of each took a minute (2026-12-26).
+        sample: Set[int] = set()
 
-        def is_sample(line: List[Process]) -> bool:
-            return any(p.seqid in roots or p.seqid in linked for p in line)
+        def take(root: Process) -> None:
+            todo = [root]
+            while todo:
+                p = todo.pop()
+                if p.seqid not in sample:       # else all under it is in, too
+                    sample.add(p.seqid)
+                    todo += p.children
 
+        def alive(pid: int, ts: float) -> Optional[Process]:
+            return next((p for p in reversed(by_pid.get(pid, ())) if (p.ts_from or 0) <= ts), None)
+
+        def is_sample(p: Optional[Process]) -> bool:
+            return p is not None and p.seqid in sample
+
+        for seqid in roots:
+            take(prelude.tree.processes[seqid])
         # The execs of processes that are no descendants of the sample
         outside = []
         for pid, ts, path, args in self.execs:
-            line = lineage(pid, ts)
-            if line and not is_sample(line):
-                outside.append((pid, ts, self._ran(path, args), args, line))
+            node = alive(pid, ts)
+            if node is not None and not is_sample(node):
+                outside.append((pid, ts, self._ran(path, args), args, node))
         written = self._written({f for _, _, files, _, _ in outside for f in files} - set(own), trace, workers)
         asked = [(pid, ts, args) for pid, ts, path, args in self.execs if posixpath.basename(path) == "systemd-run"]
-        for pid, ts, files, args, line in outside:
-            if is_sample(line):
+        for pid, ts, files, args, node in outside:
+            if is_sample(node):
                 continue        # it, or what it descends from, is linked already
-            by = next((posixpath.basename(p.procname) for p in line[1:]), "") or "the guest"
+            by = (posixpath.basename(node.parent.procname) if node.parent is not None else "") or "the guest"
             found = [(*own[f], f"{by} started the sample's own file ({f})") for f in files if f in own]
             found += [(who, when, f"{by} started a file it wrote ({f})")
                       for f in files for who, when in written.get(f, ()) if when <= ts]
@@ -757,8 +768,8 @@ class _LinuxEvidence:
                       if by == "systemd" and args and when <= ts and self._asked_for(words, args)]
             # Whether `who` was the sample's by then is follow_transfers' to say
             self.started_for += [(who, when, ts, pid, how) for who, when, how in found]
-            if any(is_sample(lineage(who, when)) for who, when, _ in found):
-                linked.add(line[0].seqid)
+            if any(is_sample(alive(who, when)) for who, when, _ in found):
+                take(node)
 
         if prelude.package and prelude.injected:
             self._application(prelude, by_pid, trace, workers)
