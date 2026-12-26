@@ -21,9 +21,11 @@ import pytest
 import starlette.requests
 from test_launch import REGISTRATION
 from test_request_bodies import rss_mib
+from starlette.requests import Request
+from starlette.responses import Response, StreamingResponse
 from test_server_limits import certificate, running, world  # noqa: F401
 
-from sandbox_platform.app import app
+from sandbox_platform.app import BodyLimit, app
 from sandbox_platform.config import settings
 from sandbox_platform.routers import auth as auth_router
 
@@ -189,6 +191,58 @@ def test_a_slot_comes_back_however_the_request_ends(client):
             assert (await post(LOGIN, costly() + b" " * LIMIT, {"Content-Length": "10"}, pieces=4))[0] == 413
             await gone()
         assert (await asyncio.wait_for(post(LOGIN, costly()), 10))[0] == 403
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("taken", [0, SLOTS], ids=["with slots free", "while others have them all"])
+def test_a_stream_with_a_body_holds_no_slot_while_it_runs(taken):
+    """An event stream or a download reads its request to see whether the client is still there. What it gets first is the
+    body, so with one over `SMALL` it had a slot for as long as it ran: 16 of them, one tenant's, and nobody else's larger
+    request was answered (2026-12-26). The second case is a stream that gets its slot only after its answer has begun."""
+    done, gone = asyncio.Event(), asyncio.Event()
+
+    async def quiet():
+        yield b"the only piece for a long time"
+        await gone.wait()
+
+    async def routes(scope, receive, send):
+        if scope["path"] == "/stream":
+            return await StreamingResponse(quiet())(scope, receive, send)
+        await Request(scope, receive).body()
+        if scope["path"] == "/slow":
+            await done.wait()
+        await Response()(scope, receive, send)
+    limited = BodyLimit(routes)
+
+    async def ask(path, sent):
+        body = [{"type": "http.request", "body": b" " * (BodyLimit.SMALL + 1), "more_body": False}]
+
+        async def receive():
+            if not body:
+                await gone.wait()
+            return body.pop() if body else {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message["type"])
+        # The version uvicorn names: with it, Starlette reads the request beside the answer
+        await limited({"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "method": "GET", "path": path,
+                       "headers": []}, receive, send)
+
+    async def go():
+        others = [asyncio.create_task(ask("/slow", [])) for _ in range(taken)]
+        await asyncio.sleep(0.05)
+        answers = [[] for _ in range(SLOTS)]
+        streams = [asyncio.create_task(ask("/stream", sent)) for sent in answers]
+        await asyncio.sleep(0.05)
+        assert all("http.response.body" in sent for sent in answers)
+        done.set()
+        await asyncio.gather(*others)
+        try:
+            await asyncio.wait_for(ask("/other", []), 5)
+            assert not any(s.done() for s in streams)
+        finally:
+            gone.set()
+            await asyncio.gather(*streams)
     asyncio.run(go())
 
 

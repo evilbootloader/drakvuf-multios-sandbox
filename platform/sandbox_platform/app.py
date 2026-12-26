@@ -194,20 +194,27 @@ class BodyLimit:
             read += len(message.get("body", b""))
             if read > limit:
                 raise too_large
-            # With its last piece, so that a slow sender holds no place. Not
-            # once the answer has begun: whatever reads then, an event stream
-            # looking whether its client is still there, decodes nothing and
-            # may go on for an hour.
+            # With its last piece, so that a slow sender holds no place, and
+            # only until the answer begins (`watched`): an event stream or a
+            # download reads to see whether its client is still there, decodes
+            # nothing and may go on for an hour. Starlette starts that reading
+            # before the answer, so the first piece it gets is the body.
             if (read > self.SMALL and place is None and not answering
                     and message["type"] == "http.request" and not message.get("more_body")):
                 places = self._places(worker)
                 await places.acquire()
-                place = places
+                if answering:       # it began while this waited
+                    places.release()
+                else:
+                    place = places
             return message
 
         async def watched(message):
-            nonlocal answering
+            nonlocal answering, place
             answering = True
+            if place is not None:
+                place.release()
+                place = None
             await send(message)
         try:
             await self.app(scope, counted, watched)
