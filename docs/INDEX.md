@@ -561,14 +561,14 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/sample-scope.md:224` — [4. The wire, and the processes the sample takes over](architecture/sample-scope.md#4-the-wire-and-the-processes-the-sample-takes-over)
     - `docs/architecture/sample-scope.md:226` — [4.1 `network` is the sample's](architecture/sample-scope.md#41-network-is-the-samples)
     - `docs/architecture/sample-scope.md:303` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
-  - `docs/architecture/sample-scope.md:393` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
-  - `docs/architecture/sample-scope.md:453` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
-  - `docs/architecture/sample-scope.md:478` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
-    - `docs/architecture/sample-scope.md:484` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
-    - `docs/architecture/sample-scope.md:523` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
-    - `docs/architecture/sample-scope.md:608` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
-  - `docs/architecture/sample-scope.md:642` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
-  - `docs/architecture/sample-scope.md:660` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
+  - `docs/architecture/sample-scope.md:394` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
+  - `docs/architecture/sample-scope.md:454` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
+  - `docs/architecture/sample-scope.md:479` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
+    - `docs/architecture/sample-scope.md:485` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
+    - `docs/architecture/sample-scope.md:524` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
+    - `docs/architecture/sample-scope.md:609` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
+  - `docs/architecture/sample-scope.md:643` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
+  - `docs/architecture/sample-scope.md:661` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
 
 ## `docs/architecture/screenshots.md`
 

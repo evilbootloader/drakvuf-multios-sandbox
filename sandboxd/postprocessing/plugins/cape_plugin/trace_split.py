@@ -33,7 +33,7 @@ import shlex
 from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
 import mslex
 import orjson
@@ -206,6 +206,13 @@ class TracePrelude:
     # (requester PID, when it asked, TimeStamp, new PID, how): a process a
     # broker started from a command the requester named (_WindowsEvidence)
     started_for: List[Tuple[int, float, float, int, str]] = field(default_factory=list)
+    # The same where many may have asked (_LinuxEvidence): (PID, TimeStamp, the
+    # files it wrote or the commands it gave), and what the guest started from
+    # one, (file or command, TimeStamp, new PID, how). Apart, and not one entry
+    # per pair: the sample chooses both numbers, and 2,300 of each were more
+    # than the 3 GiB this child has (2026-12-26). A command: _LinuxEvidence._command.
+    askers: List[Tuple[int, float, List[str]]] = field(default_factory=list)
+    started_from: List[Tuple[str, float, int, str]] = field(default_factory=list)
     # (PID, TimeStamp, call): a thread started through a process handle the
     # trace never saw opened -- a transfer nobody can follow -- and a creation
     # that names no process (CREATIONS)
@@ -731,6 +738,13 @@ class _LinuxEvidence:
         # how long a line of forks is and how many execs come at its end, and
         # 20,000 of each took a minute (2026-12-26).
         sample: Set[int] = set()
+        # Likewise what they wrote or asked for, and since when
+        since: Dict[str, float] = {}
+        asked_by: Dict[int, List[Tuple[float, List[str]]]] = {}
+
+        def asks(when: float, whats: List[str]) -> None:
+            for what in whats:
+                since[what] = min(when, since.get(what, when))
 
         def take(root: Process) -> None:
             todo = [root]
@@ -739,6 +753,8 @@ class _LinuxEvidence:
                 if p.seqid not in sample:       # else all under it is in, too
                     sample.add(p.seqid)
                     todo += p.children
+                    for when, whats in asked_by.get(p.seqid, ()):
+                        asks(when, whats)
 
         def alive(pid: int, ts: float) -> Optional[Process]:
             return next((p for p in reversed(by_pid.get(pid, ())) if (p.ts_from or 0) <= ts), None)
@@ -748,6 +764,10 @@ class _LinuxEvidence:
 
         for seqid in roots:
             take(prelude.tree.processes[seqid])
+
+        def starter(node: Process) -> str:
+            return (posixpath.basename(node.parent.procname) if node.parent is not None else "") or "the guest"
+
         # The execs of processes that are no descendants of the sample
         outside = []
         for pid, ts, path, args in self.execs:
@@ -755,20 +775,29 @@ class _LinuxEvidence:
             if node is not None and not is_sample(node):
                 outside.append((pid, ts, self._ran(path, args), args, node))
         written = self._written({f for _, _, files, _, _ in outside for f in files} - set(own), trace, workers)
-        asked = [(pid, ts, args) for pid, ts, path, args in self.execs if posixpath.basename(path) == "systemd-run"]
+        prelude.askers = [(who, when, [f]) for f, whos in written.items() for who, when in whos]
+        prelude.askers += self._asked(args for _, _, _, args, node in outside if args and starter(node) == "systemd")
+        for who, when, whats in prelude.askers:
+            p = alive(who, when)
+            if p is not None:
+                asked_by.setdefault(p.seqid, []).append((when, whats))
+            if is_sample(p):
+                asks(when, whats)
+        known = {what for _, _, whats in prelude.askers for what in whats}
         for pid, ts, files, args, node in outside:
             if is_sample(node):
                 continue        # it, or what it descends from, is linked already
-            by = (posixpath.basename(node.parent.procname) if node.parent is not None else "") or "the guest"
-            found = [(*own[f], f"{by} started the sample's own file ({f})") for f in files if f in own]
-            found += [(who, when, f"{by} started a file it wrote ({f})")
-                      for f in files for who, when in written.get(f, ()) if when <= ts]
-            found += [(who, when, f"{by} started the command of the systemd-run it ran ({' '.join(args)[:200]})")
-                      for who, when, words in asked
-                      if by == "systemd" and args and when <= ts and self._asked_for(words, args)]
-            # Whether `who` was the sample's by then is follow_transfers' to say
-            self.started_for += [(who, when, ts, pid, how) for who, when, how in found]
-            if any(is_sample(alive(who, when)) for who, when, _ in found):
+            by = starter(node)
+            # Whether who asked was the sample's by then is follow_transfers' to say
+            self.started_for += [(*own[f], ts, pid, f"{by} started the sample's own file ({f})") for f in files if f in own]
+            found = [(f, f"{by} started a file it wrote ({f})") for f in files]
+            if by == "systemd":
+                found.append((self._command(args),
+                              f"{by} started the command of the systemd-run it ran ({' '.join(args)[:200]})"))
+            found = [(what, how) for what, how in found if what in known]
+            prelude.started_from += [(what, ts, pid, how) for what, how in found]
+            if any(is_sample(alive(*own[f])) for f in files if f in own) or any(
+                    since.get(what, float("inf")) <= ts for what, _ in found):
                 take(node)
 
         if prelude.package and prelude.injected:
@@ -826,12 +855,32 @@ class _LinuxEvidence:
                                          f"zygote started the application {package} (uid {uid})"))
 
     @staticmethod
-    def _asked_for(words: List[str], args: List[str]) -> bool:
-        """`args` as the end of a systemd-run's: its options come first, and
-        it looks the program up in PATH."""
-        last = words[-len(args):]
-        return (len(words) > len(args) and last[1:] == args[1:]
-                and (last[0] == args[0] or last[0] == posixpath.basename(args[0])))
+    def _command(args: List[str]) -> str:
+        """One name for a command, which no file has."""
+        return "\0".join(("", *args))
+
+    @staticmethod
+    def _ends(words: List[str]) -> Iterator[int]:
+        """A key for each end of `words`, the shortest first, each made from
+        the one before: a command has as many ends as words."""
+        key = 0
+        for word in reversed(words):
+            key = hash((key, word))
+            yield key
+
+    def _asked(self, commands: Iterable[List[str]]) -> Iterator[Tuple[int, float, List[str]]]:
+        """(PID, TimeStamp, which of `commands`) of each systemd-run that ends
+        in one: its options come first, and it looks the program up in PATH."""
+        by_end: Dict[int, List[str]] = {}
+        for what, args in {self._command(args): args for args in commands}.items():
+            for program in {args[0], posixpath.basename(args[0])}:
+                *_, key = self._ends([program, *args[1:]])
+                by_end.setdefault(key, []).append(what)
+        for pid, ts, path, args in self.execs:
+            if posixpath.basename(path) == "systemd-run":
+                whats = [what for key in self._ends(args[1:]) for what in by_end.get(key, ())]
+                if whats:
+                    yield pid, ts, whats
 
     def _written(self, files: Set[str], trace: Path, workers: Optional[int]) -> Dict[str, List[Tuple[int, float]]]:
         """file -> who wrote it or gave it its name, and when first (PID,
@@ -980,9 +1029,9 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
                      launcher: Optional[Set[int]] = None,
                      unresolved: Optional[List[Tuple[int, float, str]]] = None) -> List[dict]:
     """Grow `sample` (seqids) by every process a sample process made run code
-    (TracePrelude.transfers) or had a broker start (`started_for`), and what
-    that one started from then on -- until no transfer adds one: the target
-    may make another in turn.
+    (TracePrelude.transfers) or had a broker start (`started_for`,
+    `started_from`), and what that one started from then on -- until no
+    transfer adds one: the target may make another in turn.
 
     A process is the sample's from a point in time: the injected ones and
     their descendants always, a target from its transfer (`sample_since` of
@@ -1003,8 +1052,9 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
     shell handing it to explorer.exe is how the sample starts (is_launch).
 
     Returns what was followed, for the report: one entry per (source,
-    target, how), the first. `unresolved` is given the sample's share of
-    TracePrelude.unresolved."""
+    target, how), the first; of several that wrote the file a process was
+    started from, the first that was the sample's. `unresolved` is given the
+    sample's share of TracePrelude.unresolved."""
     by_pid = _instances(prelude.tree)
     pending_sample = set(pending_roots)     # injected, not in the tree: the sample's throughout
     launcher = launcher if launcher is not None else set()
@@ -1027,21 +1077,39 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
         src = alive_at(pid, ts)
         return how.endswith(SHELL_HANDOFF) and src is not None and src.seqid in launcher
 
-    # (source PID, when the source acted, TimeStamp, target PID, how)
+    # (source PID, when the source acted, TimeStamp, target PID, how). A file or
+    # a command is the target of who wrote or gave it, and the source of what
+    # was started from it
     transfers = sorted([(src, ts, ts, target, how) for src, ts, target, how in prelude.transfers]
-                       + list(prelude.started_for), key=lambda t: t[2])
+                       + list(prelude.started_for)
+                       + [(who, when, when, whats, "") for who, when, whats in prelude.askers]
+                       + [(what, ts, ts, target, how) for what, ts, target, how in prelude.started_from],
+                       key=lambda t: t[2])
     started = set(prelude.started_for)
+    # The first sample process that wrote or gave it: (when, PID)
+    came_from: Dict[str, Tuple[float, int]] = {}
     followed: List[dict] = []
     listed: Set[Tuple[int, int, str]] = set()
-    done: Set[Tuple[int, float, int]] = set()
+    done: Set[Tuple[Union[int, str], float, int]] = set()
     changed = True
     while changed:
         changed = False
-        for src_pid, acted, ts, target_pid, how in transfers:
-            if (src_pid, ts, target_pid) in done or not (
-                    is_sample(src_pid, acted) or is_launch(src_pid, acted, how)):
+        for source, acted, ts, target_pid, how in transfers:
+            if isinstance(target_pid, list):
+                for what in target_pid if is_sample(source, acted) else ():
+                    if acted < came_from.get(what, (float("inf"), 0))[0]:
+                        came_from[what] = acted, source
+                        changed = True
+                continue
+            src_pid = source
+            if not isinstance(source, int):
+                acted, src_pid = came_from.get(source, (float("inf"), 0))
+                if acted > ts:
+                    continue
+            keys = {(source, ts, target_pid), (src_pid, ts, target_pid)}
+            if keys & done or not (is_sample(src_pid, acted) or is_launch(src_pid, acted, how)):
                 continue        # not the sample's then (a later round may find it was)
-            done.add((src_pid, ts, target_pid))
+            done |= keys
             if (src_pid, target_pid, how) not in listed:
                 listed.add((src_pid, target_pid, how))
                 followed.append({"pid": src_pid, "target_pid": target_pid, "time": ts, "how": how})
@@ -1056,7 +1124,7 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
                     since[seqid] = joined
                     if seqid == target.seqid and ts > (target.ts_from or 0.0):
                         target.sample_since = joined
-                        target.started_for_sample = (src_pid, acted, ts, target_pid, how) in started
+                        target.started_for_sample = source != src_pid or (src_pid, acted, ts, target_pid, how) in started
                     sample.add(seqid)
                     launcher.discard(seqid)
                     changed = True

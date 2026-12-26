@@ -379,7 +379,8 @@ outside the sample is the sample's from the exec of
 
 A script handed to an interpreter counts as the file run.
 
-What was followed, and how, is **`trace_split.followed`**.
+What was followed, and how, is **`trace_split.followed`**. Of several sample
+processes that wrote the file, or gave the command, it names the first.
 
 > **None of these rules fired on the five jobs.** No sample among them
 > injected into anything or used a broker. The evidence is synthetic tests

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -504,6 +505,69 @@ def test_a_long_line_of_forks_does_not_make_each_exec_at_its_end_dearer(tmp_path
         return spent[0]
     short, long = seconds(1), seconds(1500)
     assert long < 5 * short + 0.2, (short, long)
+
+
+def followed(job: Path, *records) -> tuple:
+    """(PIDs of the sample, trace_split.followed) by the prelude and follow_transfers alone."""
+    write_trace(job, *records)
+    prelude = trace_split.read_prelude(job / "trace.log", TargetOs.UBUNTU, workers=1)
+    roots, missing = trace_split.sample_roots(prelude)
+    sample = trace_split.descendants(prelude.tree.processes[s] for s in roots)
+    lines = trace_split.follow_transfers(prelude, sample, missing)
+    return {prelude.tree.processes[s].pid for s in sample}, lines
+
+
+@pytest.mark.parametrize("by", ["file", "command", "ends of a command"])
+def test_what_many_asked_for_and_many_were_started_from_is_not_kept_for_each_pair(tmp_path, by):
+    """The sample chooses how many of its processes write a file, or give systemd-run a command, and how often that is
+    started: 2,300 of each, 2 MiB of trace, were more than the 3 GiB the postprocessing has (2026-12-26). In the third case
+    each start is another end of one long command."""
+    n, records = 400, []
+    for i in range(n):
+        records.append(forked(0x1000 + 2 * i, 100, 1000 + i, UBIN))
+        records.append(ftrace(0x1001 + 2 * i, 1000 + i, 100, "openat", DROPPED, flags="1089") if by == "file" else
+                       execs(0x1001 + 2 * i, 1000 + i, 100, "/usr/bin/systemd-run",
+                             "/usr/bin/systemd-run" + " w" * (1 if by == "command" else n), UBIN))
+    for i in range(n):
+        records.append(forked(0x9000 + 2 * i, 1, 5000 + i, SYSTEMD, ppid=0))
+        records.append(execs(0x9001 + 2 * i, 5000 + i, 1, *((DROPPED, None) if by == "file" else
+                             ("/usr/bin/w", "w" if by == "command" else "w" + " w" * (n - 1 - i))), SYSTEMD))
+    tracemalloc.start()
+    try:
+        sample, lines = followed(tmp_path, *linux_job(*records))
+        peak = tracemalloc.get_traced_memory()[1] >> 20
+    finally:
+        tracemalloc.stop()
+    assert sample == {100, *range(1000, 1000 + n), *range(5000, 5000 + n)}
+    # One line for each start, and it names the first who asked
+    assert [(f["pid"], f["target_pid"]) for f in lines] == [(1000, 5000 + i) for i in range(n)]
+    assert peak < 40, f"{peak} MiB"
+
+
+@pytest.mark.parametrize("last", ["the sample", "a process systemd started for it"])
+def test_a_file_many_others_wrote_first_is_still_the_samples(tmp_path, last):
+    """However many processes that are not the sample's wrote it before: a limit on who is looked at would be a way to hide."""
+    others = [r for i in range(300) for r in (forked(0x1000 + 2 * i, 60, 1000 + i, "/usr/sbin/cron"),
+                                              ftrace(0x1001 + 2 * i, 1000 + i, 60, "openat", DROPPED, image="/usr/sbin/cron", flags="577"))]
+    writer = 100 if last == "the sample" else 500
+    sample, lines = followed(tmp_path, *linux_job(
+        *others, forked(0x2000, 1, 500, SYSTEMD, ppid=0), execs(0x2001, 500, 1, UBIN, None, SYSTEMD),
+        ftrace(0x2002, writer, 1, "openat", DROPPED, flags="577"),
+        forked(0x2003, 60, 900, "/usr/sbin/cron"), execs(0x2004, 900, 60, DROPPED, None, "/usr/sbin/cron")))
+    assert sample == {100, 500, 900}
+    assert [(f["pid"], f["target_pid"], f["how"]) for f in lines] == [
+        (100, 500, f"systemd started the sample's own file ({UBIN})"),
+        (writer, 900, f"cron started a file it wrote ({DROPPED})")]
+
+
+def test_a_file_written_too_late_or_by_others_only_does_not_make_its_process_the_samples(tmp_path):
+    sample, lines = followed(tmp_path, *linux_job(
+        ftrace(0x20, 60, 1, "openat", DROPPED, image="/usr/sbin/cron", flags="577"),
+        forked(0x21, 60, 900, "/usr/sbin/cron"), execs(0x22, 900, 60, DROPPED, None, "/usr/sbin/cron"),
+        ftrace(0x23, 100, 1, "openat", DROPPED, flags="577"),
+        forked(0x24, 1, 910, SYSTEMD, ppid=0), execs(0x25, 910, 1, "/usr/bin/true", "/usr/bin/true", SYSTEMD),
+        forked(0x26, 100, 110, UBIN), execs(0x27, 110, 100, "/usr/bin/systemd-run", "/usr/bin/systemd-run true", UBIN)))
+    assert sample == {100, 110} and lines == []
 
 
 def test_a_sample_given_to_an_interpreter_does_not_make_the_interpreter_its_file(tmp_path):
