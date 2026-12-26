@@ -1,4 +1,4 @@
-"""Where a sample is dropped inside the guest, and the command line it gets.
+"""Where a sample is dropped inside the guest, and how it is started there.
 
 Added 2026-11-01. Three submit options, all optional, and a job that sets none
 of them runs exactly as every job did before they existed:
@@ -14,6 +14,18 @@ of them runs exactly as every job did before they existed:
   `split_subdir` below must not loosen on its own.
 * **A command line.** Split into argv words on Ubuntu and Android, passed as
   one string on Windows, where a program parses its own.
+
+Two more since 2026-12-26, with the same rule:
+
+* **A launch command**, which replaces the normal start of the sample: a line
+  for the guest's own shell (cmd.exe or sh), `{sample}` in it standing for the
+  sample's path. For what is not started by opening it, such as a DLL. It runs
+  in the guest and nowhere else, where the sample is the submitter's already.
+* **A file in a ZIP or 7z.** The upload is unpacked, all of it goes to the
+  guest and this file is started. The names are read in the browser
+  (`ui/static/zip.js`, `sevenzip.js`) and the archive is unpacked on the
+  analysis host (`sandboxd/unpack.py`): this service still never opens a
+  sample.
 
 The paths shown are built with `settings.analysis_username`, which the
 Makefile renders into `api.env` from the same `ANALYSIS_VM_USER` it writes into
@@ -102,6 +114,16 @@ _WINDOWS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
 #: (`guests._windows_launch`), and the form says so before submission.
 CMD_SPECIAL = '"%&<>|^!'
 
+#: What stands for the sample's path in a launch command
+SAMPLE_TOKEN = "{sample}"
+
+# `sandboxd/naming.py`, `archive_path`: the same numbers and the same rule
+MAX_ARCHIVE_PATH = 512
+MAX_ARCHIVE_NAME = 255
+MAX_ARCHIVE_DEPTH = 32
+_NTFS_FORBIDDEN = frozenset('<>:"|?*')
+MAX_ARCHIVE_PASSWORD = 128
+
 
 def locations_for(os_: TargetOs) -> tuple[Location, ...]:
     return LOCATIONS[os_]
@@ -164,6 +186,59 @@ def check_arguments(os_: TargetOs, raw: str | None) -> str:
             # character"; say which rule they come from.
             raise ValueError(
                 f"command line cannot be split into arguments: {exc}") from None
+    return text
+
+
+def check_command(os_: TargetOs, raw: str | None, file: str) -> str:
+    """The launch command, stripped, or ValueError. `""` is the normal start.
+
+    `file` is the sample's name, or its path in the archive. On Windows `{sample}`
+    becomes cmd.exe text between double quotes, so a path those do not hold is
+    refused here as it is on the host (`guests.resolve_launch`)."""
+    text = (raw or "").strip()
+    if len(text.encode()) > MAX_ARGUMENT_BYTES:
+        raise ValueError(f"launch command exceeds {MAX_ARGUMENT_BYTES} bytes")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
+        raise ValueError(f"launch command contains a control character: {text!r}")
+    bad = sorted(set(CMD_SPECIAL) & set(file))
+    if os_ is TargetOs.WINDOWS and SAMPLE_TOKEN in text and bad:
+        raise ValueError(
+            f"{SAMPLE_TOKEN} cannot stand for {file!r} in a launch command: cmd.exe would "
+            f"read its {''.join(bad)!r}. Rename the file, or write its name in the command yourself")
+    return text
+
+
+def split_member(os_: TargetOs, name: str) -> tuple[str, ...]:
+    """A file's path in the archive as its parts. The same rule as
+    `sandboxd.naming.archive_path`. Raises ValueError."""
+    if len(name.encode("utf-8", "surrogatepass")) > MAX_ARCHIVE_PATH:
+        raise ValueError(f"path in the archive exceeds {MAX_ARCHIVE_PATH} bytes")
+    text = name.replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    parts = tuple(text.split("/"))
+    if len(parts) > MAX_ARCHIVE_DEPTH:
+        raise ValueError(f"path in the archive is more than {MAX_ARCHIVE_DEPTH} folders deep")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise ValueError(f"path in the archive is not a plain relative path: {name!r}")
+        if len(part.encode("utf-8", "surrogatepass")) > MAX_ARCHIVE_NAME:
+            raise ValueError(f"a name in the archive exceeds {MAX_ARCHIVE_NAME} bytes")
+        if any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) < 0xE000 for c in part):
+            raise ValueError(f"path in the archive contains a control character: {name!r}")
+        if os_ is TargetOs.WINDOWS and (_NTFS_FORBIDDEN & set(part) or _WINDOWS_DEVICE.match(part)
+                                        or part[-1] in ". "):
+            raise ValueError(f"Windows cannot hold a file of this name: {name!r}")
+    return parts
+
+
+def check_archive_password(raw: str | None) -> str:
+    """As typed: a space at either end of a password is part of it."""
+    text = raw or ""
+    if len(text.encode()) > MAX_ARCHIVE_PASSWORD:
+        raise ValueError(f"archive password exceeds {MAX_ARCHIVE_PASSWORD} bytes")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
+        raise ValueError("archive password contains a control character")
     return text
 
 

@@ -98,11 +98,12 @@ class Submitter:
         it as one: it signs the policy with min(declared, server cap), so
         under-declaring shrinks your own allowance rather than raising it.
 
-        `launch` is `drop_location`, `drop_subdir`, `arguments` and `use_gpu`;
-        a None is left out, which the server reads as the guest's default.
+        `launch` is the optional fields of `CreateJobRequest` by their own
+        names; a None is left out, which the server reads as not asked for.
         """
+        # The API requires both; no plugins means the guest's own set
         body = {"target_os": target_os, "filename": filename,
-                "size_bytes": size}
+                "size_bytes": size, "plugins": [], "timeout": 120}
         body.update({k: v for k, v in launch.items() if v is not None})
         r = self.http.post("/api/v1/jobs", json=body)
         r.raise_for_status()
@@ -237,6 +238,17 @@ def main() -> int:
                     help="the sample's command line. Split into words like a "
                          "shell would (nothing expands) on Ubuntu and "
                          "Android; passed as typed on Windows")
+    ap.add_argument("--launch-command", metavar="TEXT",
+                    help="a line for the guest's shell (cmd.exe or sh) that "
+                         "starts the sample instead of the normal launch; "
+                         "{sample} in it is the sample's quoted path, e.g. "
+                         "'rundll32.exe {sample},EntryPoint'. Not together "
+                         "with --arguments")
+    ap.add_argument("--archive-member", metavar="PATH",
+                    help="--file is a ZIP or 7z: unpack all of it in the guest "
+                         "and start this file of it")
+    ap.add_argument("--archive-password", metavar="TEXT",
+                    help="the archive's password, when it has one")
     ap.add_argument("--gpu", action="store_const", const=True,
                     help="give the guest the analysis host's display card "
                          "(Windows only; waits while another VM has it)")
@@ -259,7 +271,10 @@ def main() -> int:
                        args.declare_size or real,
                        drop_location=args.drop_location,
                        drop_subdir=args.drop_subdir,
-                       arguments=args.arguments, use_gpu=args.gpu)
+                       arguments=args.arguments, use_gpu=args.gpu,
+                       launch_command=args.launch_command,
+                       archive_member=args.archive_member,
+                       archive_password=args.archive_password)
     job_id = created["job_id"]
     print(f"created {job_id} for {args.file.name} ({real} bytes)")
 

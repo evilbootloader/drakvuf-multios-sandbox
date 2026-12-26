@@ -591,6 +591,7 @@ label.choice .note { grid-column: 2; display: block; border: 0; padding: 0.15rem
  * preview wraps anywhere, because it is one unbroken path on a phone. */
 .launch select, .launch input[type="text"] { display: block; width: 100%; max-width: 44rem; margin-top: 0.25rem; }
 .launch input[type="text"] { font-family: var(--mono); }
+.launch input:disabled { opacity: 0.45; cursor: not-allowed; }
 .launch-preview { margin: 0.7rem 0 0.4rem; }
 .launch-preview code { overflow-wrap: anywhere; }
 

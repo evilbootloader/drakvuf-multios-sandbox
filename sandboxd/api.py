@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +105,14 @@ class Lease:
     drop_location: str | None = None
     drop_subdir: str | None = None
     arguments: str | None = None
+    # A shell line that starts the sample instead of the normal launch
+    # (2026-12-26), as typed; checked with the three above.
+    launch_command: str | None = None
+    # The upload is a ZIP or 7z to unpack: the path in it of the file to start,
+    # as its checked parts, and its password (2026-12-26, sandboxd/unpack.py).
+    # None: the upload is the sample. Not in the repr, which is what a log prints.
+    archive_member: tuple[str, ...] | None = None
+    archive_password: str | None = field(default=None, repr=False)
     # Run the sample again with hooks on what the first run's memory showed
     # (2026-11-14, sandboxd/stagehints.py). False from a platform that does
     # not send it: one run, as every job was.
@@ -335,6 +343,16 @@ class WorkerAPI:
             try:
                 filename = naming.sample_name_admissible(
                     body["submitted_filename"])
+                # Its last part becomes the sample's file name on Dom0
+                member = body.get("archive_member")
+                if member is not None:
+                    member = naming.archive_path(member, windows=body["target_os"] == "windows")
+                # Goes to the unpacking child in its environment
+                password = body.get("archive_password")
+                if password is not None:
+                    if not isinstance(password, str) or "\0" in password:
+                        raise ValueError("the archive password is not text")
+                    password.encode()   # half a surrogate pair is no text either
             except ValueError as exc:
                 return Unusable(job_id=job_id, reason=f"unusable lease: {exc}")
 
@@ -391,6 +409,9 @@ class WorkerAPI:
                 drop_location=body.get("drop_location"),
                 drop_subdir=body.get("drop_subdir"),
                 arguments=body.get("arguments"),
+                launch_command=body.get("launch_command"),
+                archive_member=member,
+                archive_password=password,
                 # `is True`: anything else a skewed platform sends is one run
                 second_pass=body.get("second_pass") is True,
                 second_run_of=body.get("second_run_of"),

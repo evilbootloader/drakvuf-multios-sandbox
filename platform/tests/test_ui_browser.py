@@ -442,6 +442,134 @@ def test_the_form_sends_the_location_key_and_reports_a_refusal_verbatim(strict_p
     assert "not a plain relative path" in strict_page.locator("#result .note").inner_text()
 
 
+# --- a launch command, and a file out of a ZIP (2026-12-26) -----------------
+
+def _zip(password=None) -> bytes:
+    """Two files, one with markup for a name."""
+    from datetime import datetime
+
+    from stream_zip import ZIP_32, stream_zip
+    return b"".join(stream_zip(
+        ((n, datetime(2026, 1, 2), 0o644, ZIP_32, (b"MZ",)) for n in ("app/<img src=x onerror=alert(1)>.exe", "app/lib ñ.dll")),
+        password=password))
+
+
+def _pick(page, server, name, data, os_="windows"):
+    page.goto(f"{server}/ui/submit")
+    page.get_by_role("radio", name=os_).check()
+    page.wait_for_selector(f'#launch-options[data-os="{os_}"]')
+    page.set_input_files("input[type=file]", {"name": name, "mimeType": "application/zip", "buffer": data})
+
+
+def _sent(page) -> dict:
+    with page.expect_request(lambda r: r.url.endswith("/api/v1/jobs") and r.method == "POST") as req:
+        page.get_by_role("button", name="Submit").click()
+    return req.value.post_data_json
+
+
+def test_a_zips_files_are_offered_and_the_chosen_one_is_sent_with_the_password(strict_page, server):
+    _pick(strict_page, server, "sample.ZIP", _zip("infected"), "ubuntu")
+    options = strict_page.locator("#archive-files option")
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 4")
+    assert [t.split(" (")[0] for t in options.all_inner_texts()[1:3]] == ["app/<img src=x onerror=alert(1)>.exe", "app/lib ñ.dll"]
+    assert strict_page.locator("#archive-options img").count() == 0
+
+    # Nothing goes out before a file is chosen, nor without the password
+    posted = []
+    strict_page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+    strict_page.get_by_role("button", name="Submit").click()
+    assert not strict_page.locator("#archive-password").is_visible()
+    strict_page.select_option("#archive-files", index=2)
+    strict_page.get_by_role("button", name="Submit").click()
+    assert posted == [] and strict_page.locator("#archive-password").is_visible()
+
+    assert strict_page.locator("[data-launch-preview]").inner_text().endswith("/Desktop/app/lib ñ.dll")
+    assert strict_page.locator("[data-launch-folder] code").inner_text().endswith("/Desktop/app")
+    strict_page.fill("#archive-password", "infected")
+    sent = _sent(strict_page)
+    assert (sent["filename"], sent["archive_member"], sent["archive_password"]) == ("sample.ZIP", "app/lib ñ.dll", "infected")
+    assert strict_page.fired == [], strict_page.fired
+
+
+def test_a_zip_can_still_be_opened_as_it_is_and_another_file_clears_the_choice(strict_page, server):
+    _pick(strict_page, server, "sample.zip", _zip())
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 4")
+    strict_page.select_option("#archive-files", index=1)
+    assert not strict_page.locator("#archive-password").is_visible()        # not encrypted
+    strict_page.select_option("#archive-files", index=3)
+    assert strict_page.locator("[data-launch-preview]").inner_text().endswith("\\Desktop\\sample.zip")
+    sent = _sent(strict_page)
+    assert "archive_member" not in sent and "archive_password" not in sent
+
+    _pick(strict_page, server, "broken.zip", b"PK no zip")
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 1")
+    assert "not a ZIP" in strict_page.locator("#archive-note").inner_text()
+    strict_page.set_input_files("input[type=file]", {"name": "a.exe", "mimeType": "x/y", "buffer": b"MZ"})
+    strict_page.wait_for_selector("#archive-options", state="hidden")
+    assert "archive_member" not in _sent(strict_page)
+    assert strict_page.fired == [], strict_page.fired
+
+
+def _sevenzip(name) -> bytes:
+    """An archive of the real 7-Zip, with the password `infécted` where it has one."""
+    import base64
+    import json
+    archives = Path(__file__).resolve().parents[2] / "sandboxd/tests/sevenzip_archives.json"
+    return base64.b64decode(json.loads(archives.read_text())["archives"][name]["archive"])
+
+
+def test_a_7z_is_offered_like_a_zip(strict_page, server):
+    _pick(strict_page, server, "sample.7z", _sevenzip("password"))
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 6")
+    strict_page.select_option("#archive-files", label="app/run.exe (844 bytes)")
+    strict_page.fill("#archive-password", "infécted")
+    sent = _sent(strict_page)
+    assert (sent["filename"], sent["archive_member"], sent["archive_password"]) == ("sample.7z", "app/run.exe", "infécted")
+    assert strict_page.fired == [], strict_page.fired
+
+
+def test_a_7z_that_hides_its_names_lists_them_once_the_password_fits(strict_page, server):
+    _pick(strict_page, server, "sample.7z", _sevenzip("hidden names"))
+    note, files = strict_page.locator("#archive-note"), strict_page.locator("#archive-files option")
+    strict_page.wait_for_selector("#archive-password", state="visible")
+    assert "is encrypted" in note.inner_text() and files.count() == 2
+    posted = []
+    strict_page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+    strict_page.fill("#archive-password", "infected")
+    strict_page.wait_for_function("document.getElementById('archive-note').textContent.startsWith('Wrong password')")
+    strict_page.get_by_role("button", name="Submit").click()
+    assert posted == []
+    strict_page.fill("#archive-password", "infécted")
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 6")
+    strict_page.select_option("#archive-files", index=1)
+    assert strict_page.locator("#archive-password").input_value() == "infécted"
+    sent = _sent(strict_page)
+    assert (sent["archive_member"], sent["archive_password"]) == (files.nth(1).get_attribute("value"), "infécted")
+
+    # Another file: neither the password nor the names of the last one stay
+    strict_page.set_input_files("input[type=file]", {"name": "b.7z", "mimeType": "x/y", "buffer": _sevenzip("standard")})
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 6")
+    assert strict_page.locator("#archive-password").input_value() == "" and not strict_page.locator("#archive-password").is_visible()
+    assert strict_page.fired == [], strict_page.fired
+
+
+def test_a_launch_command_replaces_the_arguments(strict_page, server):
+    _pick(strict_page, server, "s.dll", b"MZ")
+    strict_page.fill('input[name="arguments"]', "/S")
+    strict_page.fill('input[name="launch_command"]', "rundll32.exe {sample},<img src=x onerror=alert(1)>")
+    preview = strict_page.locator("[data-launch-preview]")
+    assert preview.inner_text().startswith('rundll32.exe "C:\\Users\\')
+    assert preview.inner_text().endswith('\\Desktop\\s.dll",<img src=x onerror=alert(1)>')
+    assert preview.locator("img").count() == 0
+    assert strict_page.locator('input[name="arguments"]').is_disabled()
+    sent = _sent(strict_page)
+    assert sent["launch_command"].startswith("rundll32.exe {sample},") and "arguments" not in sent
+    strict_page.fill('input[name="launch_command"]', "")
+    assert strict_page.locator('input[name="arguments"]').is_enabled()
+    assert preview.inner_text().endswith("\\Desktop\\s.dll /S")
+    assert strict_page.fired == [], strict_page.fired
+
+
 # --- the form, driven as a person drives it --------------------------------
 
 def test_searching_with_every_filter_on_any_works(strict_page, server, seed):

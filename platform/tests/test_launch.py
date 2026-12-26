@@ -121,6 +121,69 @@ def test_the_worker_is_leased_what_was_asked_for(client, worker_headers,
         == ("temp", "a/b", "--x 'y z'")
 
 
+# --- a launch command, and a file in a ZIP (2026-12-26) -----------------------
+
+MORE = "launch_command, archive_member, archive_password"
+
+
+def more(conn, job_id) -> tuple:
+    return conn.execute(f"SELECT {MORE} FROM jobs WHERE id = %s", (job_id,)).fetchone()
+
+
+def test_a_job_that_asks_for_neither_stores_neither(client, conn):
+    for nothing in ({}, {"launch_command": "  ", "archive_member": "", "archive_password": ""}):
+        r = create(client, **nothing)
+        assert r.status_code == 201, r.text
+        assert more(conn, r.json()["job_id"]) == (None, None, None)
+
+
+def test_a_launch_command_and_a_zips_file_are_stored_and_the_password_is_told_to_nobody(client, conn):
+    r = create(client, "windows", launch_command=" rundll32.exe {sample},Go && dir ",
+               archive_member=".\\app\\lib v1.dll", archive_password=" s3cret ")
+    assert r.status_code == 201, r.text
+    job_id = r.json()["job_id"]
+    assert more(conn, job_id) == ("rundll32.exe {sample},Go && dir", "app/lib v1.dll", " s3cret ")
+
+    detail = client.get(f"/api/v1/jobs/{job_id}")
+    assert (detail.json()["launch_command"], detail.json()["archive_member"]) == (
+        "rundll32.exe {sample},Go && dir", "app/lib v1.dll")
+    for path in (f"/api/v1/jobs/{job_id}", "/api/v1/jobs", f"/ui/jobs/{job_id}"):
+        assert "s3cret" not in client.get(path).text, path
+
+
+@pytest.mark.parametrize("target_os,launch,why", [
+    ("windows", {"launch_command": "x", "arguments": "y"}, "one of the two"),
+    ("windows", {"launch_command": "a\r\nb"}, "control character"),
+    ("ubuntu", {"launch_command": "x" * 1025}, "1024"),
+    ("windows", {"launch_command": "{sample}", "archive_member": "50%/a.exe"}, "cmd.exe"),
+    ("windows", {"archive_member": "../a.exe"}, "plain relative path"),
+    ("windows", {"archive_member": "C:/a.exe"}, "Windows cannot hold"),
+    ("ubuntu", {"archive_member": "/etc/passwd"}, "plain relative path"),
+    ("ubuntu", {"archive_member": "app/"}, "plain relative path"),
+    ("ubuntu", {"archive_password": "s3cret"}, "needs the file"),
+    ("ubuntu", {"archive_member": "a", "archive_password": "s3cret\x00"}, "control character"),
+    ("ubuntu", {"archive_member": "a", "archive_password": "s3cret" * 40}, "128"),
+])
+def test_what_cannot_be_launched_or_unpacked_is_refused_with_the_reason(client, conn, target_os, launch, why):
+    before = conn.execute("SELECT count(*) FROM jobs").fetchone()[0]
+    r = create(client, target_os, **launch)
+    assert r.status_code == 422 and why in r.text, r.text
+    assert "s3cret" not in r.text
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == before
+
+
+def test_the_worker_is_leased_the_command_the_file_and_the_password(client, worker_headers, put_object):
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    data = b"PK\x03\x04" + bytes(60)
+    asked = {"launch_command": "{sample} -v | tee log", "archive_member": "a/$(id)", "archive_password": "s3cret"}
+    created = create(client, size=len(data), **asked).json()
+    put_object(created["upload_fields"]["key"], data)
+    assert client.post(f"/api/v1/jobs/{created['job_id']}/uploaded").json()["state"] == "queued"
+    lease = client.post("/api/v1/worker/claim", headers=worker_headers, json={
+        "free_mib": 8192, "free_vlans": 6, "free_slots": 2}).json()
+    assert {k: lease[k] for k in asked} == asked
+
+
 # --- the form ---------------------------------------------------------------
 
 def test_the_form_offers_the_first_guests_locations_with_the_username(client):
@@ -182,6 +245,13 @@ def test_overview_shows_where_it_was_dropped_and_what_it_was_passed(client, conn
     assert str(escape(f"C:\\Users\\{user}\\AppData\\Local\\Temp\\a\\b")) in page
     assert str(escape(hostile)) in page
     assert hostile not in page
+
+
+def test_overview_shows_the_command_and_the_file_it_was_started_with(client, conn):
+    hostile = "<script>alert(1)</script>"
+    page = client.get(f"/ui/jobs/{_job(conn, launch_command=hostile + ' {sample}', archive_member='a/' + hostile)}").text
+    assert str(escape(hostile + " {sample}")) in page and str(escape("a/" + hostile)) in page
+    assert hostile not in page and "<dt>Arguments</dt>" not in page
 
 
 def test_overview_shows_the_guests_default_when_nothing_was_chosen(client, conn):

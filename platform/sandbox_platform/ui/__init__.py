@@ -184,6 +184,10 @@ def _launch(os_: TargetOs) -> dict:
         "arguments_example": ("/S --config C:\\setup.ini"
                               if not launch.SPLITS_ARGUMENTS[os_]
                               else "--verbose -o 'out file.txt'"),
+        "shell": "cmd.exe" if os_ is TargetOs.WINDOWS else "sh",
+        "command_example": (f"rundll32.exe {launch.SAMPLE_TOKEN},EntryPoint"
+                            if os_ is TargetOs.WINDOWS
+                            else f"KEY=1 {launch.SAMPLE_TOKEN} --run"),
     }
 
 

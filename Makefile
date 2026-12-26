@@ -762,6 +762,7 @@ ubuntu_analysis_vm:
 	"    - git" \
 	"    - curl" \
 	"    - python3" \
+	"    - p7zip-full" \
 	"  timezone: \"Europe/Madrid\"" \
 	"  updates: all" \
 	"  shutdown: poweroff" \

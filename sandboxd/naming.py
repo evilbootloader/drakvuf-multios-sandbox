@@ -165,5 +165,47 @@ def sample_name_admissible(name: str) -> str:
     return name
 
 
+# What NTFS refuses in a name; `:` would make an alternate data stream.
+_NTFS_FORBIDDEN = frozenset('<>:"|?*')
+# Names Windows maps to devices in every directory, with any extension
+_NTFS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
+                          re.IGNORECASE)
+#: Bytes in the whole path and in one name of it, and folders deep
+MAX_ARCHIVE_PATH = 512
+MAX_ARCHIVE_NAME = 255
+MAX_ARCHIVE_DEPTH = 32
+
+
+def archive_path(name: str, *, windows: bool) -> tuple[str, ...]:
+    """A file's path inside a submitted archive as its parts, or raise.
+
+    The platform's copy is `split_member` in `sandbox_platform/launch.py`;
+    `test_unpack.py` runs one table of cases through both. The last part
+    becomes the sample's name on Dom0, so everything `sample_name_admissible`
+    refuses is refused here too. The rest is a path for the guest's `tar`.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"path in the archive must be a non-empty string, got {name!r}")
+    if len(name.encode("utf-8", "surrogatepass")) > MAX_ARCHIVE_PATH:
+        raise ValueError(f"path in the archive exceeds {MAX_ARCHIVE_PATH} bytes")
+    text = name.replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    parts = tuple(text.split("/"))
+    if len(parts) > MAX_ARCHIVE_DEPTH:
+        raise ValueError(f"path in the archive is more than {MAX_ARCHIVE_DEPTH} folders deep")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise ValueError(f"path in the archive is not a plain relative path: {name!r}")
+        if len(part.encode("utf-8", "surrogatepass")) > MAX_ARCHIVE_NAME:
+            raise ValueError(f"a name in the archive exceeds {MAX_ARCHIVE_NAME} bytes")
+        if any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) < 0xE000 for c in part):
+            raise ValueError(f"path in the archive contains a control character: {name!r}")
+        if windows and (_NTFS_FORBIDDEN & set(part) or _NTFS_DEVICE.match(part)
+                        or part[-1] in ". "):
+            raise ValueError(f"Windows cannot hold a file of this name: {name!r}")
+    return parts
+
+
 def is_clone(name: str) -> bool:
     return parse_clone(name) is not None

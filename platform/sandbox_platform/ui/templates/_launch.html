@@ -1,5 +1,5 @@
 {#
-  Where the sample is dropped, and what it is passed (sandbox_platform/launch.py).
+  Where the sample is dropped, and how it is started (sandbox_platform/launch.py).
 
   Per guest, so it changes with the target. It sits OUTSIDE the Advanced
   disclosure -- where a sample runs from is a choice a submitter makes on
@@ -41,6 +41,13 @@
            placeholder="{{ launch.arguments_example }}">
   </label>
 
+  <label>
+    Launch command <span class="dim">— optional, replaces the normal start</span>
+    <input type="text" name="launch_command" maxlength="{{ launch.max_arguments }}"
+           autocomplete="off" spellcheck="false" data-launch-command
+           placeholder="{{ launch.command_example }}">
+  </label>
+
   {# Windows only: no other guest has a driver for it. Shown when a host has
      one, and says when it is taken, because the job then waits. #}
   {% if gpu.offered and os == 'windows' %}
@@ -62,6 +69,7 @@
   <p class="launch-preview">
     <span class="dim">Runs as</span>
     <code data-launch-preview>{{ launch.locations[0].path }}{{ launch.sep }}&lt;file name&gt;</code>
+    <span data-launch-folder hidden><span class="dim">in</span> <code></code></span>
   </p>
 
   <p class="note">
@@ -79,11 +87,30 @@
     the few seconds' delay that lets the plugins arm first, so its first
     moments may go unrecorded.
     {% endif %}
+  </p>
+  <p class="note">
+    A launch command is a line for the guest's own shell,
+    <code>{{ launch.shell }}</code>, run in the sample's folder:
+    <code>&amp;&amp;</code>, pipes and variables work.
+    <code>{sample}</code> stands for the sample's full path, already quoted.
+    Everything the command starts is analysed as the sample.
+    {% if os == 'windows' %}
+    Use it for what does not run by being opened:
+    <code>rundll32.exe {sample},EntryPoint</code>,
+    <code>regsvr32.exe /s {sample}</code>,
+    <code>msiexec.exe /qn /i {sample}</code>. 7-Zip is installed, for an archive
+    that is neither a ZIP nor a 7z:
+    <code>"C:\Program Files\7-Zip\7z.exe" x -y {sample} &amp;&amp; program.exe</code>.
+    {% endif %}
+    {% if os == 'ubuntu' %}
+    7-Zip is installed, for an archive that is neither a ZIP nor a 7z:
+    <code>7z x -y {sample} &amp;&amp; chmod +x program &amp;&amp; ./program</code>.
+    {% endif %}
     {% if os == 'android' %}
     This guest has one drop location: its shared storage is mounted
     <code>noexec</code>, so a sample dropped there could not run. Arguments
-    reach a native executable only — an APK is started by its launcher
-    activity, which takes none.
+    and a launch command reach a native executable only — an APK is started by
+    its launcher activity, which takes none.
     {% endif %}
   </p>
 </div>

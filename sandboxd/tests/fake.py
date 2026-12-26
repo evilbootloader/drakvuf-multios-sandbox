@@ -57,6 +57,8 @@ class FakeRunner:
     # lvcreate ordering should not have to declare that lvcreate exists. Set to
     # a set of names to make specific tools missing.
     tools_present: bool | set = True
+    # The `env` of the command being run, for a hook that runs it for real
+    env: dict[str, str] | None = None
 
     def which(self, name: str) -> str | None:
         if self.tools_present is True:
@@ -81,6 +83,7 @@ class FakeRunner:
             stdout_path=None, stderr_path=None, env=None, started=None) -> Completed:
         argv_t = self._record(argv, timeout, what, check, stdout_path,
                               stderr_path, "run")
+        self.env = env
         result = self._answer(argv_t, timeout)
         # A real command given an output path writes to it. Without this the
         # collect stage finds an empty result directory and every manifest

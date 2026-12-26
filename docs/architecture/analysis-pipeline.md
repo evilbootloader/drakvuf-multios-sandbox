@@ -354,6 +354,72 @@ The rules, and why each holds:
    job row. sandboxd calls `guests.resolve_launch` before cloning, so a value
    that disagrees with this host fails the job without costing a VM.
 
+### A launch command, and a file out of a ZIP or 7z (2026-12-26)
+
+**Run on Dom0 in disposable clones, on Windows and Ubuntu; not deployed, and
+never run on Android** (`verify-launch-command-and-zip.md`). Two more submit
+options with the rules above. A job that sets neither runs exactly as before.
+
+| Option | What is stored | What the guest gets |
+|---|---|---|
+| Launch command | the text as typed, up to 1024 bytes | a line for `cmd.exe` or `sh` in place of the normal start |
+| File in the archive, and its password | the file's path in the archive; the password | every file of the archive under the drop location, with its folders, and this one started |
+
+A row has a launch command or a command line, never both.
+
+1. **A launch command is shell text on purpose.** `&&`, pipes and variables
+   work. It gives a submitter nothing they did not have: the sample is theirs
+   too, and both run in the clone and nowhere else. It is for what does not run
+   by being opened: `rundll32.exe {sample},EntryPoint`, `regsvr32.exe /s {sample}`.
+2. **`{sample}` is the sample's path as one quoted word** (`guests.fill_sample`),
+   whatever quotes are around it. On Linux it becomes `"${1}"` and the path stays an
+   argv element, so a file called `$(id)` is only a name. `cmd.exe` has no such
+   thing: there the path is text between double quotes, and a path with one of
+   `"%&<>|^!` is refused with a 422 when the command uses `{sample}`.
+3. **Both start in the sample's own folder**, every other job where it always
+   did (`C:\Windows\System32`, `/`). A script or shortcut in an archive names the
+   file beside it by its bare name. On Windows the folder is DRAKVUF's `-c`, and
+   `cmd.exe` starts the file itself: `explorer.exe`, which starts a plain sample,
+   starts everything in `C:\Windows\system32`. The parent of an archive's sample
+   is therefore `cmd.exe`.
+4. **The platform never opens the archive.** The names in the form are read by
+   the browser (`ui/static/zip.js`, `sevenzip.js`). A ZIP's are never encrypted. A
+   7z's can be: the form then asks for the password first and lists them when it
+   fits. The host looks the chosen name up by the same rule, and one test holds
+   both to it.
+5. **On Dom0 a child unpacks it** (`sandboxd/unpack.py`): in Python, with 512 MiB
+   of memory, before a clone exists. The first bytes say which format it is. Only
+   the chosen file becomes a file there, under its own last name. The others go
+   into one tar, so `../../etc/x` in an archive is text and never a path. Wrong
+   password, damaged, over 1024 MiB unpacked or over 5,000 files: the job fails
+   with that reason and costs no VM. A link, or a name the guest cannot hold, is
+   left out, and the notes say so. Of a ZIP, AES and the old cipher are read, and
+   a password that is not ASCII is taken as UTF-8.
+   **A 7z is read by `sandboxd/sevenzip.py`**, with Python's own `lzma` and no new
+   dependency, not by Dom0's `7z`: that is a large C++ parser, and it would read
+   hostile input as root. Everything 7-Zip chooses by itself for x86 programs is
+   covered, BCJ2 included. PPMd, Deflate64, Zstandard and the ARM64 filter are
+   not: the job fails and says which it was. Archives in volumes and
+   self-extracting ones are samples like any other.
+6. **The guest's own `tar` unpacks it there** (`guests.argv_unpack`), because one
+   injection takes 0.2 s on Windows and up to 26 s on Ubuntu, whatever its size.
+   It ends a file with `OK` or `FAILED` that preconfig waits for: the sample never
+   starts with half of its files. The tar and that file are gone before it does.
+   `tar` and not 7-Zip, because every guest has it and a password stays on Dom0.
+   **7-Zip is there for launch commands**, other formats such as `.rar` on
+   Windows, and a sample that looks for it: `7z` on Ubuntu (`p7zip-full`), and on
+   Windows `C:\Program Files\7-Zip\7z.exe`, which is not on the `PATH`. BlissOS
+   has none. For a ZIP or 7z the form's own choice is the better one: a `7z` in a
+   launch command is analysed as the sample too (`linux_archive_collection` fires
+   on Ubuntu), and it leaves a program not executable that was packed so.
+7. **The password** is in the row, because "Run again" needs it, and in the
+   worker's lease. No route returns it. The child gets it in its environment, so
+   it is in no command line and no log.
+8. **What is the sample then?** What the command starts. On Windows the
+   `cmd.exe` in front of it is still `launcher` (`sample-scope.md` §3), so what a
+   command does with `cmd.exe`'s own `copy` or `del` is in the call log and not
+   scored. On Linux the shell is the injected process and counts.
+
 ### Clone concurrency: fixed slots today, resource-aware admission needed
 
 Concurrency is currently a fixed count, and that count doubles as the VLAN

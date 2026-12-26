@@ -131,3 +131,28 @@ def test_a_sample_never_seen_runs_to_drakvufs_own_timeout(tmp_path):
     child = Drakvuf(runs_for=0.4)
     result, started = Analysis._await_trace(child, log, MARKER, 1, 20.0, BEAT, poll=0.05)
     assert started is None and not child.interrupted and not result.timed_out
+
+
+def _created(by, image, command):
+    """A process creation as procmon writes it."""
+    return (b'{"Plugin":"procmon","TimeStamp":"1","PID":7216,"ProcessName":"\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\' + by +
+            b'","Method":"NtCreateUserProcess","Status":"0x0","CommandLine":"' + command + b'","ImagePathName":"' + image + b'"}\n')
+
+
+def test_a_launch_command_starts_the_clock_with_the_first_thing_it_runs(tmp_path):
+    """It need not name the sample, so it is what cmd.exe starts after its own wait."""
+    launch = G.resolve_launch(TargetOs.WINDOWS, None, None, None, "tool.exe & ping -n 9 10.0.0.1", ("SteamSetup.exe",))
+    j = windows(tmp_path, launch=launch)
+    host = _created(b"System32\\\\cmd.exe", b"C:\\\\Windows\\\\System32\\\\conhost.exe", b"conhost.exe 0x4")
+    wait = _created(b"System32\\\\cmd.exe", b"C:\\\\Windows\\\\System32\\\\PING.EXE", b"PING.EXE  -n 5 127.0.0.1")
+    other = _created(b"explorer.exe", b"C:\\\\x.exe", b"x.exe")
+    tool = _created(b"System32\\\\cmd.exe", b"C:\\\\tool.exe", b"tool.exe")
+    ping = _created(b"System32\\\\cmd.exe", b"C:\\\\Windows\\\\System32\\\\PING.EXE", b"ping  -n 9 10.0.0.1")
+    for first in (tool, ping):
+        log = tmp_path / "trace.log"
+        log.write_bytes(host + wait + other)
+        child = Drakvuf(runs_for=10.0)
+        threading.Timer(0.3, lambda: log.open("ab").write(first)).start()
+        _, started = Analysis._await_trace(child, log, G.sample_start_marker(j), 1, 20.0, BEAT, poll=0.05,
+                                           unless=G.NOT_THE_START)
+        assert child.interrupted and started is not None and started >= 0.25

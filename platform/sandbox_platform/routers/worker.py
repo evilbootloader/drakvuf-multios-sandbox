@@ -209,6 +209,13 @@ class LeaseResponse(BaseModel):
     hints_url: str | None = None
     # Its clone gets the host's display card. Leased only on a `gpu_free` claim.
     use_gpu: bool = False
+    # A shell line that starts the sample instead of the normal launch; and,
+    # when the upload is a ZIP or 7z to unpack, the file in it to start and its
+    # password. A sandboxd from before 2026-12-26 ignores all three and would
+    # open the archive as the sample, so the host is updated before the platform.
+    launch_command: str | None = None
+    archive_member: str | None = None
+    archive_password: str | None = Field(default=None, repr=False)
 
 
 class ReservedResponse(BaseModel):
@@ -450,6 +457,9 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 second_run_of=last.second_run_of,
                 hints_url=hints_url,
                 use_gpu=last.use_gpu,
+                launch_command=last.launch_command,
+                archive_member=last.archive_member,
+                archive_password=last.archive_password,
             )
 
         if time.monotonic() >= deadline:

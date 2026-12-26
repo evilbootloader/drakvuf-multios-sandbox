@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -51,7 +52,8 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, tor, vnc
+from . import (config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, tor,
+               unpack, vnc)
 from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
@@ -491,6 +493,8 @@ class Analysis:
         self._postprocess_note: str | None = None
         # What a job that asked for a second pass got (`_stage_hints`)
         self._second_pass_note: str | None = None
+        # The files of a submitted archive the guest did not get (`_unpack`)
+        self._unpack_note: str | None = None
         # What of the run in the job directory was cut or passed over while
         # it ran, for the report's `incomplete` list (`_write_incomplete`)
         self._incomplete: list[dict] = []
@@ -514,7 +518,9 @@ class Analysis:
         if getattr(lease, "use_gpu", False):
             self._cfg = self._cfg.for_gpu()
         job_dir = self._cfg.results_dir / lease.job_id
-        sample = self._cfg.staging_dir / lease.job_id / SAMPLE_DIR / lease.submitted_filename
+        # The file that is started: the upload, or the one chosen out of an archive
+        member = lease.archive_member or (lease.submitted_filename,)
+        sample = self._cfg.staging_dir / lease.job_id / SAMPLE_DIR / member[-1]
 
         # Belt and braces over `api.py`'s grammar check, and cheap.
         #
@@ -546,15 +552,19 @@ class Analysis:
                 # that will actually run. `fetch_sample` raises rather than
                 # returning on a mismatch, so `classify` below can only ever
                 # see the admitted sample.
-                self._api.fetch_sample(lease.sample_url, sample,
+                upload = _work_dir(sample) / "upload.archive" if lease.archive_member else sample
+                self._api.fetch_sample(lease.sample_url, upload,
                                        expected_sha256=lease.sha256,
                                        timeout=timing.FETCH_BUDGET)
-                kind = guests.classify(sample)
                 # Before the clone, so a location, subfolder or command line
                 # this guest cannot honour fails the job without costing a VM.
                 launch = guests.resolve_launch(os_, lease.drop_location,
                                                lease.drop_subdir,
-                                               lease.arguments)
+                                               lease.arguments,
+                                               lease.launch_command, member)
+                archive = (self._unpack(lease, os_, upload, sample, beat)
+                           if lease.archive_member else None)
+                kind = guests.classify(sample)
                 # **Once, or twice for a job that asked for a second pass**
                 # (2026-11-14, sandboxd/stagehints.py): the first run's
                 # process dumps show code that is in no file -- what a packer
@@ -584,7 +594,7 @@ class Analysis:
                         self._take_device(lease, os_, beat)
                         clone = self._clone(os_, vlan, lease)
                         job = self._job(lease, os_, kind, clone, vlan, job_dir,
-                                        sample, launch)
+                                        sample, launch, archive)
                         job = self._sample_hooks(job, sample, hints)
                         self._run_once(job, lease, vlan, beat, first=run_number == 1)
                     except Cancelled:
@@ -785,6 +795,40 @@ class Analysis:
                                budget=timing.CLONE_BUDGET,
                                settle=self._cfg.waits.destroy_settle)
         return builder.build(spec)
+
+    def _unpack(self, lease, os_: TargetOs, upload: Path, sample: Path,
+                beat: Heartbeat) -> Path:
+        """Unpack a submitted ZIP or 7z on Dom0 (sandboxd/unpack.py): the chosen
+        file to `sample`, all of them to the tar that is returned. The archive is
+        gone afterwards. One that cannot be used fails the job here, before a clone, with the reason the child gave."""
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        tar, out = _work_dir(sample) / "files.tar", _work_dir(sample) / "unpacked.json"
+        result = self._runner.run(
+            [sys.executable, "-m", "sandboxd.unpack", str(upload),
+             # One word: a file may be called `-x.exe`
+             f"--member={'/'.join(lease.archive_member)}", "--os", os_.value,
+             "--sample-out", str(sample), "--tar-out", str(tar), "--json", str(out),
+             "--max-mib", str(config.ARCHIVE_MAX_MIB)],
+            timeout=timing.UNPACK_BUDGET, what="unpack", started=beat.ends,
+            # Not in the argv, which every process list and error message shows
+            env={**os.environ, unpack.PASSWORD_ENV: lease.archive_password or ""})
+        self._check(beat)
+        upload.unlink(missing_ok=True)
+        if not result.ok:
+            said = [line[len(unpack.REFUSED):] for line in result.stderr.splitlines()
+                    if line.startswith(unpack.REFUSED)]
+            log.error("job %s: unpacking the archive: %s", lease.job_id, result.stderr.strip()[-2000:])
+            raise CloneError("unpack", said[-1] if said else
+                             f"unpacking the archive {'timed out' if result.timed_out else 'failed'} "
+                             f"(exit {result.returncode})")
+        done = json.loads(out.read_text())
+        log.info("job %s: %d files, %d bytes unpacked from the archive", lease.job_id,
+                 done["files"], done["bytes"])
+        if done["left_out_count"]:
+            named = ", ".join(f"{name!r} ({why})" for name, why in done["left_out"][:3])
+            self._unpack_note = (f"archive: {done['left_out_count']} file"
+                                 f"{'s' if done['left_out_count'] != 1 else ''} left out: {named}")[:600]
+        return tar
 
     def _take_device(self, lease, os_: TargetOs, beat: Heartbeat) -> None:
         """Take the display card, for a job that asked for it.
@@ -994,7 +1038,7 @@ class Analysis:
         return replace(options, plugins=tuple(self._cfg.plugins))
 
     def _job(self, lease, os_, kind, clone, vlan, job_dir, sample,
-             launch: guests.Launch | None = None) -> Job:
+             launch: guests.Launch | None = None, archive: Path | None = None) -> Job:
         # Checked first, and explicitly. Reading `injection_pids[os_]` inline
         # below made a Windows job die on a bare KeyError -- Python evaluates
         # the arguments in order, so the dict lookup won the race against
@@ -1022,6 +1066,7 @@ class Analysis:
             options=self._trace_options(os_, kind, lease.plugins, lease.timeout, lease.disable_sysret),
             kind=kind,
             launch=launch,
+            archive=archive,
         )
 
     def _watch_stages(self, job: Job):
@@ -1222,10 +1267,11 @@ class Analysis:
         networking -- which is what keeps an offline analysis mode reachable.
         """
         log = job.result_dir / PRECONFIG_LOG
-        makes_drop_dir = bool(job.launch and job.launch.subdir)
+        unpacks = job.archive is not None       # and makes the folder itself
+        makes_drop_dir = bool(job.launch and job.launch.subdir) and not unpacks
         budgets = timing.budgets(job.target_os, job.kind,
                                  job.options.timeout, self._cfg.waits,
-                                 makes_drop_dir=makes_drop_dir)
+                                 makes_drop_dir=makes_drop_dir, unpacks=unpacks)
 
         # **`budgets.preconfig` guards the PHASE, and this deadline is what
         # makes that true.** It was passed as the `timeout=` of each command
@@ -1255,7 +1301,9 @@ class Analysis:
                     what, _phase_overran("preconfig", what, budgets.preconfig))
             return remaining
 
-        if makes_drop_dir:
+        if unpacks:
+            self._deliver_archive(job, log, left, beat)
+        elif makes_drop_dir:
             self._deliver_into_subdir(job, log, left, beat)
         else:
             self._runner.run(guests.argv_deliver(job), timeout=left("writefile"),
@@ -1342,6 +1390,41 @@ class Analysis:
             if time.monotonic() >= deadline:
                 raise CommandError("injector writefile", done)
             self._sleep(self._cfg.waits.drop_dir_poll, beat)
+
+    def _deliver_archive(self, job: Job, log: Path, left, beat: Heartbeat) -> None:
+        """Write an archive's files into the guest as one tar, and have the
+        guest unpack it (guests.argv_unpack).
+
+        The sample may start only once every file is there, and the injection
+        returns when the unpacking begins, so the file the guest ends it with
+        is read until it says how it went: `OK`, or what `tar` had to say."""
+        self._runner.run(guests.argv_deliver_archive(job), timeout=left("writefile"),
+                         what="injector writefile", check=True,
+                         stdout_path=log, stderr_path=log.with_suffix(".stderr"))
+        self._check(beat)
+        self._runner.run(guests.argv_unpack(job), timeout=left("tar"),
+                         what="injector tar", check=True)
+        dest = _work_dir(job.sample_path) / "unpacked.log"
+        argv = guests.argv_read_unpacked(job, dest)
+        deadline = time.monotonic() + self._cfg.waits.unpacked_timeout
+        while True:
+            self._check(beat)
+            dest.unlink(missing_ok=True)
+            done = self._runner.run(argv, timeout=left("readfile"),
+                                    what="injector readfile", check=False)
+            said = dest.read_text(errors="replace").split() if done.ok and dest.exists() else []
+            if said[-1:] in ([guests.UNPACKED], [guests.NOT_UNPACKED]):
+                break
+            if time.monotonic() >= deadline:
+                if not done.ok:
+                    raise CommandError("injector readfile", done)
+                raise CommandError("unpacking in the guest", _not_unpacked(
+                    "it did not end in time", self._cfg.waits.unpacked_timeout))
+            self._sleep(self._cfg.waits.unpacked_poll, beat)
+        self._runner.run(guests.argv_remove_unpacked(job), timeout=left("rm"),
+                         what="injector rm", check=True)
+        if said[-1] == guests.NOT_UNPACKED:
+            raise CommandError("unpacking in the guest", _not_unpacked(" ".join(said[:-1])[-1000:]))
 
     def _await_component(self, job: Job, handoff: str, dest: Path,
                          left, beat: Heartbeat) -> str:
@@ -1501,8 +1584,9 @@ class Analysis:
             else:
                 child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
                 size_watch.trace(child)
-                result, started = self._await_trace(child, job.result_dir / TRACE_LOG, marker,
-                                                    job.options.timeout, budgets.trace, beat)
+                result, started = self._await_trace(
+                    child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
+                    unless=guests.NOT_THE_START if job.command else ())
             if self._screens is not None:
                 self._screens.mark("trace_end")
             # NOT `check=True`, and the choice is deliberate rather than an
@@ -1740,7 +1824,7 @@ class Analysis:
         # The platform bounds `notes` at 4096 characters (result-schema.md
         # 4.2); every part is a short sentence, the postprocessing one at
         # most a list of plugin names.
-        notes = [n for n in (self._trace_note, self._second_pass_note,
+        notes = [n for n in (self._unpack_note, self._trace_note, self._second_pass_note,
                              self._postprocess_note, procdump_note, upload_note,
                              *(f"not complete: {cut['what']} ({cut['why']})"
                                for cut in self._incomplete)) if n]
@@ -1971,7 +2055,8 @@ class Analysis:
 
     @staticmethod
     def _await_trace(child, trace_log: Path, marker: tuple[bytes, ...], timeout: int,
-                     budget: float, beat: Heartbeat, *, poll: float = 0.5):
+                     budget: float, beat: Heartbeat, *, poll: float = 0.5,
+                     unless: tuple[bytes, ...] = ()):
         """Wait for DRAKVUF, ending the trace `timeout` seconds after the
         sample started: (its result, seconds from DRAKVUF's start to the
         sample's, or None when it was never seen).
@@ -1985,7 +2070,9 @@ class Analysis:
         its plugins as it does when `-t` runs out. The start is when the
         record was READ, at most a poll and DRAKVUF's output buffer after it
         was made, which only lengthens the window. `budget` guards the phase
-        as before: past it the group is killed."""
+        as before: past it the group is killed.
+
+        A line that holds any of `unless` is not that record."""
         began = time.monotonic()
         started = end_at = None
         # In pieces: how much is written between two polls is the sample's
@@ -1996,7 +2083,8 @@ class Analysis:
                 raise Cancelled()
             now = time.monotonic()
             if end_at is None:
-                if any(all(part in line for part in marker) for line in trace.lines()):
+                if any(all(part in line for part in marker) and not any(part in line for part in unless)
+                       for line in trace.lines()):
                     started = now - began
                     end_at = now + timeout
             elif now >= end_at:
@@ -2041,6 +2129,12 @@ def _phase_overran(phase: str, what: str, budget: float):
                f"{what} could run; the clone is being torn down",
         duration=budget, timed_out=True,
     )
+
+
+def _not_unpacked(why: str, duration: float = 0.0):
+    from .proc import Completed
+    return Completed(argv=("tar",), returncode=1, stdout="", duration=duration,
+                     stderr=f"the archive's files are not all in the guest, nothing executed: {why}")
 
 
 def _no_component(got: str):

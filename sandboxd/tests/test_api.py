@@ -583,8 +583,27 @@ def test_a_platform_that_sends_no_launch_options_means_the_guests_defaults():
     assert (got.drop_location, got.drop_subdir, got.arguments) == (None, None, None)
 
 
+def test_a_lease_carries_a_launch_command_and_the_file_of_a_zip():
+    lease = _leased(launch_command="rundll32.exe {sample},Go", archive_member="app\\run.dll", archive_password="s3cret")
+    got = api(ok(lease)).claim(free_mib=8192, free_vlans=4, free_slots=2)
+    assert (got.launch_command, got.archive_member, got.archive_password) == (
+        "rundll32.exe {sample},Go", ("app", "run.dll"), "s3cret")
+    assert "s3cret" not in repr(got)
+    got = api(ok(_leased())).claim(free_mib=8192, free_vlans=4, free_slots=2)
+    assert (got.launch_command, got.archive_member, got.archive_password) == (None, None, None)
+
+
+@pytest.mark.parametrize("bad", [{"archive_member": "../../etc/cron.d/x"}, {"archive_member": "/etc/x"}, {"archive_member": 7},
+                                 {"archive_member": ""}, {"archive_member": "x", "archive_password": "a\0b"},
+                                 {"archive_member": "x", "archive_password": 7}])
+def test_a_lease_whose_zip_fields_are_unusable_fails_that_job(bad):
+    """The member's last part becomes a file name under root on Dom0."""
+    got = api(ok(_leased(**bad))).claim(free_mib=8192, free_vlans=4, free_slots=2)
+    assert isinstance(got, Unusable)
+
+
 def test_the_servers_lease_and_ours_name_the_same_launch_fields():
     fields = LeaseResponse.model_fields
-    for name in ("drop_location", "drop_subdir", "arguments"):
+    for name in ("drop_location", "drop_subdir", "arguments", "launch_command", "archive_member", "archive_password"):
         assert name in fields
         assert name in Lease.__dataclass_fields__

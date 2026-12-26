@@ -12,6 +12,8 @@ it, by removing every failure a desk check can find first.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import struct
 import zipfile
@@ -1445,3 +1447,140 @@ def test_hidsim_clicks_on_its_own_on_windows_only(tmp_path, os_, kind):
     assert ("--hid-random-clicks" in argv) is (os_ is TargetOs.WINDOWS)
     assert "--hid-random-clicks" not in G.argv_trace(job(tmp_path, os_, kind))
     assert set(G.HIDSIM_CLICKS) == set(TargetOs)
+
+
+# --- a launch command of the submitter's own, and a ZIP's files (2026-12-26) -------------
+
+def _tail(argv):
+    """The launch in a trace's argv: from what is started to the next option of DRAKVUF's own."""
+    return argv[argv.index("-e"):argv.index("-F")]
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("rundll32.exe {sample},Start", 'rundll32.exe "P",Start'),
+    ('rundll32.exe "{sample}",Start', 'rundll32.exe "P",Start'),
+    ('x "a {sample} b" {sample}', 'x "a P b" "P"'),
+    ("x '{sample}'", "x '\"P\"'"),                 # cmd.exe has no single quotes
+    ('x ^" {sample}', 'x ^" "P"'),
+    ("dir %TEMP% && type nul > a.txt", "dir %TEMP% && type nul > a.txt"),
+    ("a {samples} {Sample}", "a {samples} {Sample}"),
+])
+def test_the_path_is_one_quoted_word_of_a_windows_command(command, expected):
+    assert G.fill_sample(TargetOs.WINDOWS, command, "P") == expected
+
+
+@pytest.mark.parametrize("quoting", ["{sample}", '"{sample}"', "'{sample}'", '"{sample}"\'\'', "\\''{sample}'", 'a"b{sample}"'])
+@pytest.mark.parametrize("name", ["run.sh", "a b", "$(touch pwned)", "`touch pwned`", '";touch pwned;"', "'; touch pwned; '", "a\\b", "-n"])
+def test_the_path_is_one_word_of_a_linux_command_whatever_it_is_called(tmp_path, name, quoting):
+    """Run by the real shell: a name out of a hostile ZIP reaches the program as it is and is never read as text."""
+    prefix = {"\\''{sample}'": "'", 'a"b{sample}"': "ab"}.get(quoting, "")
+    line = G.fill_sample(TargetOs.UBUNTU, f"printf '%s|' {quoting} end", name)
+    assert name not in line or name in ("-n",)
+    for shell in filter(shutil.which, ("dash", "bash")):
+        r = subprocess.run([shell, "-c", line, "sh", name], cwd=tmp_path, capture_output=True, text=True)
+        assert r.stdout == f"{prefix}{name}|end|", r.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_windows_launch_command_follows_the_wait_in_the_samples_folder(tmp_path):
+    launch = G.resolve_launch(TargetOs.WINDOWS, None, None, None, "rundll32.exe {sample},Start && echo %TEMP%", ("s.dll",))
+    j = job(tmp_path, TargetOs.WINDOWS, SampleKind.PE, filename="s.dll", launch=launch)
+    desk = G.PATHS[TargetOs.WINDOWS].staging_dir
+    delay = G.PATHS[TargetOs.WINDOWS].delay
+    assert _tail(G.argv_trace(j)) == ["-e", "C:\\Windows\\System32\\cmd.exe", "-f",
+                                      f'/c {delay} & rundll32.exe "{desk}\\s.dll",Start && echo %TEMP%', "-c", desk]
+    assert G.launch_caveat(j) is None
+
+
+def test_a_linux_launch_command_is_run_by_the_shell_that_waits(tmp_path):
+    launch = G.resolve_launch(TargetOs.UBUNTU, "temp", "x", None, "A=1 {sample} | cat", ("s.bin",))
+    j = job(tmp_path, launch=launch, submitted_filename="s.bin")
+    assert _tail(G.argv_trace(j)) == ["-e", "/usr/bin/sh", "-f", "-c", "-f",
+                                      f'/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$2"; A=1 "${{1}}" | cat',
+                                      "-f", "sh", "-f", "/tmp/x/s.bin", "-f", "/tmp/x"]
+
+
+@pytest.mark.parametrize("os_,command,arguments,file,why", [
+    (TargetOs.WINDOWS, "{sample}", "/S", ("a.exe",), "one of the two"),
+    (TargetOs.WINDOWS, "a\r\nb", None, ("a.exe",), "control character"),
+    (TargetOs.UBUNTU, "x" * 1025, None, ("a",), "exceeds"),
+    (TargetOs.WINDOWS, "{sample}", None, ("50%", "a.exe"), "cmd.exe"),
+    (TargetOs.WINDOWS, "{sample}", None, ("a&b.exe",), "cmd.exe"),
+    (TargetOs.WINDOWS, "{sample}" * 100, None, ("d" * 200, "a.exe"), "8000"),
+])
+def test_a_launch_command_no_guest_could_run_fails_before_the_clone(os_, command, arguments, file, why):
+    with pytest.raises(ValueError, match=why):
+        G.resolve_launch(os_, None, None, arguments, command, file)
+
+
+def test_a_name_cmd_would_read_is_no_matter_when_the_command_does_not_hold_it():
+    assert G.resolve_launch(TargetOs.WINDOWS, None, None, None, "run.bat", ("a&b.exe",)).command == "run.bat"
+    assert G.resolve_launch(TargetOs.UBUNTU, None, None, None, "{sample}", ("a&b $(id)",)).command == "{sample}"
+
+
+@pytest.mark.parametrize("command,file,ok", [("{sample}", "a.exe", True), ("{sample}", "a&b.exe", False), ("x", "a&b.exe", True),
+                                             ("a\nb", "a.exe", False), ("x" * 1025, "a.exe", False)])
+def test_the_platform_refuses_the_same_launch_commands(command, file, ok):
+    launch = _platform_launch()
+    for rule in (lambda: launch.check_command(launch.TargetOs.WINDOWS, command, file),
+                 lambda: G.resolve_launch(TargetOs.WINDOWS, None, None, None, command, (file,))):
+        if ok:
+            assert rule()
+        else:
+            with pytest.raises(ValueError):
+                rule()
+
+
+def _zip_job(tmp_path, os_, member, command=None, arguments=None, **kw):
+    launch = G.resolve_launch(os_, None, "in", arguments, command, member)
+    return job(tmp_path, os_, launch=launch, archive=tmp_path / "files.tar", filename=member[-1],
+               submitted_filename="sample.zip", **kw)
+
+
+def test_a_program_out_of_a_zip_starts_in_its_own_folder(tmp_path):
+    """By cmd.exe itself: what is handed to explorer.exe starts in system32 and finds nothing beside it (Dom0 2026-12-26)."""
+    j = _zip_job(tmp_path, TargetOs.WINDOWS, ("app", "run.lnk"))
+    folder = f"{G.PATHS[TargetOs.WINDOWS].staging_dir}\\in\\app"
+    assert j.guest_sample == f"{folder}\\run.lnk"
+    assert _tail(G.argv_trace(j))[2:] == ["-f", f'/c {G.PATHS[TargetOs.WINDOWS].delay} & "{folder}\\run.lnk"', "-c", folder]
+    j = _zip_job(tmp_path, TargetOs.UBUNTU, ("app", "run"), arguments="-v 'a b'")
+    folder = f"{G.PATHS[TargetOs.UBUNTU].staging_dir}/in/app"
+    assert _tail(G.argv_trace(j)) == ["-e", "/usr/bin/sh", "-f", "-c", "-f",
+                                      f'/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$1"; shift; exec "$@"', "-f", "sh",
+                                      "-f", folder, "-f", f"{folder}/run", "-f", "-v", "-f", "a b"]
+
+
+def test_a_plain_job_is_launched_as_it_always_was(tmp_path):
+    for os_ in TargetOs:
+        launch = G.resolve_launch(os_, None, None, None, None, ("sample.bin",))
+        assert G.argv_trace(job(tmp_path, os_, launch=launch)) == G.argv_trace(job(tmp_path, os_)), os_
+        assert "-c" not in G.argv_trace(job(tmp_path, TargetOs.WINDOWS, SampleKind.PE))
+
+
+def test_no_name_out_of_the_zip_is_in_the_unpacking_command(tmp_path):
+    for os_ in TargetOs:
+        j = _zip_job(tmp_path, os_, ("a $(id)", "x;y"))
+        argvs = [G.argv_deliver_archive(j), G.argv_unpack(j), G.argv_read_unpacked(j, tmp_path / "r"), G.argv_remove_unpacked(j)]
+        assert not any("$(id)" in a or "x;y" in a or "sample.zip" in a for argv in argvs for a in argv)
+
+
+@pytest.mark.parametrize("good", [True, False])
+def test_the_linux_unpacking_says_how_it_went(tmp_path, good):
+    """The script itself, run here with the guest's paths swapped for this machine's."""
+    source, drop, log = tmp_path / "t.tar", tmp_path / "d $(id)" / "in", tmp_path / "log"
+    source.write_bytes(b"no tar")
+    if good:
+        (tmp_path / "f").write_text("x")
+        subprocess.run(["tar", "-cf", source, "-C", tmp_path, "f"], check=True)
+    argv = G.argv_unpack(_zip_job(tmp_path, TargetOs.UBUNTU, ("f",)))
+    script = argv[argv.index("-c") + 2]
+    for tool in ("mkdir", "tar", "rm"):
+        script = script.replace(f"/usr/bin/{tool}", tool)
+    subprocess.run(["sh", "-c", script, "sh", source, drop, log], check=True)
+    assert log.read_text().split()[-1] == (G.UNPACKED if good else G.NOT_UNPACKED)
+    assert not source.exists() and (drop / "f").exists() == good
+
+
+def test_an_apk_out_of_a_zip_takes_no_launch_command(tmp_path):
+    j = _zip_job(tmp_path, TargetOs.ANDROID, ("app.apk",), command="{sample}", kind=SampleKind.APK)
+    assert "launch command not used" in G.launch_caveat(j)

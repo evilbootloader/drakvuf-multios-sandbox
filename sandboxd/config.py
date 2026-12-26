@@ -292,6 +292,11 @@ SCREENSHOT_MAX_FRAMES = 750
 #: so far had 5.2 GiB with its frames.
 SCREENSHOT_MAX_BYTES = 1536 * 2**20
 
+#: MiB a submitted ZIP or 7z may unpack to (sandboxd/unpack.py): the platform's limit
+#: for a sample, `MAX_SAMPLE_BYTES`. Dom0 holds it twice for the job, packed
+#: and as the tar the guest gets, and the guest once.
+ARCHIVE_MAX_MIB = 1024
+
 #: MiB the postprocessing child may allocate -- `RLIMIT_DATA`, set by
 #: `sandboxd/postprocessing/__main__.py` before it imports a plugin. 0 removes
 #: the limit. Overridable with `SANDBOXD_POSTPROCESS_MAX_MIB`.

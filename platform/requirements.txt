@@ -835,6 +835,7 @@ pycryptodome==4.2.0 \
     --hash=sha256:f1482a7d9ceed7beadbb0853f83d4d44406a9f9fa8ee596d637618f095869e14 \
     --hash=sha256:f6f30a457bd83a3074747d11bcb95375397a2e9b9a6b9179ab001e0cdd8ed0c5
     # via
+    #   -c sandboxd/requirements.in
     #   -r platform/requirements.in
     #   stream-unzip
     #   stream-zip

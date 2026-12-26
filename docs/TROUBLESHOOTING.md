@@ -1497,6 +1497,18 @@ injection, and fails later for what looks like a different reason.
 
 **Fix.** Read the *first* error, not the last. Use absolute paths for `-r`.
 
+### `injector -c <folder>` starts nothing, with exit 0
+
+**Symptom.** `injector: invalid option -- 'c'` and `Unrecognized option: ?`,
+although its help lists `-c <current_working_dir>`. The exit code is 0, so a
+script goes on.
+
+**Cause.** `injector.cpp` handles `c` and documents it, and its `getopt` string
+does not have it. `drakvuf` takes `-c` as described (Dom0, 2026-12-26).
+
+**Fix.** With `injector`, begin the command with `cd /d "<folder>" &`. sandboxd
+gives a working directory only to `drakvuf` (`guests._launch`).
+
 ### `injector` returns `STATUS:PrematureBreak` and `rc=124`
 
 **Symptom.**
@@ -1878,8 +1890,9 @@ saving it.
 
 ### `drakvuf exited 3`, "the sample was not seen to start", and a blue screen `CRITICAL_PROCESS_DIED`
 
-**Symptom.** About one job in twenty of the display card's template ends within
-seconds of DRAKVUF's start, `completed` and with nothing in it. The last
+**Symptom.** About one job in twenty of the display card's template, and one in
+forty of the plain one, ends within seconds of DRAKVUF's start, `completed` and
+with nothing in it. The last
 screenshots are 640x480 and show the stop code; `trace.stderr` says `Guest … has
 shut down: reboot` and `Process startup failed`; the trace is one line,
 `PrematureBreak`. The next job from the same saved state works.
@@ -1901,10 +1914,13 @@ Measured on Dom0, 2026-12-23, clones of each saved state through `sandboxd`:
 | the same, without the card | 5 of 72 |
 | the same, with 12 s of running before the network step | 1 of 48 |
 | `windows_sandbox`, same load | 0 of 88 |
+| `windows_sandbox`, 2026-12-26, plain jobs and ZIP jobs | 6 of 255 |
 
 So it is **not the card**, and it is not Windows' maintenance either: a state
-saved with that off crashed 3 times in 48. It goes with the saved state, and
-what in it is not known.
+saved with that off crashed 3 times in 48. Until 2026-12-26 it seemed to go with
+the saved state; the last row, the same crash of the same process, says that
+`windows_sandbox` has it too, if less often
+(`verify-launch-command-and-zip.md`, "Guests that died").
 
 **What to do.** Run the job again. KNOWN GAP: `sandboxd` does not do that by
 itself, and reports the job as `completed` with the two notes in the title.
@@ -3965,6 +3981,21 @@ socketmon's `OwnerPID` where there is one. **What no plugin attributed stays**
 — so a job without socketmon still lists everything, and that is not this
 bug. Working tree, 2026-11-12, not deployed. The capture itself is unchanged:
 it is the whole guest's, and so is the TLS key file.
+
+### Every screenshot of an Ubuntu job is black, 640x480
+
+**Symptom.** Jobs complete, and every picture of the screen is black and 640x480
+instead of the desktop. Moving the mouse over VNC brings a locked desktop back.
+
+**Cause.** The template was saved with its screen blanked. GNOME blanks and locks
+it after five minutes without input, and a template is left to age for longer
+than that before `xl save`; the saved state then carries the blank screen into
+every clone (2026-12-26, a template of that day that was not kept).
+
+**Fix.** Look at the template's screen over VNC right before the save, and move
+the mouse until the desktop is there. To change something small in a good
+template, restore its saved state on a snapshot of its disk and change it there,
+rather than booting a new one: `verify-launch-command-and-zip.md`, part A2.
 
 ### The sample did almost nothing in the trace window
 

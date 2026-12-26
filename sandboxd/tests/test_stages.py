@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from sandboxd import api as A  # noqa: E402
+from sandboxd import guests as G  # noqa: E402
 from sandboxd import stages as S  # noqa: E402
 from sandboxd import timing as T  # noqa: E402
 from sandboxd.guests import Interaction, TargetOs, TraceOptions  # noqa: E402
@@ -55,6 +56,9 @@ class FakeLease:
     drop_location: str | None = None
     drop_subdir: str | None = None
     arguments: str | None = None
+    launch_command: str | None = None
+    archive_member: tuple[str, ...] | None = None
+    archive_password: str | None = None
 
 
 @dataclass
@@ -1682,6 +1686,100 @@ def test_the_command_line_reaches_the_trace_as_argv_words(tmp_path):
     i = drakvuf.index("sh")
     assert drakvuf[i + 3:i + 7] == ("-f", "--x", "-f", "y z")
 
+
+
+# --- a launch command, and a ZIP whose files all go to the guest (2026-12-26) -------------
+
+def _zip_run(tmp_path, *, says=(b"OK\n",), member=("app", "run.bin"), upload=None, **lease):
+    """A job whose upload is a ZIP: the unpacking child is run for real, and `says` is what the guest's log holds at each
+    look (None: no such file yet)."""
+    import io
+    import subprocess
+    from sandboxd.proc import Completed
+    if upload is None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in {"app/run.bin": _ELF, "app/lib.so": b"lib", "../up": b"no"}.items():
+                z.writestr(name, data)
+        upload = buf.getvalue()
+    cfg = config(tmp_path)
+    r = runner_ready()
+    looks, seen = iter(says), {}
+
+    def unpack(argv):
+        done = subprocess.run(argv, capture_output=True, text=True, cwd=ROOT, env=r.env)
+        return Completed(argv=argv, returncode=done.returncode, stdout=done.stdout, stderr=done.stderr, duration=0.0)
+
+    def injector(argv):
+        rc = 0
+        if "readfile" in argv:
+            said = next(looks, None)
+            rc = said is None
+            if said is not None:
+                Path(argv[argv.index("-B") + 1]).write_bytes(said)
+        elif "writefile" in argv:
+            seen["sent"] = Path(argv[argv.index("-B") + 1]).read_bytes()
+        return Completed(argv=argv, returncode=int(rc), stdout="", stderr="", duration=0.0)
+
+    r.hook((sys.executable, "-m", "sandboxd.unpack"), unpack)
+    r.hook(("injector",), injector)
+    api = FakeApi(sample_bytes=upload)
+    lease = FakeLease(submitted_filename="sample.zip", sha256=digest(upload), archive_member=member, **lease)
+    cfg.config_dir.mkdir(parents=True, exist_ok=True)
+    cfg.waits = T.Waits(settle=0.0, apk_component_timeout=0.0, apk_component_poll=0.0, unpacked_poll=0.0, unpacked_timeout=1.0)
+    return S.Analysis(api, r, cfg).run(lease, 3), api, r, seen
+
+
+def test_a_zips_files_are_all_there_before_its_sample_starts(tmp_path):
+    import io
+    import tarfile
+    outcome, api, r, seen = _zip_run(tmp_path, says=(None, b"", b"tar: a warning\nOK\n"), archive_password="s3cret")
+    assert outcome.state == "completed", outcome.failure_reason
+    with tarfile.open(fileobj=io.BytesIO(seen["sent"])) as t:
+        assert t.getnames() == ["app/run.bin", "app/lib.so"]
+    order = [next((w for w in ("writefile", "/usr/bin/tar", "readfile", "/usr/bin/rm") if any(w in x for x in a)), None)
+             for a in r.argvs() if a[0] == "injector"]
+    assert order[:6] == ["writefile", "/usr/bin/tar", "readfile", "readfile", "readfile", "/usr/bin/rm"]
+    drakvuf = next(a for a in r.argvs() if a[0] == "drakvuf")
+    folder = f"{G.PATHS[TargetOs.UBUNTU].staging_dir}/app"
+    assert drakvuf[drakvuf.index("-F") - 3:drakvuf.index("-F")] == (folder, "-f", f"{folder}/run.bin")
+    assert "1 file left out: '../up'" in api.completed[0]["notes"]
+    assert not any("s3cret" in x for a in r.argvs() for x in a)
+
+
+def test_a_guest_that_could_not_unpack_runs_nothing(tmp_path):
+    outcome, _, r, _ = _zip_run(tmp_path, says=(b"tar: No space left on device\nFAILED\n",))
+    assert outcome.state == "failed" and "No space left on device" in outcome.failure_reason
+    assert not r.ran(("drakvuf",))
+    outcome, _, r, _ = _zip_run(tmp_path / "b", says=())
+    assert outcome.state == "failed" and not r.ran(("drakvuf",))
+
+
+def _costs_no_clone(run, why):
+    outcome, _, r, _ = run
+    assert outcome.state == "failed" and why in outcome.failure_reason
+    assert not r.ran(("lvcreate",)) and not r.ran(("xl", "restore"))
+
+
+def test_a_zip_that_cannot_be_used_costs_no_clone(tmp_path):
+    _costs_no_clone(_zip_run(tmp_path / "a", member=("nope",)), "'nope' is not in the ZIP")
+    _costs_no_clone(_zip_run(tmp_path / "b", upload=_ELF), "not a ZIP")
+
+
+def test_a_wrong_password_costs_no_clone(tmp_path):
+    from sandboxd.tests.test_unpack import with_aes
+    sealed = with_aes(tmp_path, "infected").read_bytes()
+    _costs_no_clone(_zip_run(tmp_path / "a", upload=sealed, member=("app", "run.exe")), "no password was given")
+    _costs_no_clone(_zip_run(tmp_path / "b", upload=sealed, member=("app", "run.exe"), archive_password="x"), "wrong password")
+
+
+def test_a_launch_command_reaches_the_trace(tmp_path):
+    outcome, _, r, _ = _launch_run(tmp_path, FakeLease(launch_command="X=1 {sample} | cat"))
+    assert outcome.state == "completed", outcome.failure_reason
+    drakvuf = next(a for a in r.argvs() if a[0] == "drakvuf")
+    assert any(a.endswith('X=1 "${1}" | cat') for a in drakvuf)
+    outcome, _, r, _ = _launch_run(tmp_path / "b", FakeLease(launch_command="x", arguments="y"))
+    assert outcome.state == "failed" and "one of the two" in outcome.failure_reason and not r.ran(("lvcreate",))
 
 
 # --- the results directory goes once the store holds it (2026-11-01) -------

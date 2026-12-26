@@ -542,6 +542,10 @@ class GuestPaths:
     `sep` joins a subfolder and the sample's name onto a location.
     `reserved_names` matches folder names the guest cannot create.
 
+    `scratch_dir` is where a ZIP job's archive lands before the guest's own
+    `tar` unpacks it into the drop folder, `rm` what removes it there. `None`
+    is the shell's builtin, as for `mkdir`.
+
     `shell_stays` says whether the shell of a delayed launch goes on as a
     process of its own, with the sample beneath it. True only where there is
     no exec: elsewhere the injected process BECOMES the sample, and everything
@@ -558,12 +562,19 @@ class GuestPaths:
     sep: str = "/"
     reserved_names: re.Pattern | None = None
     shell_stays: bool = False
+    scratch_dir: str = "/tmp"
+    tar: str = "/usr/bin/tar"
+    rm: str | None = "/usr/bin/rm"
 
 
 # Names Windows maps to devices in every directory, with any extension:
 # `mkdir "...\CON"` fails, and a sample cannot be written beneath one.
 _WINDOWS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
                              re.IGNORECASE)
+
+# The wait's own arguments: how the clock tells the launch's PING.EXE from what
+# a launch command starts after it (`sample_start_marker`).
+_WINDOWS_WAIT = f"-n {LAUNCH_DELAY} 127.0.0.1"
 
 _UBUNTU_HOME = f"/home/{config.ANALYSIS_USERNAME}"
 _WINDOWS_HOME = f"C:\\Users\\{config.ANALYSIS_USERNAME}"
@@ -596,7 +607,10 @@ PATHS = {
                                  shell="/system/bin/sh",
                                  locations={DropLocation.TEMP: "/data/local/tmp"},
                                  delay=f"/system/bin/sleep {LAUNCH_DELAY}",
-                                 mkdir="/system/bin/mkdir"),
+                                 mkdir="/system/bin/mkdir",
+                                 # Candidate: no ZIP job has run on this guest
+                                 scratch_dir="/data/local/tmp",
+                                 tar="/system/bin/tar", rm="/system/bin/rm"),
 
     # **`ping`, because `timeout` cannot be used here.** `timeout /t` reads the
     # console to watch for a keypress and aborts with "ERROR: Input redirection
@@ -635,11 +649,14 @@ PATHS = {
             DropLocation.APPDATA: f"{_WINDOWS_HOME}\\AppData\\Roaming",
             DropLocation.PROGRAMDATA: "C:\\ProgramData",
         },
-        delay=f"C:\\Windows\\System32\\PING.EXE -n {LAUNCH_DELAY} 127.0.0.1 >nul",
+        delay=f"C:\\Windows\\System32\\PING.EXE {_WINDOWS_WAIT} >nul",
         splits_arguments=False,
         sep="\\",
         reserved_names=_WINDOWS_DEVICE,
-        shell_stays=True),
+        shell_stays=True,
+        scratch_dir=f"{_WINDOWS_HOME}\\AppData\\Local\\Temp",
+        # bsdtar, in Windows since 10 1803
+        tar="C:\\Windows\\System32\\tar.exe", rm=None),
 }
 
 
@@ -649,6 +666,12 @@ PATHS = {
 # KiB per argv string -- and the Linux words go onto the injected thread's
 # stack (`linux_syscalls.c`), which is the one place a long one could matter.
 MAX_ARGUMENT_BYTES = 1024
+
+# What stands for the sample's path in a launch command.
+SAMPLE_TOKEN = "{sample}"
+
+# Characters of a filled-in Windows launch: cmd.exe takes 8191.
+MAX_CMD_LINE = 8000
 
 # A job's subfolder under its drop location. Bounded so the joined path stays
 # well inside Windows' 260-character MAX_PATH with any location and a long
@@ -717,15 +740,55 @@ class Launch:
     `drop_dir` is the whole guest directory, subfolder included. `subdir` is
     kept as well because a non-empty one is a folder that does not exist yet:
     preconfig makes it before writing the sample (`argv_make_drop_dir`).
+
+    `command` is a shell line that replaces the normal start of the sample
+    (2026-12-26). `file` is the sample's path under `drop_dir` when it is not
+    the submitted filename: the file chosen out of a ZIP.
     """
 
     drop_dir: str
     subdir: tuple[str, ...] = ()
     arguments: str = ""
+    command: str = ""
+    file: tuple[str, ...] = ()
+
+
+def fill_sample(os_: TargetOs, command: str, path: str) -> str:
+    """`command` with the sample's path for each `{sample}`, as one word
+    whatever quotes the submitter put round it.
+
+    **On Linux the path never becomes shell text** (CLAUDE.md): `{sample}`
+    becomes `"${1}"`, and the path is `$1` of the shell that runs the line. cmd.exe
+    has no such thing, so there the path is text between double quotes, and
+    `resolve_launch` refuses one that quotes do not hold.
+    """
+    windows = os_ is TargetOs.WINDOWS
+    inside = {"": f'"{path}"', '"': path} if windows else {
+        "": '"${1}"', '"': "${1}", "'": "'\"${1}\"'"}
+    escape = "^" if windows else "\\"
+    out, quote, at = [], "", 0
+    while at < len(command):
+        if command.startswith(SAMPLE_TOKEN, at):
+            out.append(inside[quote])
+            at += len(SAMPLE_TOKEN)
+            continue
+        c = command[at]
+        if c == escape and quote != ('"' if windows else "'"):
+            out.append(command[at:at + 2])      # what follows opens no quote
+            at += 2
+            continue
+        if c == quote:
+            quote = ""
+        elif not quote and (c == '"' or c == "'" and not windows):
+            quote = c
+        out.append(c)
+        at += 1
+    return "".join(out)
 
 
 def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
-                   arguments: str | None) -> Launch:
+                   arguments: str | None, command: str | None = None,
+                   file: tuple[str, ...] = ()) -> Launch:
     """The job's drop location and command line, checked. Raises ValueError.
 
     Called before a clone exists, so a value no guest can honour costs no VM.
@@ -760,7 +823,25 @@ def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
         # Parsed now so a quote left open fails here, before the clone, and
         # not at trace time with the guest already prepared.
         shlex.split(raw)
-    return Launch(drop_dir=drop_dir, subdir=parts, arguments=raw)
+
+    line = (command or "").strip()
+    if line:
+        if raw:
+            raise ValueError("a launch command replaces the command line: give one of the two")
+        if len(line.encode()) > MAX_ARGUMENT_BYTES:
+            raise ValueError(f"launch command exceeds {MAX_ARGUMENT_BYTES} bytes")
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in line):
+            raise ValueError(f"launch command contains a control character: {line!r}")
+        if os_ is TargetOs.WINDOWS and SAMPLE_TOKEN in line:
+            path = paths.sep.join((drop_dir, *file))
+            if bad := sorted(_CMD_UNSAFE & set(path)):
+                raise ValueError(
+                    f"{SAMPLE_TOKEN} cannot stand for {path!r} in a launch command: cmd.exe "
+                    f"would read its {''.join(bad)!r}. Rename the file, or write its name in "
+                    f"the command yourself")
+            if len(fill_sample(os_, line, path)) > MAX_CMD_LINE:
+                raise ValueError(f"launch command exceeds {MAX_CMD_LINE} characters with the path filled in")
+    return Launch(drop_dir=drop_dir, subdir=parts, arguments=raw, command=line, file=file)
 
 
 # **What makes a staged filename stop being one argument to `cmd.exe /c`.**
@@ -968,6 +1049,9 @@ class Job:
     # after it (sandboxd/samplehooks.py). None is the static list, which is
     # every job before 2026-11-14 and any whose sample could not be read.
     hooks_list: Path | None = None
+    # On Dom0: the tar of a submitted ZIP's files, the sample among them
+    # (sandboxd/unpack.py). None for a job whose upload is the sample itself.
+    archive: Path | None = None
 
     @property
     def drop_dir(self) -> str:
@@ -989,7 +1073,25 @@ class Job:
         `/home/<USER>/Desktop/test` while preconfig staged to
         `/home/carlos/Desktop/test`.
         """
-        return f"{self.drop_dir}{PATHS[self.target_os].sep}{self.submitted_filename}"
+        file = self.launch.file if self.launch else ()
+        return PATHS[self.target_os].sep.join((self.drop_dir, *(file or (self.submitted_filename,))))
+
+    @property
+    def command(self) -> str:
+        return self.launch.command if self.launch else ""
+
+    @property
+    def starts_in(self) -> str | None:
+        """The working directory of the launch, or None for the anchor's own,
+        which is what every plain job has: `C:\\Windows\\System32` or `/`.
+
+        A ZIP's program and a launch command start in the sample's folder, as a
+        double click there would: a shortcut or script in a ZIP names the
+        payload beside it by its bare name, and finds nothing from anywhere
+        else (Dom0 2026-12-26)."""
+        if self.archive is None and not self.command:
+            return None
+        return self.guest_sample.rpartition(PATHS[self.target_os].sep)[0]
 
 
 # --- staging -----------------------------------------------------------------
@@ -1035,6 +1137,65 @@ def argv_make_drop_dir(job: Job) -> list[str]:
                        "-f", "-p", "-f", "--", "-f", job.drop_dir]
     return head + ["-m", "shellexec", "-e", paths.shell,
                    "-f", f'/c mkdir "{job.drop_dir}"']
+
+
+def _scratch(job: Job, suffix: str) -> str:
+    """A work file of the unpacking, named by nothing a sample could look for."""
+    paths = PATHS[job.target_os]
+    return f"{paths.scratch_dir}{paths.sep}{job.job_id[:8]}{suffix}"
+
+
+def argv_deliver_archive(job: Job) -> list[str]:
+    """Push a ZIP job's files into the guest, as the one tar they are in."""
+    return [
+        "injector", "-r", str(job.profile), "-d", str(job.domid),
+        "-i", str(job.injection_pid), "-m", "writefile",
+        "-B", str(job.archive), "-e", _scratch(job, ".tmp"),
+    ]
+
+
+#: The last line of the guest's unpacking, by how it went
+UNPACKED, NOT_UNPACKED = "OK", "FAILED"
+
+
+def argv_unpack(job: Job) -> list[str]:
+    """Make the drop folder, unpack the tar into it, remove the tar, and say how
+    it went in a file that `argv_read_unpacked` brings back: the injection
+    returns when the shell starts, like every `execproc`.
+
+    No name out of the ZIP is in the command. They are in the tar, which only
+    the guest's `tar` reads. On Windows the drop folder is cmd.exe text, for
+    the reason and with the limits `argv_make_drop_dir` gives.
+    """
+    paths = PATHS[job.target_os]
+    tar, log = _scratch(job, ".tmp"), _scratch(job, ".log")
+    head = ["injector", "-r", str(job.profile), "-d", str(job.domid),
+            "-i", str(job.injection_pid)]
+    if job.target_os is TargetOs.WINDOWS:
+        done = " || ".join(f'(del "{tar}" & echo {word}>>"{log}")' for word in (UNPACKED, NOT_UNPACKED))
+        return head + ["-m", "shellexec", "-e", paths.shell, "-f",
+                       f'/c (if not exist "{job.drop_dir}" mkdir "{job.drop_dir}") & '
+                       f'{paths.tar} -xf "{tar}" -C "{job.drop_dir}" >"{log}" 2>&1 && {done}']
+    script = (f'if {paths.mkdir} -p "$2" && {paths.tar} -xf "$1" -C "$2"; '
+              f'then s={UNPACKED}; else s={NOT_UNPACKED}; fi >"$3" 2>&1; '
+              f'{paths.rm} -f "$1"; echo "$s" >>"$3"')
+    return head + ["-m", "execproc", "-e", paths.shell, "-f", "-c", "-f", script,
+                   "-f", "sh", "-f", tar, "-f", job.drop_dir, "-f", log]
+
+
+def argv_read_unpacked(job: Job, dest: Path) -> list[str]:
+    return argv_read_component(job, _scratch(job, ".log"), dest)
+
+
+def argv_remove_unpacked(job: Job) -> list[str]:
+    """Delete the file `argv_unpack` left, before the sample runs and could
+    find it (`argv_remove_handoff` has the reasoning)."""
+    paths, log = PATHS[job.target_os], _scratch(job, ".log")
+    head = ["injector", "-r", str(job.profile), "-d", str(job.domid),
+            "-i", str(job.injection_pid)]
+    if paths.rm is None:
+        return head + ["-m", "shellexec", "-e", paths.shell, "-f", f'/c del "{log}"']
+    return head + ["-m", "execproc", "-e", paths.rm, "-f", "-f", "-f", log]
 
 
 def _ubuntu_netcfg(job: Job, subnet: str) -> str:
@@ -1285,10 +1446,21 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
     JSON would escape is not looked for -- the trace then runs to `-t`."""
     record = _SAMPLE_START.get(job.target_os)
     name = PurePosixPath(job.guest_sample.replace("\\", "/")).name
-    if not job.options.launch_slack or record is None or not name or json.dumps(name) != f'"{name}"':
+    if not job.options.launch_slack or record is None:
         return None
     plugin, method = record
+    if job.command:
+        # Whatever the launch's shell starts first: the command need not name
+        # the sample. `NOT_THE_START` leaves the wait out.
+        return (f'"Plugin":"{plugin}"'.encode(), f'\\\\cmd.exe","Method":"{method}"'.encode())
+    if not name or json.dumps(name) != f'"{name}"':
+        return None
     return (f'"Plugin":"{plugin}"'.encode(), f'"Method":"{method}"'.encode(), name.encode())
+
+
+#: In the records of what the launch's shell starts for itself: its wait, and
+#: its console host where that is not up before the trace
+NOT_THE_START = (_WINDOWS_WAIT.encode(), b"\\conhost.exe")
 
 
 #: The hook list every job of a guest gets: apimon's (and memdump's, rpcmon's)
@@ -1335,7 +1507,8 @@ PROCESS_DUMPS: dict[TargetOs, str] = {
 }
 
 def _linux_launch(paths: GuestPaths, target: str,
-                  words: list[str] | tuple[str, ...] = ()) -> list[str]:
+                  words: list[str] | tuple[str, ...] = (), *,
+                  command: str = "", starts_in: str | None = None) -> list[str]:
     """Wait `LAUNCH_DELAY`, then become the sample.
 
     **The untrusted filename never becomes shell text.** `sh -c '<script>' sh
@@ -1362,8 +1535,22 @@ def _linux_launch(paths: GuestPaths, target: str,
     submitter's `$`, quote or `;` is never parsed by the guest shell either.
     A job with no command line keeps `exec "$1"`, byte for byte the argv the
     Ubuntu evidence was gathered with.
+
+    **`command` is the submitter's own shell line** (2026-12-26), run by this
+    shell after the wait, in `starts_in`. The path is still `$1`, wherever the
+    line has `{sample}` (`fill_sample`). There is no `exec`, because a line may
+    be more than one program: the injected process stays the shell where it is,
+    and it and all it starts are the sample's.
     """
     tail = [x for word in words for x in ("-f", word)]
+    wait = f"{paths.delay}; " if paths.delay else ""
+    if command:
+        line = fill_sample(TargetOs.UBUNTU, command, target)
+        return ["-e", paths.shell, "-f", "-c", "-f", f'{wait}cd -- "$2"; {line}',
+                "-f", "sh", "-f", target, "-f", starts_in]
+    if starts_in:
+        return ["-e", paths.shell, "-f", "-c", "-f", f'{wait}cd -- "$1"; shift; exec "$@"',
+                "-f", "sh", "-f", starts_in, "-f", target] + tail
     if not paths.delay:
         return ["-e", target] + tail
     return ["-e", paths.shell, "-f", "-c",
@@ -1371,8 +1558,8 @@ def _linux_launch(paths: GuestPaths, target: str,
             "-f", "sh", "-f", target] + tail
 
 
-def _windows_launch(paths: GuestPaths, target: str,
-                    arguments: str = "") -> list[str]:
+def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
+                    command: str = "", hand_off: bool = True) -> list[str]:
     """The same wait, through the one shell that cannot take it as an argument.
 
     `shellexec` reaches `ShellExecuteEx` with `-e` as `lpFile` and **only the
@@ -1412,7 +1599,18 @@ def _windows_launch(paths: GuestPaths, target: str,
     text too. One that fails it is passed as `lpParameters` to a direct launch,
     which no shell parses -- byte-exact, but without the delay, and
     `launch_caveat` says so on the job.
+
+    **`command` is the submitter's own cmd.exe line** (2026-12-26): it follows
+    the wait as typed, so `&&`, a pipe and `%TEMP%` do what they do at a prompt.
+
+    **Without `hand_off`, cmd.exe starts the sample itself.** explorer.exe
+    starts what it is handed in `C:\\Windows\\system32`, wherever the hand-off
+    was made (Dom0 2026-12-26), so a shortcut or a script out of a ZIP would
+    not find the file beside it. What that costs is the parent.
     """
+    if command:
+        return ["-e", paths.shell, "-f",
+                f"/c {paths.delay} & {fill_sample(TargetOs.WINDOWS, command, target)}"]
 
     execute_string = target
 
@@ -1444,7 +1642,7 @@ def _windows_launch(paths: GuestPaths, target: str,
     if not paths.delay or unsafe:
         return ["-e", execute_string] + (["-f", arguments] if arguments else [])
 
-    if not arguments and not target.lower().endswith(_CMD_SCRIPTS):
+    if hand_off and not arguments and not target.lower().endswith(_CMD_SCRIPTS):
         return ["-e", paths.shell, "-f",
                 f'/c {paths.delay} & {_EXPLORER} "{execute_string}"']
 
@@ -1464,9 +1662,9 @@ def launch_caveat(job: Job) -> str | None:
     trace contains, and neither fails anything.
     """
     if job.kind is SampleKind.APK:
-        if job.arguments:
-            return ("command line not passed: an APK is started by its "
-                    "launcher activity, which takes none")
+        if job.arguments or job.command:
+            return (f"{'launch command not used' if job.command else 'command line not passed'}: "
+                    "an APK is started by its launcher activity, which takes none")
         return None
     # Read off the argv itself rather than re-deriving the rule, so this
     # cannot disagree with what `argv_trace` actually runs: a guest with a
@@ -1484,8 +1682,14 @@ def _launch(job: Job) -> list[str]:
     """The `-e`/`-f` half of the trace argv for anything that is not an APK."""
     paths = PATHS[job.target_os]
     if job.target_os == TargetOs.WINDOWS:
-        return _windows_launch(paths, job.guest_sample, job.arguments)
-    return _linux_launch(paths, job.guest_sample, shlex.split(job.arguments))
+        argv = _windows_launch(paths, job.guest_sample, job.arguments,
+                               command=job.command, hand_off=job.starts_in is None)
+        # `ShellExecuteEx`'s lpDirectory, so the folder is no shell text.
+        # `drakvuf` takes `-c`; the `injector` of the same tree documents it
+        # and refuses it, with exit 0 (Dom0 2026-12-26).
+        return argv + (["-c", job.starts_in] if job.starts_in else [])
+    return _linux_launch(paths, job.guest_sample, shlex.split(job.arguments),
+                         command=job.command, starts_in=job.starts_in)
 
 # `--wait-stop-plugins`, in seconds: "Wait for plugins to stop before
 # termination loop" (`drakvuf --help`). Without it DRAKVUF asks each plugin to

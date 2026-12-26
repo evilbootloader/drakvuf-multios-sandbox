@@ -197,6 +197,10 @@ The rules, in `cape_plugin/launch.py` (one definition, read by
 5. **A launcher is no source of a control transfer** (§4): what the shell does
    to its child is process creation, sandboxd's doing.
 
+**With a launch command** (2026-12-26) the rules are the same: the shell and its
+wait are `launcher`, and what the command starts is the sample. Seen on Dom0
+that day for `rundll32.exe`, `regsvr32.exe` and a ZIP's `WScript.exe`.
+
 The switch is `skip_launcher` in `CapeConfigSection`
 (`sandboxd/postprocessing/plugins/plugin_base.py`), default on. Off scores
 them as the sample, as before 2026-11-12.

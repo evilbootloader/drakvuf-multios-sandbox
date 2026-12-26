@@ -46,6 +46,11 @@ load-bearing.
           its injection returns before the folder exists; preconfig retries
           the `writefile` until it lands. UNMEASURED (2026-11-01).
 
+  <=120s  an archive's files unpacked in the guest (UNPACKED_TIMEOUT), a CEILING
+          Only for a job whose upload is an archive to unpack. MEASURED 2026-12-26
+          with 1,004 files: 2.2 s on Windows; on Ubuntu 1.3 s, after two
+          injections of 26 and 8 s.
+
     5s    SIGINT -> SIGKILL
           DRAKVUF flushes and detaches its introspection state on SIGINT;
           killing it outright can leave stealth breakpoints written into guest
@@ -128,6 +133,14 @@ APK_COMPONENT_POLL = 2.0
 DROP_DIR_TIMEOUT = 20.0
 DROP_DIR_POLL = 1.0
 
+# How long preconfig waits for the guest to say it has unpacked a ZIP job's
+# files. MEASURED on Dom0 2026-12-26: 1,004 files in 2.2 s on Windows and 1.3 s
+# on Ubuntu. Nearly all of it is for Ubuntu's injections, which this has to
+# hold as well: PID 1 took up to 26 s to be scheduled for one, and a ZIP job
+# makes three more than a plain one (the tar's shell, the read, the removal).
+UNPACKED_TIMEOUT = 120.0
+UNPACKED_POLL = 1.0
+
 # Headroom over the deliberate waits for the injections themselves, none of
 # which is measured -- notably the 12 MB `writefile`. Was an implicit `* 3`
 # multiplier on the sleep, which stopped meaning anything once the sleep became
@@ -165,6 +178,10 @@ COLLECT_BUDGET = 900.0
 # in another, where Windows installs the device again.
 PASSTHROUGH_BUDGET = 120.0
 FETCH_BUDGET = 300.0        # NEW: sample download from the object store
+# Unpacking a submitted ZIP or 7z on Dom0 (sandboxd/unpack.py). The old ZIP cipher is
+# the slow case, 1.6 to 2.2 MiB of compressed data a second (2026-12-26), so
+# this is about a gigabyte of it.
+UNPACK_BUDGET = 600.0
 CLEANUP_BUDGET = 60.0
 
 # The postprocessing child (sandboxd/postprocessing/child.py): one wall-clock
@@ -220,6 +237,8 @@ class Waits:
     apk_component_poll: float = APK_COMPONENT_POLL
     drop_dir_timeout: float = DROP_DIR_TIMEOUT
     drop_dir_poll: float = DROP_DIR_POLL
+    unpacked_timeout: float = UNPACKED_TIMEOUT
+    unpacked_poll: float = UNPACKED_POLL
     kill_grace: float = KILL_GRACE
     # The post-`xl destroy` poll, used by both the clone builder and the
     # startup sweep. Here with the rest because it is the same kind of thing:
@@ -232,7 +251,7 @@ DEFAULT_WAITS = Waits()
 
 def _preconfig_waits(os_: TargetOs, kind: SampleKind,
                      waits: Waits = DEFAULT_WAITS, *,
-                     makes_drop_dir: bool = False) -> float:
+                     makes_drop_dir: bool = False, unpacks: bool = False) -> float:
     """The waits that MUST fit inside the preconfig budget.
 
     **The worst case, not the expected case** -- and that changed on 2026-09-04.
@@ -247,6 +266,8 @@ def _preconfig_waits(os_: TargetOs, kind: SampleKind,
         total += waits.apk_component_timeout
     if makes_drop_dir:
         total += waits.drop_dir_timeout
+    if unpacks:
+        total += waits.unpacked_timeout
     return total
 
 
@@ -268,7 +289,7 @@ def _trace_waits(os_: TargetOs, kind: SampleKind,
 
 def budgets(os_: TargetOs, kind: SampleKind, trace_timeout: int,
             waits: Waits = DEFAULT_WAITS, *,
-            makes_drop_dir: bool = False, launch_slack: int = 0,
+            makes_drop_dir: bool = False, unpacks: bool = False, launch_slack: int = 0,
             stop_wait: float = PLUGIN_STOP_WAIT) -> PhaseBudgets:
     """Phase guards for one job, derived rather than tabulated.
 
@@ -284,7 +305,7 @@ def budgets(os_: TargetOs, kind: SampleKind, trace_timeout: int,
     headroom, so it cannot be under-set by arithmetic.
     """
     preconfig_floor = _preconfig_waits(os_, kind, waits,
-                                       makes_drop_dir=makes_drop_dir)
+                                       makes_drop_dir=makes_drop_dir, unpacks=unpacks)
     # `launch_slack`: what DRAKVUF's `-t` is raised by where the analysis
     # clock starts with the sample (guests.LAUNCH_SLACK)
     trace_floor = _trace_waits(os_, kind, waits) + float(trace_timeout) + float(launch_slack)

@@ -56,8 +56,11 @@
   <dt>Plugins</dt><dd class="mono">{{ job.plugins | join(' ') if job.plugins else 'pipeline defaults' }}</dd>
   {# As submitted; the arguments are the submitter's text, autoescaped. #}
   <dt>Dropped in</dt><dd class="mono filename">{{ drop_dir }}</dd>
+  {% if job.archive_member %}<dt>Started</dt><dd><span class="mono filename">{{ job.archive_member }}</span> <span class="dim">from the archive, with all its files beside it</span></dd>{% endif %}
+  {% if job.launch_command %}<dt>Launched with</dt><dd class="mono filename">{{ job.launch_command }}</dd>{% else %}
   <dt>Arguments</dt>
   <dd>{% if job.arguments %}<span class="mono">{{ job.arguments }}</span>{% else %}<span class="dim">none</span>{% endif %}</dd>
+  {% endif %}
   {% if job.use_gpu %}<dt>Graphics</dt><dd>the analysis host's own card</dd>{% endif %}
   {% if report %}
   <dt>Traced</dt>

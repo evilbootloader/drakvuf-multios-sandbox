@@ -81,6 +81,25 @@
         delay and one that loses it, and a `.ps1` that keeps it.
   - [ ] How long the subfolder took to appear, against the 20 s
         `DROP_DIR_TIMEOUT`.
+- [ ] **Launch command, and a file out of a ZIP or 7z** (2026-12-26) —
+  `sandbox_platform/launch.py`, `ui/static/zip.js`, `sevenzip.js`,
+  `sandboxd/unpack.py`, `sandboxd/sevenzip.py`,
+  `sandboxd/guests.py` (`fill_sample`, `argv_unpack`),
+  `docs/architecture/analysis-pipeline.md`, "A launch command, and a file out of
+  a ZIP or 7z". Evidence and deployment: `verify-launch-command-and-zip.md`.
+  - [x] **Windows**, in clones on Dom0: `rundll32` and `regsvr32` on a DLL; an
+        EXE, a `.js` and a `.bat` out of an encrypted ZIP, each finding the DLL
+        or EXE beside it.
+  - [x] **Ubuntu**, the same: a script called `a $(id) run.sh` out of a ZIP, with
+        arguments and with a launch command.
+  - [x] **7-Zip on Windows**: a `.7z` with a password, unpacked and started by a
+        launch command.
+  - [ ] **7-Zip on Ubuntu**: `p7zip-full` is in `make ubuntu_analysis_vm`; the
+        image of 2026-11-20 was built before that and has no `7z`.
+  - [ ] **Android**: a native ELF out of a ZIP, and one with a launch command.
+        Not possible on 2026-12-26: Dom0 has no `state/android_sandbox.bak`.
+  - [ ] Deployed: migration 0020, `pycryptodome` in Dom0's virtualenv, one ZIP
+        submitted through the form.
 - [ ] **Results deleted from Dom0 after upload** (2026-11-01) —
   `stages.Analysis._remove_results`, `SANDBOXD_KEEP_RESULTS`. A completed
   job's directory is gone once `/complete` is accepted; a failed one is kept,

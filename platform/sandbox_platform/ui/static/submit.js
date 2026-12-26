@@ -57,6 +57,95 @@
                 "Submit it again without one."
     };
 
+    /* A file named .zip or .7z is unpacked in the guest, and one of its files is
+     * started: the names are read here (zip.js, sevenzip.js), because the
+     * platform never opens a sample. The last choice opens the archive itself,
+     * which is all the form could do before 2026-12-26. With more than one file
+     * nothing is chosen beforehand: a guess would be an analysis of the wrong
+     * one. */
+    var archive = document.getElementById("archive-options");
+    var members = document.getElementById("archive-files");
+    var password = document.getElementById("archive-password");
+    var archiveNote = document.getElementById("archive-note");
+    var ITSELF = "itself";      // `data-kind`, never a value: a file may be called anything
+    var encrypted = false;      // any of its files
+    var hidden = false;         // its list of files is encrypted as well, as a 7z's can be
+    var reading = 0, typing;
+
+    function chosenMember() {
+        var picked = archive.hidden ? null : members.selectedOptions[0];
+        return picked && picked.dataset.kind === "file" ? picked.value : null;
+    }
+
+    function option(text, value, kind) {
+        var o = document.createElement("option");
+        o.textContent = text;
+        o.value = value;
+        o.dataset.kind = kind;
+        members.appendChild(o);
+        return o;
+    }
+
+    function askForPassword() {
+        /* All files go to the guest, so one encrypted file is enough */
+        password.required = chosenMember() !== null && encrypted;
+        document.getElementById("archive-password-row").hidden = !password.required && !hidden;
+    }
+
+    async function readArchive() {
+        var mine = ++reading;
+        var file = form.querySelector('input[type="file"]').files[0];
+        var kind = file && /\.(zip|7z)$/i.exec(file.name);
+        var files = [], problem = "", locked = false;
+        /* Before the wait, so that nothing can be sent until it is listed */
+        archive.hidden = !kind;
+        members.required = !archive.hidden;
+        members.textContent = archiveNote.textContent = "";
+        encrypted = false;
+        if (kind) {
+            try {
+                /* Named here, so that a page without them can still send any other file */
+                var reader = kind[1].toLowerCase() === "zip" ? sandboxZip : sandboxSevenZip;
+                files = await reader.list(file, password.value);
+            } catch (err) {
+                locked = Boolean(err.password);
+                problem = err.message + (locked ? "" : " It can only be sent to be opened as it is.");
+            }
+            if (mine !== reading) { return; }       // another file or password came meanwhile
+        }
+        hidden = locked || hidden && files.length > 0;
+        encrypted = hidden || files.some(function (f) { return f.encrypted; });
+        if (kind) {
+            if (locked) {
+                option("The files are listed once the password fits", "", "none");
+            } else if (files.length > 1) {
+                option("Choose the file to start…", "", "none");
+            }
+            files.forEach(function (f) {
+                option(f.name + " (" + f.size.toLocaleString("en") + " bytes)", f.name, "file");
+            });
+            option("None: open the archive itself, not unpacked", ITSELF, "itself");
+            archiveNote.textContent = problem || (files.length === 1 ? "The file is" : "All " + files.length + " files are") +
+                " unpacked into the drop folder, with their folders, and the one you choose is started there.";
+        }
+        askForPassword();
+        preview();
+    }
+    function newFile() {
+        password.value = "";
+        hidden = false;
+        readArchive();
+    }
+    form.addEventListener("change", function (event) {
+        if (event.target.type === "file") { newFile(); }
+    });
+    members.addEventListener("change", askForPassword);
+    password.addEventListener("input", function () {
+        clearTimeout(typing);
+        if (hidden) { typing = setTimeout(readArchive, 300); }
+    });
+    newFile();      // a reloaded page may come with its file still chosen
+
     /* "Runs as <path> <arguments>": what the guest will be asked to run,
      * redrawn as the form changes. Display only -- the host builds the real
      * path from the location's key -- and textContent only, because the file
@@ -79,10 +168,22 @@
             });
         }
         var picked = form.querySelector('input[type="file"]').files[0];
-        parts.push(picked ? picked.name : "<file name>");
+        var member = chosenMember();
+        parts = parts.concat(member ? member.split("/") : [picked ? picked.name : "<file name>"]);
         var args = box.querySelector("[data-launch-arguments]");
+        var command = box.querySelector("[data-launch-command]");
+        var line = command ? command.value.trim() : "";
+        /* One of the two: the command replaces the start the arguments go to */
+        if (args) { args.disabled = line !== ""; }
         var tail = args && args.value.trim() ? " " + args.value.trim() : "";
-        out.textContent = parts.join(sep) + tail;
+        out.textContent = line ? line.split("{sample}").join('"' + parts.join(sep) + '"') : parts.join(sep) + tail;
+        /* These two start in the sample's folder, everything else where the
+         * guest's own shell starts it */
+        var folder = box.querySelector("[data-launch-folder]");
+        if (folder) {
+            folder.hidden = !line && !member;
+            folder.querySelector("code").textContent = parts.slice(0, -1).join(sep);
+        }
     }
     form.addEventListener("input", preview);
     form.addEventListener("change", preview);
@@ -129,7 +230,17 @@
             if (dropSubdir && dropSubdir.value.trim()) {
                 payload.drop_subdir = dropSubdir.value;
             }
-            if (args && args.value.trim()) { payload.arguments = args.value; }
+            var command = form.querySelector('input[name="launch_command"]');
+            if (command && command.value.trim()) {
+                payload.launch_command = command.value;
+            } else if (args && args.value.trim()) {
+                payload.arguments = args.value;
+            }
+            var member = chosenMember();
+            if (member !== null) {
+                payload.archive_member = member;
+                if (encrypted) { payload.archive_password = password.value; }
+            }
             /* Only on the form of a guest that can have it, so its absence is
              * not an unticked box: nothing is sent and the default applies. */
             if (form.querySelector('input[name="use_gpu"]:checked')) {

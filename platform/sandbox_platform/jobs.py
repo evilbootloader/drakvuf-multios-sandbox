@@ -70,6 +70,11 @@ class Lease:
     sample_key: str | None = None
     # Give its clone the host's display card (0017)
     use_gpu: bool = False
+    # A shell line in place of the normal start, and the file of the archive
+    # that was uploaded to start, with the archive's password (0020)
+    launch_command: str | None = None
+    archive_member: str | None = None
+    archive_password: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,9 @@ def claim(
                 second_run_of=row["second_run_of"],
                 sample_key=row["sample_key"],
                 use_gpu=row["use_gpu"],
+                launch_command=row["launch_command"],
+                archive_member=row["archive_member"],
+                archive_password=row["archive_password"],
             )
 
         # Zero rows is ambiguous -- empty queue, or head does not fit -- so

@@ -127,6 +127,15 @@ def test_a_finished_job_with_hints_spawns_its_second_run(client, conn, put_objec
     assert httpx.get(lease["hints_url"]).content == HINTS
 
 
+def test_a_second_run_starts_the_same_file_of_the_zip_the_same_way(client, conn, put_object, worker_headers):
+    asked = {"launch_command": "{sample} | cat", "archive_member": "a/run", "archive_password": "s3cret"}
+    first = finished(client, conn, put_object, worker_headers, **asked)
+    second = client.post(f"/api/v1/jobs/{first['job_id']}/second-run").json()
+    lease = client.post("/api/v1/worker/claim", headers=worker_headers, json={
+        "free_mib": 8192, "free_vlans": 6, "free_slots": 2}).json()
+    assert lease["job_id"] == second["job_id"] and {k: lease[k] for k in asked} == asked
+
+
 def test_a_second_run_of_a_second_run_runs_the_same_object(client, conn, put_object, worker_headers):
     first = finished(client, conn, put_object, worker_headers)
     second = client.post(f"/api/v1/jobs/{first['job_id']}/second-run").json()
