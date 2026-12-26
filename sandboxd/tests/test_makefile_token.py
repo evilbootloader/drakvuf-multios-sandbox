@@ -8,6 +8,7 @@ here, with a stub for ssh and xl and another directory for /etc/sandboxd.
 """
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import shutil
@@ -19,6 +20,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
 TOKEN = secrets.token_urlsafe(32)
+#: What the recipe and this test call besides the two stubs
+TOOLS = ("awk", "cat", "cut", "env", "grep", "install", "rm", "sed", "sh", "touch")
 
 
 def recipe(etc: Path, cfg: Path) -> str:
@@ -47,13 +50,19 @@ def deploy(tmp_path):
                              'printf "Name ID Mem\\nDomain-0 0 8192\\n"\n')
     for stub in bin_.iterdir():
         stub.chmod(0o755)
+    if not os.access(bin_ / "ssh", os.X_OK):
+        pytest.skip("no file in the temporary directory can be run here (noexec): set TMPDIR")
+    # Nothing else on PATH: until 2026-12-26 /usr/bin came after the stubs, and where these cannot be run (noexec) the
+    # shell went on to the real ssh, with the command that rotates the worker's token
+    for tool in TOOLS:
+        (bin_ / tool).symlink_to(shutil.which(tool))
 
     def run(printed: str) -> tuple:
         """(the recipe's result, the environment a root shell gets from the file it left)"""
         (tmp_path / "printed").write_text(printed)
-        env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path)}
-        done = subprocess.run(["bash", "-c", recipe(etc, cfg)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
-        sourced = subprocess.run(["bash", "-c", f"set -a; . {etc}/sandboxd.env; env"], cwd=tmp_path, env=env,
+        env = {"PATH": str(bin_), "HOME": str(tmp_path)}
+        done = subprocess.run([shutil.which("bash"), "-c", recipe(etc, cfg)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+        sourced = subprocess.run([shutil.which("bash"), "-c", f"set -a; . {etc}/sandboxd.env; env"], cwd=tmp_path, env=env,
                                  capture_output=True, text=True, timeout=60).stdout
         return done, dict(line.split("=", 1) for line in sourced.splitlines() if "=" in line)
     run.marker, run.old = tmp_path / "marker", etc / "sandboxd.env"
