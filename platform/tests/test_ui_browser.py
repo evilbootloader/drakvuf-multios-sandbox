@@ -570,6 +570,13 @@ def test_a_launch_command_replaces_the_arguments(strict_page, server):
     assert strict_page.fired == [], strict_page.fired
 
 
+def test_the_form_sends_whose_rights_the_sample_has(strict_page, server):
+    _pick(strict_page, server, "s.exe", b"MZ")
+    strict_page.select_option('select[name="run_as"]', "admin")
+    assert _sent(strict_page)["run_as"] == "admin"
+    assert strict_page.fired == [], strict_page.fired
+
+
 # --- the form, driven as a person drives it --------------------------------
 
 def test_searching_with_every_filter_on_any_works(strict_page, server, seed):

@@ -48,6 +48,28 @@
            placeholder="{{ launch.command_example }}">
   </label>
 
+  {# No control where there is no choice: Android's shell is root #}
+  {% if launch.run_as | length > 1 %}
+  <label>
+    Run the sample as
+    <select name="run_as">
+    {% for who in launch.run_as %}
+      <option value="{{ who.key }}"{% if loop.first %} selected{% endif %}>{{ who.label }}</option>
+    {% endfor %}
+    </select>
+  </label>
+  <p class="note">
+    {% if os == 'windows' %}
+    As administrator is what “Run as administrator” gives: the same user on the
+    same desktop, with full rights and no prompt. It is not SYSTEM.
+    {% else %}
+    Without root the sample has the user's own rights and desktop session, as
+    when that user starts it: use it for what steals from a user's files or
+    tries to become root.
+    {% endif %}
+  </p>
+  {% endif %}
+
   {# Windows only: no other guest has a driver for it. Shown when a host has
      one, and says when it is taken, because the job then waits. #}
   {% if gpu.offered and os == 'windows' %}

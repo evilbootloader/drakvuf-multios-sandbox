@@ -61,6 +61,7 @@
   <dt>Arguments</dt>
   <dd>{% if job.arguments %}<span class="mono">{{ job.arguments }}</span>{% else %}<span class="dim">none</span>{% endif %}</dd>
   {% endif %}
+  <dt>Run as</dt><dd>{{ run_as }}</dd>
   {% if job.use_gpu %}<dt>Graphics</dt><dd>the analysis host's own card</dd>{% endif %}
   {% if report %}
   <dt>Traced</dt>

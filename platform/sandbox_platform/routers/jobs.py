@@ -283,6 +283,8 @@ class CreateJobRequest(BaseModel):
     # `repr=False`: a model that is logged must not carry it along.
     archive_password: str | None = Field(default=None, repr=False,
                                          max_length=launch.MAX_ARCHIVE_PASSWORD)
+    # Whose rights the sample starts with. Absent is the guest's default.
+    run_as: launch.RunAs | None = None
 
     @model_validator(mode="after")
     def _exit_suits_the_mode(self) -> CreateJobRequest:
@@ -337,6 +339,8 @@ class CreateJobRequest(BaseModel):
             self.target_os, self.launch_command, self.archive_member or self.filename) or None
         if self.launch_command and self.arguments:
             raise ValueError("a launch command replaces the command line: give one of the two")
+        launch.check_run_as(self.target_os, self.run_as, self.archive_member or self.filename,
+                            self.arguments, self.launch_command)
         return self
 
 
@@ -430,6 +434,8 @@ class JobDetail(JobSummary):
     # An archive's password is not here: `archive_password` is for the host alone.
     launch_command: str | None
     archive_member: str | None
+    # None: the guest's default, which is what the job ran with
+    run_as: str | None
 
     # The finished job this one runs again (`second_run`), or None; and
     # whether THIS job can be run again: it completed, and left the lines its
@@ -695,8 +701,8 @@ def create_job(req: CreateJobRequest,
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,
                               state, owner, egress_mode, egress_exit, plugins, timeout, disable_sysret, key_prefix,
                               drop_location, drop_subdir, arguments, second_pass, use_gpu,
-                              launch_command, archive_member, archive_password)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              launch_command, archive_member, archive_password, run_as)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (job_id, req.target_os.value, req.filename, req.size_bytes,
@@ -704,7 +710,8 @@ def create_job(req: CreateJobRequest,
              req.timeout, req.disable_sysret, key_prefix,
              req.drop_location.value if req.drop_location else None,
              req.drop_subdir, req.arguments, req.second_pass, req.use_gpu,
-             req.launch_command, req.archive_member, req.archive_password),
+             req.launch_command, req.archive_member, req.archive_password,
+             req.run_as.value if req.run_as else None),
         )
         job_id = cur.fetchone()[0]
 
@@ -982,7 +989,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "      jobs.failure_stage, jobs.failure_reason, jobs.attempt, jobs.cancel_requested, "
             "      jobs.interacted, jobs.egress_mode, jobs.egress_exit, jobs.egress_applied, jobs.visibility, jobs.manifest, "
             "      jobs.plugins::text[], jobs.drop_location, jobs.drop_subdir, jobs.arguments, jobs.second_run_of, "
-            "      jobs.timeout, jobs.use_gpu, jobs.launch_command, jobs.archive_member, "
+            "      jobs.timeout, jobs.use_gpu, jobs.launch_command, jobs.archive_member, jobs.run_as, "
             "      jobs.malscore, jobs.malstatus, "
             # COALESCE, because since DRAFT-061 an identity provisioned by
             # `resolve_tenant` carries its address in `access_subject` and
@@ -1054,7 +1061,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "interacted",
             "egress_mode", "egress_exit", "egress_applied", "visibility",
             "drop_location", "drop_subdir", "arguments", "malscore", "malstatus",
-            "second_run_of", "timeout", "use_gpu", "launch_command", "archive_member",
+            "second_run_of", "timeout", "use_gpu", "launch_command", "archive_member", "run_as",
         )},
         waiting_for_gpu=waiting_for_gpu,
         second_run_available=(row["state"] == JobState.COMPLETED.value
@@ -1513,7 +1520,7 @@ def second_run(job_id: Annotated[UUID, Path()],
             "SELECT state, target_os, submitted_filename, size_bytes, sha256, key_prefix,"
             "       manifest, egress_mode, egress_exit, plugins::text[] AS plugins, timeout,"
             "       disable_sysret, drop_location, drop_subdir, arguments, sample_key, use_gpu,"
-            "       launch_command, archive_member, archive_password"
+            "       launch_command, archive_member, archive_password, run_as"
             "  FROM jobs WHERE id = %s AND owner = %s", (job_id, owner))
         first = cur.fetchone()
         if first is None:
@@ -1549,9 +1556,9 @@ def second_run(job_id: Annotated[UUID, Path()],
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,
                               state, owner, egress_mode, egress_exit, plugins, timeout, disable_sysret, key_prefix,
                               drop_location, drop_subdir, arguments, second_run_of, sample_key, use_gpu,
-                              launch_command, archive_member, archive_password)
+                              launch_command, archive_member, archive_password, run_as)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::plugins[], %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s)
+                    %s, %s, %s, %s)
             """,
             (new_id, first["target_os"], first["submitted_filename"], first["size_bytes"],
              JobState.RECEIVED.value, owner, first["egress_mode"], first["egress_exit"],
@@ -1559,7 +1566,7 @@ def second_run(job_id: Annotated[UUID, Path()],
              first["disable_sysret"], key_prefix,
              first["drop_location"], first["drop_subdir"], first["arguments"], job_id, sample,
              first["use_gpu"], first["launch_command"], first["archive_member"],
-             first["archive_password"]),
+             first["archive_password"], first["run_as"]),
         )
     # The same admission an upload gets: the copy is hashed and typed again,
     # and capacity and the exit are checked as they are today, not as they

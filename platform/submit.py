@@ -249,6 +249,11 @@ def main() -> int:
                          "and start this file of it")
     ap.add_argument("--archive-password", metavar="TEXT",
                     help="the archive's password, when it has one")
+    ap.add_argument("--run-as", choices=["user", "admin"],
+                    help="whose rights the sample starts with: the desktop's "
+                         "user, or root on Ubuntu and 'Run as administrator' on "
+                         "Windows. Default: the guest's own -- admin on Ubuntu "
+                         "and Android, user on Windows")
     ap.add_argument("--gpu", action="store_const", const=True,
                     help="give the guest the analysis host's display card "
                          "(Windows only; waits while another VM has it)")
@@ -274,7 +279,8 @@ def main() -> int:
                        arguments=args.arguments, use_gpu=args.gpu,
                        launch_command=args.launch_command,
                        archive_member=args.archive_member,
-                       archive_password=args.archive_password)
+                       archive_password=args.archive_password,
+                       run_as=args.run_as)
     job_id = created["job_id"]
     print(f"created {job_id} for {args.file.name} ({real} bytes)")
 

@@ -236,6 +236,8 @@
             } else if (args && args.value.trim()) {
                 payload.arguments = args.value;
             }
+            var runAs = form.querySelector('select[name="run_as"]');
+            if (runAs) { payload.run_as = runAs.value; }
             var member = chosenMember();
             if (member !== null) {
                 payload.archive_member = member;

@@ -100,6 +100,19 @@
         Not possible on 2026-12-26: Dom0 has no `state/android_sandbox.bak`.
   - [ ] Deployed: migration 0020, `pycryptodome` in Dom0's virtualenv, one ZIP
         submitted through the form.
+- [ ] **Whose rights the sample starts with** (2026-12-26) —
+  `sandbox_platform/launch.py` (`RUN_AS`), `sandboxd/guests.py` (`RunAs`,
+  `GuestPaths.prepare`), `docs/architecture/analysis-pipeline.md`, "Whose rights
+  the sample starts with". Evidence and deployment: `verify-run-as.md`.
+  - [x] **Ubuntu**, in clones on Dom0: a script as the user, plain, in a
+        subfolder, out of a ZIP and with a launch command.
+  - [x] **Ubuntu's root finds the display**, by default: a GTK and an X11
+        window on the screenshots, 15 of 15 jobs with the display.
+  - [x] **Windows**, the same: an EXE as administrator, plain, with arguments,
+        with a launch command, and a script out of a ZIP.
+  - [ ] **Android**: only root, as before. Whether it can offer another was not
+        looked at.
+  - [ ] Deployed: migration 0021, one job of each kind through the form.
 - [ ] **Results deleted from Dom0 after upload** (2026-11-01) —
   `stages.Analysis._remove_results`, `SANDBOXD_KEEP_RESULTS`. A completed
   job's directory is gone once `/complete` is accepted; a failed one is kept,

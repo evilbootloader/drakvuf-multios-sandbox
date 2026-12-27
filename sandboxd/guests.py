@@ -508,6 +508,18 @@ class DropLocation(str, Enum):
     PROGRAMDATA = "programdata"
 
 
+class RunAs(str, Enum):
+    """Whose rights the sample starts with, when the job says (2026-12-26).
+
+    `ADMIN` is root on Linux, and on Windows the desktop's user as "Run as
+    administrator" makes them: not SYSTEM. The platform's copy of what each
+    guest offers is `launch.RUN_AS`; `test_guests.py` pins that they agree.
+    """
+
+    USER = "user"
+    ADMIN = "admin"
+
+
 @dataclass(frozen=True)
 class GuestPaths:
     """Where a sample lands inside the guest, per OS.
@@ -550,6 +562,22 @@ class GuestPaths:
     process of its own, with the sample beneath it. True only where there is
     no exec: elsewhere the injected process BECOMES the sample, and everything
     it is or starts later is the sample's (cape_plugin/launch.py).
+
+    `run_as` is what a job may choose there, the guest's default first: what
+    the injection anchor is, and so what every job got before there was a
+    choice. How the other one is reached differs, and neither needs an anchor
+    of its own (stages.Config.injection_pids has what was measured):
+
+    * `become_user`, where the anchor is root: the argv that turns root into
+      the desktop's user and then becomes the program after it.
+    * `elevate`, where it is not: the verb `ShellExecuteEx` starts the launch
+      with.
+
+    `prepare` is what each of them needs done with full rights first. It goes
+    before the network step's own text, so it ends in `& `, and so that none of
+    it is done by the launch, where it would read as the sample's. On Linux `$1`
+    is the sample. `session` is the shell text with which the launch takes up the
+    environment that left.
     """
 
     staging_dir: str
@@ -565,6 +593,11 @@ class GuestPaths:
     scratch_dir: str = "/tmp"
     tar: str = "/usr/bin/tar"
     rm: str | None = "/usr/bin/rm"
+    run_as: tuple[RunAs, ...] = (RunAs.ADMIN,)
+    become_user: tuple[str, ...] = ()
+    elevate: str | None = None
+    prepare: dict[RunAs, str] = field(default_factory=dict)
+    session: dict[RunAs, str] = field(default_factory=dict)
 
 
 # Names Windows maps to devices in every directory, with any extension:
@@ -579,6 +612,42 @@ _WINDOWS_WAIT = f"-n {LAUNCH_DELAY} 127.0.0.1"
 _UBUNTU_HOME = f"/home/{config.ANALYSIS_USERNAME}"
 _WINDOWS_HOME = f"C:\\Users\\{config.ANALYSIS_USERNAME}"
 
+# util-linux's, an essential package. It execs, so the injected PID stays the
+# sample's.
+_SETPRIV = ("/usr/bin/setpriv", "--reuid", config.ANALYSIS_USERNAME, "--regid", config.ANALYSIS_USERNAME,
+            "--init-groups", "--reset-env")
+# Between `prepare` and `session` on Ubuntu: a pipe, which is gone as soon as it
+# is read, so before the sample starts.
+_SESSION_PIPE = "/run/session-environment"
+# What root needs to open a window on the user's desktop, and no more: its HOME,
+# PATH and name stay root's. `sudo` in a terminal leaves a program much the same.
+_DISPLAY = "DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR"
+
+
+def _leave_session(only: str = "") -> str:
+    """Ubuntu's `prepare`: what the user's own systemd hands to a program of the
+    desktop (the display, the session bus, the locale), into the pipe.
+
+    The injected process has none of it, being PID 1's child: a sample with a
+    window ended with "cannot open display", one that looks for the clipboard or
+    the keyring found no desktop (Dom0 2026-12-26). Asked of systemd and not
+    written here, because the name of the XAUTHORITY file is another in each
+    saved state. The launch waits on the pipe, so the asking has a limit: a
+    manager that does not answer costs the sample the variables, not the run.
+    `only` is a pattern of names.
+    """
+    ask = (f"/usr/bin/timeout 5 {' '.join(_SETPRIV)} /usr/bin/env "
+           f"XDG_RUNTIME_DIR=/run/user/$(/usr/bin/id -u {config.ANALYSIS_USERNAME}) "
+           f"/usr/bin/systemctl --user show-environment")
+    if only:
+        ask += f" | /usr/bin/grep -E '^({only})='"
+    return (f"/usr/bin/mkfifo -m 644 {_SESSION_PIPE}; {{ e=$({ask}); "
+            f"printf '%s\\n' \"$e\" >{_SESSION_PIPE}; /usr/bin/rm -f {_SESSION_PIPE}; }} & ")
+
+
+# systemctl writes it as shell text
+_TAKE_SESSION = f"[ -p {_SESSION_PIPE} ] && {{ set -a; . {_SESSION_PIPE}; set +a; }}; "
+
 PATHS = {
     # `/tmp` is not noexec on the golden image's root filesystem, and the
     # injection anchor is PID 1, so `writefile` writes as root wherever it is
@@ -592,7 +661,18 @@ PATHS = {
                                     DropLocation.TEMP: "/tmp",
                                 },
                                 delay=f"/usr/bin/sleep {LAUNCH_DELAY}",
-                                mkdir="/usr/bin/mkdir"),
+                                mkdir="/usr/bin/mkdir",
+                                run_as=(RunAs.ADMIN, RunAs.USER),
+                                become_user=_SETPRIV,
+                                prepare={
+                                    RunAs.ADMIN: _leave_session(_DISPLAY),
+                                    # `writefile` made the file root's, and in a sticky
+                                    # /tmp the sample could not even delete itself
+                                    RunAs.USER: (f"/usr/bin/chown {config.ANALYSIS_USERNAME}:{config.ANALYSIS_USERNAME} "
+                                                 f'-- "$1"; {_leave_session()}'),
+                                },
+                                # PID 1's umask is 0, Ubuntu's users have 002
+                                session={RunAs.ADMIN: _TAKE_SESSION, RunAs.USER: f"umask 002; {_TAKE_SESSION}"}),
     # /system/bin/sh, not /usr/bin/sh: the Ubuntu path does not exist here. No
     # sudo and no `su -c` either -- the guest is already root and ships
     # neither. All three measured by DRAFT-013.
@@ -656,7 +736,15 @@ PATHS = {
         shell_stays=True,
         scratch_dir=f"{_WINDOWS_HOME}\\AppData\\Local\\Temp",
         # bsdtar, in Windows since 10 1803
-        tar="C:\\Windows\\System32\\tar.exe", rm=None),
+        tar="C:\\Windows\\System32\\tar.exe", rm=None,
+        run_as=(RunAs.USER, RunAs.ADMIN),
+        elevate="runas",
+        # The consent prompt, which nobody is there to answer. AppInfo reads the
+        # value at each elevation. It stays 0 in that clone: putting back the
+        # 5 of a fresh Windows would need a command after the launch, in the
+        # trace and in the sample's parent.
+        prepare={RunAs.ADMIN: "C:\\Windows\\System32\\reg.exe add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion"
+                              "\\Policies\\System /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f >nul & "}),
 }
 
 
@@ -743,7 +831,8 @@ class Launch:
 
     `command` is a shell line that replaces the normal start of the sample
     (2026-12-26). `file` is the sample's path under `drop_dir` when it is not
-    the submitted filename: the file chosen out of a ZIP.
+    the submitted filename: the file chosen out of a ZIP. `run_as` None is the
+    guest's default.
     """
 
     drop_dir: str
@@ -751,6 +840,7 @@ class Launch:
     arguments: str = ""
     command: str = ""
     file: tuple[str, ...] = ()
+    run_as: RunAs | None = None
 
 
 def fill_sample(os_: TargetOs, command: str, path: str) -> str:
@@ -788,7 +878,7 @@ def fill_sample(os_: TargetOs, command: str, path: str) -> str:
 
 def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
                    arguments: str | None, command: str | None = None,
-                   file: tuple[str, ...] = ()) -> Launch:
+                   file: tuple[str, ...] = (), run_as: str | None = None) -> Launch:
     """The job's drop location and command line, checked. Raises ValueError.
 
     Called before a clone exists, so a value no guest can honour costs no VM.
@@ -813,6 +903,13 @@ def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
 
     parts = split_subdir(os_, subdir)
     drop_dir = paths.sep.join((base, *parts))
+
+    if run_as is not None:
+        try:
+            run_as = paths.run_as[paths.run_as.index(run_as)]
+        except ValueError:
+            raise ValueError(f"running the sample as {run_as!r} is not offered on {os_.value}; "
+                             f"it offers {[r.value for r in paths.run_as]}") from None
 
     raw = (arguments or "").strip()
     if len(raw.encode()) > MAX_ARGUMENT_BYTES:
@@ -839,9 +936,20 @@ def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
                     f"{SAMPLE_TOKEN} cannot stand for {path!r} in a launch command: cmd.exe "
                     f"would read its {''.join(bad)!r}. Rename the file, or write its name in "
                     f"the command yourself")
-            if len(fill_sample(os_, line, path)) > MAX_CMD_LINE:
+            # As administrator the folder is in the line once more (`_windows_launch`, `cd`)
+            if len(fill_sample(os_, line, path)) + (len(path) if run_as is RunAs.ADMIN else 0) > MAX_CMD_LINE:
                 raise ValueError(f"launch command exceeds {MAX_CMD_LINE} characters with the path filled in")
-    return Launch(drop_dir=drop_dir, subdir=parts, arguments=raw, command=line, file=file)
+    if paths.elevate and run_as is RunAs.ADMIN and file:
+        # What cmd.exe is given to read: for a command the folder it starts in,
+        # else all of it, unless the file can do without cmd.exe
+        text = (paths.sep.join((drop_dir, *file[:-1])) if line
+                else "" if file[-1].lower().endswith(_ELEVATES_ITSELF) else paths.sep.join((drop_dir, *file)) + raw)
+        if bad := sorted(_CMD_UNSAFE & set(text)):
+            raise ValueError(
+                f"{file[-1]!r} cannot be started as administrator: its path or its command line has "
+                f"{''.join(bad)!r}, which cmd.exe would read, and Windows elevates only a program "
+                f"directly. Rename it, or change the command line")
+    return Launch(drop_dir=drop_dir, subdir=parts, arguments=raw, command=line, file=file, run_as=run_as)
 
 
 # **What makes a staged filename stop being one argument to `cmd.exe /c`.**
@@ -863,6 +971,12 @@ def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
 # two that actually escape the quoting. The rest are rejected anyway: reviewing
 # this should not require knowing that.
 _CMD_UNSAFE = frozenset('"%&<>|^!')
+
+# What `ShellExecuteEx` starts elevated by itself, for a launch that cannot go
+# through cmd.exe: the types with a `runas` verb, and a script given to
+# powershell.exe. A document or a .js has none, and the call fails
+# (Dom0 2026-12-26).
+_ELEVATES_ITSELF = (".exe", ".com", ".bat", ".cmd", ".ps1")
 
 # Windows PowerShell 5.1, which every Windows 10 and 11 ships at this path.
 # Absolute for the reason the `PATHS` rows give: the injected process inherits
@@ -1081,6 +1195,31 @@ class Job:
         return self.launch.command if self.launch else ""
 
     @property
+    def run_as(self) -> RunAs:
+        return (self.launch and self.launch.run_as) or PATHS[self.target_os].run_as[0]
+
+    @property
+    def switches(self) -> bool:
+        """Whether the sample's rights are not those of the injection anchor."""
+        return self.run_as is not PATHS[self.target_os].run_as[0]
+
+    @property
+    def become_user(self) -> tuple[str, ...]:
+        return PATHS[self.target_os].become_user if self.switches else ()
+
+    @property
+    def elevate(self) -> str | None:
+        return PATHS[self.target_os].elevate if self.switches else None
+
+    @property
+    def prepare(self) -> str:
+        return PATHS[self.target_os].prepare.get(self.run_as, "")
+
+    @property
+    def session(self) -> str:
+        return PATHS[self.target_os].session.get(self.run_as, "")
+
+    @property
     def starts_in(self) -> str | None:
         """The working directory of the launch, or None for the anchor's own,
         which is what every plain job has: `C:\\Windows\\System32` or `/`.
@@ -1088,8 +1227,9 @@ class Job:
         A ZIP's program and a launch command start in the sample's folder, as a
         double click there would: a shortcut or script in a ZIP names the
         payload beside it by its bare name, and finds nothing from anywhere
-        else (Dom0 2026-12-26)."""
-        if self.archive is None and not self.command:
+        else (Dom0 2026-12-26). So does what runs as the user under a root
+        anchor, whose `/` that user cannot write to."""
+        if self.archive is None and not self.command and not self.become_user:
             return None
         return self.guest_sample.rpartition(PATHS[self.target_os].sep)[0]
 
@@ -1110,6 +1250,11 @@ def argv_deliver(job: Job) -> list[str]:
         "-B", str(job.sample_path),
         "-e", job.guest_sample,
     ]
+
+
+def _execproc(*argv: str) -> list[str]:
+    """`argv` as a Linux injection starts it."""
+    return ["-m", "execproc", "-e", argv[0], *(x for word in argv[1:] for x in ("-f", word))]
 
 
 def argv_make_drop_dir(job: Job) -> list[str]:
@@ -1133,8 +1278,7 @@ def argv_make_drop_dir(job: Job) -> list[str]:
     head = ["injector", "-r", str(job.profile), "-d", str(job.domid),
             "-i", str(job.injection_pid)]
     if paths.mkdir is not None:
-        return head + ["-m", "execproc", "-e", paths.mkdir,
-                       "-f", "-p", "-f", "--", "-f", job.drop_dir]
+        return head + _execproc(*job.become_user, paths.mkdir, "-p", "--", job.drop_dir)
     return head + ["-m", "shellexec", "-e", paths.shell,
                    "-f", f'/c mkdir "{job.drop_dir}"']
 
@@ -1166,6 +1310,10 @@ def argv_unpack(job: Job) -> list[str]:
     No name out of the ZIP is in the command. They are in the tar, which only
     the guest's `tar` reads. On Windows the drop folder is cmd.exe text, for
     the reason and with the limits `argv_make_drop_dir` gives.
+
+    For a job that runs as the user, the user unpacks: `tar` gives the files
+    to whoever runs it. The tar is root's, in a sticky directory, so that
+    one is left for `argv_remove_unpacked`.
     """
     paths = PATHS[job.target_os]
     tar, log = _scratch(job, ".tmp"), _scratch(job, ".log")
@@ -1179,8 +1327,7 @@ def argv_unpack(job: Job) -> list[str]:
     script = (f'if {paths.mkdir} -p "$2" && {paths.tar} -xf "$1" -C "$2"; '
               f'then s={UNPACKED}; else s={NOT_UNPACKED}; fi >"$3" 2>&1; '
               f'{paths.rm} -f "$1"; echo "$s" >>"$3"')
-    return head + ["-m", "execproc", "-e", paths.shell, "-f", "-c", "-f", script,
-                   "-f", "sh", "-f", tar, "-f", job.drop_dir, "-f", log]
+    return head + _execproc(*job.become_user, paths.shell, "-c", script, "sh", tar, job.drop_dir, log)
 
 
 def argv_read_unpacked(job: Job, dest: Path) -> list[str]:
@@ -1195,7 +1342,8 @@ def argv_remove_unpacked(job: Job) -> list[str]:
             "-i", str(job.injection_pid)]
     if paths.rm is None:
         return head + ["-m", "shellexec", "-e", paths.shell, "-f", f'/c del "{log}"']
-    return head + ["-m", "execproc", "-e", paths.rm, "-f", "-f", "-f", log]
+    left = (_scratch(job, ".tmp"),) if job.become_user else ()
+    return head + _execproc(paths.rm, "-f", log, *left)
 
 
 def _ubuntu_netcfg(job: Job, subnet: str) -> str:
@@ -1286,7 +1434,7 @@ def _android_netcfg(job: Job, subnet: str) -> str:
 def _windows_netcfg(job: Job, subnet: str) -> str:
     paths = PATHS[TargetOs.WINDOWS]
     return (
-        f"netsh interface ip set address name=Ethernet static {subnet}.{job.vlan}.2 255.255.255.0 {subnet}.{job.vlan}.1 && netsh interface ip set dns name=Ethernet static {paths.nameserver} validate=no"
+        f"{job.prepare}netsh interface ip set address name=Ethernet static {subnet}.{job.vlan}.2 255.255.255.0 {subnet}.{job.vlan}.1 && netsh interface ip set dns name=Ethernet static {paths.nameserver} validate=no"
         )
 
 
@@ -1316,11 +1464,13 @@ def argv_configure_network(job: Job, subnet: str = "172.16") -> list[str]:
             "-e", PATHS[TargetOs.ANDROID].shell, "-f", "-c", "-f", script,
         ]
     elif job.target_os == TargetOs.UBUNTU:
-        script = (_ubuntu_netcfg(job, subnet))
+        script = job.prepare + _ubuntu_netcfg(job, subnet)
         return [
             "injector", "-r", str(job.profile), "-d", str(job.domid),
             "-i", str(job.injection_pid), "-m", "execproc",
             "-e", PATHS[TargetOs.UBUNTU].shell, "-f", "-c", "-f", script,
+            # A name is never shell text, so the sample is `$1`
+            *(("-f", "sh", "-f", job.guest_sample) if job.prepare else ()),
         ]
     elif job.target_os == TargetOs.WINDOWS:
         # From services.exe, with `createproc`: SYSTEM, so `netsh` gets the
@@ -1508,7 +1658,8 @@ PROCESS_DUMPS: dict[TargetOs, str] = {
 
 def _linux_launch(paths: GuestPaths, target: str,
                   words: list[str] | tuple[str, ...] = (), *,
-                  command: str = "", starts_in: str | None = None) -> list[str]:
+                  command: str = "", starts_in: str | None = None,
+                  session: str = "", become_user: tuple[str, ...] = ()) -> list[str]:
     """Wait `LAUNCH_DELAY`, then become the sample.
 
     **The untrusted filename never becomes shell text.** `sh -c '<script>' sh
@@ -1533,17 +1684,26 @@ def _linux_launch(paths: GuestPaths, target: str,
     **A job's command line arrives as more positional parameters**, one `-f`
     per word, and `exec "$@"` hands them on as the sample's own argv. So a
     submitter's `$`, quote or `;` is never parsed by the guest shell either.
-    A job with no command line keeps `exec "$1"`, byte for byte the argv the
-    Ubuntu evidence was gathered with.
+    A job with no command line keeps `exec "$1"`.
 
     **`command` is the submitter's own shell line** (2026-12-26), run by this
     shell after the wait, in `starts_in`. The path is still `$1`, wherever the
     line has `{sample}` (`fill_sample`). There is no `exec`, because a line may
     be more than one program: the injected process stays the shell where it is,
     and it and all it starts are the sample's.
+
+    **`session` goes before the wait** (2026-12-26), in the shell itself: it
+    starts no process, so nothing of it is in the report.
+
+    **`become_user` goes before all that** (2026-12-26): the injected process
+    is root for one exec, and its shell, the wait and the sample are the
+    user's, in the same PID.
     """
+    if become_user:
+        plain = _linux_launch(paths, target, words, command=command, starts_in=starts_in, session=session)
+        return _execproc(*become_user, *plain[1::2])[2:]
     tail = [x for word in words for x in ("-f", word)]
-    wait = f"{paths.delay}; " if paths.delay else ""
+    wait = f"{session}{paths.delay}; " if paths.delay else ""
     if command:
         line = fill_sample(TargetOs.UBUNTU, command, target)
         return ["-e", paths.shell, "-f", "-c", "-f", f'{wait}cd -- "$2"; {line}',
@@ -1554,12 +1714,12 @@ def _linux_launch(paths: GuestPaths, target: str,
     if not paths.delay:
         return ["-e", target] + tail
     return ["-e", paths.shell, "-f", "-c",
-            "-f", f'{paths.delay}; exec "{"$@" if words else "$1"}"',
+            "-f", f'{wait}exec "{"$@" if words else "$1"}"',
             "-f", "sh", "-f", target] + tail
 
 
 def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
-                    command: str = "", hand_off: bool = True) -> list[str]:
+                    command: str = "", hand_off: bool = True, cd: str | None = None) -> list[str]:
     """The same wait, through the one shell that cannot take it as an argument.
 
     `shellexec` reaches `ShellExecuteEx` with `-e` as `lpFile` and **only the
@@ -1606,11 +1766,18 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
     **Without `hand_off`, cmd.exe starts the sample itself.** explorer.exe
     starts what it is handed in `C:\\Windows\\system32`, wherever the hand-off
     was made (Dom0 2026-12-26), so a shortcut or a script out of a ZIP would
-    not find the file beside it. What that costs is the parent.
+    not find the file beside it. What that costs is the parent. The same for
+    a job that runs as administrator: the running shell is not elevated, and
+    what it is handed is not either.
+
+    **`cd` is the folder cmd.exe goes to first**, for that same job: with the
+    verb `runas` Windows ignores `lpDirectory` and starts everything in
+    `System32` (Dom0 2026-12-26). `resolve_launch` has checked it.
     """
+    there = f'cd /d "{cd}" & ' if cd else ""
     if command:
         return ["-e", paths.shell, "-f",
-                f"/c {paths.delay} & {fill_sample(TargetOs.WINDOWS, command, target)}"]
+                f"/c {paths.delay} & {there}{fill_sample(TargetOs.WINDOWS, command, target)}"]
 
     execute_string = target
 
@@ -1636,7 +1803,7 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
             "-e",
             paths.shell,
             "-f",
-            f"/c {paths.delay} & {_POWERSHELL} {ps_args}",
+            f"/c {paths.delay} & {there}{_POWERSHELL} {ps_args}",
         ]
 
     if not paths.delay or unsafe:
@@ -1650,7 +1817,7 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
         "-e",
         paths.shell,
         "-f",
-        f'/c {paths.delay} & "{execute_string}"'
+        f'/c {paths.delay} & {there}"{execute_string}"'
         + (f" {arguments}" if arguments else ""),
     ]
 
@@ -1668,13 +1835,15 @@ def launch_caveat(job: Job) -> str | None:
         return None
     # Read off the argv itself rather than re-deriving the rule, so this
     # cannot disagree with what `argv_trace` actually runs: a guest with a
-    # delay runs it through its shell, and anything else skipped it.
+    # delay runs it through its shell, and anything else skipped it. What
+    # drops root goes before that shell, one word to an option.
     paths = PATHS[job.target_os]
-    if paths.delay and _launch(job)[1] != paths.shell:
+    if paths.delay and _launch(job)[1 + 2 * len(job.become_user)] != paths.shell:
         return (f"started without the {LAUNCH_DELAY}s launch delay: the "
                 f"command it would have run through {paths.shell} contains "
                 f"one of {''.join(sorted(_CMD_UNSAFE))}, so the sample's "
-                f"first seconds may precede the plugins")
+                f"first seconds may precede the plugins"
+                + (", and in System32 instead of its own folder" if job.elevate and job.starts_in else ""))
     return None
 
 
@@ -1682,6 +1851,9 @@ def _launch(job: Job) -> list[str]:
     """The `-e`/`-f` half of the trace argv for anything that is not an APK."""
     paths = PATHS[job.target_os]
     if job.target_os == TargetOs.WINDOWS:
+        if job.elevate:
+            return _windows_launch(paths, job.guest_sample, job.arguments, command=job.command,
+                                   hand_off=False, cd=job.starts_in) + ["-V", job.elevate]
         argv = _windows_launch(paths, job.guest_sample, job.arguments,
                                command=job.command, hand_off=job.starts_in is None)
         # `ShellExecuteEx`'s lpDirectory, so the folder is no shell text.
@@ -1689,7 +1861,7 @@ def _launch(job: Job) -> list[str]:
         # and refuses it, with exit 0 (Dom0 2026-12-26).
         return argv + (["-c", job.starts_in] if job.starts_in else [])
     return _linux_launch(paths, job.guest_sample, shlex.split(job.arguments),
-                         command=job.command, starts_in=job.starts_in)
+                         command=job.command, starts_in=job.starts_in, session=job.session, become_user=job.become_user)
 
 # `--wait-stop-plugins`, in seconds: "Wait for plugins to stop before
 # termination loop" (`drakvuf --help`). Without it DRAKVUF asks each plugin to

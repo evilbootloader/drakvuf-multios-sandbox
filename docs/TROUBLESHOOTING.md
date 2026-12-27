@@ -2984,10 +2984,36 @@ resolution *and* reachability where `getent hosts` proved only the former.
 
 **The cost, accepted 2026-08-29:** `execproc` inherits the anchor's credentials,
 so **Ubuntu samples now execute as root** and privilege-escalation behaviour is
-no longer observable. To get unprivileged samples back, drop privilege at exec
-in the Ubuntu trace argv (`setpriv --reuid=<guest user>`, now
-`sandboxd/guests.py`) and leave preconfig as root. Android pays nothing here —
-its anchor was already root.
+no longer observable **by default**. Since 2026-12-26 a job can choose to run
+as the user: PID 1 stays the anchor and `setpriv` drops root at the launch
+(`docs/architecture/analysis-pipeline.md`, "Whose rights the sample starts
+with"). Android pays nothing here — its anchor was already root.
+
+### An injection into a process of the Ubuntu desktop's user takes a minute, or fails
+
+**Symptom.** `injector -i <pid>` with a process of the user waits 40 to 60 s, or
+ends after about 90 s with `STATUS:PrematureBreak Process startup failed`.
+
+**Cause.** The injector takes over a thread when it next runs, and an idle
+desktop's processes hardly do. Measured on Dom0 2026-12-26: `gnome-shell` up to
+49 s, `gsd-color` and `tracker-miner-fs-3` 38 to 61 s, `systemd --user` never.
+PID 1 waits up to 26 s.
+
+**Fix.** Inject into PID 1 and drop root there: `-e /usr/bin/setpriv -f --reuid
+-f <user> -f --regid -f <user> -f --init-groups -f --reset-env -f <program>`.
+
+### `-V runas` fails on a script or document
+
+**Symptom.** `injector -m shellexec -V runas -e C:\…\x.js` ends after 40 s with
+`PrematureBreak`; the same file starts without `-V`.
+
+**Cause.** `runas` is a verb of the file type, and only programs and batch files
+have it (Dom0, 2026-12-26).
+
+**Fix.** Elevate `cmd.exe /c "<file>"`, as sandboxd does. And turn the consent
+prompt off first, from `services.exe`: `reg.exe add
+HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v
+ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f`.
 
 *Sources: the anchor blocks in `automation/pipeline-ubuntu.env` and
 `automation/pipeline-android.env`, both deleted 2026-09-15. The surviving
@@ -3981,6 +4007,32 @@ socketmon's `OwnerPID` where there is one. **What no plugin attributed stays**
 — so a job without socketmon still lists everything, and that is not this
 bug. Working tree, 2026-11-12, not deployed. The capture itself is unchanged:
 it is the whole guest's, and so is the TLS key file.
+
+### Screenshots stop in the middle of a job: "the console closed the connection"
+
+**Symptom.** `screenshots.json` is `partial`, "N of M ticks have no frame", and every
+missed one has that reason. The frames before it are good.
+
+**Cause.** Someone opened the clone's VNC port with `remote-viewer`. It asks for the
+display for itself, and QEMU then turns away every other client, sandboxd's
+screenshots included, until it leaves. Five jobs on Dom0 on 2026-12-26 stopped this
+way while the operator watched them; it was not reproduced apart from that.
+
+**Fix.** Do not open the port directly during a job whose screenshots matter.
+
+### An Ubuntu sample with a window shows none: "cannot open display"
+
+**Symptom.** A GTK or X11 sample ends at once with `cannot open display:` or
+`unable to open display ''`, and the screenshots show an unchanged desktop.
+
+**Cause.** The sample is a child of PID 1, which has no `DISPLAY`, and root was
+started with PID 1's environment until 2026-12-26. Being PID 1's child does not
+prevent a window; not knowing the display does.
+
+**Fix.** In the code since that day, for root and for the user
+(`docs/architecture/analysis-pipeline.md`, "Whose rights the sample starts with").
+Where it is back, the desktop's user has no running `systemd --user` in the saved
+state, or it did not answer in five seconds.
 
 ### Every screenshot of an Ubuntu job is black, 640x480
 

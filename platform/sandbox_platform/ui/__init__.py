@@ -175,6 +175,8 @@ def _launch(os_: TargetOs) -> dict:
         "locations": [{"key": loc.key.value, "label": loc.label,
                        "path": loc.path(user)}
                       for loc in launch.locations_for(os_)],
+        "run_as": [{"key": key.value, "label": launch.run_as_label(os_, key, user)}
+                   for key in launch.RUN_AS[os_]],
         "sep": sep,
         "splits_arguments": launch.SPLITS_ARGUMENTS[os_],
         "cmd_special": " ".join(launch.CMD_SPECIAL),
@@ -507,6 +509,7 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         "drop_dir": launch.drop_dir(job.target_os, job.drop_location,
                                     job.drop_subdir,
                                     settings.analysis_username),
+        "run_as": launch.run_as_label(job.target_os, job.run_as, settings.analysis_username),
         "tabs": tabs,
         # The longest trace a job may ask for, for the second run's control
         "max_timeout": catalogue.MAX_TRACE_TIMEOUT,

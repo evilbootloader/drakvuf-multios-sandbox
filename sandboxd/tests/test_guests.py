@@ -12,10 +12,12 @@ it, by removing every failure a desk check can find first.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 import struct
+import time
 import zipfile
 from pathlib import Path
 
@@ -267,14 +269,15 @@ def test_the_staged_file_needs_no_mode_change(tmp_path):
 # --- network ----------------------------------------------------------------
 
 def test_ubuntu_configures_with_the_ip_chain(tmp_path):
-    script = G.argv_configure_network(job(tmp_path))[-1]
+    argv = G.argv_configure_network(job(tmp_path))
+    script = argv[argv.index("-c") + 2]
 
     assert "ip addr add 172.16.3.2/24 dev eth0" in script
     assert "ip route replace default via 172.16.3.1" in script
     # The link comes up before anything else: on a down link the default
     # route is refused, the `&&` chain stops, and the clone keeps its address
     # with no route and no resolver (the 2026-11-12 image, saved link-down).
-    assert script.startswith("sudo ip link set eth0 up && ")
+    assert script.removeprefix(job(tmp_path).prepare).startswith("sudo ip link set eth0 up && ")
     assert script.index("link set eth0 up") < script.index("route replace default")
     # The symlink to systemd-resolved's stub file goes before the write, or
     # resolved's next rewrite (on any link change) puts 127.0.0.53 back and
@@ -450,6 +453,11 @@ def test_the_traced_window_is_one_execve(tmp_path):
 # A regression here is silent in exactly that way, which is why it is pinned
 # per guest rather than once.
 
+def _session(os_=TargetOs.UBUNTU):
+    """What a launch with the guest's default rights does before its wait."""
+    return G.PATHS[os_].session.get(G.PATHS[os_].run_as[0], "")
+
+
 @pytest.mark.parametrize("os_", [TargetOs.UBUNTU, TargetOs.ANDROID])
 def test_the_sample_waits_for_the_plugins_before_it_runs(tmp_path, os_):
     """The whole chunk, because every element of it is load-bearing: the shell
@@ -460,7 +468,7 @@ def test_the_sample_waits_for_the_plugins_before_it_runs(tmp_path, os_):
     assert launch_chunk(G.argv_trace(job(tmp_path, os_, SampleKind.ELF))) == [
         "-e", paths.shell,
         "-f", "-c",
-        "-f", f'{paths.delay}; exec "$1"',
+        "-f", f'{_session(os_)}{paths.delay}; exec "$1"',
         "-f", "sh",
         "-f", f"{paths.staging_dir}/sample.bin",
     ]
@@ -478,6 +486,8 @@ def test_the_delayed_sample_keeps_the_injected_pid(tmp_path, os_):
     """
     chunk = launch_chunk(G.argv_trace(job(tmp_path, os_, SampleKind.ELF)))
     script = chunk[chunk.index("-c") + 2]
+    assert script.startswith(_session(os_))
+    script = script.removeprefix(_session(os_))
 
     assert 'exec "$1"' in script
     # The forms that would fork instead: a backgrounded launch, or one the
@@ -505,7 +515,7 @@ def test_the_launch_delay_never_splices_the_filename(tmp_path, name):
     assert chunk[-1] == f"/home/user/Desktop/{name}"
     script = chunk[chunk.index("-c") + 2]
     assert name not in script
-    assert script == f'{G.PATHS[TargetOs.UBUNTU].delay}; exec "$1"'
+    assert script == f'{_session()}{G.PATHS[TargetOs.UBUNTU].delay}; exec "$1"'
 
 
 def test_one_number_governs_the_wait_on_every_guest(tmp_path):
@@ -1338,18 +1348,18 @@ def test_linux_arguments_reach_the_sample_as_their_own_argv_elements(tmp_path):
                               "--name 'a b' '$(id)' ';' \"x\\\"y\"")
     argv = G.argv_trace(job(tmp_path, launch=launch))
     i = argv.index("-c")
-    assert argv[i + 2] == f"/usr/bin/sleep {G.LAUNCH_DELAY}; exec \"$@\""
+    assert argv[i + 2] == f"{_session()}/usr/bin/sleep {G.LAUNCH_DELAY}; exec \"$@\""
     assert argv[i + 3:i + 16] == [
         "-f", "sh", "-f", f"/home/{G.config.ANALYSIS_USERNAME}/Desktop/sample.bin",
         "-f", "--name", "-f", "a b", "-f", "$(id)", "-f", ";", "-f"]
     assert argv[i + 16] == 'x"y'
 
 
-def test_no_arguments_keeps_the_evidenced_launch_byte_for_byte(tmp_path):
+def test_an_empty_command_line_is_launched_as_none(tmp_path):
     argv = G.argv_trace(job(tmp_path, launch=G.resolve_launch(
         TargetOs.UBUNTU, None, None, "")))
     assert argv == G.argv_trace(job(tmp_path))
-    assert f'/usr/bin/sleep {G.LAUNCH_DELAY}; exec "$1"' in argv
+    assert f'{_session()}/usr/bin/sleep {G.LAUNCH_DELAY}; exec "$1"' in argv
 
 
 def test_windows_arguments_follow_the_name_inside_the_delayed_command(tmp_path):
@@ -1496,7 +1506,7 @@ def test_a_linux_launch_command_is_run_by_the_shell_that_waits(tmp_path):
     launch = G.resolve_launch(TargetOs.UBUNTU, "temp", "x", None, "A=1 {sample} | cat", ("s.bin",))
     j = job(tmp_path, launch=launch, submitted_filename="s.bin")
     assert _tail(G.argv_trace(j)) == ["-e", "/usr/bin/sh", "-f", "-c", "-f",
-                                      f'/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$2"; A=1 "${{1}}" | cat',
+                                      f'{_session()}/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$2"; A=1 "${{1}}" | cat',
                                       "-f", "sh", "-f", "/tmp/x/s.bin", "-f", "/tmp/x"]
 
 
@@ -1531,6 +1541,162 @@ def test_the_platform_refuses_the_same_launch_commands(command, file, ok):
                 rule()
 
 
+# --- whose rights the sample starts with (2026-12-26) -------------------------
+
+def _as(tmp_path, os_, run_as, filename="sample.bin", *, member=None, **asked):
+    launch = G.resolve_launch(os_, asked.get("location"), asked.get("subdir"), asked.get("arguments"),
+                              asked.get("command"), member or (filename,), run_as)
+    return job(tmp_path, os_, launch=launch, filename=filename,
+               archive=tmp_path / "files.tar" if member else None)
+
+
+def test_the_guests_own_default_is_launched_as_it_always_was(tmp_path):
+    """Asked for by name, too: the form always sends one."""
+    for os_, paths in G.PATHS.items():
+        plain, asked = job(tmp_path, os_), _as(tmp_path, os_, paths.run_as[0].value)
+        for argv in (G.argv_trace, G.argv_configure_network, G.argv_make_drop_dir):
+            assert argv(asked) == argv(plain), (os_, argv.__name__)
+
+
+def test_the_platform_offers_exactly_the_rights_this_host_gives():
+    launch = _platform_launch()
+    for os_, paths in G.PATHS.items():
+        assert list(launch.RUN_AS[launch.TargetOs(os_.value)]) == [r.value for r in paths.run_as], os_
+    assert launch.ELEVATES_ITSELF == G._ELEVATES_ITSELF
+
+
+@pytest.mark.parametrize("os_,run_as", [(TargetOs.ANDROID, "user"), (TargetOs.UBUNTU, "root"), (TargetOs.WINDOWS, "system"),
+                                        (TargetOs.WINDOWS, ""), (TargetOs.UBUNTU, 7)])
+def test_rights_no_guest_can_give_fail_before_the_clone(os_, run_as):
+    """Never the default instead: the report would describe another run."""
+    with pytest.raises(ValueError, match="not offered"):
+        G.resolve_launch(os_, None, None, None, None, ("a",), run_as)
+
+
+@pytest.mark.parametrize("run_as", ["user", "admin"])
+@pytest.mark.parametrize("asked", [{}, {"arguments": "one 'two words' $HOME"}, {"command": "{sample} one 'two words' '$HOME'"}])
+def test_an_ubuntu_launch_finds_the_desktop_and_keeps_every_word(tmp_path, asked, run_as):
+    """The shells of the network step and of the launch really run, together as in the guest. `setpriv` and what else needs
+    root or a desktop are swapped for programs that write down what they were given."""
+    user, name = run_as == "user", "a $(touch pwned) ;b.sh"
+    j = _as(tmp_path, TargetOs.UBUNTU, run_as, name, **asked)
+    drop = tmp_path / "drop $(touch pwned)"
+    drop.mkdir()
+    sample = drop / name
+    sample.write_text('#!/bin/sh\nprintf "%s|" "$PWD" "$HOME" "$PATH" "$DISPLAY" "$XDG_RUNTIME_DIR" "$LANG" "$(umask)" "$0" "$@"\n')
+    sample.chmod(0o755)
+    given = tmp_path / "given"
+    for tool, body in {"setpriv": f'echo "setpriv $1 $2 $3 $4 $5 $6" >>"{given}"; shift 6; exec "$@"', "chown": f'echo "chown $*" >>"{given}"',
+                       "systemctl": 'printf "%s\\n" HOME=/home/x PATH=/usr/bin:/snap/bin DISPLAY=:0 LANG=en NOT_DISPLAY=1; env | grep XDG_RUNTIME_DIR',
+                       "sleep": ":"}.items():
+        (tmp_path / tool).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / tool).chmod(0o755)
+    if not os.access(tmp_path / "sleep", os.X_OK):
+        pytest.skip("this directory does not allow execution")
+
+    def here(words):
+        words = [{j.guest_sample: str(sample), j.drop_dir: str(drop)}.get(w, w) for w in words]
+        for tool in ("setpriv", "chown", "systemctl", "sleep"):
+            words = [w.replace(f"/usr/bin/{tool}", str(tmp_path / tool)) for w in words]
+        return [w.replace(G._SESSION_PIPE, str(tmp_path / "pipe")).replace(f"$(/usr/bin/id -u {G.config.ANALYSIS_USERNAME})", "77")
+                for w in words]
+
+    def launch():
+        return subprocess.run(here(_tail(G.argv_trace(j))[1::2]), cwd="/", env=clean, umask=0, capture_output=True, text=True, timeout=20)
+
+    clean = {"PATH": "/usr/bin:/bin", "HOME": "/"}      # PID 1's; what `--reset-env` does to it the stand-in does not
+    # Never the network step's whole text here: the rest of it reconfigures the machine it runs on
+    network = G.argv_configure_network(j)
+    script = network[network.index("-c") + 2]
+    assert script == j.prepare + G._ubuntu_netcfg(j, "172.16")
+    assert network[-4:] == ["-f", "sh", "-f", j.guest_sample]
+    prepared = subprocess.Popen(here(["/usr/bin/sh", "-c", j.prepare + "wait", "sh", j.guest_sample]), cwd="/", env=clean)
+    until = time.monotonic() + 10
+    while not (tmp_path / "pipe").exists() and time.monotonic() < until:
+        time.sleep(0.01)
+    r = launch()
+    assert prepared.wait(20) == 0 and not (tmp_path / "pipe").exists()
+
+    who = G.config.ANALYSIS_USERNAME
+    asks = f"setpriv --reuid {who} --regid {who} --init-groups --reset-env"
+    # Only the user's job gives the file away and drops root; root's asks the user's systemd, no more
+    assert given.read_text().splitlines() == ([f"chown {who}:{who} -- {sample}", asks, asks] if user else [asks])
+    folder = str(drop) if user or "command" in asked else "/"
+    rest = [str(sample), *(["one", "two words", "$HOME"] if asked else [])]
+    theirs = ["/home/x", "/usr/bin:/snap/bin", ":0", "/run/user/77", "en", "0002"]
+    roots = ["/", "/usr/bin:/bin", ":0", "/run/user/77", "", "0000"]
+    assert r.stdout == "|".join([folder, *(theirs if user else roots), *rest]) + "|", r.stderr
+    assert not any(p.name == "pwned" for p in tmp_path.rglob("*"))
+    assert G.launch_caveat(j) is None       # it waited as every launch does
+    # A step that left no pipe costs the variables only
+    r = launch()
+    assert r.stdout == "|".join([folder, "/", "/usr/bin:/bin", "", "", "", "0002" if user else "0000", *rest]) + "|", r.stderr
+
+
+def test_what_the_users_job_makes_in_the_guest_is_the_users(tmp_path):
+    """Root's folder or root's file is one the sample cannot write to, which a user's own download never is."""
+    setpriv = "/usr/bin/setpriv"
+    j = _as(tmp_path, TargetOs.UBUNTU, "user", member=("app", "run"), subdir="x")
+    for argv in (G.argv_make_drop_dir(j), G.argv_unpack(j)):
+        assert argv[argv.index("-e") + 1] == setpriv, argv
+    # The tar is root's in a sticky /tmp, where the user's own `rm` cannot take it
+    tar = G.argv_deliver_archive(j)[-1]
+    gone = G.argv_remove_unpacked(j)
+    assert gone[gone.index("-e") + 1] == "/usr/bin/rm" and tar in gone
+    # The network step itself stays root's: the address needs it
+    network = G.argv_configure_network(j)
+    assert network[network.index("-e") + 1] == G.PATHS[TargetOs.UBUNTU].shell
+    j = _as(tmp_path, TargetOs.UBUNTU, "admin", member=("app", "run"), subdir="x")
+    assert not any(setpriv in a for a in (G.argv_make_drop_dir(j), G.argv_unpack(j), G.argv_trace(j)))
+
+
+def test_a_windows_job_as_administrator_is_elevated_where_the_user_is(tmp_path):
+    """From explorer.exe with `runas`, never from services.exe: that one is SYSTEM, in a session without a desktop."""
+    j = _as(tmp_path, TargetOs.WINDOWS, "admin", "s.exe")
+    argv, delay = G.argv_trace(j), G.PATHS[TargetOs.WINDOWS].delay
+    assert argv[argv.index("-i") + 1] == "1415" and argv[argv.index("-m") + 1] == "shellexec"
+    # Not handed to the running shell, which is not elevated and would start it as the user
+    assert _tail(argv) == ["-e", "C:\\Windows\\System32\\cmd.exe", "-f", f'/c {delay} & "{j.guest_sample}"', "-V", "runas"]
+    net = G.argv_configure_network(j)
+    line = net[net.index("-e") + 1]
+    assert net[net.index("-i") + 1] == "816"
+    assert line.index("ConsentPromptBehaviorAdmin /t REG_DWORD /d 0") < line.index(">nul & netsh")
+    plain = _as(tmp_path, TargetOs.WINDOWS, "user", "s.exe")
+    assert "-V" not in G.argv_trace(plain) and not any("Consent" in a for a in G.argv_configure_network(plain))
+
+
+def test_a_job_as_administrator_starts_in_its_folder_all_the_same(tmp_path):
+    """With `runas` Windows ignores the folder DRAKVUF's `-c` names, so cmd.exe goes there itself."""
+    delay = G.PATHS[TargetOs.WINDOWS].delay
+    for name, asked, runs in (("go.js", {}, '"{path}"'), ("go.ps1", {}, f'{G._POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File "{{path}}"'),
+                              ("a.dll", {"command": "rundll32 {sample},X"}, 'rundll32 "{path}",X')):
+        j = _as(tmp_path, TargetOs.WINDOWS, "admin", member=("app", name), **asked)
+        folder = j.guest_sample.rpartition("\\")[0]
+        assert folder.endswith("\\app")
+        assert _tail(G.argv_trace(j)) == ["-e", "C:\\Windows\\System32\\cmd.exe", "-f",
+                                          f'/c {delay} & cd /d "{folder}" & ' + runs.format(path=j.guest_sample), "-V", "runas"]
+        assert G.launch_caveat(j) is None
+    # Started without cmd.exe there is nothing to go there with, and the job says so
+    assert "System32 instead" in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "admin", member=("app", "50%.exe")))
+    assert "System32" not in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "admin", "50%.exe")).partition("so the sample")[2]
+    assert "System32" not in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "user", member=("app", "50%.exe"))).partition("so the sample")[2]
+
+
+@pytest.mark.parametrize("name,asked,ok", [
+    ("a&b/x.dll", {"command": "dir"}, False), ("a&b/x.exe", {}, True), ("a b/x.dll", {"command": "dir"}, True),
+    ("50% & x.exe", {}, True), ("50%.ps1", {}, True), ("a.exe", {"arguments": "a|b"}, True),
+    ("50%.js", {}, False), ("a.js", {"arguments": "a|b"}, False), ("a.js", {}, True), ("50%.js", {"command": "dir"}, True)])
+def test_what_windows_cannot_elevate_is_refused_on_both_sides(name, asked, ok):
+    launch = _platform_launch()
+    for rule in (lambda: launch.check_run_as(launch.TargetOs.WINDOWS, launch.RunAs.ADMIN, name, asked.get("arguments"), asked.get("command")),
+                 lambda: G.resolve_launch(TargetOs.WINDOWS, None, None, asked.get("arguments"), asked.get("command"), tuple(name.split("/")), "admin")):
+        if ok:
+            rule()
+        else:
+            with pytest.raises(ValueError, match="as administrator"):
+                rule()
+
+
 def _zip_job(tmp_path, os_, member, command=None, arguments=None, **kw):
     launch = G.resolve_launch(os_, None, "in", arguments, command, member)
     return job(tmp_path, os_, launch=launch, archive=tmp_path / "files.tar", filename=member[-1],
@@ -1546,7 +1712,7 @@ def test_a_program_out_of_a_zip_starts_in_its_own_folder(tmp_path):
     j = _zip_job(tmp_path, TargetOs.UBUNTU, ("app", "run"), arguments="-v 'a b'")
     folder = f"{G.PATHS[TargetOs.UBUNTU].staging_dir}/in/app"
     assert _tail(G.argv_trace(j)) == ["-e", "/usr/bin/sh", "-f", "-c", "-f",
-                                      f'/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$1"; shift; exec "$@"', "-f", "sh",
+                                      f'{_session()}/usr/bin/sleep {G.LAUNCH_DELAY}; cd -- "$1"; shift; exec "$@"', "-f", "sh",
                                       "-f", folder, "-f", f"{folder}/run", "-f", "-v", "-f", "a b"]
 
 

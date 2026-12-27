@@ -593,6 +593,11 @@ def test_a_lease_carries_a_launch_command_and_the_file_of_a_zip():
     assert (got.launch_command, got.archive_member, got.archive_password) == (None, None, None)
 
 
+def test_a_lease_carries_whose_rights_the_sample_has():
+    assert api(ok(_leased(run_as="user"))).claim(free_mib=8192, free_vlans=4, free_slots=2).run_as == "user"
+    assert api(ok(_leased())).claim(free_mib=8192, free_vlans=4, free_slots=2).run_as is None
+
+
 @pytest.mark.parametrize("bad", [{"archive_member": "../../etc/cron.d/x"}, {"archive_member": "/etc/x"}, {"archive_member": 7},
                                  {"archive_member": ""}, {"archive_member": "x", "archive_password": "a\0b"},
                                  {"archive_member": "x", "archive_password": 7}])
@@ -604,6 +609,6 @@ def test_a_lease_whose_zip_fields_are_unusable_fails_that_job(bad):
 
 def test_the_servers_lease_and_ours_name_the_same_launch_fields():
     fields = LeaseResponse.model_fields
-    for name in ("drop_location", "drop_subdir", "arguments", "launch_command", "archive_member", "archive_password"):
+    for name in ("drop_location", "drop_subdir", "arguments", "launch_command", "archive_member", "archive_password", "run_as"):
         assert name in fields
         assert name in Lease.__dataclass_fields__

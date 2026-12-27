@@ -57,6 +57,7 @@ class FakeLease:
     drop_subdir: str | None = None
     arguments: str | None = None
     launch_command: str | None = None
+    run_as: str | None = None
     archive_member: tuple[str, ...] | None = None
     archive_password: str | None = None
 
@@ -1780,6 +1781,15 @@ def test_a_launch_command_reaches_the_trace(tmp_path):
     assert any(a.endswith('X=1 "${1}" | cat') for a in drakvuf)
     outcome, _, r, _ = _launch_run(tmp_path / "b", FakeLease(launch_command="x", arguments="y"))
     assert outcome.state == "failed" and "one of the two" in outcome.failure_reason and not r.ran(("lvcreate",))
+
+
+def test_the_rights_a_job_asks_for_reach_the_trace_or_cost_no_clone(tmp_path):
+    outcome, _, r, _ = _launch_run(tmp_path, FakeLease(run_as="user"))
+    assert outcome.state == "completed", outcome.failure_reason
+    drakvuf = next(a for a in r.argvs() if a[0] == "drakvuf")
+    assert drakvuf[drakvuf.index("-e") + 1] == "/usr/bin/setpriv"
+    outcome, _, r, _ = _launch_run(tmp_path / "b", FakeLease(run_as="system"))
+    assert outcome.state == "failed" and "not offered" in outcome.failure_reason and not r.ran(("lvcreate",))
 
 
 # --- the results directory goes once the store holds it (2026-11-01) -------

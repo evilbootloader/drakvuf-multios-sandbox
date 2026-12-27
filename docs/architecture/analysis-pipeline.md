@@ -422,6 +422,74 @@ A row has a launch command or a command line, never both.
    command does with `cmd.exe`'s own `copy` or `del` is in the call log and not
    scored. On Linux the shell is the injected process and counts.
 
+### Whose rights the sample starts with (2026-12-26)
+
+**Run on Dom0 in disposable clones, on Windows and Ubuntu; not deployed**
+(`verify-run-as.md`). One more submit option, "Run the sample as", stored as
+`user` or `admin` (`jobs.run_as`, `guests.RunAs`). A job that does not choose
+gets the guest's default and is launched as before, but for one thing: root on
+Ubuntu now finds the display (point 3).
+
+| Guest | `user` | `admin` |
+|---|---|---|
+| Ubuntu | the desktop's user, without root: no capabilities, `sudo` asks for a password | **default**: root |
+| Windows | **default**: the desktop's user, medium integrity | the same user with the full token, as "Run as administrator" gives: high integrity, same desktop. Not SYSTEM |
+| Android | not offered: nothing was tried there | **default**: root |
+
+1. **No new injection anchor on either guest.** The rights are changed at the
+   launch, from the anchor every job uses already. Processes that have the
+   wanted rights themselves were measured and are worse:
+
+   | Anchor | Result (Dom0, 2026-12-26) |
+   |---|---|
+   | Ubuntu PID 1, then `setpriv` | 12 injections waited 0.8 to 26 s, as PID 1 always does |
+   | Ubuntu `gnome-shell` | 12 injections waited 0.9 to 49 s; preconfig has 60 s for all of its own |
+   | Ubuntu `gsd-color`, `tracker-miner-fs-3` | 38 to 61 s |
+   | Ubuntu `systemd --user` | never ran: `PrematureBreak` after 90 to 100 s |
+   | Windows `explorer.exe`, verb `runas` | the user's full token on the desktop, 0.7 to 1.5 s |
+   | Windows `services.exe`, the network step's | SYSTEM in session 0: another profile, no desktop, nothing on the screenshots |
+   | Windows `taskhostw.exe` | the full token on the desktop, but it is what a scheduled task happened to leave in that saved state, one of two with that name |
+
+2. **Ubuntu: `setpriv` goes before the usual launch.** It execs, so the injected
+   PID is still the sample's. The sample has the user's groups, `HOME` and
+   `PATH`, and starts in its own folder. The user's own `systemd` is asked for
+   the rest of the environment (display, session bus, locale), so a sample that
+   looks for the clipboard or the keyring finds the desktop. It is no session of
+   its own: `loginuid` is unset and the cgroup is `init.scope`, as for root.
+3. **Ubuntu, root: four variables of that same answer**, `DISPLAY`,
+   `WAYLAND_DISPLAY`, `XAUTHORITY` and `XDG_RUNTIME_DIR`, at the operator's word
+   (2026-12-26). A child of PID 1 has none of them, and a sample with a window
+   ended with "cannot open display". `HOME`, `PATH`, the name and the working
+   directory stay root's, as when a user types `sudo` in a terminal. A desktop
+   that does not answer costs the sample the variables and five seconds.
+4. **Windows: `explorer.exe` asks for elevation (`-V runas`)**, with the consent
+   prompt turned off first (`ConsentPromptBehaviorAdmin` = 0), since nobody is
+   there to answer it. The value stays 0 in that clone and a sample can read it.
+   `cmd.exe` starts the sample itself: handed to the running shell, as a default
+   job's is, it would lose the rights again. So the parent is `cmd.exe`. And with
+   `runas` Windows ignores the working directory it is given, so for an archive
+   or a launch command `cmd.exe` first goes to the sample's folder.
+5. **What needs full rights first is done by the network step** (`GuestPaths.prepare`):
+   the registry value, and on Ubuntu the owner of the user's file and that
+   environment. It costs no injection, and none of it reads as the sample's.
+   The environment goes through a pipe in `/run` that is gone once the launch has
+   read it, five seconds before the sample starts.
+6. **A folder or an archive of a user's job is made by the user**, or the
+   sample could not write beside itself.
+7. **Refused with a 422, and again by sandboxd before a clone exists**: rights
+   the guest does not offer, and on Windows as administrator a file that is not
+   a program (`.js`, a document) whose path or command line has one of
+   `"%&<>|^!`, or a launch command in a folder that has one. Such text cannot go
+   through `cmd.exe`, and Windows has no "run as administrator" for the file
+   itself. A program with such a name is started directly, without the launch
+   delay, as it always was; out of an archive it then starts in `System32`, and
+   the notes say so. **Known false positive**: such a program also gets
+   `injection_rwx`, because Windows' own `apphelp.dll` patches a program elevated
+   that way (Dom0 2026-12-26, not with default rights or through `cmd.exe`).
+
+An older `sandboxd` ignores the field and runs the default without saying so:
+Dom0 is updated before the platform.
+
 ### Clone concurrency: fixed slots today, resource-aware admission needed
 
 Concurrency is currently a fixed count, and that count doubles as the VLAN

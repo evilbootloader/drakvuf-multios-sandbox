@@ -128,7 +128,7 @@ def test_a_finished_job_with_hints_spawns_its_second_run(client, conn, put_objec
 
 
 def test_a_second_run_starts_the_same_file_of_the_zip_the_same_way(client, conn, put_object, worker_headers):
-    asked = {"launch_command": "{sample} | cat", "archive_member": "a/run", "archive_password": "s3cret"}
+    asked = {"launch_command": "{sample} | cat", "archive_member": "a/run", "archive_password": "s3cret", "run_as": "user"}
     first = finished(client, conn, put_object, worker_headers, **asked)
     second = client.post(f"/api/v1/jobs/{first['job_id']}/second-run").json()
     lease = client.post("/api/v1/worker/claim", headers=worker_headers, json={

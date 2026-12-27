@@ -75,6 +75,8 @@ class Lease:
     launch_command: str | None = None
     archive_member: str | None = None
     archive_password: str | None = field(default=None, repr=False)
+    # Whose rights the sample starts with, or None for the guest's default (0021)
+    run_as: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,7 @@ def claim(
                 launch_command=row["launch_command"],
                 archive_member=row["archive_member"],
                 archive_password=row["archive_password"],
+                run_as=row["run_as"],
             )
 
         # Zero rows is ambiguous -- empty queue, or head does not fit -- so

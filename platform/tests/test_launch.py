@@ -121,6 +121,37 @@ def test_the_worker_is_leased_what_was_asked_for(client, worker_headers,
         == ("temp", "a/b", "--x 'y z'")
 
 
+@pytest.mark.parametrize("target_os,asked,kept", [("ubuntu", "user", "user"), ("windows", "admin", "admin"),
+                                                  ("android", "admin", "admin"), ("ubuntu", None, None)])
+def test_whose_rights_the_sample_has_is_stored_leased_and_shown(client, conn, worker_headers, put_object, target_os, asked, kept):
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    sample = b"MZ" + b"\x00" * 62 if target_os == "windows" else ELF
+    r = create(client, target_os, **({"run_as": asked} if asked else {}))
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert client.get(f"/api/v1/jobs/{created['job_id']}").json()["run_as"] == kept
+    put_object(created["upload_fields"]["key"], sample)
+    client.post(f"/api/v1/jobs/{created['job_id']}/uploaded")
+    lease = client.post("/api/v1/worker/claim", headers=worker_headers, json={
+        "free_mib": 8192, "free_vlans": 6, "free_slots": 2}).json()
+    assert (lease["job_id"], lease["run_as"]) == (created["job_id"], kept)
+
+
+@pytest.mark.parametrize("target_os,asked", [
+    ("android", {"run_as": "user"}), ("ubuntu", {"run_as": "root"}), ("windows", {"run_as": "system"}), ("ubuntu", {"run_as": ""}),
+    ("windows", {"run_as": "admin", "filename": "50%.js"}), ("windows", {"run_as": "admin", "archive_member": "a&b/x.js"})])
+def test_rights_no_guest_can_give_are_refused(client, target_os, asked):
+    assert create(client, target_os, **asked).status_code == 422
+
+
+def test_the_form_offers_the_rights_each_guest_has(client):
+    for target_os, first, count in (("ubuntu", "admin", 2), ("windows", "user", 2), ("android", None, 0)):
+        page = client.get(f"/ui/plugins/{target_os}").text
+        block = page.partition('name="run_as"')[2].partition("</select>")[0]
+        assert block.count("<option") == count, target_os
+        assert not first or f'value="{first}" selected' in block
+
+
 # --- a launch command, and a file in a ZIP (2026-12-26) -----------------------
 
 MORE = "launch_command, archive_member, archive_password"
@@ -252,6 +283,13 @@ def test_overview_shows_the_command_and_the_file_it_was_started_with(client, con
     page = client.get(f"/ui/jobs/{_job(conn, launch_command=hostile + ' {sample}', archive_member='a/' + hostile)}").text
     assert str(escape(hostile + " {sample}")) in page and str(escape("a/" + hostile)) in page
     assert hostile not in page and "<dt>Arguments</dt>" not in page
+
+
+def test_overview_says_whose_rights_it_had(client, conn):
+    user = settings.analysis_username
+    for asked, said in ((None, f"{user}, standard rights"), ("admin", f"{user}, as administrator")):
+        page = client.get(f"/ui/jobs/{_job(conn, run_as=asked)}").text
+        assert f"<dt>Run as</dt><dd>{escape(said)}</dd>" in page, asked
 
 
 def test_overview_shows_the_guests_default_when_nothing_was_chosen(client, conn):

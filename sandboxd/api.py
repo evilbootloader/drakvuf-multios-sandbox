@@ -108,6 +108,9 @@ class Lease:
     # A shell line that starts the sample instead of the normal launch
     # (2026-12-26), as typed; checked with the three above.
     launch_command: str | None = None
+    # Whose rights the sample starts with, a `guests.RunAs` value (2026-12-26);
+    # checked with the four above. None is the guest's default.
+    run_as: str | None = None
     # The upload is a ZIP or 7z to unpack: the path in it of the file to start,
     # as its checked parts, and its password (2026-12-26, sandboxd/unpack.py).
     # None: the upload is the sample. Not in the repr, which is what a log prints.
@@ -410,6 +413,7 @@ class WorkerAPI:
                 drop_subdir=body.get("drop_subdir"),
                 arguments=body.get("arguments"),
                 launch_command=body.get("launch_command"),
+                run_as=body.get("run_as"),
                 archive_member=member,
                 archive_password=password,
                 # `is True`: anything else a skewed platform sends is one run

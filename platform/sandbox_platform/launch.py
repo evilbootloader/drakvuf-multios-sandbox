@@ -27,6 +27,9 @@ Two more since 2026-12-26, with the same rule:
   analysis host (`sandboxd/unpack.py`): this service still never opens a
   sample.
 
+And whose rights the sample starts with (`RUN_AS`), also since 2026-12-26: the
+desktop's user, or root on Ubuntu and "Run as administrator" on Windows.
+
 The paths shown are built with `settings.analysis_username`, which the
 Makefile renders into `api.env` from the same `ANALYSIS_VM_USER` it writes into
 `sandboxd/config.py`. **Display only**: if the two ever differ, the form shows
@@ -50,6 +53,22 @@ class DropLocation(StrEnum):
     TEMP = "temp"
     APPDATA = "appdata"
     PROGRAMDATA = "programdata"
+
+
+class RunAs(StrEnum):
+    USER = "user"
+    ADMIN = "admin"
+
+
+#: What each guest offers, its default FIRST: what every job got before there
+#: was a choice. `sandboxd/guests.py` has the same (`GuestPaths.run_as`). The
+#: label is the form's and the job page's; `{user}` is the analysis username.
+RUN_AS: dict[TargetOs, dict[RunAs, str]] = {
+    TargetOs.UBUNTU: {RunAs.ADMIN: "root", RunAs.USER: "{user}, without root"},
+    TargetOs.ANDROID: {RunAs.ADMIN: "root"},
+    TargetOs.WINDOWS: {RunAs.USER: "{user}, standard rights",
+                       RunAs.ADMIN: "{user}, as administrator"},
+}
 
 
 @dataclass(frozen=True)
@@ -114,6 +133,10 @@ _WINDOWS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
 #: (`guests._windows_launch`), and the form says so before submission.
 CMD_SPECIAL = '"%&<>|^!'
 
+#: `guests._ELEVATES_ITSELF`: what Windows starts as administrator without
+#: cmd.exe, which is how a name or command line with one of those must go
+ELEVATES_ITSELF = (".exe", ".com", ".bat", ".cmd", ".ps1")
+
 #: What stands for the sample's path in a launch command
 SAMPLE_TOKEN = "{sample}"
 
@@ -142,6 +165,35 @@ def check_location(os_: TargetOs, key: DropLocation | None) -> None:
             f"drop location {key.value!r} is not offered on {os_.value}; "
             f"choose one of {[k.value for k in offered]}"
         )
+
+
+def check_run_as(os_: TargetOs, run_as: RunAs | None, file: str, arguments: str | None,
+                 command: str | None) -> None:
+    """`file` is the sample's name, or its path in the archive."""
+    if run_as is None:
+        return
+    if run_as not in RUN_AS[os_]:
+        raise ValueError(f"running the sample as {run_as.value!r} is not offered on {os_.value}; "
+                         f"choose one of {[r.value for r in RUN_AS[os_]]}")
+    if os_ is not TargetOs.WINDOWS or run_as is not RunAs.ADMIN:
+        return
+    # What cmd.exe is given to read: for a command the folder it starts in, else
+    # all of it, unless the file can do without cmd.exe
+    text = (file.replace("\\", "/").rpartition("/")[0] if command
+            else "" if file.lower().endswith(ELEVATES_ITSELF) else file + (arguments or ""))
+    if bad := sorted(set(CMD_SPECIAL) & set(text)):
+        raise ValueError(
+            f"{file!r} cannot be started as administrator: its path or its command line has "
+            f"{''.join(bad)!r}, which cmd.exe would read, and Windows elevates only a program "
+            f"directly. Rename it, or change the command line")
+
+
+def run_as_label(os_: TargetOs, run_as: str | None, user: str) -> str:
+    """What a job's sample ran as, for display. None is the guest's default.
+    Never raises, as `drop_dir`."""
+    offered = RUN_AS[os_]
+    label = offered.get(run_as) if run_as else next(iter(offered.values()))
+    return label.format(user=user) if label else f"<{run_as}>"
 
 
 def split_subdir(os_: TargetOs, raw: str | None) -> tuple[str, ...]:

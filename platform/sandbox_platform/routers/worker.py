@@ -216,6 +216,10 @@ class LeaseResponse(BaseModel):
     launch_command: str | None = None
     archive_member: str | None = None
     archive_password: str | None = Field(default=None, repr=False)
+    # Whose rights the sample starts with (`launch.RunAs`); None is the guest's
+    # default. Ignored by a sandboxd from before it, which runs the default and
+    # does not say so: the host is updated before the platform here too.
+    run_as: str | None = None
 
 
 class ReservedResponse(BaseModel):
@@ -460,6 +464,7 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
                 launch_command=last.launch_command,
                 archive_member=last.archive_member,
                 archive_password=last.archive_password,
+                run_as=last.run_as,
             )
 
         if time.monotonic() >= deadline:

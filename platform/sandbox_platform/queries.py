@@ -91,7 +91,7 @@ RETURNING id, target_os, sha256, submitted_filename, required_mib,
           lease_expires_at, attempt, egress_mode, egress_exit, key_prefix,
           plugins::text[], timeout, disable_sysret,
           drop_location, drop_subdir, arguments, second_pass, second_run_of, sample_key,
-          use_gpu, launch_command, archive_member, archive_password
+          use_gpu, launch_command, archive_member, archive_password, run_as
 """
 
 # --------------------------------------------------------------------------

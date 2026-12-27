@@ -205,13 +205,18 @@ The switch is `skip_launcher` in `CapeConfigSection`
 (`sandboxd/postprocessing/plugins/plugin_base.py`), default on. Off scores
 them as the sample, as before 2026-11-12.
 
+**As administrator** (2026-12-26) they are the same too. The consent prompt is
+turned off by the network step, before the trace.
+
 **Linux has no launcher.** The shell `exec`s the sample, so the injected pid
 *is* the sample: `GuestPaths.shell_stays` is false for Ubuntu and Android and no
 process of theirs is ever looked at. It used to rest on "no wait child", which
 the sample can supply. It did not even have to: the launch's own `sleep 5` is
 forked by the process that becomes the sample, so any sample whose last exec was
 a `sh` was left out of its own report (the trace of 2026-12-04, `sleep` PID 3998
-under the sample's 3993).
+under the sample's 3993). A job that runs as the user puts `setpriv` before that
+shell, in the same pid: its `setresuid` and `capset` are in the trace as the
+sample's first calls.
 
 **Unverified:** that every live trace's `conhost.exe` is the shell's child and
 is there before the wait, and that its `PING` command line reads as `guests.py`

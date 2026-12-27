@@ -344,6 +344,26 @@ class Config:
     # The anchor must be schedulable with no guest input -- `nano`, `gedit` and
     # a SIGTTIN-stopped background job are all not -- and it must be root.
     #
+    # **A job that chooses whose rights its sample has (`Lease.run_as`) keeps
+    # these anchors** (2026-12-26). One was looked for, for each guest, and what
+    # was found is worse than changing the rights at the launch
+    # (`GuestPaths.run_as`). Measured on Dom0 against the states saved
+    # 2026-12-26 and 2026-12-23:
+    #
+    # * Ubuntu, as the user. Nothing of the desktop's user wakes by itself often
+    #   enough. An injection into `gnome-shell` waited up to 49 s (12 in one
+    #   clone), into `gsd-color` and `tracker-miner-fs-3` 38 to 61 s, and
+    #   `systemd --user` never ran in 100 s. PID 1, asked in the same way,
+    #   waited up to 26 s, and `setpriv` adds nothing to that. The preconfig
+    #   budget is 60 s for all of its injections.
+    # * Windows, as administrator. `services.exe`, the network step's anchor, is
+    #   SYSTEM in session 0: no desktop, no screenshots of what the sample
+    #   shows, another profile. One process of the desktop had the full token,
+    #   a `taskhostw.exe` that a scheduled task had left there; it took the
+    #   injection, but nothing promises it in the next saved state, and
+    #   `vmi-process-list` cannot tell it from the other one. `explorer.exe` with
+    #   the verb `runas` gives the user's own full token on the desktop.
+    #
     # **Only Ubuntu anchors on PID 1.** systemd, so samples run as root; that
     # cost was accepted deliberately when the Ubuntu path was built, and is
     # accepted still.
@@ -561,7 +581,8 @@ class Analysis:
                 launch = guests.resolve_launch(os_, lease.drop_location,
                                                lease.drop_subdir,
                                                lease.arguments,
-                                               lease.launch_command, member)
+                                               lease.launch_command, member,
+                                               lease.run_as)
                 archive = (self._unpack(lease, os_, upload, sample, beat)
                            if lease.archive_member else None)
                 kind = guests.classify(sample)
