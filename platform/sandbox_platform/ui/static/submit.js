@@ -276,19 +276,19 @@
             } catch (netErr) {
                 /* A cross-origin block surfaces here as a bare "Failed to
                  * fetch" with no detail -- the browser withholds it on
-                 * purpose. That is the trap #37 exists to remove: the upload
-                 * is same-origin in production precisely so this cannot
-                 * happen, and if it does, the routing is wrong rather than
-                 * the network. Say which, because "Failed to fetch" sends
-                 * people looking at the wrong layer for an afternoon. */
+                 * purpose. The upload is same-origin when the page is opened
+                 * at the address uploads are signed for; it is not when the
+                 * page came from the API's own port or by another name. Say
+                 * where to go, because "Failed to fetch" sends people looking
+                 * at the wrong layer for an afternoon. */
                 var target = new URL(created.upload_url).origin;
                 throw new Error(
                     "Could not reach the object store at " + target + ". " +
                     (target === window.location.origin
                         ? "It did not respond."
                         : "It is on a different origin to this page, so the " +
-                          "browser blocked the upload. The store should be " +
-                          "path-routed on this hostname — see runbook step 26."));
+                          "browser blocked the upload. Open the platform at " +
+                          target + " and submit from there."));
             }
             if (!up.ok && up.status !== 204) {
                 /* The store says why in its XML, a full store included; the

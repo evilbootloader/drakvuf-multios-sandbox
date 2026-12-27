@@ -98,7 +98,7 @@ def _client_ip(request: Request) -> str | None:
     limiter outright: send a different value each time and no bucket ever
     reaches its second attempt.
 
-    Behind cloudflared the socket peer is always the tunnel, so every user would
+    Behind the web front or cloudflared the socket peer is always the proxy, so every user would
     share one bucket; `TRUSTED_CLIENT_IP_HEADER` names the header the proxy sets
     instead. Unset means fall back to the peer, which is right in development
     and for a directly-reachable deployment.

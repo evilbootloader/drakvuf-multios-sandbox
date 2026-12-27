@@ -1,0 +1,251 @@
+"""The browser's front door, `automation/web-front.conf`, in a real nginx before the real API and the store's own front.
+
+The submit page uploads straight to the object store, and a browser allows that on the page's own origin only. The API
+and the store are two ports, so two origins; what makes them one is this file, or a Cloudflare tunnel with the same
+rules. Without either the upload is blocked, which is how a platform without Cloudflare failed until 2026-12-27.
+
+Needs an nginx (`NGINX_BIN`, or on PATH). A skipped run leaves the front UNVERIFIED.
+"""
+
+from __future__ import annotations
+
+import http.client
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+from conftest import S3_BUCKET
+from test_server_limits import A, B, certificate, running, world  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[2]
+NGINX = os.environ.get("NGINX_BIN") or shutil.which("nginx") or shutil.which("nginx", path="/usr/sbin")
+pytestmark = pytest.mark.skipif(NGINX is None, reason="no nginx (NGINX_BIN): the web front is UNVERIFIED")
+
+LIMIT = 3
+#: The setting that goes with the front, from the file the deployment gets it from.
+HEADER = re.search(r"^TRUSTED_CLIENT_IP_HEADER=(.*)$", (ROOT / "automation/api.env.example").read_text(), re.M)[1]
+
+
+def _http2() -> bool:
+    """`http2 on;` is nginx 1.25.1's. The deployment has 1.26; an older one here still tests the rest."""
+    version = subprocess.run([NGINX, "-v"], capture_output=True, text=True).stderr
+    return tuple(map(int, re.search(r"nginx/(\d+)\.(\d+)\.(\d+)", version).groups())) >= (1, 25, 1)
+
+
+def _free_ports(n: int) -> list[int]:
+    held = [socket.socket() for _ in range(n)]
+    for s in held:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in held]
+    for s in held:
+        s.close()
+    return ports
+
+
+def _replace(text: str, *pairs: tuple[str, str]) -> str:
+    """Each of them must be there, or the test would run a file that is no longer the deployed one."""
+    for old, new in pairs:
+        assert old in text, old
+        text = text.replace(old, new)
+    return text
+
+
+class Front:
+    def __init__(self, where: Path, certificate: Path, **env):
+        self.plain, self.port, self.store = _free_ports(3)
+        self.origin, self.where = f"https://localhost:{self.port}", where
+        self.certificate, self.env = certificate, env
+
+    def _render(self, api: int) -> None:
+        pair = {"crt": str(self.certificate / "t.crt"), "key": str(self.certificate / "t.pem")}
+        web = _replace((ROOT / "automation/web-front.conf").read_text(),
+                       ("https://@VMIP@:8000", f"https://127.0.0.1:{api}"), ("@VMIP@:443", f"127.0.0.1:{self.port}"),
+                       ("@VMIP@:80", f"127.0.0.1:{self.plain}"), ("127.0.0.1:9000", f"127.0.0.1:{self.store}"),
+                       ("@SANDBOX_WEB@", "localhost"), ("/etc/nginx/tls/web.crt", pair["crt"]),
+                       ("/etc/nginx/tls/web.key", pair["key"]), ("/etc/sandbox_platform/tls/ca.crt", pair["crt"]),
+                       ("/var/log/nginx", str(self.where)))
+        assert "@" not in re.sub(r"#.*", "", web)
+        if not _http2():
+            web = web.replace("http2 on;", "")
+        objects = _replace((ROOT / "platform/garage/objects.conf").read_text(),
+                           ("listen 192.168.1.10:9000 ssl;", ""), ("127.0.0.1:9000", f"127.0.0.1:{self.store}"),
+                           ("127.0.0.1:3900", urlsplit(os.environ["S3_INTERNAL_ENDPOINT"]).netloc),
+                           ("/etc/nginx/tls/objects.crt", pair["crt"]), ("/etc/nginx/tls/objects.key", pair["key"]),
+                           ("/var/log/nginx", str(self.where)))
+        (self.where / "conf.d").mkdir()
+        (self.where / "conf.d/web-front.conf").write_text(web)
+        (self.where / "conf.d/objects.conf").write_text(objects)
+        temp = "".join(f"{kind}_temp_path {self.where}/{kind};\n"
+                       for kind in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+        (self.where / "nginx.conf").write_text(
+            ("user root;\n" if os.geteuid() == 0 else "")
+            + f"daemon off;\npid {self.where}/pid;\nerror_log {self.where}/error.log;\nevents {{}}\n"
+              f"http {{\naccess_log off;\n{temp}include {self.where}/conf.d/*.conf;\n}}\n")
+
+    @contextmanager
+    def running(self):
+        env = {"S3_PUBLIC_ENDPOINT": self.origin, "TRUSTED_CLIENT_IP_HEADER": HEADER, "CONSOLE_ENABLED": "1", **self.env}
+        with running(self.certificate, **env) as self.api:
+            self._render(self.api.port)
+            nginx = subprocess.Popen([NGINX, "-e", self.where / "error.log", "-c", self.where / "nginx.conf"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                for _ in range(100):
+                    if nginx.poll() is not None:
+                        pytest.fail(f"nginx did not start: {nginx.stdout.read().decode()}")
+                    try:
+                        socket.create_connection(("127.0.0.1", self.port), 1).close()
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                yield self
+            finally:
+                nginx.terminate()
+                nginx.wait(10)
+
+    def ask(self, method: str, path: str, **kw) -> httpx.Response:
+        return httpx.request(method, self.origin + path, verify=self.api.context, timeout=20, **kw)
+
+    def raw(self, method: str, path: str) -> tuple[int, str]:
+        """The path as it is spelled here: httpx would tidy it."""
+        c = http.client.HTTPSConnection("localhost", self.port, context=self.api.context, timeout=20)
+        c.request(method, path)
+        r = c.getresponse()
+        return r.status, r.read().decode(errors="replace")
+
+
+@pytest.fixture(scope="module")
+def front(tmp_path_factory, certificate):  # noqa: F811
+    with Front(tmp_path_factory.mktemp("front"), certificate).running() as f:
+        yield f
+
+
+@pytest.fixture
+def analysis_host(world, front):  # noqa: F811
+    """One that takes Ubuntu jobs; registered at the API itself, as Dom0 does."""
+    assert front.api.ask("POST", "/api/v1/worker/register", headers=world[1], json={
+        "total_mib": 12082, "total_vlans": 8, "total_slots": 2,
+        "pipelines": [{"os": "ubuntu", "required_mib": 2198}]}) in (200, 204)
+
+
+# --- one origin -----------------------------------------------------------------------------------------------------
+
+def test_a_sample_is_reserved_uploaded_and_admitted_on_one_origin(front, analysis_host):
+    mine = {"Cookie": front.api.cookie(A), "X-Sandbox-Request": "1"}
+    sample = b"\x7fELF" + os.urandom(3 << 20)       # past every buffer on the way
+    made = front.ask("POST", "/api/v1/jobs", headers=mine, json={
+        "target_os": "ubuntu", "filename": "front.bin", "size_bytes": len(sample), "plugins": ["procmon"], "timeout": 60})
+    assert made.status_code == 201, made.text
+    made = made.json()
+    assert made["upload_url"] == f"{front.origin}/{S3_BUCKET}"
+    up = httpx.post(made["upload_url"], data=made["upload_fields"], files={"file": ("front.bin", sample)},
+                    verify=front.api.context, timeout=30)
+    assert up.status_code in (200, 204), up.text
+    job = front.ask("POST", f"/api/v1/jobs/{made['job_id']}/uploaded", headers=mine).json()
+    assert (job["state"], job["size_bytes"]) == ("queued", len(sample)), job
+
+
+def test_a_browser_submits_without_leaving_the_pages_origin(front, analysis_host, request):
+    pytest.importorskip("pytest_playwright", reason="no playwright: the upload from a browser is UNVERIFIED")
+    context = request.getfixturevalue("browser").new_context(ignore_https_errors=True)
+    name, value = front.api.cookie(A).split("=", 1)
+    context.add_cookies([{"name": name, "value": value, "url": front.origin}])
+    page, asked = context.new_page(), []
+    page.on("request", lambda r: asked.append((r.method, "{0.scheme}://{0.netloc}".format(urlsplit(r.url)), urlsplit(r.url).path)))
+    page.goto(f"{front.origin}/ui/submit")
+    page.set_input_files("input[type=file]", {"name": "front.bin", "mimeType": "application/octet-stream",
+                                              "buffer": b"\x7fELF" + b"\x00" * 60})
+    page.get_by_role("button", name="Submit").click()
+    page.wait_for_url("**/ui/jobs/**", timeout=20000)
+    assert page.locator(".state").first.inner_text() == "queued"
+    assert ("POST", front.origin, f"/{S3_BUCKET}") in asked
+    assert {origin for _, origin, _ in asked} == {front.origin}
+    context.close()
+
+
+def test_every_other_way_in_leads_to_the_one_name(front):
+    assert httpx.get(f"http://127.0.0.1:{front.plain}/ui/jobs?os=ubuntu").headers["location"] == "https://localhost/ui/jobs?os=ubuntu"
+    by_address = httpx.get(f"https://127.0.0.1:{front.port}/ui/submit", verify=front.api.context)
+    assert (by_address.status_code, by_address.headers["location"]) == (302, "https://localhost/ui/submit")
+
+
+def test_more_than_six_job_pages_can_be_open(front):
+    """An event stream each, and HTTP/1.1 is six connections to an origin in a browser."""
+    if not _http2():
+        pytest.skip("this nginx is older than `http2 on;`")
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    context.set_alpn_protocols(["h2", "http/1.1"])
+    with context.wrap_socket(socket.create_connection(("127.0.0.1", front.port)), server_hostname="localhost") as s:
+        assert s.selected_alpn_protocol() == "h2"
+
+
+# --- what stays shut --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["/api/v1/worker", "/api/v1/worker/claim", "/api/v1/%77orker/claim", "//api/v1/worker/claim",
+                                  "/api/v1/worker%2Fclaim", "/api/v1/jobs/../worker/claim", "/api/v1/./worker/claim"])
+def test_the_worker_channel_is_not_reachable_through_it(front, path):
+    status, body = front.raw("POST", path)
+    assert (status, "nginx" in body) == (404, True), body
+    assert front.api.ask("POST", "/api/v1/worker/claim") == 401      # it is there, for the LAN
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", f"/{S3_BUCKET}"), ("GET", f"/{S3_BUCKET}/"), ("GET", f"/{S3_BUCKET}?list-type=2"), ("POST", f"/{S3_BUCKET}?delete"),
+    ("DELETE", f"/{S3_BUCKET}/x"), ("PUT", f"/{S3_BUCKET}/x"), ("POST", f"/{S3_BUCKET}/x?uploads")])
+def test_the_stores_front_refuses_the_same_through_it(front, method, path):
+    status, body = front.raw(method, path)
+    assert (status, "nginx" in body, "<Code>" in body) == (403, True, False), body
+
+
+def test_only_the_bucket_goes_to_the_store(front):
+    assert front.ask("GET", f"/{S3_BUCKET}x").json() == {"detail": "Not Found"}      # the API's own 404
+
+
+# --- who is asking ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("believed", ["192.0.2.1", "127.0.0.1"], ids=["as deployed", "uvicorn believes loopback"])
+def test_each_client_has_login_attempts_of_its_own_and_cannot_name_another(tmp_path, certificate, world, believed):  # noqa: F811
+    with Front(tmp_path, certificate, ATTEMPTS_PER_WINDOW=str(LIMIT), FORWARDED_ALLOW_IPS=believed).running() as front:
+        def ask(source, i):
+            with httpx.Client(transport=httpx.HTTPTransport(verify=front.api.context, local_address=source), timeout=20) as c:
+                forged = f"198.51.100.{i}"
+                return c.post(f"{front.origin}/api/v1/auth/login", json={"email": f"{uuid.uuid4().hex}@example.test", "password": "x"},
+                              headers={"X-Sandbox-Request": "1", HEADER: forged, "X-Forwarded-For": forged}).status_code
+        assert [ask("127.0.0.1", i) for i in range(LIMIT + 2)] == [401] * LIMIT + [429] * 2
+        assert ask("127.0.0.2", 0) == 401
+
+
+# --- what is not one request and one answer ---------------------------------------------------------------------------
+
+def test_an_event_stream_is_not_held_back(front, world):  # noqa: F811
+    with httpx.stream("GET", f"{front.origin}/api/v1/jobs/{world[0][B]}/events", headers={"Cookie": front.api.cookie(B)},
+                      verify=front.api.context, timeout=5) as r:
+        assert '"executing"' in next(r.iter_lines())        # the job goes on, and so does the stream
+
+
+def test_a_console_opens_and_carries_bytes_both_ways(front, world):  # noqa: F811
+    from websockets.sync.client import connect
+    jobs, worker = world
+    here = {"ssl": front.api.context, "open_timeout": 10}
+    console, mine = f"/api/v1/jobs/{jobs[B]}/console", {"Cookie": front.api.cookie(B)}
+    with connect(f"wss://127.0.0.1:{front.api.port}/api/v1/worker/jobs/{jobs[B]}/console", additional_headers=worker, **here) as dom0:
+        assert front.ask("GET", console, headers={
+            **mine, "Origin": "https://elsewhere.example", "Connection": "Upgrade", "Upgrade": "websocket",
+            "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}).status_code == 403
+        with connect(f"wss://localhost:{front.port}{console}", additional_headers=mine, origin=front.origin, **here) as viewer:
+            assert isinstance(dom0.recv(10), str)       # somebody is watching
+            dom0.send(b"RFB 003.008\n")
+            assert viewer.recv(10) == b"RFB 003.008\n"
+            viewer.send(b"\x00\xff")
+            assert dom0.recv(10) == b"\x00\xff"

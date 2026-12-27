@@ -49,24 +49,24 @@ class Settings:
     #
     # SigV4 signs the Host header, so a presigned URL is valid only against
     # the host it was signed for -- there is no rewriting it afterwards. Dom0
-    # reaches the store over the LAN; browsers reach it through the Cloudflare
-    # tunnel (issue #39). Each audience therefore needs a URL signed for its
-    # own hostname, which means two clients over the same bucket.
+    # reaches the store over the LAN; browsers reach it on the public name.
+    # Each audience therefore needs a URL signed for its own hostname, which
+    # means two clients over the same bucket.
     #
-    # PUBLIC is the API's OWN hostname, not a second one (issue #37). The store
+    # PUBLIC is the page's OWN origin, not a second one (issue #37). The store
     # uses path-style addressing, so every object URL begins `/analysis/`, and
-    # cloudflared routes that path to the store while everything else goes to the
-    # API. One origin, so the browser upload needs no CORS -- and the store
-    # inherits the same Cloudflare Access application rather than sitting on a
-    # hostname outside it, which is where it was until 2026-08-24.
+    # what stands in front -- automation/web-front.conf on 443, or cloudflared
+    # -- routes that path to the store and everything else to the API. One
+    # origin, so the browser upload needs no CORS. A page opened on the API's
+    # own port has no such front, and its uploads are blocked.
     #
     # The cost of sharing a namespace: no API or UI route may ever begin
-    # `/analysis`, or cloudflared sends it to the store and the route silently
+    # `/analysis`, or the front sends it to the store and the route silently
     # disappears. Asserted in tests/test_objects.py.
     #
     # INTERNAL is also the only one that makes real network calls -- HEAD and
     # GET during admission. PUBLIC only ever signs, and signing is a local
-    # computation, so the API never has to reach the tunnel.
+    # computation, so the API never has to reach the public name.
     s3_internal_endpoint: str = os.environ.get(
         "S3_INTERNAL_ENDPOINT", "http://127.0.0.1:9000"
     )
@@ -234,9 +234,9 @@ class Settings:
     # Refused before a URL is issued, then re-checked against the object's
     # real size -- a client's declared size is a claim, not a fact.
     #
-    # At 1 GiB the binding constraint on the browser path is NOT this value:
-    # Cloudflare caps request bodies (100 MB on current free plans), and the
-    # upload goes through the tunnel. A sample between that cap and this one
+    # At 1 GiB the binding constraint THROUGH THE TUNNEL is not this value:
+    # Cloudflare caps request bodies (100 MB on current free plans). The web
+    # front has no cap of its own. A sample between that cap and this one
     # fails at Cloudflare with their error page rather than here with
     # `rejected_size`, so the message the submitter sees will not mention this
     # setting. Dom0-side submission and LAN uploads are unaffected.
@@ -553,12 +553,12 @@ class Settings:
     # **Which header carries the real client address, or empty for none.**
     #
     # Empty means use the socket peer, which is correct in development and for
-    # any deployment where the app is reachable directly. In THIS deployment
-    # the peer is always cloudflared, so every user would share one bucket and
-    # the limit would be global rather than per-client.
+    # any deployment where the app is reachable directly. Behind a proxy the
+    # peer is always the proxy, so every user would share one bucket and the
+    # limit would be global rather than per-client.
     #
-    # Set it to `CF-Connecting-IP` behind the tunnel, or `X-Forwarded-For`
-    # behind Caddy once DRAFT-061's proxy lands. **It is a trust boundary
+    # `CF-Connecting-IP` is right for the tunnel and for the web front, which
+    # sets it too (automation/web-front.conf). **It is a trust boundary
     # exactly like the verified-subject header**: whatever is named here must
     # be set by the proxy unconditionally on every request, because anything a
     # caller can set themselves turns the limiter into decoration -- rotate the
@@ -570,7 +570,7 @@ class Settings:
     trusted_client_ip_header: str = os.environ.get("TRUSTED_CLIENT_IP_HEADER", "")
 
     # Where that header is believed from, beside this machine itself, on which
-    # cloudflared runs (`routers.auth._from_proxy`): addresses, separated by
+    # the front and cloudflared run (`routers.auth._from_proxy`): addresses, separated by
     # commas. Everybody else is counted by the address they connect from. Until
     # 2026-12-24 every host on the LAN could name a new client in each request
     # and was never limited (finding 07).

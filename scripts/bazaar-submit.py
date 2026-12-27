@@ -27,10 +27,11 @@ What goes where:
 * Samples over `--max-bytes` are skipped before they are downloaded, from the
   `file_size` MalwareBazaar reports, and again after extraction from the real
   size. The default is just under 100 MB: the platform's own cap is 1 GiB, but
-  the upload goes to a URL signed for the public hostname, so it crosses the
-  Cloudflare tunnel, which caps a request body at 100 MB on the free plan and
-  answers an HTML 413 rather than anything the platform could explain. A lab
-  that uploads over the LAN can raise it as far as `MAX_SAMPLE_BYTES`.
+  the upload goes to a URL signed for the public hostname, and where that is a
+  Cloudflare tunnel, a request body is capped at 100 MB on the free plan and
+  answered with an HTML 413 rather than anything the platform could explain. A
+  platform reached without the tunnel, on its own port 443, can have it raised
+  as far as `MAX_SAMPLE_BYTES`.
 
 Safety, because the files this handles are live malware:
 
@@ -429,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--platform", required=True, help="the platform's URL, e.g. https://sandbox.example.com")
-    ap.add_argument("--cacert", help="CA file for a platform reached by its LAN address")
+    ap.add_argument("--cacert", help="CA file for a platform whose certificate is the internal CA's")
     ap.add_argument("--email", help="platform account; asked for if absent")
     ap.add_argument("--count", type=int, default=5, help="new submissions to make (default 5)")
     ap.add_argument("--concurrent", type=int, default=2,

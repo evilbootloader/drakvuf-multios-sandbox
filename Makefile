@@ -432,7 +432,17 @@ web_sandbox:
 	# The cost: a renewal (leaves last 825 days) is a new CA and a new trust
 	# anchor on Dom0, which `make sandboxd` installs. A ca.key found on the
 	# platform at any later run stops the run and says how to remove it.
+	#
+	# The browser's front on 443 (automation/web-front.conf). Two lines of an
+	# api.env from before it are brought up to date. No client-address header:
+	# behind the front every user would share one login limit. And uploads
+	# signed for another address than the front's, the store's port say, are
+	# what the browser blocks. The front's certificate is sandbox_web until the
+	# operator puts their own in /etc/nginx/tls/web.crt and web.key: a pair the
+	# internal CA did not issue is kept. The three requests at the end are its
+	# three routes.
 	ssh root@$(VMIP) 'set -e; ! grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || { echo "api.env: unrendered placeholder" >&2; exit 1; }; \
+	sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER=$$/&CF-Connecting-IP/" -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://$(SANDBOX_WEB)|" /etc/sandbox_platform/api.env; \
 	chmod 600 /etc/sandbox_platform/api.env; \
 	chown platform:platform /etc/sandbox_platform/api.env; \
 	if [ -d /etc/sandbox_platform/tls ]; then echo "/etc/sandbox_platform/tls exists: keeping the certificates"; else \
@@ -489,6 +499,11 @@ web_sandbox:
 	/opt/platform/src/platform/garage/objects.conf \
 	/etc/nginx/conf.d/objects.conf; \
 	sed -i "s/192.168.1.10/$(VMIP)/g" /etc/nginx/conf.d/objects.conf ; \
+	if [ -f /etc/nginx/tls/web.crt ] && ! openssl x509 -in /etc/nginx/tls/web.crt -noout -issuer | grep -q "DRAKVUF sandbox internal CA"; then echo "/etc/nginx/tls/web.crt was not issued by the internal CA: keeping it"; else \
+	install -m 600 -o root -g root /etc/sandbox_platform/tls/sandbox_web.crt /etc/nginx/tls/web.crt; \
+	install -m 600 -o root -g root /etc/sandbox_platform/tls/sandbox_web.key /etc/nginx/tls/web.key; fi; \
+	sed -e "s|@VMIP@|$(VMIP)|g" -e "s|@SANDBOX_WEB@|$(SANDBOX_WEB)|g" /opt/platform/src/automation/web-front.conf > /etc/nginx/conf.d/web-front.conf; \
+	nginx -t; \
 	systemctl reload nginx && systemctl restart nginx; \
 	set -a; . /etc/sandbox_platform/api.env; set +a; \
 	/opt/platform/src/platform/.venv/bin/python \
@@ -497,6 +512,10 @@ web_sandbox:
 	    --direct http://127.0.0.1:3900 \
 	    --origin https://$(SANDBOX_WEB) \
 	    --ca /etc/sandbox_platform/tls/ca.crt; \
+	for want in 200/healthz 404/api/v1/worker/claim 403/analysis; do \
+	got=$$(curl -ksS -o /dev/null -w "%{http_code}" --retry 10 --retry-delay 1 --resolve "$(SANDBOX_WEB):443:$(VMIP)" "https://$(SANDBOX_WEB)/$${want#*/}"); \
+	echo "https://$(SANDBOX_WEB)/$${want#*/}: $$got"; \
+	[ "$$got" = "$${want%%/*}" ] || { echo "the web front should have answered $${want%%/*}" >&2; exit 1; }; done; \
 	cd /opt/platform/src/platform; \
 	sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
 	 .venv/bin/python create_worker.py dom0-1 || echo "worker dom0-1 exists already; make sandboxd rotates its token"; \

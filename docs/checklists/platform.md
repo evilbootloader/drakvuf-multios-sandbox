@@ -167,6 +167,13 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   inward. The CA's signing key lives on the operator's workstation and
   deliberately not on the platform: a platform compromise must not be able to
   mint worker certificates.
+- [ ] **A way in without Cloudflare** — nginx on the platform's 443 joins the
+  UI, the API and the store into one origin, as the tunnel's ingress rules do
+  (`automation/web-front.conf`, installed by `make web_sandbox`). Written and
+  tested 2026-12-27 against a real nginx, Garage and Chromium in the
+  development container (`platform/tests/test_web_front.py`). **Not deployed**:
+  tick it when a sample was submitted at `https://<SANDBOX_WEB>` with the tunnel
+  stopped.
 - [ ] **AuthZ / per-user isolation** (#40) — open, and partly landed.
   Read-path scoping is in the repository as of 2026-09-05: one predicate,
   `auth.visible_to`, in the WHERE clause of every browser read. Publishing

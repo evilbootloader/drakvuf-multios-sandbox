@@ -52,7 +52,7 @@ class Audience(Enum):
     """
 
     WORKER = "worker"     # Dom0, over the LAN
-    BROWSER = "browser"   # through the Cloudflare tunnel
+    BROWSER = "browser"   # on the page's own origin: the web front or the tunnel
 
 
 class Unavailable(Exception):

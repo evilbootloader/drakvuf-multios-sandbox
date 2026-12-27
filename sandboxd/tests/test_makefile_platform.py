@@ -52,3 +52,48 @@ def test_the_api_runs_the_deployed_code_afterwards(tmp_path, before):
     # Nothing else on PATH: where files in tmp_path cannot be run (noexec), the shell would go on to the real systemctl
     subprocess.run([shutil.which("bash"), "-c", recipe()], check=True, timeout=60, env={"PATH": f"{tmp_path}/bin"})
     assert (tmp_path / "running").read_text() == "new"
+
+
+# --- the web front (automation/web-front.conf) -------------------------------------------------
+
+def lines(first: str, last: str, etc: Path) -> str:
+    """The recipe from the line that starts with `first` to the one that ends with `last`, with /etc moved to `etc`."""
+    text = (ROOT / "Makefile").read_text().split("\n")
+    start = next(i for i, line in enumerate(text) if line.startswith("\t" + first))
+    stop = next(i for i, line in enumerate(text) if i >= start and line.endswith(last))
+    cut = "\n".join(line.removeprefix("\t").replace("$$", "$") for line in text[start:stop + 1])
+    return "set -e; \\\n" + cut.replace(" -o root -g root", "").replace("/etc/", f"{etc}/") + "\ntrue\n"
+
+
+def certificate(where: Path, name: str, issuer: str) -> None:
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+                    "-subj", f"/CN={issuer}", "-keyout", where / f"{name}.key", "-out", where / f"{name}.crt"],
+                   check=True, capture_output=True)
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="no openssl")
+@pytest.mark.parametrize("before, kept", [(None, False), ("DRAKVUF sandbox internal CA", False), ("Somebody's public CA", True)])
+def test_a_certificate_of_the_operators_own_survives_the_next_run(tmp_path, before, kept):
+    ours, front = tmp_path / "sandbox_platform/tls", tmp_path / "nginx/tls"
+    ours.mkdir(parents=True), front.mkdir(parents=True)
+    certificate(ours, "sandbox_web", "DRAKVUF sandbox internal CA")
+    if before:
+        certificate(front, "web", before)
+    old = {p.suffix: p.read_text() for p in front.iterdir()}
+    subprocess.run(["bash", "-c", lines("if [ -f /etc/nginx/tls/web.crt ]", "web.key; fi; \\", tmp_path)], check=True, timeout=60)
+    for suffix in (".crt", ".key"):
+        assert (front / f"web{suffix}").read_text() == (old if kept else {suffix: (ours / f"sandbox_web{suffix}").read_text()})[suffix]
+
+
+@pytest.mark.parametrize("header, after", [("", "CF-Connecting-IP"), ("X-Forwarded-For", "X-Forwarded-For")])
+@pytest.mark.parametrize("public", ["https://sandbox.test", "https://sandbox.test:9000"])
+def test_an_api_env_from_before_the_front_is_brought_up_to_date(tmp_path, header, after, public):
+    """The file is kept on a second run. An empty header is one login limit for everybody behind a proxy (what the
+    operator chose stays), and uploads signed for the store's own port are what the browser blocks."""
+    (tmp_path / "sandbox_platform").mkdir()
+    env = tmp_path / "sandbox_platform/api.env"
+    rest = "JWT_ISSUER=x\nS3_INTERNAL_ENDPOINT=https://192.168.1.12:9000\nTRUSTED_PROXY_ADDRESSES=\n"
+    env.write_text(f"{rest}S3_PUBLIC_ENDPOINT={public}\nTRUSTED_CLIENT_IP_HEADER={header}\n")
+    line = lines('sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER', "api.env; \\", tmp_path).replace("$(SANDBOX_WEB)", "sandbox.test")
+    subprocess.run(["bash", "-c", line], check=True, timeout=60)
+    assert env.read_text() == f"{rest}S3_PUBLIC_ENDPOINT=https://sandbox.test\nTRUSTED_CLIENT_IP_HEADER={after}\n"

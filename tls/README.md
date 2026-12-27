@@ -1,14 +1,15 @@
 # tls — the internal CA
 
 Issue #46 (DRAFT-046). Certificates for the **LAN** links between Dom0 and
-the platform. The browser-facing side is Cloudflare's and needs nothing here.
+the platform, and for the browser's way in on 443 unless you bring your own.
 
 ## What this covers, and what it does not
 
 | Connection | Secured by |
 |---|---|
-| Browser → API | Cloudflare Tunnel — **not this CA** |
-| Browser → MinIO | Cloudflare Tunnel — **not this CA** |
+| Browser → web front on 443 (UI, API and store) | This CA's `sandbox_web`, so the browser has to import `ca.crt`; or the operator's own certificate (README, "Reaching it from a browser") |
+| Browser → Cloudflare Tunnel, where there is one | Cloudflare's certificate — **not this CA** |
+| Web front, tunnel → API and store, on the platform itself | **This CA. Server cert** |
 | **Dom0 → API** | **This CA. mTLS: server cert + client cert + bearer token** |
 | **Dom0 → MinIO** | **This CA. Server cert + presigned URL** |
 | API → Postgres | Unix socket, peer auth — no TLS, no network hop |
@@ -70,7 +71,8 @@ committed either.
 ```
 
 Server certificates always gain `127.0.0.1` and `localhost` on top of the
-SANs given, because `cloudflared` reaches its origins over loopback.
+SANs given, because `cloudflared` reaches its origins over loopback and the web
+front checks the API's certificate for the name `localhost`.
 
 ## Things that are deliberate
 

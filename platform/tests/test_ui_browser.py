@@ -384,6 +384,18 @@ def test_a_full_submission_reaches_the_job_view(strict_page, server):
     assert strict_page.fired == [], strict_page.fired
 
 
+def test_an_upload_blocked_as_cross_origin_says_where_to_go(strict_page, server):
+    """A page opened on the API's own port. The browser says only "Failed to
+    fetch"; the address that works is the one the upload was signed for."""
+    strict_page.route("**/analysis", lambda route: route.abort())
+    _upload(strict_page, server, "hello.bin")
+
+    strict_page.wait_for_selector("#result .note.danger", timeout=20000)
+    public = os.environ.get("S3_PUBLIC_ENDPOINT", "http://localhost:9000")
+    assert f"Open the platform at {public} and submit from there" in \
+        strict_page.locator("#result .note").inner_text()
+
+
 def test_a_filename_the_api_refuses_is_reported_verbatim(strict_page, server):
     """A separator is refused at submission because the name becomes the guest
     staging path. The reason has to reach the page: "invalid" would send

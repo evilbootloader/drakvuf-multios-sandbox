@@ -363,7 +363,7 @@ app.mount("/ui/static", ui_static, name="ui-static")
 def root() -> RedirectResponse:
     """Send the bare hostname to the UI.
 
-    Without this `/` is a 404: cloudflared routes everything except
+    Without this `/` is a 404: the front routes everything except
     `/analysis*` here, and the API has no root of its own — so someone typing
     the hostname gets an error page from a service that is working perfectly.
 

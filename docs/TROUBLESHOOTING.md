@@ -2687,6 +2687,27 @@ sudo -u postgres psql sandbox_platform -c \
   "UPDATE identities SET signup_attempts = 0 WHERE telegram_user_id = <their id>;"
 ```
 
+### The upload is blocked by CORS on a platform without the Cloudflare tunnel
+
+**Symptom.** The UI opens at `https://<name>:8000` and signing in works, but
+submitting ends with *"Could not reach the object store at … It is on a
+different origin to this page, so the browser blocked the upload"*. The
+browser's console names CORS and `Access-Control-Allow-Origin`.
+
+**Cause.** The page came from port 8000 and the upload goes to the address in
+`S3_PUBLIC_ENDPOINT`. A port is part of an origin, so those are two, whatever
+the name. The design has one: something in front sends `/analysis` to the store
+and the rest to the API. Until 2026-12-27 only the tunnel did that, so without
+it nothing did.
+
+**Fix.** Open the platform at `https://<SANDBOX_WEB>`, without a port.
+`make web_sandbox` puts nginx there (`automation/web-front.conf`). README,
+"Reaching it from a browser", has the name and the certificate.
+
+**What is NOT the fix:** another origin in the bucket's CORS rule, or `:9000` in
+`S3_PUBLIC_ENDPOINT`. It takes both, the browser has to accept the store's
+certificate separately, and the store's port has to be open to every user.
+
 ### Every user behind the tunnel gets `too many attempts` at once
 
 **Symptom.** Logins through the public name answer 429 for people who have not

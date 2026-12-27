@@ -50,8 +50,9 @@ None of this is done by a target.
   to run without it, but does not create it.
 - **Root's ssh key on Dom0, without a passphrase.** The Makefile reaches the
   platform DomU as root with it, hundreds of lines deep.
-- **A DNS name** for the browser-facing side, and a Cloudflare account for the
-  tunnel (below).
+- **A name for the browser-facing side**, or the platform's address in its
+  place. A Cloudflare account only if you want the tunnel ("Reaching it from a
+  browser", below).
 - **Disk on `/`** for the ISOs (2.1 GB Ubuntu server, 6.7 GB Windows 11) and the
   Xen and DRAKVUF builds; `misc/iso/` is in `.gitignore`.
 
@@ -62,7 +63,7 @@ The Makefile reads it first and every default yields to it. Four are required:
 
 ```make
 RSA_KEY := ssh-ed25519 AAAA... root@dom0   # Dom0 root's PUBLIC key, one line: goes into the DomU and the Ubuntu guest
-SANDBOX_WEB := sandbox.example.com         # the browser-facing name: TLS SANs, BROWSER_ORIGIN, api.env
+SANDBOX_WEB := sandbox.example.com         # the browser-facing name: TLS SANs, BROWSER_ORIGIN, api.env. No DNS: the address in VMADDR
 ANALYSIS_VM_USER := user                   # the analysis guests' user; also SANDBOXD_ANALYSIS_USERNAME
 ANALYSIS_VM_PASS := ...                    # the analysis guests' password
 # Only when the Makefile's defaults are wrong for this host:
@@ -150,8 +151,9 @@ flight (`--concurrent`), and publishes each as it ends, readable by every
 account on the platform; `--private` leaves each analysis to the submitting
 account. Samples
 over `--max-bytes` are skipped, by default
-just under 100 MB: the upload crosses the Cloudflare tunnel, whose free plan
-stops a request body there, well before the platform's own 1 GiB cap. Samples
+just under 100 MB: that is where the Cloudflare tunnel's free plan stops a
+request body, well before the platform's own 1 GiB cap. Without the tunnel it
+can be raised, and `--cacert` names the internal CA. Samples
 live only under its `--workdir`, are never executed there, and are deleted
 after upload. Needs `pyzipper` or a `7z` binary for abuse.ch's AES zips.
 
@@ -191,7 +193,34 @@ sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
   .venv/bin/python create_user.py you@example.com --balance 100000  # balance is in seconds
 ```
 
-### Cloudflare tunnel on WEB SANDBOX
+### Reaching it from a browser
+
+**Open `https://<SANDBOX_WEB>`, without a port.** `make web_sandbox` puts nginx
+on the platform's 443 (`automation/web-front.conf`): the UI and the API at `/`,
+the object store at `/analysis`, one origin. Do not browse to `:8000`. That is
+the API's own port, for Dom0 and the tunnel; a page opened there loads, but the
+browser blocks its uploads, because the store is then another origin.
+
+1. **The name has to lead to the platform's address** (`VMADDR`): a record in
+   your LAN's DNS, or a line in the hosts file of each machine that uses it.
+   Without either, put the address itself into `SANDBOX_WEB` before the first
+   `make web_sandbox`; the certificates are issued for what stands there.
+2. **The browser has to trust the certificate.** It comes from the internal CA:
+   import `/etc/sandbox_platform/tls/ca.crt` from the platform. Or use a
+   certificate of your own for the name: the full chain as
+   `/etc/nginx/tls/web.crt`, its key as `/etc/nginx/tls/web.key`, then
+   `systemctl reload nginx`. `make web_sandbox` keeps a pair the internal CA
+   did not issue. Renewing it is yours.
+3. **From the Internet**, without the tunnel: a public DNS record and TCP 443
+   forwarded to the platform. Forward nothing else, not 8000, 9000 or 9100. Your
+   address is then public, and the login with its rate limit is what stands
+   between it and the Internet; give every account a second factor.
+
+### Cloudflare tunnel on WEB SANDBOX (optional)
+
+For reaching the platform from the Internet with no port open. It goes to 8000
+and 9000 by its own rules, not through 443, so both ways in work side by side.
+Its free plan stops an upload at 100 MB; the front has no such limit.
 
 Everything in this block runs on the platform DomU, as root.
 
@@ -199,7 +228,7 @@ Everything in this block runs on the platform DomU, as root.
 # PLATFORM DOMU, as root
 ssh <PLATFORM_VM_IP>
 
-sed 's/TRUSTED_CLIENT_IP_HEADER=/TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP/g' -i /etc/sandbox_platform/api.env
+grep '^TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP' /etc/sandbox_platform/api.env   # web_sandbox sets it
 
 curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg \
   -o /usr/share/keyrings/cloudflare-main.gpg
@@ -286,7 +315,7 @@ what replaced it.
 |---|---|
 | **`automation/`** | host provisioning and deployment assets — `network-setup.sh` (the per-VLAN isolated networks), `platform.env`, the egress configs, and the Xen patch and GRUB config `make xen` installs. Not the pipeline; that is `sandboxd/` |
 | **`sandboxd/`** | the Dom0 orchestrator. Claims jobs from the platform, admits them against real host capacity, runs the pipeline, uploads artifacts, and reports state. Python; runs in the foreground with **no systemd unit** |
-| **`platform/`** | the web tier: FastAPI, Postgres job queue, Garage object store (MinIO until 2026-10-02), server-rendered UI, a Cloudflare tunnel at the edge and an internal CA inward. Runs in its own PVH DomU and **never executes a sample** — that asymmetry is what the whole trust boundary rests on |
+| **`platform/`** | the web tier: FastAPI, Postgres job queue, Garage object store (MinIO until 2026-10-02), server-rendered UI, nginx in front of both on 443 (a Cloudflare tunnel instead or beside it) and an internal CA inward. Runs in its own PVH DomU and **never executes a sample** — that asymmetry is what the whole trust boundary rests on |
 
 Dom0 opens every connection and has no inbound listener; the platform answers
 requests and never makes them.

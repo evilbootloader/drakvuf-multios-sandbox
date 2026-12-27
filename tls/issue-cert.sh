@@ -95,7 +95,8 @@ cmd_server() {
             san+="DNS:$entry,"
         fi
     done
-    # cloudflared reaches its origins over loopback, so every server
+    # cloudflared reaches its origins over loopback, and the web front checks
+    # them for the name localhost (automation/web-front.conf), so every server
     # certificate covers localhost as well as its LAN address.
     san+="IP:127.0.0.1,DNS:localhost"
 
