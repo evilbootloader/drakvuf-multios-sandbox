@@ -4126,6 +4126,346 @@ deployed. **For the second there is no fix, because there is no diagnosis** —
 it is the first box of `docs/checklists/windows.md`, "To confirm on Dom0: the
 sample-scope work". If it fails, the new flag changes nothing.
 
+### The sample injected into a process and the report has nothing of what that process did
+
+**Symptom.** A sample puts code into `explorer.exe`, a service host or a
+daemon; the payload runs there (a file it leaves, a connection it makes), and
+the report shows the sample's own calls only. `trace_split.followed` does not
+name the target.
+
+**Cause.** A process outside the sample's tree is the sample's only from a
+transfer the trace can name (`sample-scope.md` §4.2). Until 2026-12-27 these
+were not named, each seen on a clone that day with a harmless injector
+(runbook 21):
+
+- Windows: a thread made to run through a handle the trace never saw opened —
+  `NtGetNextThread`'s, a duplicate, an inherited one. A process handle of that
+  kind was at least listed in `transfers_unresolved`; a thread's was dropped
+  without a word;
+- Windows: code written into the target and run by something of the target's
+  own — a thread pool's queue (PoolParty), a callback — with no thread
+  created, no APC, no context set;
+- Windows: a DLL the sample wrote, loaded by the target (`SetWindowsHookEx`),
+  and a program it wrote, started by a broker from a task's XML;
+- Linux: memory written with `PTRACE_POKETEXT`/`POKEDATA`,
+  `process_vm_writev` or `/proc/<pid>/mem`, a thread named in place of its
+  process, a library the sample wrote that a daemon maps
+  (`/etc/ld.so.preload`).
+
+**Fix.** The rules of 2026-12-27, which need the engine of that day for the
+first and the last two Linux ones (`TargetPID`/`TargetTID` on a system
+service's record, ptracemon's `TargetTID`, filetracer's `mmap`). Read, in this
+order: `trace_split.followed` (`how` says by what), then
+`trace_split.transfers_unresolved` (a call whose target nothing names: on a
+trace of an older engine every thread handle from `NtGetNextThread` is here),
+then `trace_split.remote_writes` (memory written that nothing made
+executable: data as far as the trace says, not followed), and `incomplete`,
+which has a line for each of the last two. What is still not followed is in
+`sample-scope.md` §8.
+
+### A Linux program that was refused everything "took over" a daemon, or scores Malicious for reading memory
+
+**Symptom.** A program running as an ordinary user calls
+`ptrace(PTRACE_SETREGS)` on a root daemon without attaching, and opens
+`/proc/<pid>/mem` of it. The kernel refuses both (`ESRCH`, `EACCES`). The
+report follows the daemon as the sample's, and `linux_process_memory_read`
+(severity 3, "credential dumping") scores the job 7.0, Malicious. On a clone,
+2026-12-27: `linj-denied` as uid 65534, marker
+`denied-uid-65534-open-13-setregs-3-poke-3-writev-1`.
+
+**Cause.** ptracemon's record of a ptrace call, and filetracer's of an open,
+are of the call being **made**; what it returned is in the syscalls plugin's
+record of the same call, which comes later in the log. `trace_split` and the
+signature read the first and never the second.
+
+**Fix.** Both wait for the return (`trace_split._LinuxEvidence._ptraced`,
+`_returns`; `drakvuf_utils.PtraceCalls` for the signatures): a refused
+call is nothing, and one whose return the trace does not have counts as made.
+The same job after the change: nothing followed, 2.3, Clean. **A new signature
+that reads ptracemon or filetracer has to do the same** — `ok(call)` on the
+record of the entry says nothing.
+
+**The same mistake, three more times, found by review before any run**
+(2026-12-27, each with a test in `test_follow_injection.py`):
+
+- *Every process that maps libc is the sample's.* The sample opens
+  `libc.so.6` for writing and is refused (`EACCES`); the file rule took the
+  record of the open for a write. Writes, opens and renames of a file now
+  count by their own return.
+- *Every `svchost.exe` started after the sample ran is the sample's.*
+  Windows: `WriteFile` on a handle of `svchost.exe` that is open for reading.
+  filetracer's `NtWriteFile` record is printed as the call comes in and has
+  **no status at all**. A write is now known by the `NtCreateFile` /
+  `NtOpenFile` that allowed it, which has one.
+- *A daemon is followed after `stat("/proc/<pid>/mem")`.* A record that names
+  the memory file was read as its descriptor being used, which is what shows
+  that an open was let. `stat`, `truncate` and `creat` carry the name the
+  caller gave; only a record of a descriptor counts. **Which those are is told
+  by the call, not by `FileHandle`**: the engine prints that field for every
+  descriptor but 0 (`filetracer/linux.cpp`), so "only a record with
+  `FileHandle`", the first form of this fix, lost a memory file opened by
+  another name as descriptor 0 and written through it (second review; on a
+  clone, `l8-fd0`).
+- *libc is "written" through a descriptor that allows no write.*
+  `open(x, O_PATH | O_RDWR)` is let for anyone and gives a descriptor nothing
+  can be read or written through. An open counts for writing by its access
+  mode **and** without `O_PATH` (on a clone, `l8-opath`).
+
+Of several opens of one memory file the first return was taken for all: an
+open that failed before one that was let read as refused. Each open is paired
+with its own return now, in the order the thread made them.
+
+### A process the sample hijacked keeps its old name, and the shell it became is nowhere
+
+**Symptom.** Linux. The sample sets the registers of a thread of a daemon and
+the code it runs there execs `/bin/sh`. The report follows the daemon, shows
+it exiting, and has neither the shell's command line nor what the shell did.
+In the trace the daemon's last procmon record is a `do_exit`.
+
+**Cause.** Two, one behind the other. The thread was not the process's first;
+`execve` from such a thread ends all the others, the first among them, and the
+caller goes on under the process's number. procmon matched the return of the
+exec by the number the thread came in with, so **an exec by any thread but the
+first left no record**. With that fixed the record came right after the first
+thread's `do_exit`, which `process_tree.py` reads as the end of the process.
+
+**Fix.** procmon matches by the process's number and prints `CallerTID` on
+such an exec (`procmon/linux.cpp`); `parse_do_execveat_common` takes an exec
+with `CallerTID` as the same process going on. On a clone the hijacked
+`gsd-printer` is `sh`, `/bin/sh`, with its calls. Needs the engine of
+2026-12-27; an older trace has no record to read.
+
+### A new field of the engine is in every record and the rule that reads it never fires
+
+**Symptom.** The synthetic tests of a rule pass, the engine prints the field
+it reads, and on a real trace the rule does nothing. 2026-12-27, the first
+private build: `"TargetExecutable":"false"` (98 records of a job) and
+`"TargetExecutable":"null"` (60), where post-processing compares with the
+number 1 and with `None`.
+
+**Cause.** The values were printed as text, and the JSON formatter puts every
+text in quotes (`fmt::Rstr`, `output_format/jsonfmt.h`): the word `null` came
+out as the string `"null"`. The tests were written from what the record was
+meant to be.
+
+**Fix.** A number or JSON `null`: an optional `fmt::Nval`
+(`syscalls/win.cpp`, `add_handle_target`); the second build prints
+`"TargetExecutable":0` and `:null` in the same numbers. **Read a record of a
+real trace before writing the test of a new field**, and write the test's
+record from it.
+
+### `ptrace(PTRACE_POKEDATA)` through `int 0x80` returns `EIO` whatever the address
+
+**Symptom.** A 64-bit test program reaches ptrace through the 32-bit entry to
+exercise ptracemon's compat hook; attach and detach return 0, the write -5.
+
+**Cause.** The 32-bit entry takes 32-bit arguments: the address is cut to its
+low half, where a 64-bit target has nothing mapped. Not a defect of the hook,
+which records the call (and post-processing rightly follows nothing: the call
+failed).
+
+**Fix.** To see a compat write succeed, write something that has no address:
+`PTRACE_PEEKUSER` then `PTRACE_POKEUSER` of the flags (offset 56 of the 32-bit
+register block), putting back what was read. The peek's result pointer must be
+below 4 GiB, which everything of a static non-PIE program is.
+
+### `drakvuf exited 1` with `VMI_ERROR: Invalid id.`: the clone was gone before the trace began
+
+**Symptom.** One Ubuntu job of 35 on 2026-12-27 (`l-got`, runbook 21) ended
+after 21 s with the note `drakvuf exited 1; see trace.stderr`, an empty call
+log and a teardown that was `dirty: destroy,lvremove`. `trace.stderr`:
+`VMI_ERROR: Invalid id.` / `Failed to init LibVMI library.` `preconfig.log`
+ends in `[INJECT] … METHOD:WriteFile STATUS:SUCCESS PID:1` and
+`Process startup success`, 0.6 s before DRAKVUF was started.
+
+**Cause.** Not known. The domain no longer existed when DRAKVUF attached, and
+Xen's log for it has nothing but the RDTSC lines every clone has. It happened
+after `injector` started the sample through PID 1 and before any plugin ran;
+the `injector` was the private build of that day. Its source is the pinned
+one (the plugins' changes are not in it), and a private build compared with
+the checkout's the same day has the same 129 build options, the same
+libraries and an `injector` of the same size; the installed one is stripped
+(runbook 21 §8). So the build is an unlikely cause and is not ruled out: the
+handful of jobs through the installed `injector` that day are too few to
+compare with one in thirty. The same sample
+ran clean twice afterwards. Nobody looked at the guest while it was going,
+and after the teardown nothing can.
+
+**Fix.** None. If it recurs, keep the clone (`xl list`, `xl dmesg`, the
+guest's console) before the teardown, and compare the rate with jobs through
+the installed `injector`.
+
+### An `ssh` call that starts a background job on Dom0 does not return
+
+**Symptom.** `ssh dom0 'cd /dir && setsid nohup job > log 2>&1 < /dev/null &
+echo started'` prints `started` and then hangs until the job ends or the
+caller's timeout kills it. The job did start; a second start "because the
+first failed" shares its clones' names.
+
+**Cause.** `&` binds looser than `&&`: the shell puts the whole list
+`cd /dir && setsid nohup job …` into the background as a subshell, and the
+redirections belong to `job` alone. The subshell keeps ssh's stdout open for
+as long as the job runs. Measured 2026-12-27 with `sleep 12` for the job: 12 s
+with `cd /dir && job &`, 2 s with `cd /dir; job &`, 1 s with
+`{ cd /dir && job; } > log 2>&1 < /dev/null &`.
+
+**Fix.** `cd` as its own command, or the list in braces with the redirections
+on the braces. Take a lock in the job's script either way.
+
+### A sample named after a system service is followed nowhere
+
+**Symptom.** A Windows sample called `NtCreateSection.exe` (or
+`NtWriteVirtualMemory.exe`) injects into explorer.exe and
+`trace_split.followed` is empty; the same program under another name is
+followed. Found by review, 2026-12-27, before any run.
+
+**Cause.** `_WindowsEvidence.wants` chose the records to read with
+`name in line` over the whole line, and every record of a process carries its
+image's name. The line matched the test for the quiet services and was thrown
+away with them.
+
+**Fix.** The record's own `"Method"` is compared (`_METHOD`). **A fast test on
+the raw line may only let more records through to the parser, never fewer**:
+text the sample chooses is in every one of its records.
+
+### A library the sample wrote is followed and no signature names it
+
+**Symptom.** `trace_split.followed` has `cron loaded a library it wrote (…)`
+and `injection_library_loaded_by_other_process` did not fire; or it fired for
+a program a daemon *started*. Found by review, 2026-12-27.
+
+**Cause.** The signature read the sentence in `how` with a pattern. The file's
+name is in that sentence and is the sample's to choose: a line feed in a
+directory's name ended the match, and a file named
+`a loaded a library it wrote (b` made a started program look like a load.
+
+**Fix.** `follow_transfers` gives such an entry the fields `library` and
+`loaded_by`, and the signature reads those. **`how` is for a person.**
+Anything a rule or the platform decides on gets a field of its own.
+
+### The report lists a write into process 0
+
+**Symptom.** `trace_split.remote_writes` has `{"pid": 6636, "target_pid": 0,
+"call": "NtWriteVirtualMemory"}`. On a clone, 2026-12-27 (`w7-khandle`,
+runbook 21 §9): the sample called `NtWriteVirtualMemory` with the shell's
+process handle and bit 31 set, and the kernel refused it (`c0000008`).
+
+**Cause.** Two plugins read the same handle. The syscalls plugin reads the
+caller's own table and printed `"TargetPID":null`. memdump resolves it through
+libdrakvuf, which takes a handle with bit 31 set for one of the kernel's own
+and reads the System process's table: 0 here, and it can be a process the
+caller has no handle to. `trace_split` filled the target the syscall's record
+did not know with memdump's.
+
+**Fix.** Where the call's record has the engine's reading, memdump's is not
+asked, and a target of 0 is none (`_WindowsEvidence._memdump`): the call is in
+`transfers_unresolved`. memdump's own lookup is as it was (`sample-scope.md`
+§8). The syscalls plugin had the same lookup until the review of that day
+found it by reading; this one was found by running a program made for the
+other.
+
+**`null` is the engine's answer, not a gap to fill.** The first form of this
+fix asked "does the trace have the engine's readings at all"; the second, for
+a day's half, "is bit 31 set" and otherwise fell back on procmon's record of
+an older open and on memdump. Both let a refused call follow somebody: a
+handle closed by `NtDuplicateObject` taking its source is still in procmon's
+table, and memdump takes a thread's or a file's handle for a process. A
+record that has `TargetPID` is now final, number or `null`; the engine prints
+no field on a guest it cannot read handles of, and only such a record is
+resolved the old way (`_named`). On clones: `w9-stale`, `w8-past`,
+`w8-khandle`, runbook 21 §10.
+
+**memdump's record comes after the call's own**, never before it: 236 of 236
+on the clones' traces, 65 µs later, under another `EventUID`. The second form
+of this fix joined the two the other way round. On a trace of an engine
+without `TargetPID`, a write through a handle nothing saw opened then left its
+memdump record waiting, the thread's next write took it for its own, and one
+of the two was in no part of the report. The third review found it by looking
+at the order in real traces, which a synthetic one had made up. An older
+engine under new post-processing is what a half-done deployment is, so its
+traces are tested too (`test_follow_injection.py`, "an older engine").
+
+### The private test tree on Dom0 could write into the operator's checkout
+
+**Symptom.** None seen: `d0_setup.sh` printed `operator's tree unchanged` in
+every run. Found by review, 2026-12-27.
+
+**Cause.** The private tree (`injection-tests/dom0/d0_setup.sh`) links the
+large rule sets under `sandboxd/data/` instead of copying them, and unpacked
+the changed files over it with `tar`. `tar` writes through a link to a
+directory: a changed file under a linked one (`falco-rules-local/`) would have
+replaced the operator's own, in the checkout the daemon runs from. The six
+batches of that day changed nothing under a linked directory.
+
+**Fix.** A directory the archive has files in is copied, not linked; the
+script refuses an archive with a path that would land behind a link; and it
+ends in `SETUP-FAILED` when the operator's `git status` differs afterwards.
+Three more of the same review, same scripts:
+
+- `push.sh` returned 0 when `d0_setup.sh` had failed (`… | tail` takes
+  `tail`'s status), and lost a failed `git diff` inside `{ … } | sort`. It
+  now returns 0 only after `SETUP-END`.
+- A job without `:installed` ran the **installed** engine when the private
+  build was missing, and its summary still said `engine new`: `gjob.py` puts
+  the build's directory first on `PATH` and falls through. `d0_batch.sh` and
+  `gjob.py` now refuse.
+- The file `d0_cleanup.sh` knows the tests' directory by was written into
+  whatever `REMOTE_STATE` named. With `REMOTE_STATE=/root` the cleanup would
+  have removed `/root`. The directory is now made with its marker or refused
+  (`common.sh remote_state`), and `REMOTE_STATE` may not be Dom0's checkout or
+  a directory around it.
+
+**The second review defeated four of those fixes** (same day; each shown in a
+miniature of both hosts, none on Dom0):
+
+- *`tar -tf` does not print names as they are.* A backslash, and outside
+  UTF-8 every byte above 127, comes out escaped, so a directory named
+  `règles` was looked for as `r\303\250gles`, linked instead of copied, and
+  written through. And `git status --short` said ` M` before and after for a
+  file that already had an edit of the operator's. The archive is now
+  unpacked by itself first and read from the file system; a member that is a
+  link is refused; every file is put in place by `cp -T`; and no file of the
+  checkout may be newer than the run.
+- *`… | grep -q . && failed` under `pipefail` does not fail on a long list.*
+  `grep -q` leaves at its first line, the writer dies of `SIGPIPE`, and the
+  pipe's status is not 0: three members outside `sandboxd/` were refused, 400
+  were unpacked. No pipe decides anything there now.
+- *One trailing slash was stripped, two were given.* `REMOTE_REPO=<checkout>//`
+  left `<checkout>/` and the "inside or around" tests no longer matched. All
+  of them go, in `common.sh` and again in `d0_cleanup.sh`.
+- *`> eng/build.out` empties the file before the script takes its lock.* A
+  second `eng_send.sh` during a build left the output of the first build
+  empty, the archive of the second send, and an engine built from the first
+  that ended in `ENG-BUILD-END`. The build now writes its own output once it
+  holds the locks, records which archive it built (`eng/built.sum`), and
+  `d0_batch.sh` runs it only while that archive is the one there; `push.sh`
+  and `eng_send.sh` send nothing while a lock is held.
+- A fifth field other than `installed` ran the private engine under that
+  word's name; a relative `--drakvuf` named nothing once `gjob.py` had changed
+  directory, and the installed engine ran; a batch after a failed push ran the
+  tree of the push before it (`setup.ok`). All three refuse now.
+
+**The third review found four more** (same day, in miniatures again; the
+corrected scripts have not run on Dom0):
+
+- *A push that breaks off while it copies leaves `setup.ok` in place.* It was
+  taken away by `d0_setup.sh`, which such a push never reaches, and a batch
+  then ran the tree of the push before. `push.sh` takes it away before it
+  copies.
+- *Two pushes, or two sends, at once.* The lock is free between a copy and the
+  start of the script that uses it, so the first was told `SETUP-END` for the
+  second's archive. Each now names the checksum of what it sent, and the
+  script on Dom0 does nothing with another.
+- *`find -newer` does not see a file that was overwritten with an old time*,
+  and `cp -p`, `rsync -a` and `tar` all bring the source's. The last check of
+  `d0_setup.sh` asks `-cnewer`, the time of the change itself.
+- *`$(dirname "$f")` loses the line feeds a name ends in*, so the test for a
+  link looked at a path that does not exist and `cp` wrote through the link
+  of that name. `${f%/*}` does not.
+- And in the build: a file put back as Dom0's checkout has it came with its
+  old time, so ninja saw nothing to do and the engine kept the code of the
+  send before. The copy is by content now, with the time of the copy.
+
 ### Summary has no files for a 32-bit ELF
 
 **Symptom.** An i386 sample's Summary lists no files, `filetracer.log` has no

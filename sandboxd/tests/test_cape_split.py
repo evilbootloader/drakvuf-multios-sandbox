@@ -195,18 +195,24 @@ def test_a_process_the_sample_makes_run_code_is_the_samples(tmp_path):
     assert 50 in by_pid(r)
 
 
-def test_a_write_alone_is_not_followed_but_a_register_change_is(tmp_path):
+def test_a_ptrace_write_and_a_register_change_are_followed_and_a_read_is_not(tmp_path):
     # Linux, no procmon: the targets join at their first record
     r = split(tmp_path, inject(100),
-              # Bytes placed in 200, nothing makes it run them
+              # Bytes placed in 200 while it is stopped: it runs them when it goes on, and no
+              # call has to hand them control (not followed until 2026-12-27)
               rec("ptracemon", 0x10, 100, ppid=1, method="ptrace", Type="PTRACE_POKEDATA", TargetPID=200),
               # 300's instruction pointer set: it runs what 100 chose
               rec("ptracemon", 0x11, 100, ppid=1, method="ptrace", Type="PTRACE_SETREGS", TargetPID=300),
-              rec("syscall", 0x12, 200, ppid=1, method="openat", Syscall=257),
-              rec("syscall", 0x13, 300, ppid=1, method="openat", Syscall=257),
+              # 400 looked at and left as it was
+              rec("ptracemon", 0x12, 100, ppid=1, method="ptrace", Type="PTRACE_PEEKTEXT", TargetPID=400),
+              rec("ptracemon", 0x13, 100, ppid=1, method="ptrace", Type="PTRACE_ATTACH", TargetPID=400),
+              rec("syscall", 0x14, 200, ppid=1, method="openat", Syscall=257),
+              rec("syscall", 0x15, 300, ppid=1, method="openat", Syscall=257),
+              rec("syscall", 0x16, 400, ppid=1, method="openat", Syscall=257),
               os_=TargetOs.UBUNTU)
-    assert r.sample_pids == {100, 300}
-    assert [(f["target_pid"], f["how"]) for f in r.followed] == [(300, "ptrace PTRACE_SETREGS")]
+    assert r.sample_pids == {100, 200, 300}
+    assert [(f["target_pid"], f["how"]) for f in r.followed] == [(200, "ptrace PTRACE_POKEDATA"),
+                                                                 (300, "ptrace PTRACE_SETREGS")]
 
 
 def test_a_followed_process_is_followed_in_turn_from_then_on(tmp_path):

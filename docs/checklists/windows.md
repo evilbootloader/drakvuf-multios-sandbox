@@ -243,13 +243,24 @@ the easier way to look.
   signature should name a launcher process.
 - [ ] **`network.background` is non-empty and no browser or updater host is
   listed** as the sample's, on a job whose sample makes no traffic of its own.
-- [ ] **A sample that really injects is followed.** None of the five jobs
-  exercised this; the rules have synthetic tests only. Observable:
+- [ ] **A sample that really injects is followed.** Observable:
   `trace_split.followed` names the target with `how`, the target's calls are
   in the call log, and `trace_split.transfers_unresolved` is empty or
   explained. One sample per mechanism: remote thread, queued APC, thread
-  context set; and one per broker: a registered service, `schtasks /Create
-  /TR`, `wmic process call create`.
+  context set, code written with nothing started (PoolParty), a DLL the sample
+  wrote loaded by the target, a program it wrote started by a broker; and one
+  per broker by command line: a registered service, `schtasks /Create /TR`,
+  `wmic process call create`.
+
+  **Seen in clones on 2026-12-27, which is not the tick**
+  (`docs/runbooks/21-verify-injection-following.md`): the engine was a private
+  build of the working tree and `sandboxd` a private copy, started by a
+  harness; nothing was installed and the daemon was not running. Every
+  mechanism of the first list was followed there, with a marker file left by
+  the payload inside `explorer.exe`, and a benign program followed nothing.
+  The tick is the same through the installed engine and the daemon, after the
+  change is deployed. **The three command-line brokers have still not run on a
+  guest**: a task was registered from XML, which goes by the file.
 
 **The DRAKVUF fork** (needs the rebuilt binary):
 

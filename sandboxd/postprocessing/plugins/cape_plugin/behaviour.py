@@ -3449,6 +3449,9 @@ class Anomaly:
             # the PID arrives as CAPE prints a number: in hex
             request, target = args.get("Type"), _parse_int(args.get("TargetPID"))
             target_name = args.get("TargetProcessName") or ""
+            if target is None and _parse_int(args.get("TargetTID")) is not None:
+                # A thread that is no process's first: the engine names no process for it
+                target, target_name = _parse_int(args.get("TargetTID")), "thread"
             if request == "PTRACE_TRACEME":
                 self._add(name, pid, "anti-debug", "ptrace",
                           "PTRACE_TRACEME: traces itself, so no debugger can attach", key=request)

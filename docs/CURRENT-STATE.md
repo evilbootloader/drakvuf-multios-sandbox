@@ -292,6 +292,7 @@ has neither.
 | Android — APK install + `am start` | **evidenced through the platform** — see the bare-metal table below | operator, 2026-08-29 |
 | Windows | **Evidenced end to end with a transcript, 2026-11-04**: job `438fb6f9`, a sample `.exe`, claimed 15:26:30 and `completed (clean)` 15:29:05 with the console bridged and the artifacts uploaded (`docs/runbooks/18-deploy-with-makefile.md` EVIDENCE 6b-hooks), on the image rebuilt that day by `make windows_analysis_vm` (23H2, the eight installers of `automation/win-installers.list` vendored on the media, Defender off, updates paused, the hardware identity in firmware and cfg), saved by `xl save` after 20:36 of uptime (8.6 GB) with `explorer.exe` 4724 as the anchor, under `make xen`'s Xen with the compensation on and DRAKVUF `3c3b73a6`. **Still no per-plugin validation**: postprocessing logged the shared `preconfig.log` JSON errors (TROUBLESHOOTING) and fifteen extracted files without a fileextractor record, and nobody has yet opened the job's artifacts plugin by plugin. Before this: one job on 2026-09-05, operator-attested, no transcript; `shellexec` the working injection mode (`createproc` was tried and reverted as a regression) | 2026-11-04 |
 | `sandboxd` | evidenced against real `xl`/`drakvuf` | 2026-08-26 |
+| Following code the sample puts into other processes (`docs/architecture/sample-scope.md` §4.2) | **seen in clones on Dom0, not deployed.** The rules of 2026-12-27 — a thread made to run through any handle, code written where it may run, a file the sample wrote that a process outside it runs or loads, and on Linux a write with ptrace, `process_vm_writev` or `/proc/<pid>/mem` — ran in `ubuntu_sandbox` and `windows_sandbox` clones against real injectors, with a **private build** of the engine and a **private copy** of `sandboxd` under a harness, the daemon not running: `docs/runbooks/21-verify-injection-following.md`. The change is committed in the development container and not pushed, in this repository and in the `drakvuf` (`develop`) and `cape-community` (`stable`) submodules; the runbook's §11 has the steps to deploy it, none of them run. **The installed engine and the deployed `sandboxd` follow what they followed before**, and the installed engine's records lack the fields the new rules read (`TargetPID`/`TargetTID` on a Windows system service, `TargetExecutable`, ptracemon's `TargetTID`, filetracer's `mmap`, procmon's `CallerTID`) | 2026-12-27 |
 | Live console | evidenced; off by default on both sides | 2026-08-27 |
 | Screenshots (DRAFT-054) | **implemented and tested here, never run on Dom0. ON by default** (operator, 2026-10-30); `SANDBOXD_SCREENSHOTS_ENABLED=0` turns it off. A read-only RFB client on the clone's loopback console, a PNG every 2 s, shown on a **Screenshots tab** (strip, playback) through `/api/v1/jobs/{id}/screenshot` — the one artifact served raw, for display only; downloads stay wrapped. `docs/architecture/screenshots.md` | 2026-10-30 |
 | Drop location, subfolder and command line | **implemented and tested here, never run on Dom0.** Optional per job: a location key from a per-guest list, a subfolder made in the guest, and the sample's arguments. None chosen means the evidenced `staging_dir` and no arguments. Every location but each guest's default is **Candidate**. `docs/architecture/analysis-pipeline.md`, "Where the sample is dropped" | 2026-11-01 |
@@ -443,6 +444,7 @@ accurate as dated evidence.
 | `18-deploy-with-makefile.md` | 2026-11-04 | **yes** — 58 prompt(s) |  |
 | `19-gpu-passthrough.md` | 2026-12-23 | no | ⚠ no banner and no output |
 | `20-deploy-fixes-20261224.md` | 2026-12-24 | no | ⚠ no banner and no output |
+| `21-verify-injection-following.md` | 2026-12-27 | **yes** — 20 prompt(s) |  |
 
 ### How components are started
 
@@ -459,7 +461,7 @@ accurate as dated evidence.
 | | |
 |---|---|
 | sandboxd modules | 25 |
-| test files | 87 sandboxd, 60 platform |
-| documents under `docs/` | 50 |
+| test files | 88 sandboxd, 60 platform |
+| documents under `docs/` | 51 |
 
 <!-- END GENERATED -->

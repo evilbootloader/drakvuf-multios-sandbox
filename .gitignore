@@ -132,5 +132,11 @@ evasion-tests/results/
 evasion-tests/build/
 evasion-tests/detector
 
+# injection-tests/: this lab's settings, akamai's sources and the built samples, and what the
+# scripts wrote and fetched. See injection-tests/README.md.
+injection-tests/site.conf
+injection-tests/build/
+injection-tests/out/
+
 # Host-specific Makefile values: analysis user and password, SSH key, addresses
 Makefile.local

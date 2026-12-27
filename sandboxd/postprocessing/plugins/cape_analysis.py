@@ -40,7 +40,7 @@ from .cape_plugin.service_transfers import hosts_of
 from .cape_plugin.shorten import shortened
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
-from .cape_plugin.trace_split import CREATIONS
+from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT
 from .cape_plugin.winpaths import FileNames
 from .pack_dirs import archive_limits, left_out
 from .plugin_base import CapeConfigSection, PostprocessContext
@@ -463,11 +463,15 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             # Of sandboxd's launch (behaviour.mark_launcher), the processes
             # among those: the sample's since it took them over, by seqid
             "launcher_followed": sorted(split.launcher_followed),
-            # Threads the sample started through a process handle the trace
-            # never saw opened, and creations that name no process: targets
-            # nobody could follow
+            # Threads the sample made run, and memory it put somewhere, through
+            # a handle nothing says whose it is, and creations that name no
+            # process: targets nobody could follow
             "transfers_unresolved": [{"pid": pid, "time": ts, "call": call}
                                      for pid, ts, call in split.unresolved],
+            # Bytes the sample wrote into a process outside it that nothing
+            # made executable: data, not followed
+            "remote_writes": [{"pid": pid, "target_pid": target, "time": ts, "call": call}
+                              for pid, ts, target, call in split.remote_writes],
             # The sample, by seqid: the injected processes the tree knew, and
             # everything the report shows (theirs, their descendants', the
             # ones they took over). The platform renders nothing else.
@@ -496,12 +500,41 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                             "the record of the creation names no process, for the handles it returned were changed "
                             "before they were read, and none was seen starting under the sample: what such a process "
                             "did is not here", count=unnamed)
+        if len(split.unresolved) > unnamed:
+            # How many processes is what nobody knows: fifty APCs are fifty threads, of one process or of fifty
+            calls = len(split.unresolved) - unnamed
+            incomplete.note(results, "processes the sample may have taken over",
+                            f"{calls} time{'s' if calls > 1 else ''} it made a thread run, or wrote memory, through a "
+                            "handle or a number that nothing in the trace says whose it is: if that was another "
+                            "process, what it did from then on is not here. trace_split.transfers_unresolved has the calls")
+        if split.remote_writes:
+            incomplete.note(results, "what processes the sample wrote into did afterwards",
+                            "it wrote into the memory of a process outside it and nothing made those bytes executable: "
+                            "taken for data, and the process was not followed. A return address or a pointer written "
+                            "this way runs code that was there already. trace_split.remote_writes has the processes",
+                            count=len({target for _, _, target, _ in split.remote_writes}))
         unread = sum(split.tree.processes[seqid].command_unread for seqid in split.sample - split.launcher)
         if unread:
             incomplete.note(results, "the command line of some processes",
                             "it could not be read from the process itself: `command_line_unread` marks them, and where "
                             "the commands, the timeline and the signatures have one, it is only their creator's word",
                             count=unread)
+        if split.unread:
+            incomplete.note(results, "what the sample did to other processes",
+                            "records of one process writing into another, making it run code or loading a file could "
+                            "not be read and were left out: a process the sample took over can be missing",
+                            count=split.unread)
+        if split.uses_past:
+            incomplete.note(results, "the files the sample wrote that other processes ran",
+                            "the trace has more processes started from a file, or loading one, than are kept: one "
+                            "that ran a file the sample wrote can be missing", limit=MAX_FILE_USES,
+                            count=split.uses_past)
+        if split.calls_past:
+            incomplete.note(results, "which of the sample's opens and writes the kernel refused",
+                            "the trace has more opens and writes of files that other processes ran, or of other "
+                            "processes' memory, than are kept until their returns are read: those past it count as "
+                            "made, and a process can be followed for a write the kernel refused",
+                            limit=MAX_RETURNS_KEPT, count=split.calls_past)
         if split.tree.unread:
             incomplete.note(results, "the process tree",
                             "procmon records that could not be read were left out: a process, its end or its "

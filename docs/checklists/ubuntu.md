@@ -276,6 +276,23 @@ Three things the same run surfaced that are **not** fixed:
   - [ ] **The first job after deployment runs under Python 3.12 without a
     traceback.** Nothing was run under 3.12; the container has 3.14.
     Observable: the daemon's stderr for that job.
+  - [ ] **A sample that writes into a running process is followed**
+    (`sample-scope.md` §4.2, added 2026-12-27). Observable:
+    `trace_split.followed` names the daemon with `how` (`ptrace
+    PTRACE_POKETEXT`, `process_vm_writev`, `/proc/<pid>/mem opened for
+    writing`, `… loaded a library it wrote`), `linux_process_injection`
+    fires on the first three, a program that is refused every call follows
+    nothing and does not fire `linux_process_memory_read`, and a benign script
+    fires neither.
+
+    **Seen in clones on 2026-12-27, which is not the tick**
+    (`docs/runbooks/21-verify-injection-following.md`): a private build of the
+    engine and a private copy of `sandboxd`, nothing installed, the daemon not
+    running. It ran under Dom0's Python 3.12. The tick is the same through
+    the installed engine and the daemon. This changes the evidenced Ubuntu
+    path in post-processing (which processes are the sample's) and in three
+    plugins (ptracemon, filetracer, procmon), so **the first box above, an
+    ordinary job completing clean, comes first** on the new build.
 
   Open, and not something a box can close yet: `clock_gettime` was 58 % of
   all syscalls in the first Linux job of 2026-11-12, the vDSO falling back to

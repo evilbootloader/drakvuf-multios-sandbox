@@ -317,16 +317,61 @@ becomes the sample's from the moment a sample process makes it run code
 | remote thread | `NtCreateThreadEx` / `NtCreateThread` whose `ProcessHandle` is not the caller's own |
 | queued APC | `NtQueueApcThread`, `…Ex`, `…Ex2` on another process's thread |
 | thread context set | `NtSetContextThread`, or `NtSetInformationThread(ThreadWow64Context)` for a 32-bit thread |
+| code put into it, with no thread seen made to run (2026-12-27; `how` ends in `no trigger seen`) | `NtWriteVirtualMemory` into another process where the memory may run: a page the bytes landed in was executable (`TargetExecutable`), or the same process allocated or protected memory there as executable (`NtAllocateVirtualMemory[Ex]`, `NtProtectVirtualMemory`). Or an executable section mapped into it (`NtMapViewOfSection[Ex]`) |
 
-**The target is resolved from handles procmon saw**: the syscall record
-carries a handle, and procmon prints the handle beside the PID it is of
-(`NtOpenProcess`, `NtOpenThread`, `NtCreateUserProcess`) until `NtClose`.
-`OpenThread` names the thread alone and procmon then prints the *opener's*
-PID as `ClientID`: that handle is its `UniqueThread`'s, whose process is
-apimon's `ProcessId` for the call, else the one whose procmon records that
-thread made. A handle the trace never saw opened — duplicated, inherited,
-`NtGetNextProcess` — resolves to nothing and is listed in
-**`trace_split.transfers_unresolved`** rather than guessed.
+**Whose a handle is, the engine says** (since 2026-12-27, `syscalls/win.cpp`):
+each of those records, and the writes and mappings before them, carries
+`TargetPID` and for a thread's handle `TargetTID`, read from the caller's
+handle table as the call is made. A handle that was duplicated, inherited or
+taken with `NtGetNextProcess` / `NtGetNextThread` names its process as any
+other. **`null` is an answer too**: at the call the caller's table had no
+process, or thread, under that handle — one closed, of another kind, past the
+table's end, or with bit 31 set, which the kernel keeps for its own callers —
+and the kernel refuses the call. It is listed in `transfers_unresolved` and
+follows nobody. Neither procmon's record of an older open under that number
+nor memdump's or apimon's lookup of the handle, which do not ask what it is
+open on, stand against it, memdump's "CreateRemoteThread heuristic" for the
+same call included: until the second review of 2026-12-27 a handle that
+`NtDuplicateObject` had closed with its source had `explorer.exe` followed for
+a thread the kernel refused (refused on a clone, runbook 21 §10). A record
+with **no** `TargetPID` — an older engine's, or a guest whose structures the
+engine does not know — is resolved as before, from the handles procmon saw
+opened (`NtOpenProcess`, `NtOpenThread`, `NtCreateUserProcess`, until
+`NtClose`), from memdump's reading of a write's handle and from apimon's of a
+thread handle. A call whose target nothing
+names is listed in **`trace_split.transfers_unresolved`**, once for each call,
+rather than guessed. Until 2026-12-27 that held for process handles only: a
+thread handle nothing resolved was left out without a word, so an APC queued
+through `NtGetNextThread`'s handles was in no part of the report (seen on a
+clone, runbook 21).
+
+**Why a write can be a transfer with nothing started.** What makes a process
+run bytes put into it need be no call into that process: an entry of its
+thread pool's queues (PoolParty), a pointer its own threads call through, a
+window message. So the write counts where the memory may run, and only from a
+sample process into a process outside its tree. That keeps out what made
+"a write alone" unusable before: `NtWriteVirtualMemory` and `NtResumeThread`
+on another process are every process creation (the creator writes its child's
+parameters), and an executable section mapped into another process is csrss's
+and svchost's daily work (32–47 and 6 a job in the recorded traces) — none of
+those is the sample writing into a process that is not its own. **Bytes that
+nothing made executable are data and are not followed**: they are listed in
+**`trace_split.remote_writes`**, and `incomplete` says that what those
+processes did afterwards is not in the report. Where a write came before a
+thread made to run in the same target, the thread is the transfer and `how`
+names both. **Of each pair of processes the first and the last time are
+kept**, and of a pair that also had a thread made to run, only what came after
+it: a service host writes into a service it hosts and starts a thread there in
+its own right, and that must not stand for what it writes there once the
+sample is in it. **Bytes written where they could run already**
+(`TargetExecutable` 1) are kept whatever thread came later, and are the moment
+the process is the sample's: a function of the shell's written over runs when
+the shell next calls it, and an APC queued twenty seconds later for nothing
+must not move that moment. A write of no bytes is none. One whose every page
+was there and could not run (`TargetExecutable` 0) counts only with memory
+made executable **after** it: with the last times of both taken together,
+memory a service host had made executable in its own right made code of the
+plain data the sample wrote there.
 
 **What the process did before that moment is its own and left out**
 (`Process.sample_since`): of explorer.exe's 22,161 calls in a job of
@@ -351,20 +396,47 @@ thread it started; with both handles gone and another parent named, nothing does
 and the report's `incomplete` says how many. Since the engine of 2026-12-25 the
 record has the process from the kernel (`ChildPid`), whatever the handles say.
 
-**A write or a section mapping alone never counts.** `NtWriteVirtualMemory`
-and `NtResumeThread` on another process are every process creation, and an
-executable section mapped into another process is csrss's and svchost's daily
-work (32–47 and 6 a job in the recorded traces). Neither runs anything by
-itself; where one preceded a real transfer, `how` says so.
-
-**Broker-started children are followed only on an exact command-line match**
-— an equality, never a guess:
+**Broker-started children are followed on an exact command-line match** —
+an equality, never a guess:
 
 | The sample… | …then this broker creates a process from exactly that command |
 |---|---|
 | registered a service (`CreateService*` / `ChangeServiceConfig*`, `lpBinaryPathName`) | `services.exe` |
 | ran `schtasks /Create … /TR <command>` | the Schedule service's hosts (`svchost.exe`, `taskeng.exe`, `taskhostw.exe`) |
 | ran `wmic process call create <command>` | `WmiPrvSE.exe` |
+
+**…and by the file run, where no record names a command** (Windows since
+2026-12-27; Linux has always worked this way, below). A service set up in the
+registry, a task registered from XML, a COM server, a WMI consumer are asked
+for in ways the trace has no text of; a hook's DLL, a provider's, or one found
+before the real one is loaded by a program of the guest's with no call from
+the sample into it. The link is the file. A process outside the sample is the
+sample's from the moment it
+
+- is created with a file a sample process wrote for its program, or as a word
+  of its command line (`rundll32 x.dll,Entry` names `x.dll`);
+- maps such a file as an image to run (`NtCreateSection` with `SEC_IMAGE` and
+  a file, which is how the loader loads a DLL; `SEC_IMAGE_NO_EXECUTE` is a
+  file looked at for an icon and does not count);
+- is created with the sample's own file: the one the launch handed to the
+  shell or DRAKVUF was told to start. A service or a task that runs the sample
+  again needs no write to be the sample's.
+
+Who wrote a file is filetracer's: a file created, or opened for writing, by a
+call that returned success (`NtCreateFile` and `NtOpenFile` carry their
+status), and the new name of a rename or a link. **Not `NtWriteFile`**: its
+record is printed as the call comes in and has no status, so a write is known
+by the open that allowed it. Until the review of 2026-12-27 a `WriteFile` on a
+handle of `svchost.exe` open for reading, which the kernel refuses, made the
+sample that file's writer and every `svchost.exe` started afterwards the
+sample's. A rename has no status either, and Windows jobs are traced without
+`sysret`: a new name counts outside Windows' own directories (`\Windows\`,
+`\Program Files\`, `\ProgramData\Microsoft\`), where a refusal is not what to
+expect. A file created under those directories counts as named on the volume
+Windows runs from: `X:\Windows\System32\version.dll` on another volume, or
+under a letter the sample gave a directory of its own, is not the system's
+`version.dll`. The sample's own file never counts under those directories: a
+sample that is `cmd.exe /c …` does not make every shell its own.
 
 **On Linux the link is the file run** (`_LinuxEvidence`). systemd-run,
 systemctl, a unit, a crontab and an at job have PID 1 or a daemon fork the
@@ -378,19 +450,80 @@ outside the sample is the sample's from the exec of
   name; zygote's other children under that uid are its `:remote` processes.
   Where none is recognised, `incomplete` says so. Not run on a guest;
 - the sample's own file (never one under `/usr`, `/bin`, `/lib`…);
-- a file a sample process wrote, or gave its name, before;
+- a file a sample process wrote, or gave its name, before — by a call that
+  did not return an error, where the trace has its return. `sendfile` and
+  `copy_file_range` write nothing to the file their record names: it is the
+  one the bytes come from;
 - the exact command of a sample process's `systemd-run`, by PID 1, where the
   trace has it.
 
-A script handed to an interpreter counts as the file run.
+A script handed to an interpreter counts as the file run. Since 2026-12-27 a
+process that **maps** a file the sample wrote with `PROT_EXEC` is the sample's
+too, from that mapping on: that is how the dynamic linker and `dlopen` load a
+library, and a library named in `/etc/ld.so.preload`, a PAM or NSS module or a
+shared object replaced on disk runs in processes that never exec anything of
+the sample's. The record is filetracer's `mmap`, which an older engine does
+not print. Both guests' followed entry for a library has the file and the
+program that loaded it as fields of their own (`library`, `loaded_by`,
+`result-schema.md` §4.1a).
+
+**A running Linux process the sample writes into is the sample's**
+(2026-12-27). Until then only ptrace setting the registers counted
+(`PTRACE_SETREGS`, `SETREGSET`, `POKEUSER`). A write needs nothing to hand
+control over on Linux — the target is stopped, or its code is replaced where
+it stands — so each of these is a transfer by itself:
+
+| Way | The record it rests on |
+|---|---|
+| ptrace writes memory | ptracemon's `PTRACE_POKETEXT` / `PTRACE_POKEDATA`; also through the 32-bit entry (`int 0x80`), which ptracemon did not hook before |
+| `process_vm_writev` | the syscall's record, once it returned having written something; memdump's "Remote process memory write" where the trace has no syscall record |
+| `/proc/<pid>/mem` | filetracer's record of it written through a descriptor, or opened for writing: the bytes can go through io_uring, which filetracer does not see. Each open counts by its own return, the first and the last that were let; one with `O_PATH` allows no write and is none. A record that only names the file (`stat`, `truncate`) is no descriptor used; one of `read`, `write`, `pwrite64`, `lseek` and their like is, with or without `FileHandle` — the engine prints none for descriptor 0 (a memory file opened by another name as descriptor 0 and written was nowhere; followed on a clone, runbook 21 §10). It says that the open for writing was let only where the process opened that file in no other way: beside an open for reading, or with `O_PATH`, which anyone is let, the open for writing is judged by its own return |
+
+- **A call the kernel refused takes nobody over.** ptracemon's and
+  filetracer's records are of the call being made. Each waits for the call's
+  return in the syscalls plugin's records: `ESRCH` without an attach, `EIO`
+  for an address the target has nothing at, `EACCES` on the memory file for a
+  process that may not trace the target. Until 2026-12-27 a refused
+  `PTRACE_SETREGS` made the target the sample's (seen on a clone: a program
+  running as `nobody` "took over" a root daemon in the report). An open of the
+  memory file whose return the trace does not have, and whose descriptor is
+  never seen used, is in `transfers_unresolved`; so is one whose flags the
+  engine could not read (`openat2`'s are in a struct of the caller's). The
+  same holds for the file rule above: an open of `libc.so.6` for writing that
+  the kernel refused does not make every process that maps libc the sample's
+  (it did until the review of 2026-12-27).
+- **The number names a thread.** ptrace and `/proc/<pid>/task/<tid>/mem` take
+  a thread's number; for one that is not its process's first, ptracemon prints
+  `TargetTID` alone and the owner is looked up among the trace's own records.
+  A number no record has is in `transfers_unresolved`.
+- **An exec by a thread that is not the first is the same process going on.**
+  Shell code run in a hijacked thread usually execs. The kernel then ends the
+  other threads, the first among them, and the caller goes on under the
+  process's number. procmon had no record of such an exec at all; it has one
+  now, with `CallerTID`, and `process_tree.py` takes the first thread's
+  `do_exit` just before it as what it is — and one long before it, where
+  `main` left by `pthread_exit` and the exec still names the same program and
+  parent. Without that the process ended in
+  the tree with its old name, and the shell and its command were in no part of
+  the report (seen on a clone).
 
 What was followed, and how, is **`trace_split.followed`**. Of several sample
 processes that wrote the file, or gave the command, it names the first.
 
-> **None of these rules fired on the five jobs.** No sample among them
-> injected into anything or used a broker. The evidence is synthetic tests
-> only (`sandboxd/tests/test_cape_noise.py`); a real injector is on the
-> Windows checklist.
+**Run on Dom0 with real injectors, 2026-12-27**
+(`docs/runbooks/21-verify-injection-following.md`: akamai's
+Linux-Process-Injection examples, al-khaser's `CODE_INJECTIONS`, and one
+program per Windows technique, each with a payload that only leaves a marker
+file). In clones, with a private build of the engine and a private copy of
+`sandboxd`; nothing is deployed. Each way in the tables above was followed
+there but two: an executable section mapped into another process, and the
+three brokers of the command-line table, which have synthetic tests only
+(`test_follow_injection.py`, `test_cape_noise.py`); a task registered from XML
+ran through the file rule. On Windows the marker was left by the target
+itself in every job whose technique runs something. Three controls: a benign
+program per guest (nothing followed, no injection signature), a program that
+is refused every call (nothing followed), and each trace through the deployed
+post-processing as well, which is what was followed before.
 
 **Not followed, and why** — §8.
 
@@ -526,6 +659,20 @@ last thread.
   `\Device\HarddiskVolume2\…`, the name the kernel keeps for an image.
 - Linux procdump2 dumps at finish, as Windows does (§6).
 
+**For §4.2, 2026-12-27** (committed on the fork's `develop` and not pushed;
+built privately on Dom0 and run in clones, not installed — runbook 21)
+
+| Defect | Fix |
+|---|---|
+| Windows: a system service's record had the handle and nothing of whose it is, so a duplicated or inherited handle, or one from `NtGetNextThread`, named nobody | the syscalls plugin reads the caller's handle table for 19 services: `TargetPID`, and `TargetTID` for a thread's handle; `null` where the caller's table has no process or thread under it: a handle of another kind, one with bit 31 set, which only the kernel's own callers have (libdrakvuf reads such a one from the System process's table), or one past the table's end (`_HANDLE_TABLE.NextHandleNeedingPool`; libdrakvuf reads what lies after the table). No field for the caller's own pseudo-handles, a call made in kernel mode, or a guest whose profile lacks the structures |
+| Windows: nothing said whether bytes written into another process can run | `TargetExecutable` on `NtWriteVirtualMemory` into another process, from the page-table entries of the pages the bytes land in (the first fifteen and the last): 1 where one may run, 0 where all are there and none may or the write is of no bytes, `null` where one is not present yet, they are more than sixteen and none looked at may run, or they run past the end of the address space |
+| Windows: filetracer printed an open that asked for `MAXIMUM_ALLOWED` as one that asked for nothing | the flag is in its table (2026-12-27). The file rule takes it for a write outside Windows' own directories (§4.2) |
+| Windows: `NtQueueApcThreadEx2` was printed without arguments | in the table, with its seven arguments |
+| Windows: memdump's two control-transfer heuristics named the target by a handle | `TargetPID` on the record and in the dump's metadata |
+| Linux: ptracemon printed the number ptrace was given as `TargetPID`, a thread's too, and did not see a call through the 32-bit entry | `TargetTID` always, `TargetPID` and `TargetProcessName` only where the number is a process's first thread; the compat entry is hooked. The number is the low 32 bits of the register, as the kernel takes it |
+| Linux: nothing recorded a library being loaded | filetracer prints `mmap` (and i386 `mmap2`) of a file with `PROT_EXEC` |
+| Linux: an exec by a thread that is not its process's first left no procmon record: the return was matched by the number the thread came in with, and it returns under the process's | matched by the process's number; the record carries `CallerTID` |
+
 ### 7.2 `cape_plugin`
 
 All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
@@ -631,12 +778,22 @@ these, so the Linux list lives here.
 | `linux_dns_resolver_rotation` | |
 | `linux_proc_killer_scan` | |
 | `linux_process_name_masquerade` | **cannot fire until a guest runs the new DRAKVUF**: it reads the name `prctl(PR_SET_NAME)` now prints |
+| `linux_process_injection` (2026-12-27) | severity 3: memory of a running process the sample did not start written (`PTRACE_POKETEXT`/`POKEDATA`, `process_vm_writev`, `/proc/<pid>/mem`) or its registers set, once the call returned success. Whether a target is the caller's own — a process it started, one under those, a thread of theirs — is asked of the report's process tree, numbered once: a walk for each call, with a limit on its steps, was the sample's to use up, after which its own children were reported and filled the list before the daemon it then wrote into (second review of 2026-12-27). Of several processes that had the number, those that ran at the call are asked: a daemon that was given the number of the sample's dead child was "its own child" (third review). Fired on every injector of runbook 21 and on neither control |
+
+**New, both guests:**
+
+| Signature | Note |
+|---|---|
+| `injection_library_loaded_by_other_process` (2026-12-27) | severity 2: a process outside the sample loaded a library the sample wrote — a hook's DLL, a provider, `/etc/ld.so.preload`. It reads `trace_split.followed` — the fields `library` and `loaded_by`, not the words of `how`, which hold a file name the sample chose — so it names what §4.2 followed and finds nothing by itself. In clones it fired in the two jobs that rule followed (`SetWindowsHookEx`, `ld.so.preload`) and in none of the other four, two controls among them (runbook 21 §8); over the reports kept from that runbook's earlier runs it matches the eight jobs the rule followed and no other. A hook injection and nothing else still scores Clean, 3.8 where it was 3.2: severity 3 would make it 4.4, Suspicious (recomputed, not run), and with it every installer whose shell extension explorer loads |
 
 **Fixed, Linux:** `linux_chmod_then_exec`,
 `linux_execution_from_unusual_path`, `linux_daemonize`,
 `linux_antidebug_procfs_checks`, `linux_argv0_spoofing`,
 `linux_single_instance_lock` (and the shared `ip_kind` helper),
-`linux_user_discovery`, `linux_rwx_memory`.
+`linux_user_discovery`, `linux_rwx_memory`; `linux_process_memory_read`
+(2026-12-27: a read the kernel refused is none, §4.2; a thread's memory file,
+`/proc/<pid>/task/<tid>/mem`, is the process's; an open with `O_PATH` reads
+nothing).
 
 **Fixed, both:** `stealth_network`.
 
@@ -652,7 +809,29 @@ these, so the Linux list lives here.
 | **The UAC prompt costs about a minute** on any sample needing elevation | a golden-image setting; the clock (§5) starts at the first, failed creation, so the minute comes out of the window |
 | `mountpoint_manager_access` and `discover_registry_mount_points` fire on a real installer | nothing — it is true behaviour. A severity question, to settle against benign-run data |
 | **Windows fileextractor names are not device-prefixed**, unlike handle-resolved names elsewhere (§7.1) | `sandboxd/data/fileextractor-exclusions.txt` is anchored on volume-relative names; prefix the names and the list stops matching. Change both together |
-| **Children started through COM are not followed**: `IWbemServices::ExecMethod` (PowerShell, a script's `GetObject`), `ITaskService`, `ShellExecute` via explorer or DllHost | a record naming the command. None exists; §4.2's rule is an equality and has nothing to compare |
+| **Children started through COM are followed only by the file** (§4.2, 2026-12-27): `IWbemServices::ExecMethod` (PowerShell, a script's `GetObject`), `ITaskService`, `ShellExecute` via explorer or DllHost starting **a program of Windows' own** for the sample (`powershell.exe -enc …` in a task's XML) are not | a record naming the command. None exists; the command-line rule is an equality and has nothing to compare, and the file rule leaves Windows' own files out on purpose |
+| **Code run in another process with nothing written where it may run** is not followed: a pointer or a window message aimed at code the target already has (`SetWindowLongPtr`, `SetProp` and a message; a callback table), and anything a kernel driver of the sample's does | the write is in `trace_split.remote_writes` and `incomplete` says what those processes did afterwards is missing; nothing in a trace tells such a write from data. A driver's calls carry `PreviousMode: Kernel` and are left out |
+| **A library loaded by another process is named and still scores Clean** by itself: `injection_library_loaded_by_other_process` is severity 2 (§7.3), and a `SetWindowsHookEx` injection with nothing else comes to 3.8 | benign-run data on how often an installer's own DLL is loaded by explorer, before raising it |
+| **`transfers_unresolved` has one entry for each call**, on a trace of an engine from before 2026-12-27: fifty APCs through `NtGetNextThread` are fifty entries | operator, 2026-12-27: left as it is — each handle may be another process's |
+| **An executable section mapped into another process** (`NtMapViewOfSection`, with no thread made to run) has synthetic tests only | a sample that does it, in a clone |
+| **The Windows write rules look at one pair of processes at a time** (§4.2): one sample process allocating executable memory in a target and another writing into it, or a section mapped writable and protected executable afterwards, is a write and no transfer | the write is in `trace_split.remote_writes`; following it needs the memory's state kept for each target, across the processes that changed it |
+| **A refused Windows call counts as made**: Windows jobs are traced without `sysret`, so a remote write or thread the kernel refused is followed, and a file renamed **into** one of Windows' own directories is not taken for written (the rule leans the other way there, §4.2) | `sysret` for the calls of §4.2 on Windows, and its cost measured |
+| **memdump's and apimon's own reading of a handle** (`TargetPID` on memdump's `NtWriteVirtualMemory called` record, `ProcessId` in apimon's arguments) goes through libdrakvuf, which does not ask what the handle is open on, reads one with bit 31 set from the System process's table and one past the caller's table from the memory after it: 0, a number out of some other object, or a process the caller has no handle to; where the lookup fails, memdump prints a number it never set. Post-processing takes the syscalls plugin's reading where the record has one, and the call is then in `transfers_unresolved` (seen on a clone, runbook 21 §9 and §10); on a trace of an older engine their word is all there is | the tests of `syscalls/win.cpp` in `drakvuf_get_obj_by_handle`, for every plugin that resolves a caller's handle |
+| **A handle whose page of the caller's table is paged out at the call** reads as `null`, like one the kernel will refuse: the call is listed in `transfers_unresolved` and not followed, where before the second review of 2026-12-27 procmon's record of the open was asked. Not seen in the 56 Windows jobs of runbook 21 | the engine telling "not there" from "no such handle" (the entry's own bits), or the call's return (`sysret`) |
+| **What a handle is open on is told by one byte**, the first of the object's body (3 for a process, 6 for a thread): a free entry inside the caller's table, or an object of another kind whose body begins with that byte (a symbolic link's begins with the time it was made), passes for one. The kernel refuses such a handle; the record could name a `TargetPID` all the same. Not seen | the type index in the object's header, which `drakvuf_obj_ref_by_handle` reads already, and the entry's own bits, in `syscalls/win.cpp`; or the call's return |
+| **`TargetExecutable` `null` is "not known", and is read as not executable**: a write of more than sixteen pages whose executable pages are all in the middle, or into a page that is not present at the call, is a `remote_writes` entry and no transfer unless the same process made memory there executable or a thread run | the protection read at the call's return, when the pages just written are present |
+| **A file opened with `MAXIMUM_ALLOWED` inside Windows' own directories and written** has no writer (an open of `kernel32.dll` that asks for it is let and allows no write, so there it cannot count), nor has one written through such a handle on a trace of an older engine, which prints no name for the flag | the access the handle was granted, read from the caller's table at the write |
+| **Past 200,000 opens and writes of interest in one trace** (files other processes ran, other processes' memory) a call counts as made without its return being read, so a process can be followed for a write the kernel refused. Past as many opens of other processes' memory again, each of another process number, one that was let and used is neither followed nor listed. `incomplete` says how many calls there were | returns read in the same pass as the calls |
+| **A call whose own return is not in the trace takes the next return of that system call on its thread** (Linux): a refused open whose return was lost, followed by one that was let, reads as let | the pairing by filetracer's and the syscall's shared `EventUID` instead of by order |
+| **Linux: numbers are not read in the caller's PID namespace**: `ptrace`, `process_vm_writev` and `/proc/<n>/mem` name a process as the caller sees it, and the report takes the number for the guest's own. A sample in a PID namespace of its own that writes into its child there has the process of that number outside it followed | the caller's namespace in ptracemon's lookup, and the numbers of the processes in it |
+| **ptracemon names the request by the low 32 bits of the register**, while the 64-bit entry takes all 64: `0x100000010` is printed as `PTRACE_ATTACH`. The kernel refuses such a request, and a refused call takes nobody over (§4.2), so only the printed name is wrong | the whole register compared in `ptracemon.cpp` |
+| **Linux: a number given out again** to a process whose `exec` by a thread that is not its first is printed before its `clone` is taken for the process that ended, within a quarter of a second of that end, or later where both ran the same program under the same parent (`process_tree._ended_for_this_exec`; 1.8 to 4.3 ms lay between a first thread's exit and such an exec on clones). It takes a guest whose `pid_max` the sample lowered | the threads each process has, from `kernel_clone` with `CLONE_THREAD`: the thread that calls is one of them or is not |
+| **`linux_process_injection` looks at the last 64 processes that had a number**: a sample's own child pushed out by as many later ones is reported as a target | the processes of a number searched by time |
+| **A Windows file is known by its path without the volume** outside Windows' own directories: `D:\x\y.dll` written and `C:\x\y.dll` loaded are one file to the file rule, and so are a file and its alternate stream. A file reached by an 8.3 name of a folder outside those the report knows is not matched | the volume kept in the file's identity (`winpaths.FileNames` has it), and the short names of the image (the row below) |
+| **Linux: a memory file opened by another name and written with `writev`** (`/proc/self/root/proc/<pid>/mem`, a link to it) is not followed and fires no signature: the open is matched by the name given, and filetracer prints no `writev` | filetracer's `writev` / `pwritev`, or the open's descriptor resolved at its return |
+| **Linux: a library a 32-bit process maps with the old `mmap` (i386 call 90, through `int 0x80`)** is not seen: the engine's compat table has `mmap2` only | the entry in `filetracer/linux.cpp`, and a 32-bit test program |
+| **More than 32 thread numbers to look up in one trace** (ptrace or a memory file aimed at threads that are not their process's first) resolve none; `incomplete` says so | a second pass over procmon's records keyed by number |
+| **A record with a field of the wrong type still ends the report in two places this change did not touch**: a thread number that is no number on a `syscall` record (pass 2), and a creation whose `ImagePathName` is a number (`cape_analysis.py`). The engine prints neither; the readers of §4.2's evidence leave such a record out and `incomplete` counts it | the same guard in pass 2 and in `hosts_of` |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
 | **A Windows file used by an 8.3 short name of a folder outside Windows' own** (`C:\MYFOLD~1\x`) is listed by that name, and a signature that looks for the long one does not match it; `incomplete` counts them | the guest: a golden image without short names (`fsutil 8dot3name set 1`, then `fsutil 8dot3name strip /s` over the profile and Program Files), or the list of them (`dir /x /s`) recorded when the image is made |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |
@@ -667,11 +846,14 @@ these, so the Linux list lives here.
 
 - Unit tests, in the development container: `sandboxd/tests/test_analysis_clock.py`,
   `test_cape_noise.py`, `test_cape_signatures_linux.py`,
-  `test_cape_signatures_linux_rules.py`, `test_syscall_origin.py`.
+  `test_cape_signatures_linux_rules.py`, `test_syscall_origin.py`, and for
+  §4.2's rules of 2026-12-27 `test_follow_injection.py`.
 - A replay over five recorded traces (§1) — post-processing only.
-- **On Dom0: nothing yet.** `docs/checklists/windows.md` and
-  `docs/checklists/ubuntu.md` list what to confirm, each with the observable
-  that proves it.
+- **On Dom0: §4.2 only**, 2026-12-27, in clones, with a private build of the
+  engine and a private copy of `sandboxd` — nothing deployed
+  (`docs/runbooks/21-verify-injection-following.md`). For the rest
+  `docs/checklists/windows.md` and `docs/checklists/ubuntu.md` list what to
+  confirm, each with the observable that proves it.
 - What went wrong on the way is in `docs/TROUBLESHOOTING.md`, symptom-first:
   "A benign program scores Malicious", "Every Windows job fires
   `indirect_syscall`", "The sample did almost nothing in the trace window",

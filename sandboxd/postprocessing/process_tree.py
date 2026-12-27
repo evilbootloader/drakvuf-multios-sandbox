@@ -48,6 +48,9 @@ class Process:
     # It was not made to run the sample's code but started for it: until its
     # exec it was the guest's, and nothing of the sample is missing there
     started_for_sample: bool = False
+    # Linux: the program and the parent's number in the record of its first
+    # thread's exit (_ended_for_this_exec)
+    ended_as: Optional[Tuple[Optional[str], Optional[int]]] = field(default=None, repr=False, compare=False)
     parent: Optional["Process"] = None
     children: List["Process"] = field(default_factory=list)
     # Windows: the process whose own record of the creation this is, and its
@@ -553,6 +556,37 @@ def split_linux_commandline(cmdline: str) -> List[str]:
     return cmdline.split(" ") if cmdline else []
 
 
+# How long after its first thread's exit an exec by another thread of the
+# process is that process going on, whatever else the two records say. The
+# exit is a step of the exec itself: 1.8 to 4.3 ms lay between them on clones
+# (2026-12-27)
+EXEC_ENDS_FIRST_THREAD_WITHIN = 0.25
+
+
+def _ended_for_this_exec(process: "Process", entry: Dict[str, Any]) -> bool:
+    """Whether the exec `entry`, by a thread that is not its process's first,
+    is of `process`, whose first thread's exit was read as its end.
+
+    Within a moment of that exit it is. Later it is where the first thread
+    left by itself and the others ran on (pthread_exit in main), and there
+    the exec still names the program and the parent the exit did, or init
+    where the parent ended in between. A number given out again is mostly
+    another program's or another parent's; one that is neither is taken for
+    the process that ended (sample-scope.md section 8). By the moment alone,
+    until the third review of 2026-12-27, a sample whose main() had left
+    was out of its own report from its next exec on."""
+    try:
+        since = float(entry["TimeStamp"]) - float(process.ts_to)
+    except (KeyError, TypeError, ValueError):
+        return False
+    if since < 0:
+        return False
+    if since <= EXEC_ENDS_FIRST_THREAD_WITHIN:
+        return True
+    program, parent = process.ended_as or (None, None)
+    return program is not None and entry.get("ProcessName") == program and entry.get("PPID") in (parent, 1)
+
+
 def parse_do_execveat_common(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
     process_pid = entry["PID"]
     process_ppid = entry["PPID"]
@@ -564,6 +598,16 @@ def parse_do_execveat_common(pstree: ProcessTree, entry: Dict[str, Any]) -> None
     args = split_linux_commandline(entry["CommandLine"])
 
     process = pstree.get_process(process_pid)
+    if process is not None and process.ts_to is not None and "CallerTID" in entry and _ended_for_this_exec(process, entry):
+        # A thread other than the first exec'd (procmon, since 2026-12-27). The
+        # kernel ends the others for it, the first among them, and it goes on
+        # under the process's number: that do_exit of the first thread was
+        # read as the end of the process. The same process, still running.
+        # Not every exec after such an end is (_ended_for_this_exec): a
+        # number is given out again, and a child of cron's that ended came
+        # back as the shell a vfork child of the sample's exec'd, whose own
+        # clone is printed after its exec
+        process.ts_to = process.evtid_to = process.exit_code = process.exit_code_str = None
     if process is not None and process.ts_to is None:
         # The node kernel_clone made, or a process exec'ing a second time:
         # the same process with a new image, from the same start.
@@ -634,6 +678,7 @@ def parse_do_exit(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
     # Linux has no MmCleanProcessAddressSpace; this is where the process ends.
     p.ts_to = float(entry["TimeStamp"])
     p.evtid_to = int(entry["EventUID"], 16)
+    p.ended_as = entry.get("ProcessName"), entry.get("PPID")
     # An integer (fmt::Nval), where Windows' ExitStatus is a hex string.
     p.exit_code = int(entry["ExitStatus"])
     p.exit_code_str = entry["ExitStatusStr"]
