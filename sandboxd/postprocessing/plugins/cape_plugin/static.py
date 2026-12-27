@@ -6,9 +6,12 @@ The PE part follows CAPEv2 lib/cuckoo/common/integrations/parse_pe.py
 (c7f57d04) in the names and formats of what it emits, with pefile alone:
 `sections` (the most-read field: the packer signatures), `imports`,
 `exports`, `versioninfo`, `overlay`, `imphash`, `timestamp`, `entrypoint`,
-`imagebase`, `pdbpath`. Not ported: the Authenticode signers (`digital_signers`
-is an empty list, which reads as "unsigned" -- KNOWN GAP), PEiD signatures,
-resources and the icon fields.
+`imagebase`, `osversion`, `pdbpath`. Not ported: the Authenticode signers
+(`digital_signers` is an empty list, which reads as "unsigned" -- KNOWN GAP),
+PEiD signatures, resources, the icon fields, the two checksums, and the data
+directories (`dirents`): without them `pe_deep_entrypoint` cannot tell a .NET
+program, whose entry point is always at the end of its code, and
+`pe_tls_callbacks` never matches -- KNOWN GAP.
 
 **An ELF** (`elf_info`, added 2026-11-14) follows CAPEv2's
 lib/cuckoo/common/integrations/parse_elf.py in its names: `file_header`,
@@ -166,6 +169,9 @@ def pe_info(path: Path) -> dict:
             # signatures compare the two (pe_entrypoint_outside_sections
             # fired on every PE while this held the VA)
             "entrypoint": f"0x{pe.OPTIONAL_HEADER.AddressOfEntryPoint:08x}",
+            # static_pe_anomaly indexes it without asking
+            "osversion": f"{pe.OPTIONAL_HEADER.MajorOperatingSystemVersion}."
+                         f"{pe.OPTIONAL_HEADER.MinorOperatingSystemVersion}",
             "machine_type": pefile.MACHINE_TYPE.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
             "timestamp": datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "imphash": pe.get_imphash(),
@@ -465,7 +471,7 @@ def _archive(path: Path, results: dict) -> dict | None:
     }
 
 
-def _text(head: bytes) -> str | None:
+def _preview(head: bytes) -> str | None:
     """The opening characters of a text file (a script, a config, a batch
     file); None for one with a NUL that is not UTF-16."""
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -503,7 +509,7 @@ def file_static(path: Path, results: dict | None = None) -> dict:
     archive = _archive(path, {} if results is None else results)
     if archive:
         out["archive"] = archive
-    text = _text(head) if size and not archive else None
+    text = _preview(head) if size and not archive else None
     if text is not None:
         out["text"] = text
         out["text_truncated"] = size > len(text.encode("utf-8", "replace"))

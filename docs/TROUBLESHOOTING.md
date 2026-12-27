@@ -4306,6 +4306,28 @@ daemon refuses to start. For another clone that is gone: `/etc/lvm/archive`
 has the command and the second of every volume change, and `journalctl` the
 rest.
 
+### Thirteen signatures raise on every Windows program, the packers' among them
+
+**Symptom.** `signature_failures` of every Windows report names the same
+thirteen: `antianalysis_tls_section`, `packer_unknown_pe_section_name`, ten
+`packer_*` and `static_pe_anomaly`. The section names on the report's static
+tab are empty and there is never a PDB path. The job is `completed`.
+
+**Cause.** `cape_plugin/static.py` defined `_text` twice. The first decodes a
+name of a PE's header; the second, added on 2026-11-14 for the first lines of
+a script, is `None` for bytes with a NUL, and took the first one's place.
+Section names are padded with NULs, so all but those of eight characters were
+`null`. `osversion`, which `static_pe_anomaly` indexes, was never written.
+Beside it, two rules asked for names the packers do not use: `packer_upx` for
+`.upx` (UPX writes `UPX0`) and `packer_aspack` for `aspack` (ASPack writes
+`.aspack`), as upstream has them.
+
+**Fix.** The second function has a name of its own, `osversion` is written, and
+the two rules take both spellings (`test_pe_static.py`, with a test that no
+module of `sandboxd` defines a function twice). **Read `signature_failures` of
+an ordinary job after a change to what the signatures read**: nothing else
+says that one stopped working.
+
 ### An `ssh` call that starts a background job on Dom0 does not return
 
 **Symptom.** `ssh dom0 'cd /dir && setsid nohup job > log 2>&1 < /dev/null &
