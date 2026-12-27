@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Dom0: ONE job through the deployed sandboxd (stages.Analysis.run) with an in-process stand-in for the platform.
 
-VLAN 3, directories of its own, offline egress, no lock and no sweep: the operator's idle daemon is not touched, and
-nothing starts unless no other clone and no drakvuf runs. A monitor samples drakvuf's memory and ends it past --kill-mib,
+VLAN 3, directories of its own, offline egress, no sweep. It holds the daemon's lock while it runs: a daemon starts by
+destroying every clone it finds. Nothing starts unless no other clone and no drakvuf runs. A monitor samples drakvuf's memory and ends it past --kill-mib,
 so a memory test cannot take Dom0 down.
 
 usage: gjob.py OUT OS SAMPLE [--timeout S] [--plugins a,b] [--kill-mib N] [--no-post] [--gpu] [--keep]
@@ -11,6 +11,7 @@ usage: gjob.py OUT OS SAMPLE [--timeout S] [--plugins a,b] [--kill-mib N] [--no-
    beside it is used too."""
 import argparse
 import dataclasses
+import fcntl
 import hashlib
 import json
 import os
@@ -40,11 +41,16 @@ def sh(*argv, timeout=60):
     return subprocess.run([str(x) for x in argv], capture_output=True, text=True, timeout=timeout)
 
 
+# sandboxd.daemon's LOCK_PATH, until this process ends. Asking only at the start whether a daemon ran let one start
+# during a job: its sweep destroyed the clone and removed its volume, which read as a clone lost for no reason
+lock = os.open("/run/lock/sandboxd.lock", os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit("/run/lock/sandboxd.lock is held, the operator's daemon is running or another job is: not started")
 doms = [x.split()[0] for x in sh("xl", "list").stdout.splitlines()[1:]]
 if set(doms) - {"Domain-0", "platform", "auditvm"} or sh("pgrep", "-x", "drakvuf").returncode == 0:
     sys.exit(f"Dom0 is not idle: {doms}")
-if sh("pgrep", "-f", "^[^ ]*python[^ ]* -m sandboxd.daemon").returncode == 0:
-    sys.exit("the operator's daemon is running: not started")
 free = int(re.search(r"free_memory\s*:\s*(\d+)", sh("xl", "info").stdout).group(1))
 if free < 9000:
     sys.exit(f"only {free} MiB free in Xen")

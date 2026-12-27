@@ -4278,22 +4278,33 @@ log and a teardown that was `dirty: destroy,lvremove`. `trace.stderr`:
 ends in `[INJECT] … METHOD:WriteFile STATUS:SUCCESS PID:1` and
 `Process startup success`, 0.6 s before DRAKVUF was started.
 
-**Cause.** Not known. The domain no longer existed when DRAKVUF attached, and
-Xen's log for it has nothing but the RDTSC lines every clone has. It happened
-after `injector` started the sample through PID 1 and before any plugin ran;
-the `injector` was the private build of that day. Its source is the pinned
-one (the plugins' changes are not in it), and a private build compared with
-the checkout's the same day has the same 129 build options, the same
-libraries and an `injector` of the same size; the installed one is stripped
-(runbook 21 §8). So the build is an unlikely cause and is not ruled out: the
-handful of jobs through the installed `injector` that day are too few to
-compare with one in thirty. The same sample
-ran clean twice afterwards. Nobody looked at the guest while it was going,
-and after the teardown nothing can.
+**Cause.** `sandboxd.daemon` was started while the job ran. Its first act is a
+sweep that destroys every clone (`sweep.py`), and the test runner's clone has
+a clone's name. Dom0's records of that minute (UTC):
 
-**Fix.** None. If it recurs, keep the clone (`xl list`, `xl dmesg`, the
-guest's console) before the teardown, and compare the rate with jobs through
-the installed `injector`.
+| Time | Record |
+|---|---|
+| 08:06:55.35 | `injector` reports the sample started (`preconfig.log`) |
+| 08:06:56.04 | the daemon takes its lock (time and PID of `/run/lock/sandboxd.lock`) |
+| 08:06:56.46 | the job's `tcpdump` ends, 27 ms after it began (`journalctl`) |
+| 08:06:56.58 | the clone's network interfaces go: the domain is destroyed |
+| 08:06:58 | `lvremove -f /dev/vg-root/ubuntu_sandbox-3-clone` (`/etc/lvm/archive`) |
+| 08:06:59 | `drakvuf-tor@1` to `@3` are restarted, which only a daemon's start does to all of them |
+| 08:07:01.46 | DRAKVUF finds no domain; the teardown then finds neither domain nor volume |
+
+`gjob.py` asked whether a daemon ran when a job started, and not after. The
+engine, the `injector` and the guest had no part in it. The other 53 Ubuntu
+jobs of that day kept their clones.
+
+**What pointed the wrong way.** The failure was read as the guest's, and the
+teardown's own words were passed over: `dirty: destroy,lvremove` with no
+volume left. A guest that dies takes its domain at most; a volume is removed
+by somebody on Dom0.
+
+**Fix.** `gjob.py` holds the daemon's lock for as long as a job runs, so the
+daemon refuses to start. For another clone that is gone: `/etc/lvm/archive`
+has the command and the second of every volume change, and `journalctl` the
+rest.
 
 ### An `ssh` call that starts a background job on Dom0 does not return
 

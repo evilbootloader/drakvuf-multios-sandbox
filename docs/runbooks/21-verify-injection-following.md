@@ -268,7 +268,9 @@ Not shown:
 
 - **One Ubuntu clone of 32 was lost** before its trace began
   (`l-got`, second batch; TROUBLESHOOTING, "`drakvuf exited 1` with
-  `VMI_ERROR: Invalid id.`"). Cause not known.
+  `VMI_ERROR: Invalid id.`"). Cause not known when this was written; found
+  the same day: a `sandboxd` started during the job, and its sweep removed
+  the clone.
 - An executable section mapped into another process, and the three
   command-line brokers (a registered service, `schtasks /TR`, `wmic`): no
   sample did either here.
@@ -827,8 +829,7 @@ git push origin master
 
 **2. Dom0**, with no daemon and no clone. The engine alone is rebuilt, with the
 lines `make sandboxd` has for it: libvmi's pin did not move. The two binaries
-of today are kept, for a way back and because the next measurement of the
-lost clone compares their `injector` with the new one.
+of today are kept for a way back.
 
 ```bash
 # DOM0 (Xen), as root -- Candidate

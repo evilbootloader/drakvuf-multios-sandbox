@@ -86,8 +86,9 @@ installed. `ALKHASER` is al-khaser's own `al-khaser_x64.exe` for the technique
 
 **With no `sandboxd` running on Dom0.** `gjob.py` refuses to start beside the
 daemon, another clone or another `drakvuf`, and with less than 9000 MiB free
-in Xen. The daemon can lease a job onto the same VLAN: stop it, do not rely on
-it being idle.
+in Xen. While a job runs it holds the daemon's lock, so a daemon started then
+says `another sandboxd holds /run/lock/sandboxd.lock` and ends. Between two
+jobs of a batch one can start, and the rest of the batch is then not run.
 
 ```bash
 # HERE (development container or workstation), in injection-tests/
