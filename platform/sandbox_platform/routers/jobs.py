@@ -46,6 +46,7 @@ from ..enums import (
     TargetOs,
     Visibility,
 )
+from ..verdict import SQL as VERDICT_SQL
 
 from ..catalogue import MAX_TRACE_TIMEOUT, PLUGINS, sysret_disabled_by_default
 
@@ -388,7 +389,8 @@ class JobSummary(BaseModel):
 
     # CAPE's malscore and its word (0014), as the worker reported them at
     # `/complete`. NULL is "no score": not finished, failed, or finished
-    # before the column and not yet backfilled. No defaults, for
+    # before the column and not yet backfilled. A score CAPE gave no word
+    # has one here all the same (verdict.py). No defaults, for
     # `visibility`'s reason above.
     malscore: float | None
     malstatus: MalStatus | None
@@ -1007,7 +1009,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "      jobs.interacted, jobs.egress_mode, jobs.egress_exit, jobs.egress_applied, jobs.visibility, jobs.manifest, "
             "      jobs.plugins::text[], jobs.drop_location, jobs.drop_subdir, jobs.arguments, jobs.second_run_of, "
             "      jobs.timeout, jobs.use_gpu, jobs.launch_command, jobs.archive_member, jobs.run_as, "
-            "      jobs.malscore, jobs.malstatus, "
+            "      jobs.malscore, " + VERDICT_SQL + " AS malstatus, "
             # COALESCE, because since DRAFT-061 an identity provisioned by
             # `resolve_tenant` carries its address in `access_subject` and
             # leaves `email` NULL -- the two keyspaces are separate so that a
@@ -1175,7 +1177,7 @@ def _filters(state, target_os, sha256, sha256_prefix, before, identity, name=Non
         clauses.append("position(lower(%s::text) in lower(submitted_filename)) > 0")
         params.append(name)
     if verdict:
-        clauses.append("malstatus = %s")
+        clauses.append(VERDICT_SQL + " = %s")
         params.append(verdict.value)
     if before:
         clauses.append("created_at < %s")
@@ -1223,7 +1225,7 @@ def query_jobs(*, identity, state=None, target_os=None, sha256=None,
         # with a ValidationError. It also has to stay a string for the
         # REDACTED sentinel below to be assignable.
         "SELECT jobs.id, jobs.created_at, jobs.target_os, jobs.submitted_filename, jobs.state, jobs.sha256,"
-        "       jobs.malscore, jobs.malstatus,"
+        "       jobs.malscore, " + VERDICT_SQL + " AS malstatus,"
         # COALESCE for the reason `_detail` gives: an Access-provisioned
         # identity holds its address in `access_subject` and leaves `email`
         # NULL. Display only; the scoping is on `jobs.owner`.

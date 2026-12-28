@@ -394,6 +394,12 @@ reads (0014). Optional: a run without a report sends none, and so does a
 sandboxd from before the field. `platform/backfill_scores.py` fills the rows
 of runs completed before it from their stored reports.
 
+CAPE names a verdict for executables alone. A script, a document or an archive
+arrives with a score and no word, and the row keeps it so; every reader (the
+history, its verdict filter, the report and the API) gives it the word an
+executable has in that range: Malicious from 7, Suspicious from 4, Clean under
+that (`sandbox_platform/verdict.py`, 2026-12-28).
+
 The job is not `completed` until that row lands. A half-uploaded result set
 is therefore never served as finished, which closed the atomic-publication
 `KNOWN GAP` DRAFT-018 used to carry: publication becomes a single
@@ -816,7 +822,7 @@ jobs
   vlan               integer     -- nullable; recorded, not authoritative
   manifest           jsonb       -- nullable until complete
   malscore           real        -- nullable; 0 to 10, from /complete (0014)
-  malstatus          text        -- nullable; enums.MalStatus (0014)
+  malstatus          text        -- nullable; enums.MalStatus (0014); read through verdict.py
 ```
 
 `vlan` and `clone_domain` are **recorded for diagnostics and reconciliation,

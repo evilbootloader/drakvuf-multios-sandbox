@@ -168,8 +168,8 @@ class Visibility(StrEnum):
 class MalStatus(StrEnum):
     """What CAPE's calc_scoring calls a run (sandboxd cape_plugin/scoring.py,
     vendored), beside its malscore. Authority: 0014, whose CHECK lists the
-    same five; the report page and the history list colour by the word, so a
-    value outside the set reads as no verdict at all."""
+    same five. The report page and the history list colour by the word; a run
+    without one, or with one outside the set, has its score's (verdict.py)."""
 
     MALICIOUS = "Malicious"
     SUSPICIOUS = "Suspicious"

@@ -43,6 +43,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from . import indicators as iocs
 from . import loading
 from . import manifest as manifest_schema
+from . import verdict
 from . import objects
 from .enums import MalStatus
 
@@ -835,13 +836,14 @@ MALSTATUS = tuple(s.value for s in MalStatus)
 
 def _score(document: dict) -> tuple[float | None, str | None]:
     """The report's malscore (0 to 10) and malstatus, or None for each that
-    is absent or not one calc_scoring could have written."""
+    is absent or not one calc_scoring could have written. A score without a
+    word gets the one its number has (verdict.py)."""
     score = document.get("malscore")
     if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 10:
         score = None
+    score = float(score) if score is not None else None
     status = document.get("malstatus")
-    return (float(score) if score is not None else None,
-            status if status in MALSTATUS else None)
+    return score, verdict.word(score, status if status in MALSTATUS else None)
 
 
 # --- derived shapes -------------------------------------------------------------
