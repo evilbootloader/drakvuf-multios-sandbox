@@ -138,13 +138,42 @@
     }
     form.addEventListener("change", function (event) {
         if (event.target.type === "file") { newFile(); }
+        if (event.target.type === "file" || event.target.name === "target_os") { hintAtSystem(); }
     });
+
+    /* A Windows program sent to Linux is refused only after its upload. The
+     * name often says so before: then the form offers the other system, and
+     * leaves the choice where it is. Extensions that mean one system only. */
+    var MADE_FOR = {
+        windows: /\.(exe|dll|msi|scr|sys|bat|cmd|ps1|vbs|vbe|wsf|hta|lnk)$/i,
+        android: /\.apk$/i,
+        ubuntu: /\.(elf|so|sh|deb|appimage|x86|x86_64)$/i
+    };
+    function hintAtSystem() {
+        var hint = document.getElementById("os-hint");
+        var file = form.querySelector('input[type="file"]').files[0];
+        var chosen = form.querySelector('input[name="target_os"]:checked');
+        if (!hint || !chosen) { return; }
+        var other = file && Object.keys(MADE_FOR).filter(function (os) { return MADE_FOR[os].test(file.name); })[0];
+        var radio = other && other !== chosen.value && form.querySelector('input[name="target_os"][value="' + other + '"]');
+        hint.hidden = !radio;
+        hint.textContent = "";
+        if (!radio) { return; }
+        hint.append("By its name this file is for " + other + ", and " + chosen.value + " is chosen. ");
+        var button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Use " + other;
+        /* click(), so that htmx loads that system's options as for any click */
+        button.addEventListener("click", function () { radio.click(); });
+        hint.appendChild(button);
+    }
     members.addEventListener("change", askForPassword);
     password.addEventListener("input", function () {
         clearTimeout(typing);
         if (hidden) { typing = setTimeout(readArchive, 300); }
     });
     newFile();      // a reloaded page may come with its file still chosen
+    hintAtSystem();
 
     /* "Runs as <path> <arguments>": what the guest will be asked to run,
      * redrawn as the form changes. Display only -- the host builds the real

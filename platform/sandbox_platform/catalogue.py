@@ -237,6 +237,9 @@ class Tab:
 _TRACE = ("syscalls", "procmon", "apimon", "libmon", "filetracer", "regmon")
 TABS: tuple[Tab, ...] = (
     Tab("overview", "Overview"),
+    # What the other tabs hold that goes into a block list or a hunt, in
+    # one place to copy (`indicators.py`).
+    Tab("iocs", "IOCs"),
     # Signatures and capa read the behaviour; YARA the sample's own bytes
     # and every file and dump. Something to show for any guest.
     Tab("signatures", "Signatures"),
@@ -259,7 +262,7 @@ TABS: tuple[Tab, ...] = (
 # plugin: Overview and Artifacts come from the job row and the manifest;
 # Signatures and Static from the report's analysis of what every run has;
 # Network rests on the pcap; Screenshots on the console, read from Dom0.
-_ALWAYS = {"overview", "signatures", "network", "static", "screenshots", "artifacts"}
+_ALWAYS = {"overview", "iocs", "signatures", "network", "static", "screenshots", "artifacts"}
 
 
 def tabs_for(os_: TargetOs) -> list[Tab]:

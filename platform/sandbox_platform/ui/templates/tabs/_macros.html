@@ -27,12 +27,57 @@
   {%- endif -%}
 {%- endmacro %}
 
-{#- A section's title row: the heading, its count, a line of context. -#}
+{#- A section's title row: the heading and its count. What the section is
+    (`sub`) is behind the title, closed: a reader of a hundred reports should
+    not scroll past it a hundred times, and one new to them opens it here, or
+    all of them with "Explain" in the masthead (static/page.js). -#}
 {% macro head(title, count=none, sub='', id='') -%}
 <header class="section-head"{% if id %} id="{{ id }}"{% endif %}>
+  {%- if sub %}<details class="help"><summary>{% endif %}
   <h2>{{ title }}{% if count is not none %} <span class="count">{{ '{:,}'.format(count) }}</span>{% endif %}</h2>
-  {%- if sub %}<p class="sub">{{ sub }}</p>{% endif %}
+  {%- if sub %}</summary><p>{{ sub }}</p></details>{% endif %}
 </header>
+{%- endmacro %}
+
+{#- A way to another tab, swapped in place like the tab bar's own links. -#}
+{% macro goto(slug, text) -%}
+<a href="/ui/jobs/{{ job.id }}?tab={{ slug }}" hx-get="/ui/jobs/{{ job.id }}/tabs?tab={{ slug }}" hx-target="#job-tabs" hx-push-url="/ui/jobs/{{ job.id }}?tab={{ slug }}">{{ text }}</a>
+{%- endmacro %}
+
+{#- Copies `text`, whole, to the clipboard (static/page.js). -#}
+{% macro copy(text, what='') -%}
+<button type="button" class="copy" data-copy="{{ text }}" aria-label="Copy {{ what or 'this' }}">copy</button>
+{%- endmacro %}
+
+{#- An ATT&CK technique as a cell of the matrix: its name, its id. The link is
+    built from the id's digits (`attack_url`), never from the report's text. -#}
+{% macro attck(id, name) -%}
+{%- set url = id | attack_url -%}
+{%- if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{% else %}<span class="cell">{% endif -%}
+{{ name or id }}{% if name %}<span class="id">{{ id }}</span>{% endif %}{% if url %}</a>{% else %}</span>{% endif %}
+{%- endmacro %}
+
+{#- One process on its line of a tree: who it is, what the report credits it
+    with, how it was started and how it ended. `href` makes the name a link,
+    where the line itself opens nothing. -#}
+{% macro tree_line(p, href='') -%}
+{%- set m = report.process_marks.get(p.process_id, {}) -%}
+{% if href %}<a class="pname" href="{{ href }}" title="{{ p.process_name }}">{{ p.basename }}</a>{% else %}<span class="pname" title="{{ p.process_name }}">{{ p.basename }}</span>{% endif %}
+<span class="pid">{{ p.process_id }}</span>
+{%- if p.seqid in report.roots %} <span class="chip" data-kind="sample">sample</span>{% endif %}
+{%- if p.seqid in report.followed_seqids %} <span class="chip" data-kind="followed">taken over</span>{% endif %}
+{%- if m.injects %} <span class="chip" data-kind="followed" title="made another process run its code">injects</span>{% endif %}
+{%- if m.high %} <span class="chip" data-level="high" title="signatures of high severity with evidence in this process">{{ m.high }} high</span>{% endif %}
+{%- if m.medium %} <span class="chip" data-level="medium" title="signatures of medium severity with evidence in this process">{{ m.medium }} medium</span>{% endif %}
+{%- if m.autostart %} <span class="chip" data-kind="autostart" title="wrote a registry key that starts a program">autostart</span>{% endif %}
+{%- if m.network %} <span class="chip" title="addresses it connected to and names it looked up">network {{ m.network }}</span>{% endif %}
+{%- if m.dropped %} <span class="chip" title="files it wrote that were kept">dropped {{ m.dropped }}</span>{% endif %}
+{%- if p.claimed_path is not none %} <span class="chip" data-kind="limit" title="{{ p.claimed_path }}">started {% if p.claimed_name %}as <span class="filename">{{ p.claimed_name }}</span>{% else %}without a name{% endif %}</span>{% endif %}
+{%- if p.command_line_doubt %} <span class="chip" data-kind="limit">{{ p.command_line_doubt }}</span>{% endif %}
+{%- if p.command_line %} <code class="cmd" title="{{ p.command_line }}">{{ p.command_line }}</code>{% endif %}
+{%- if p.exit_code_str %} <span class="exit{% if p.exited_with_error %} error{% endif %}" title="0x{{ '%08x' | format(p.exit_code) }}">{{ p.exit_code_str }}</span>
+{%- elif p.ended %} <span class="exit">exited</span>{% endif %}
+<span class="calls-n" title="calls recorded">{{ '{:,}'.format(p.call_count) }} calls</span>
 {%- endmacro %}
 
 {#- The control that opens a row's panel. -#}
@@ -60,18 +105,19 @@
 {%- if colspan %}</td></tr>{% else %}</div>{% endif %}
 {%- endmacro %}
 
-{#- CAPE's malscore, `7.5/10 Malicious`, coloured by the word: only
-    Malicious is red. Nothing without a number -- from the report, or from
+{#- CAPE's malscore: the number, its word and ten cells of it filled, in
+    the colour of the word (`data-status` on whatever holds it, or here). Nothing without a number -- from the report, or from
     the job's row (0014) where there is no report to read. -#}
 {% macro score(value, status=none) -%}
 {%- if value is not none -%}
 <span class="score" data-status="{{ status or 'none' }}" title="CAPE malscore: 0 to 10, from the signatures that matched">
-  <b>{{ '%.1f' | format(value) }}</b><span class="of">/10</span>
-  {%- if status %} <span class="word">{{ status }}</span>{% endif %}</span>
+  <span class="num"><b>{{ '%.1f' | format(value) }}</b><span class="of">/10</span></span>
+  {%- if status %} <span class="word">{{ status }}</span>{% endif %}
+  <span class="heat" style="--v: {{ value | round(1) }}"></span></span>
 {%- endif -%}
 {%- endmacro %}
 
-{#- CAPE's severity, as a word in a pill. Only `high` is red. -#}
+{#- CAPE's severity, as a word: high filled red, medium amber. -#}
 {% macro sev(signature) -%}
 <span class="sev" data-level="{{ signature.level }}" title="severity {{ signature.severity }}">{{ signature.level }}</span>
 {%- endmacro %}
@@ -131,6 +177,10 @@
   That is not a result: what it found is in the file.
   {%- if 'cape_results.json' in job.artifacts %} <a href="{{ job.artifacts['cape_results.json'] }}" rel="noopener nofollow">Download cape_results.json</a>{% endif %}
   · <a href="/ui/jobs/{{ job.id }}?tab=artifacts">All files of this run</a></div>
+{% elif job.state.value not in terminal_states %}
+<div class="empty"><strong>No report yet.</strong> It is written when the run ends, and this page fills in by itself.</div>
+{% elif job.failure_reason and not job.manifest %}
+<div class="empty"><strong>No report.</strong> The run failed before a report was written; the reason is above.</div>
 {% else %}
 <div class="empty"><strong>No CAPE report for this run.</strong>
   The report tabs are drawn from <code>cape_results.json</code>, which every run

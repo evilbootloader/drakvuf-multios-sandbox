@@ -51,7 +51,7 @@ from .. import screenshots as screenshot_store
 from .. import timeline as timeline_store
 from ..config import settings
 from ..db import connection
-from ..enums import CONSOLE_STATES, TERMINAL_STATES, EgressMode, JobState, TargetOs
+from ..enums import CONSOLE_STATES, TERMINAL_STATES, EgressMode, JobState, MalStatus, TargetOs
 from ..routers.jobs import _detail, count_jobs, query_jobs
 
 _HERE = Path(__file__).resolve().parent
@@ -130,6 +130,8 @@ public_router = APIRouter(prefix="/ui", tags=["ui"])
 
 def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("asset_version", ASSET_VERSION)
+    # "Explain" is offered where sections have something to say about themselves
+    ctx.setdefault("explains", template in ("job.html", "submit.html"))
     # **Whether the session is ours decides whether Sign out is offered.**
     # Read from the cookie here rather than taken as a dependency because
     # `/ui/login` is on the public router and must render for a caller with no
@@ -320,6 +322,9 @@ def _blank_is_absent(v: object) -> object:
 # it is just how forms work.
 BlankableState = Annotated[JobState | None, BeforeValidator(_blank_is_absent)]
 BlankableOs = Annotated[TargetOs | None, BeforeValidator(_blank_is_absent)]
+BlankableVerdict = Annotated[MalStatus | None, BeforeValidator(_blank_is_absent)]
+# Part of a submitted name, any character of it. As long as a name may be.
+NameQuery = Annotated[str, Query(max_length=255), AfterValidator(lambda v: v.replace("\0", "").strip())]
 # The timeline's process select sends `seqid=` for "all", and its row box an
 # empty `at=` before anything is typed: absent, not a 422.
 def _within(low: int, high: int) -> AfterValidator:
@@ -341,7 +346,7 @@ BlankableRow = Annotated[int | None, BeforeValidator(_blank_is_absent), _within(
 PAGE = 30
 
 
-def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
+def _jobs_context(q: str, state, target_os, page: int, identity, name: str = "", verdict=None) -> dict:
     """Everything the history view and its table fragment both need.
 
     One builder so the polled fragment cannot drift from the full page -- a
@@ -354,7 +359,8 @@ def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
     bad = bool(term) and not _HEX.match(term)
 
     filters = {"state": state, "target_os": target_os,
-               "sha256_prefix": term or None, "identity": identity}
+               "sha256_prefix": term or None, "identity": identity,
+               "name": name or None, "verdict": verdict}
     total = 0 if bad else count_jobs(**filters)
     pages = max(1, -(-total // PAGE))
     page = min(page, pages)
@@ -363,6 +369,14 @@ def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
 
     digests = {j.sha256 for j in rows if j.sha256}
     one_sample = digests.pop() if len(digests) == 1 else None
+
+    # The filters, once: the page links, the poll and the verdict switch each
+    # carry them, and one written out by hand is one that drops a filter.
+    chosen = {"q": q.strip(), "name": name, "verdict": verdict.value if verdict else "",
+              "state": state.value if state else "", "target_os": target_os.value if target_os else ""}
+
+    def query(**more: str) -> str:
+        return urlencode({k: v for k, v in (chosen | more).items() if v})
 
     return {
         "q": q.strip(), "bad_query": bad, "one_sample": one_sample,
@@ -387,17 +401,15 @@ def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
         # `query` carries the filters AND the page, because the poll has to
         # come back to the page being looked at. Refreshing page 3 into page 1
         # would move the table under the reader every five seconds.
-        "querystring": urlencode(
-            {k: v for k, v in (("q", q.strip()),
-                               ("state", state.value if state else ""),
-                               ("target_os", target_os.value if target_os else ""))
-             if v}),
-        "query": urlencode(
-            {k: v for k, v in (("q", q.strip()),
-                               ("state", state.value if state else ""),
-                               ("target_os", target_os.value if target_os else ""),
-                               ("page", str(page)))
-             if v}),
+        "querystring": query(),
+        "query": query(page=str(page)),
+        "name": name, "verdict": verdict,
+        # One click each: the first thing a full history is cut by. A verdict
+        # no run gets on purpose (Undetected, Failed) stays reachable by URL.
+        "verdicts": [(label, value, query(verdict=value)) for label, value in
+                     (("All", ""), *((v.value, v.value) for v in (MalStatus.MALICIOUS, MalStatus.SUSPICIOUS,
+                                                                  MalStatus.CLEAN)))],
+        "filtered": bool(query()),
     }
 
 
@@ -406,6 +418,8 @@ def jobs_table(request: Request,
                q: str = Query("", max_length=64),
                state: BlankableState = None,
                target_os: BlankableOs = None,
+               name: NameQuery = "",
+               verdict: BlankableVerdict = None,
                page: int = Query(1, ge=1),
                identity: auth.Reader = None) -> HTMLResponse:
     """Just the table, for the poll on the history page (F9).
@@ -415,7 +429,7 @@ def jobs_table(request: Request,
     the page was rendered with.
     """
     return _render(request, "_jobs_table.html",
-                   **_jobs_context(q, state, target_os, page, identity))
+                   **_jobs_context(q, state, target_os, page, identity, name, verdict))
 
 
 @reading_router.get("/jobs", response_class=HTMLResponse)
@@ -423,9 +437,12 @@ def jobs_view(request: Request,
               q: str = Query("", max_length=64),
               state: BlankableState = None,
               target_os: BlankableOs = None,
+              name: NameQuery = "",
+              verdict: BlankableVerdict = None,
               page: int = Query(1, ge=1),
               identity: auth.Reader = None) -> HTMLResponse:
-    """History, with a search over the sample digest.
+    """History, with a search over the sample digest, the submitted name and
+    the verdict.
 
     Matches from the START of the digest, which is the only partial form
     anyone actually has -- a tool gives you all 64 characters, this table
@@ -439,7 +456,7 @@ def jobs_view(request: Request,
     The value is bound as a parameter regardless, so this is belt over braces.
     """
     return _render(request, "jobs.html", view="jobs",
-                   **_jobs_context(q, state, target_os, page, identity))
+                   **_jobs_context(q, state, target_os, page, identity, name, verdict))
 
 
 # --- the job page ----------------------------------------------------------------
@@ -452,6 +469,7 @@ def jobs_view(request: Request,
 
 _TAB_BODIES = {
     "overview": "tabs/_overview.html",
+    "iocs": "tabs/_iocs.html",
     "signatures": "tabs/_signatures.html",
     "behaviour": "tabs/_behaviour.html",
     "timeline": "tabs/_timeline.html",
@@ -548,6 +566,9 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         "timeline_error": timeline_error,
         "list_page": LIST_PAGE,
         "strip": strip,
+        # A look at the screen from Overview: links to frames, nothing read
+        "glimpse": screenshot_store.glimpse(job.id, job.artifacts, 6) if active == "overview" else [],
+        "internet": _internet(job),
         "frame_count": screenshot_store.count(job.artifacts),
         # Rendered into data-terminal for job.js, which must know when to stop
         # listening. Passed from here rather than written as a literal in the
@@ -562,6 +583,20 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         # a console can exist; see `terminal_states` for why it is passed.
         "console_states": sorted(s.value for s in CONSOLE_STATES),
     }
+
+
+def _internet(job) -> dict:
+    """What the sample had for a network, for the report's header: the mode
+    the host applied, or the one asked for until it has said. `asked` where
+    the two differ, which decides how an empty Network tab reads."""
+    applied = (job.egress_applied or {}).get("mode")
+    mode = applied or job.egress_mode
+    return {"label": _INTERNET.get(mode, mode), "asked": _INTERNET.get(job.egress_mode, job.egress_mode)
+            if applied and applied != job.egress_mode else None}
+
+
+_INTERNET = {EgressMode.OFFLINE: "none", EgressMode.SIMULATED: "simulated", EgressMode.TOR: "real, through Tor",
+             EgressMode.ROUTED: "real, through an exit", EgressMode.DIRECT: "real, host uplink"}
 
 
 def _key_prefix(conn, job_id: UUID) -> str:
@@ -910,6 +945,16 @@ def _secs(value) -> str:
     return f"{value:,.3f} s"
 
 
+_TECHNIQUE = re.compile(r"\AT(\d{4})(?:\.(\d{3}))?\Z")
+
+
+def _attack_url(technique: str) -> str | None:
+    """MITRE's page of a technique. Built from the digits alone, so nothing
+    else in a report can choose where the link goes."""
+    m = _TECHNIQUE.match(technique or "")
+    return f"https://attack.mitre.org/techniques/T{m[1]}/{m[2] + '/' if m[2] else ''}" if m else None
+
+
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -929,6 +974,7 @@ templates.env.filters["printable"] = _printable
 templates.env.filters["hexdump"] = _hexdump
 templates.env.filters["size"] = _size
 templates.env.filters["secs"] = _secs
+templates.env.filters["attack_url"] = _attack_url
 templates.env.globals["is_autostart"] = cape.is_autostart
 templates.env.tests["is_autostart"] = cape.is_autostart
 templates.env.globals["port_name"] = lambda port: PORT_NAMES.get(port, "")

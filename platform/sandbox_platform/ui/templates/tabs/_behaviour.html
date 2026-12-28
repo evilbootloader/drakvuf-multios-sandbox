@@ -5,7 +5,7 @@
   calls, parsed. Several can be open at once; a panel sits between its node
   and the node's children and hides neither.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, proc, toggle, xrow, nothing, no_report, tree_line with context %}
 {% if not report %}{{ no_report() }}{% else %}
 
 {% if report.trace_split.followed %}
@@ -29,7 +29,7 @@
 <section class="section" data-disclose-scope>
 {% set d = report.diagram() %}
 {{ head('Processes', report.processes | length,
-        'The injected process, everything it started, and anything it took over. The guest\'s other processes are not shown.') }}
+        'The sample, everything it started, and anything it took over; the guest\'s other processes are not shown. Badges say what each is credited with. Open one for its facts and its calls.') }}
 {% if report.processes %}
 {% if d.shown > 1 %}
 <div class="pdiagram-wrap">
@@ -57,16 +57,7 @@
   {%- set id = 'proc-' ~ p.seqid %}
   <li id="{{ id }}"{% if p.seqid in report.roots %} data-root="1"{% endif %}{% if p.seqid in report.followed_seqids %} data-followed="1"{% endif %}{% if p.ended %} data-exited="1"{% endif %}>
     <div class="pline xr" data-x="{{ id }}">
-      <span class="pname" title="{{ p.process_name }}">{{ p.basename }}</span>
-      <span class="pid">{{ p.process_id }}</span>
-      {%- if p.seqid in report.roots %} <span class="chip" data-kind="sample">injected</span>{% endif %}
-      {%- if p.seqid in report.followed_seqids %} <span class="chip" data-kind="followed">taken over</span>{% endif %}
-      {%- if p.claimed_path is not none %} <span class="chip" title="{{ p.claimed_path }}">started {% if p.claimed_name %}as <span class="filename">{{ p.claimed_name }}</span>{% else %}without a name{% endif %}</span>{% endif %}
-      {%- if p.command_line_doubt %} <span class="chip">{{ p.command_line_doubt }}</span>{% endif %}
-      {%- if p.command_line %} <code class="cmd" title="{{ p.command_line }}">{{ p.command_line }}</code>{% endif %}
-      {%- if p.exit_code_str %} <span class="exit{% if p.exited_with_error %} error{% endif %}" title="0x{{ '%08x' | format(p.exit_code) }}">{{ p.exit_code_str }}</span>
-      {%- elif p.ended %} <span class="exit">exited</span>{% endif %}
-      <span class="calls-n" title="calls recorded">{{ '{:,}'.format(p.call_count) }} calls</span>
+      {{ tree_line(p) }}
       {{ toggle(id, 'open', '/ui/jobs/' ~ job.id ~ '/process/' ~ p.seqid) }}
     </div>
     {{ xrow(id, none, p.basename) }}

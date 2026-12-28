@@ -1,0 +1,46 @@
+{#
+  The run's indicators in one place to copy from (`indicators.py`): a section
+  a kind, a row a value, with who it came from. Nothing here is a link: the
+  values are the sample's, and one click on a live C2 is one too many.
+
+  "Copy" takes what was observed. The lab's own addresses are listed and left
+  out of it, and so is what was only written in the file (its rows carry no
+  `data-v`, which is what page.js collects).
+#}
+{% from "tabs/_macros.html" import head, proc, copy, nothing, no_report with context %}
+{% if not report %}{{ no_report() }}{% else %}
+{% set groups = report.indicators %}
+{% set observed = groups | selectattr('observed') | list %}
+<div id="iocs">
+{% if observed %}
+<p class="downloads section">
+  <button type="button" class="copy" data-copy-all="iocs">Copy all</button>
+  <button type="button" class="copy" data-copy-all="iocs" data-copy-form="defanged">Copy all, defanged</button>
+  <span class="dim small">Defanged: <code>hxxp://c2[.]example</code>, so that no mail client or chat makes a link of it.</span>
+</p>
+{% endif %}
+{% if job.egress_applied and job.egress_applied.get('mode') == 'simulated' %}
+<p class="note">The internet was simulated: the names and requests are the sample's, the addresses it was given are the lab's.</p>
+{% endif %}
+{% for g in groups %}
+<section class="section" id="iocs-{{ g.slug }}">
+<header class="block-head">
+  <h2>{{ g.title }} <span class="count">{{ '{:,}'.format(g.items | length + g.more) }}</span></h2>
+  {% if g.observed %}<span class="tools"><button type="button" class="copy" data-copy-all="iocs-{{ g.slug }}"{% if g['items'][0].network %} data-copy-form="defanged">Copy defanged{% else %}>Copy{% endif %}</button></span>
+  {% else %}<span class="summary">Found among its strings, not seen in use. A URL here may be a certificate's or a library's.</span>{% endif %}
+</header>
+<div class="table-wrap window"><table class="grid list iocs"><tbody>
+  {% for i in g['items'] %}
+  <tr{% if g.observed and not i.lab %} data-v="{{ i.value | printable }}" data-d="{{ i.defanged | printable }}"{% endif %}>
+    <td class="mono break">{{ i.value | printable }}{% if i.lab %} <span class="chip">lab address</span>{% endif %}</td>
+    <td class="dim small break">{{ i.note | printable }}</td>
+    <td class="nowrap">{% for pid in i.pids %}{{ proc(pid=pid) }}{% endfor %}</td>
+    <td class="num">{{ copy(i.value | printable, g.title) }}</td>
+  </tr>
+  {% endfor %}
+</tbody></table></div>
+{% if g.more %}<p class="sub">{{ '{:,}'.format(g.more) }} more are in cape_results.json.</p>{% endif %}
+</section>
+{% else %}{{ nothing('Nothing to copy: no name, address, file, autostart entry or mutex of the sample was recorded.') }}{% endfor %}
+</div>
+{% endif %}

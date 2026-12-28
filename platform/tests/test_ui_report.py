@@ -17,7 +17,7 @@ from sandbox_platform import calls as calls_store
 from sandbox_platform import cape
 from sandbox_platform import timeline as timeline_store
 
-TABS = ("overview", "signatures", "behaviour", "timeline", "summary", "network", "dropped",
+TABS = ("overview", "iocs", "signatures", "behaviour", "timeline", "summary", "network", "dropped",
         "memory", "static")
 
 
@@ -288,7 +288,7 @@ def test_the_history_lists_each_runs_score_from_its_row(client, conn, job):
     other = _job(conn, put_object=lambda *a: None, objects={})
     conn.execute("UPDATE jobs SET malscore = 7.5, malstatus = 'Malicious' WHERE id = %s", (job,))
     page = client.get("/ui/jobs").text
-    rows = {m.group(1): m.group(0) for m in re.finditer(r'<tr>\s*<td class="mono"><a href="/ui/jobs/([0-9a-f-]+)">.*?</tr>', page, re.S)}
+    rows = {m.group(1): m.group(0) for m in re.finditer(r'<tr(?: data-status="\w+")?>(?:(?!</tr>).)*?<a href="/ui/jobs/([0-9a-f-]+)">.*?</tr>', page, re.S)}
     assert 'data-status="Malicious"' in rows[str(job)] and "<b>7.5</b>" in rows[str(job)]
     assert '<span class="dim">—</span>' in rows[str(other)]
 

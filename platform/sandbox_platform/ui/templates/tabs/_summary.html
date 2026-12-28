@@ -95,7 +95,7 @@
   <summary>
     <span class="pname{% if p.seqid in report.roots %} root{% endif %}" title="{{ p.process_name }}">{{ p.basename }}</span>
     <span class="pid">{{ p.process_id }}</span>
-    {%- if p.seqid in report.roots %}<span class="chip" data-kind="sample">injected</span>{% endif %}
+    {%- if p.seqid in report.roots %}<span class="chip" data-kind="sample">sample</span>{% endif %}
     {%- if p.seqid in report.followed_seqids %}<span class="chip" data-kind="followed">taken over</span>{% endif %}
     <span class="kinds">
       {%- for name, title in shown %}<span class="kind">{{ title | lower }}<b>{{ '{:,}'.format(lists[name] | length) }}</b></span>{% endfor %}

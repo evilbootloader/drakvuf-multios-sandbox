@@ -17,8 +17,9 @@
 #}
 <div id="launch-options" class="launch" data-os="{{ os }}" data-sep="{{ launch.sep }}"
      {%- if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="launch-fields">
   <label>
-    Drop the sample in
+    Folder it is placed in
     <select name="drop_location" data-launch-location>
     {% for loc in launch.locations %}
       <option value="{{ loc.key }}" data-path="{{ loc.path }}"
@@ -28,21 +29,21 @@
   </label>
 
   <label>
-    Subfolder <span class="dim">— optional, created if it is not there</span>
+    Subfolder <span class="dim">— created if it is not there</span>
     <input type="text" name="drop_subdir" maxlength="{{ launch.max_subdir }}"
            autocomplete="off" spellcheck="false" data-launch-subdir
            placeholder="{{ launch.subdir_example }}">
   </label>
 
   <label>
-    Command-line arguments <span class="dim">— optional</span>
+    Arguments
     <input type="text" name="arguments" maxlength="{{ launch.max_arguments }}"
            autocomplete="off" spellcheck="false" data-launch-arguments
            placeholder="{{ launch.arguments_example }}">
   </label>
 
   <label>
-    Launch command <span class="dim">— optional, replaces the normal start</span>
+    Launch command <span class="dim">— replaces the normal start</span>
     <input type="text" name="launch_command" maxlength="{{ launch.max_arguments }}"
            autocomplete="off" spellcheck="false" data-launch-command
            placeholder="{{ launch.command_example }}">
@@ -51,24 +52,15 @@
   {# No control where there is no choice: Android's shell is root #}
   {% if launch.run_as | length > 1 %}
   <label>
-    Run the sample as
+    Run as
     <select name="run_as">
     {% for who in launch.run_as %}
       <option value="{{ who.key }}"{% if loop.first %} selected{% endif %}>{{ who.label }}</option>
     {% endfor %}
     </select>
   </label>
-  <p class="note">
-    {% if os == 'windows' %}
-    As administrator is what “Run as administrator” gives: the same user on the
-    same desktop, with full rights and no prompt. It is not SYSTEM.
-    {% else %}
-    Without root the sample has the user's own rights and desktop session, as
-    when that user starts it: use it for what steals from a user's files or
-    tries to become root.
-    {% endif %}
-  </p>
   {% endif %}
+  </div>
 
   {# Windows only: no other guest has a driver for it. Shown when a host has
      one, and says when it is taken, because the job then waits. #}
@@ -94,7 +86,21 @@
     <span data-launch-folder hidden><span class="dim">in</span> <code></code></span>
   </p>
 
-  <p class="note">
+  <details class="help">
+  <summary class="label">What these do, with examples </summary>
+  {% if launch.run_as | length > 1 %}
+  <p>
+    {% if os == 'windows' %}
+    As administrator is what “Run as administrator” gives: the same user on the
+    same desktop, with full rights and no prompt. It is not SYSTEM.
+    {% else %}
+    Without root the sample has the user's own rights and desktop session, as
+    when that user starts it: use it for what steals from a user's files or
+    tries to become root.
+    {% endif %}
+  </p>
+  {% endif %}
+  <p>
     Subfolder names may use letters, digits, spaces and
     <code>. _ - ( ) +</code>, with <code>{{ launch.sep }}</code> or
     <code>/</code> between folders.
@@ -110,7 +116,7 @@
     moments may go unrecorded.
     {% endif %}
   </p>
-  <p class="note">
+  <p>
     A launch command is a line for the guest's own shell,
     <code>{{ launch.shell }}</code>, run in the sample's folder:
     <code>&amp;&amp;</code>, pipes and variables work.
@@ -135,4 +141,5 @@
     its launcher activity, which takes none.
     {% endif %}
   </p>
+  </details>
 </div>

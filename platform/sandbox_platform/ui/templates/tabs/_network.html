@@ -17,14 +17,13 @@
 {% from "tabs/_macros.html" import head, proc, toggle, xrow, chips, nothing, no_report with context %}
 
 <section class="section">
-{{ head('Capture') }}
 {% if 'capture.pcap' in job.artifacts or 'wireshark_key_file.txt' in job.artifacts %}
 <p class="downloads">
-  {% if 'capture.pcap' in job.artifacts %}<a class="button" href="{{ job.artifacts['capture.pcap'] }}" rel="noopener nofollow">capture.pcap</a>{% endif %}
+  {% if 'capture.pcap' in job.artifacts %}<a class="button" href="{{ job.artifacts['capture.pcap'] }}" rel="noopener nofollow">Download capture.pcap</a>
+    <span class="dim small">every process's traffic; the tables below are the sample's, except what is marked unattributed</span>{% endif %}
   {% if 'wireshark_key_file.txt' in job.artifacts %}<a class="button" href="{{ job.artifacts['wireshark_key_file.txt'] }}" rel="noopener nofollow">TLS keys</a>
     <span class="dim small">Wireshark: Preferences → TLS → (Pre)-Master-Secret log</span>{% endif %}
 </p>
-<p class="sub">The whole capture, every process's traffic. Everything below is the sample's, but what is marked unattributed.</p>
 {% else %}{{ nothing('No capture was uploaded for this run.') }}{% endif %}
 </section>
 
@@ -49,7 +48,7 @@
   {% set id = 'ep-' ~ loop.index0 %}
   <tr class="xr" data-x="{{ id }}">
     <td class="mono nowrap">{{ e.ip_port }}</td>
-    <td class="dim">{{ port_name(e.port) }}</td>
+    <td class="dim nowrap">{{ port_name(e.port) }}</td>
     {{ pinfo_cells(e) }}
     <td>{{ toggle(id, '▾') }}</td>
   </tr>

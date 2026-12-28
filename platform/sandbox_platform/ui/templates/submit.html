@@ -3,33 +3,13 @@
 
 {% block content %}
 <div class="narrow">
-<div class="page-head"><h2>Submit a sample</h2></div>
+<div class="page-head"><h2>Analyse a file</h2>
+<p>A file and a system are enough; everything below them has a sensible default.</p></div>
 
 <form id="submit-form">
   <fieldset>
-    <legend>Target</legend>
-    {#
-      A fixed set of radios rendered from the enum -- NOT a free-text field
-      and not a list fetched from anywhere mutable. Issue #3 made target_os
-      the one untrusted routing input in the system, validated server-side at
-      exactly one boundary; the UI matching that shape is what stops someone
-      later "improving" it into an autocomplete.
-    #}
-    <div class="choices row">
-    {% for os in target_oses %}
-    <label class="choice">
-      <input type="radio" name="target_os" value="{{ os }}"
-             {% if loop.first %}checked{% endif %}
-             hx-get="/ui/plugins/{{ os }}" hx-target="#plugin-picker">
-      <span class="title">{{ os }}</span>
-    </label>
-    {% endfor %}
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>Sample</legend>
-    <label><input class="drop" type="file" name="file" required></label>
+    <legend>File</legend>
+    <label><span class="vh">File to analyse</span><input class="drop" type="file" name="file" required></label>
     {# Shown by submit.js for a file named .zip or .7z, with the names zip.js or
        sevenzip.js reads from it. They are the archive author's text: set with
        textContent. #}
@@ -48,15 +28,31 @@
       </div>
       <p class="note" id="archive-note"></p>
     </div>
-    <p class="note danger">
-      Whatever you upload will be executed. Do not submit anything you are not
-      willing to detonate.
-    </p>
+    <p class="note">It will be executed, in a machine that is destroyed afterwards. An archive is unpacked there: a ZIP or a 7z.</p>
   </fieldset>
 
   <fieldset>
-    <legend>Execution</legend>
-    {% include "_launch.html" %}
+    <legend>System to run it on</legend>
+    {#
+      A fixed set of radios rendered from the enum -- NOT a free-text field
+      and not a list fetched from anywhere mutable. Issue #3 made target_os
+      the one untrusted routing input in the system, validated server-side at
+      exactly one boundary; the UI matching that shape is what stops someone
+      later "improving" it into an autocomplete.
+    #}
+    <div class="choices row">
+    {% for os in target_oses %}
+    <label class="choice">
+      <input type="radio" name="target_os" value="{{ os }}"
+             {% if loop.first %}checked{% endif %}
+             hx-get="/ui/plugins/{{ os }}" hx-target="#plugin-picker">
+      <span class="title">{{ os }}</span>
+    </label>
+    {% endfor %}
+    </div>
+    {# Shown by submit.js when the file's name says another system. It offers
+       and does not choose: the target is the submitter's to pick (issue #3). #}
+    <p class="note os-hint" id="os-hint" aria-live="polite" hidden></p>
   </fieldset>
 
   {#
@@ -73,7 +69,7 @@
     Safest first (see egress.MODES); the first entry is pre-selected.
   #}
   <fieldset>
-    <legend>Network</legend>
+    <legend>Internet</legend>
     <div class="choices">
     {% for offer in egress_offers %}
     <label class="choice egress-option"{% if offer.info.live %} data-live="1"{% endif %}>
@@ -85,7 +81,7 @@
       {%- if offer.info.live %} <span class="state" data-state="failed">live</span>{% endif %}</span>
       <span class="note">{{ offer.info.describes }}</span>
       {% if offer.info.caution %}
-      <span class="note">{{ offer.info.caution }}</span>
+      <span class="note caution">{{ offer.info.caution }}</span>
       {% endif %}
       {% if offer.caveat_text %}
       {# Stated where the choice is made, not discovered later in a report
@@ -96,14 +92,21 @@
     {% endfor %}
     </div>
 
-    {% if egress_offers | length == 1 %}
+    {% if not egress_offers %}
+    <p class="note">No analysis host has reported in yet, so there is nothing to choose:
+      submitted now, the file runs with <strong>no network</strong>.</p>
+    {% elif egress_offers | length == 1 and egress_offers[0].mode.value == 'offline' %}
     <p class="note">
       Only <strong>no network</strong> is available: no analysis host has
-      declared a way out. That is the correct state for a host that has not
-      been configured for egress — see <code>SANDBOXD_ALLOW_DIRECT</code> and
-      <code>EXITS</code> in <code>sandboxd/config.py</code>.
+      declared a way out (<code>SANDBOXD_ALLOW_DIRECT</code> and
+      <code>EXITS</code> in <code>sandboxd/config.py</code>).
     </p>
     {% endif %}
+  </fieldset>
+
+  <fieldset>
+    <legend>How it starts</legend>
+    {% include "_launch.html" %}
   </fieldset>
 
   <details class="advanced">
@@ -113,10 +116,9 @@
     </div>
   </details>
 
-  <button type="submit" class="primary">Submit</button>
+  <div class="actions"><button type="submit" class="primary">Submit for analysis</button>
+  <div id="result"></div></div>
 </form>
-
-<div id="result"></div>
 </div>
 <script src="/ui/static/zip.js?v={{ asset_version }}" defer></script>
 <script src="/ui/static/sevenzip.js?v={{ asset_version }}" defer></script>

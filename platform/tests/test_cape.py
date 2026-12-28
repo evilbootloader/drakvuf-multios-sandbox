@@ -129,7 +129,7 @@ def test_a_process_has_its_own_share_of_the_report():
 
 def test_tabs_are_filled_by_what_the_sample_did():
     r = report()
-    assert r.filled_tabs() == {"overview", "signatures", "behaviour", "timeline", "summary",
+    assert r.filled_tabs() == {"overview", "iocs", "signatures", "behaviour", "timeline", "summary",
                                "network", "dropped", "memory", "static"}
     assert r.tab_counts()["behaviour"] == 4 and r.tab_counts()["signatures"] == 2
 

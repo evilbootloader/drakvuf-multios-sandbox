@@ -40,6 +40,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import indicators as iocs
 from . import loading
 from . import manifest as manifest_schema
 from . import objects
@@ -71,6 +72,14 @@ MAX_REASON = 300
 #: capture shows and no process is credited with. The sample chooses how many
 #: there are and which come first, so they are the first half and the last.
 MAX_UNATTRIBUTED = 100
+
+#: Words the report's header has room for
+MAX_TAGS = 12
+
+#: ATT&CK's enterprise tactics, in the matrix's order
+TACTICS = ("Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
+           "Privilege Escalation", "Defense Evasion", "Credential Access", "Discovery", "Lateral Movement",
+           "Collection", "Command and Control", "Exfiltration", "Impact")
 
 #: Connections of Windows' services the Network tab lists, and requests of
 #: one: through them a sample chooses how many there are.
@@ -1344,6 +1353,51 @@ class Report:
     def autostart_writes(self) -> list[str]:
         return [k for k in self.summary.get("write_keys", []) if is_autostart(k)]
 
+    @cached_property
+    def indicators(self) -> list[iocs.Group]:
+        return iocs.collect(self)
+
+    @cached_property
+    def tags(self) -> list[tuple[str, str]]:
+        """What the run is called in a few words, as (kind, text): the
+        families that were named, then what the signatures are about, the most
+        severe first. The report's header shows them."""
+        families = dict.fromkeys(f for s in self.signatures for f in s.families)
+        families.update(dict.fromkeys(h.name for h in self.target.file.cape_yara))
+        about = dict.fromkeys(c for s in sorted(self.signatures, key=lambda s: -s.severity) for c in s.categories)
+        return ([("family", f) for f in families] + [("", c) for c in about])[:MAX_TAGS]
+
+    @cached_property
+    def process_marks(self) -> dict[int, dict[str, int]]:
+        """By PID, how much of the report each process is credited with: the
+        badges on its line of the tree. One pass over the report for all of
+        them; `activity` reads it whole for a single one."""
+        out: dict[int, dict[str, int]] = {}
+
+        def add(pid: int | None, kind: str, n: int = 1) -> None:
+            if pid is not None:
+                marks = out.setdefault(pid, {})
+                marks[kind] = marks.get(kind, 0) + n
+        for s in self.signatures:
+            for pid in {_datum_pid(d) for d in s.data}:
+                add(pid, s.level)
+        for e in self.network_map.endpoint_map:
+            for pid in {p.process_id for p in e.pinfo}:
+                add(pid, "network")
+        for d in self.network_map.dns_intents:
+            for pid in {i.process.process_id for i in d.intents}:
+                add(pid, "network")
+        for f in self.dropped:
+            for pid in f.pids or [f.pid]:
+                add(pid, "dropped")
+        for t in self.trace_split.followed:
+            add(t.pid, "injects")
+        for seqid, lists in (self.summary_by_process or {}).items():
+            n = sum(is_autostart(k) for k in lists.get("write_keys", []))
+            if n and seqid in self.by_seqid:
+                add(self.by_seqid[seqid].process_id, "autostart", n)
+        return out
+
     def tab_counts(self) -> dict[str, int]:
         """The number beside a tab's label, where one number means something."""
         return {k: v for k, v in {
@@ -1353,6 +1407,7 @@ class Report:
             "network": len(self.network_map.endpoint_map) + len(self.network_map.dns_intents),
             "dropped": len(self.dropped),
             "memory": self.dump_count,
+            "iocs": sum(len(g.items) + g.more for g in self.indicators if g.observed),
         }.items() if v}
 
     def filled_tabs(self) -> set[str]:
@@ -1374,6 +1429,8 @@ class Report:
             filled.add("dropped")
         if self.dump_count:
             filled.add("memory")
+        if self.indicators:
+            filled.add("iocs")
         f = self.target.file
         if f.pe or f.elf or f.static or f.sha256:
             filled.add("static")
@@ -1413,7 +1470,8 @@ class Report:
                 m = _TECHNIQUE_ID.search(item)
                 if not m:
                     continue
-                name = item.split("::")[0].strip()
+                # "Parent::Child:: T1059.001": both, or the name is not the id's
+                name = ": ".join(filter(None, (part.strip(" [") for part in item[:m.start()].split("::"))))
                 entry = found.setdefault(m.group(1), {"name": name, "tactic": tactic.title(),
                                                        "capa": True, "sigs": []})
                 entry["capa"] = True
@@ -1428,6 +1486,16 @@ class Report:
         return sorted((Technique(tid, e["name"], e["tactic"], e["capa"], tuple(e["sigs"]))
                        for tid, e in found.items()),
                       key=lambda t: (t.tactic or "~", t.id))
+
+    @cached_property
+    def tactics(self) -> list[tuple[str, list[Technique]]]:
+        """The techniques by tactic, in ATT&CK's own order from getting in to
+        doing damage. One only a signature named has no tactic, and comes last."""
+        out: dict[str, list[Technique]] = {}
+        for t in self.techniques:
+            out.setdefault(t.tactic, []).append(t)
+        rank = {name.lower(): i for i, name in enumerate(TACTICS)}
+        return sorted(out.items(), key=lambda kv: (rank.get(kv[0].lower(), len(rank) + (not kv[0])), kv[0]))
 
     @cached_property
     def behaviors(self) -> list[tuple[str, str, str]]:

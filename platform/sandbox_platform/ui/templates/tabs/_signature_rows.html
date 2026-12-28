@@ -1,0 +1,26 @@
+{#
+  CAPE's signatures as rows, the most severe first, each opening what it
+  matched in place. The Signatures tab has all of them, Overview the first
+  few: `signatures` is a slice from the start, so a row's index is its index
+  in the report, which is what /signature/<index> takes.
+#}
+{% from "tabs/_macros.html" import toggle, xrow, sev, chips with context %}
+<div class="table-wrap">
+<table class="grid sigs">
+  <thead><tr><th>Severity</th><th class="fill">Behaviour</th><th>Category</th><th>ATT&amp;CK</th><th class="num">Evidence</th></tr></thead>
+  <tbody>
+  {% for s in signatures %}
+  {% set id = 'sig-' ~ loop.index0 %}
+  <tr class="xr" data-x="{{ id }}" data-level="{{ s.level }}">
+    <td>{{ sev(s) }}</td>
+    <td>{% if s.description %}<div class="sig-desc">{{ s.description }}</div>{% endif %}<span class="sig-name">{{ s.name }}</span>
+      {%- if s.families %} {{ chips(s.families, 'family') }}{% endif %}</td>
+    <td>{{ chips(s.categories) }}</td>
+    <td>{% for t in s.ttps %}{% if t | attack_url %}<a class="chip" data-kind="attck" href="{{ t | attack_url }}" target="_blank" rel="noopener noreferrer">{{ t }}</a>{% else %}<span class="chip" data-kind="attck">{{ t }}</span>{% endif %}{% endfor %}</td>
+    <td class="num">{% if s.data %}{{ toggle(id, s.data | length ~ ' ▾', '/ui/jobs/' ~ job.id ~ '/signature/' ~ loop.index0) }}{% else %}<span class="dim">–</span>{% endif %}</td>
+  </tr>
+  {% if s.data %}{{ xrow(id, 5, 'what ' ~ s.name ~ ' matched') }}{% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+</div>

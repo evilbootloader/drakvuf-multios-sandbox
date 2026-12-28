@@ -79,7 +79,7 @@
 {% set dirs = job.artifacts | by_directory %}
 {% set top = dirs | selectattr(0, 'equalto', '') | list %}
 {% if top %}
-<div class="table-card"><table class="rows compact">
+<div class="table-wrap"><table class="rows compact">
   <thead><tr><th class="fill">Artifact</th><th></th></tr></thead>
   <tbody>
   {% for name, url in top[0][1] %}

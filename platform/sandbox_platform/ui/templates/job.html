@@ -3,7 +3,7 @@
 
 {% block content %}
 
-<p class="crumbs"><a href="/ui/jobs">History</a> › <span class="mono">{{ job.target_os.value }}</span></p>
+<p class="crumbs"><a href="/ui/jobs">History</a>{% if job.sha256 %} · <a href="/ui/jobs?q={{ job.sha256 }}">other runs of this file</a>{% endif %}</p>
 <h2 class="filename job-title">{{ job.submitted_filename }}</h2>
 
 {#

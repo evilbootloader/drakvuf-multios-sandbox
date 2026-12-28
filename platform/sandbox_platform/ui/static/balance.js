@@ -39,7 +39,8 @@
             if (!r.ok) { throw new Error("balance: HTTP " + r.status); }
             return r.json();
         }).then(function (seconds) {
-            slot.textContent = seconds + "s";
+            // Minutes: what a run is measured in. The seconds are the title's.
+            slot.textContent = Math.floor(seconds / 60) + " min left";
             slot.title = seconds + " analysis seconds remaining";
             // Negative is a real state, not an error: the charge lands when a
             // job finishes and nothing caps a running one, so a job admitted

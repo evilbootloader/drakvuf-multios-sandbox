@@ -119,3 +119,28 @@ hash above is checkable against the running deployment.
 endpoint — **not** at a VNC server. The clone's console stays bound to Dom0's
 loopback and `sandboxd` dials out to meet the browser's socket in the middle.
 See `docs/architecture/live-console.md`.
+
+---
+
+# IBM Plex: the two typefaces
+
+| | |
+|---|---|
+| Files | `fonts/plex-sans-var.woff2`, `fonts/plex-mono-{400,500,600}.woff2`: the Latin subsets |
+| Version | **6.0.1**, pinned |
+| Source | npm, `@fontsource-variable/ibm-plex-sans` and `@fontsource/ibm-plex-mono`, `files/*-latin-*` |
+| Checked | each tarball against the registry's `sha512` integrity value |
+| Retrieved | 2026-12-28 |
+| Licence | OFL-1.1 (`fonts/LICENSE.txt`) |
+
+```
+8e78b2a9c6e08d97f5a6b1a8a3d1fd6859ee314e52eb23e5097e108e41128dbc  fonts/plex-mono-400.woff2
+4ae77c15808b998b83d3927645b467fd8e6da04a11394f33477a37dac67a99fd  fonts/plex-mono-500.woff2
+a69cf55c9b6637361becbfb6b8815deb7252b7a06a5f10cb8bb73a509a68f0d2  fonts/plex-mono-600.woff2
+f67a6eea1e7e81907824a3dfbde8cc1a393376e707b5e0f032b7e23c5a47973c  fonts/plex-sans-var.woff2
+```
+
+Mono is why: a report is digests, paths and addresses, and Plex Mono tells `0`
+from `O` and `1` from `l` and `I`. Vendored for the reason htmx is: a page that
+names a private job makes no request to anybody else. A name in a script the
+subsets do not cover falls back to the system's font, character by character.

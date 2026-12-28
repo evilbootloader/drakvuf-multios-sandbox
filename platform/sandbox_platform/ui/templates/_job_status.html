@@ -1,6 +1,7 @@
 {#
-  The part of a job page that changes with its STATE: the field list, the
-  wait/failure notes, and the live console.
+  The part of a job page that changes with its STATE: the verdict and the
+  facts, how far a running job has got, the wait/failure notes, and the live
+  console.
 
   Split from the tab bar on 2026-08-26, and the console is why. Tab clicks
   swap their own region, so clicking a tab during an executing job no longer
@@ -12,21 +13,20 @@
   This region is refreshed only by job.js on a state change, which is when the
   console should appear or disappear anyway.
 #}
+{% from "tabs/_macros.html" import score, copy with context %}
+{#- The row's score (0014) outlives the report past retention; the report's is
+    for a run finished before the column and not yet backfilled. #}
+{% set points = job.malscore if job.malscore is not none else (report.malscore if report else none) %}
+{% set word = job.malstatus if job.malscore is not none else (report.malstatus if report else none) %}
 {#
-  A strip of facts that wraps, not a two-column list. Eight rows of label and
-  value took a third of a 1080px-tall screen before the tab bar, on a page
-  whose content is below the tabs; side by side they take two lines at 1920px
-  and fall back to one per line on a phone. Each <div> groups one term with
-  its description, which HTML permits inside <dl> for exactly this -- laying
-  a pair out as a unit.
+  Two lists in one box: the verdict, which a reader opens a finished run for,
+  and the facts that wrap beside it. On every tab.
 #}
-{% from "tabs/_macros.html" import score with context %}
-<dl class="facts">
-  {#- First, and on every tab: the number a reader opens a finished run for.
-      The row's (0014), which outlives the report past retention; the
-      report's for a run finished before the column and not yet backfilled. #}
-  {% if job.malscore is not none %}<div><dt>Score</dt><dd>{{ score(job.malscore, job.malstatus) }}</dd></div>
-  {% elif report and report.malscore is not none %}<div><dt>Score</dt><dd>{{ score(report.malscore, report.malstatus) }}</dd></div>{% endif %}
+<div class="facts">
+  {%- if points is not none %}
+  <dl class="verdict"><dt>Score</dt><dd><div class="scorecard" data-status="{{ word or 'none' }}">{{ score(points, word) }}</div></dd></dl>
+  {%- endif %}
+  <dl class="rest">
   <div>
   <dt>State</dt>
   <dd>
@@ -50,19 +50,21 @@
     {% endif %}
   </dd>
   </div>
-  <div><dt>Target</dt><dd><span class="chip">{{ job.target_os.value }}</span></dd></div>
+  <div><dt>System</dt><dd>{{ job.target_os.value }}</dd></div>
+  {# What the sample could reach decides how every other tab reads: an empty
+     Network tab says nothing about a sample that had no network (DRAFT-057). #}
+  <div><dt>Internet</dt><dd>{{ internet.label }}{% if internet.asked %} <span class="chip" data-kind="limit">asked for: {{ internet.asked }}</span>{% endif %}</dd></div>
   <div><dt>Type</dt><dd>{{ job.detected_type or '—' }}</dd></div>
-  <div><dt>SHA-256</dt><dd class="mono">{{ job.sha256 or '—' }}</dd></div>
   <div>
   <dt>Size</dt>
-  <dd class="mono">{% if job.size_bytes is not none %}{{ job.size_bytes | filesizeformat(binary=True) }}{% if job.size_bytes >= 1024 %} <span class="dim">({{ "{:,}".format(job.size_bytes) }} bytes)</span>{% endif %}{% else %}—{% endif %}</dd>
+  <dd>{% if job.size_bytes is not none %}<span title="{{ '{:,}'.format(job.size_bytes) }} bytes">{{ job.size_bytes | filesizeformat(binary=True) }}</span>{% else %}—{% endif %}</dd>
   </div>
   <div><dt>Submitted</dt><dd class="mono">{{ job.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</dd></div>
-  <div><dt>Owner</dt><dd>{{ job.owner_email or '—' }}</dd></div>
+  {% if not anonymous %}<div><dt>Owner</dt><dd>{{ job.owner_email or '—' }}</dd></div>{% endif %}
   <div>
   <dt>Visibility</dt>
   <dd>
-    <span class="mono" data-visibility="{{ job.visibility.value }}">{{ job.visibility.value }}</span>
+    <span data-visibility="{{ job.visibility.value }}">{{ job.visibility.value }}</span>
     {#
       One control, never two. Unpublish when the job is public and the reader
       its owner (the route answers anyone else 404); Publish when it is
@@ -113,7 +115,30 @@
   <dd><a class="mono" href="/ui/jobs/{{ job.second_run_of }}">{{ job.second_run_of }}</a></dd>
   </div>
   {% endif %}
-</dl>
+  <div>
+  <dt>SHA-256</dt>
+  <dd class="mono">{% if job.sha256 %}{{ job.sha256 }}{{ copy(job.sha256, 'SHA-256') }}
+    {%- else %}—{% endif %}</dd>
+  </div>
+  {% if report and report.tags %}
+  <div class="wide"><dt class="vh">Tags</dt><dd>{% for kind, text in report.tags %}<span class="chip"{% if kind %} data-kind="{{ kind }}"{% endif %}>{{ text }}</span>{% endfor %}</dd></div>
+  {% endif %}
+  </dl>
+</div>
+
+{#
+  How far it has got, while it is going somewhere. The words are the reader's;
+  the state itself is above, as the API says it.
+#}
+{% if job.state.value not in terminal_states %}
+{% set stages = (('queued', 'Queued'), ('cloning', 'Cloning a fresh machine'), ('preparing', 'Placing the sample'),
+                 ('executing', 'Running it'), ('collecting', 'Collecting evidence'), ('cleaning', 'Cleaning up')) %}
+{% set at = namespace(now=0) %}
+{% for value, _ in stages if value == job.state.value %}{% set at.now = (stages | map('first') | list).index(value) %}{% endfor %}
+<ol class="steps" aria-label="Progress">
+  {% for value, label in stages %}<li{% if loop.index0 < at.now %} data-done="1"{% elif loop.index0 == at.now %} aria-current="step"{% endif %}>{{ label }}</li>{% endfor %}
+</ol>
+{% endif %}
 
 {#
   `queued` is not a failure and must not read as one. The measured failure
@@ -188,10 +213,10 @@
   <h3>Live console
     {% if job.interacted %}<span class="state" data-state="failed">interacted</span>{% endif %}
   </h3>
-  <p class="note danger">
-    This is a live view of a machine running the sample. Anything you type or
-    click goes to it, and doing so is recorded on the report — an interactive
-    run is not comparable to an automated one.
+  <p class="note">
+    <strong>A live machine running the sample.</strong> What you type or click
+    goes to it and is recorded on the report: a run you drove is not comparable
+    to an automated one.
   </p>
   <div id="console-screen" class="console-screen"></div>
   <p class="note" id="console-status">Waiting for the analysis host…</p>
@@ -208,4 +233,3 @@
   of the same sample.
 </p>
 {% endif %}
-

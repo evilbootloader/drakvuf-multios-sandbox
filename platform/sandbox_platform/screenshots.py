@@ -168,6 +168,15 @@ def _load(key: str, sha256: str) -> LoadedIndex:
         return LoadedIndex(error=str(exc))
 
 
+def glimpse(job_id: UUID, artifacts: dict[str, str], n: int) -> list[str]:
+    """The addresses of `n` frames spread over the run, for Overview. By name
+    alone: the index, which times them, is read only where they are played."""
+    names = sorted((n for n in artifacts if frame_tick(n) is not None), key=frame_tick)
+    if len(names) > n:
+        names = [names[round(i * (len(names) - 1) / (n - 1))] for i in range(n)]
+    return [frame_url(job_id, name) for name in names]
+
+
 # --- the strip -------------------------------------------------------------
 
 @dataclass(frozen=True)

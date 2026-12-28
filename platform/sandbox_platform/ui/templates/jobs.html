@@ -4,7 +4,17 @@
 {% block content %}
 <div class="page-head">
   <h2>History</h2>
-  {% if total %}<span class="count">{{ total }}</span>{% endif %}
+  {% if total %}<span class="count">{{ '{:,}'.format(total) }}</span>{% endif %}
+  {% if anonymous %}<p>Malware analysed from outside the machine it runs on: DRAKVUF traces each
+    disposable guest from the hypervisor, with no agent in it for a sample to find. These are the published reports.</p>{% endif %}
+</div>
+
+{# One click for what a full history is cut by first. Links, so each is a URL
+   that keeps the other filters. #}
+<div class="filters">
+<nav class="switch" aria-label="Verdict">
+  {% for label, value, link in verdicts %}<a href="/ui/jobs{% if link %}?{{ link }}{% endif %}"{% if value %} data-status="{{ value }}"{% endif %}{% if value == (verdict.value if verdict else '') %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
 </div>
 
 {#
@@ -13,11 +23,17 @@
   the hash, and the `%` is applied server-side -- the field accepts hex only,
   so a user cannot type one and cannot turn the query into a match-everything.
 #}
-<form class="filters card" method="get" action="/ui/jobs">
-  <label>
+<form class="filters" method="get" action="/ui/jobs">
+  {% if verdict %}<input type="hidden" name="verdict" value="{{ verdict.value }}">{% endif %}
+  <label class="grow">
+    <span>File name</span>
+    <input type="search" name="name" value="{{ name }}" maxlength="255" placeholder="any part of it"
+           spellcheck="false" autocomplete="off">
+  </label>
+  <label class="digest">
     <span>SHA-256</span>
     <input type="search" name="q" value="{{ q }}" maxlength="64"
-           placeholder="a full digest, or the characters it starts with"
+           placeholder="whole, or its first characters"
            pattern="[0-9a-fA-F]*" spellcheck="false" autocomplete="off">
   </label>
   <label>
@@ -30,7 +46,7 @@
     </select>
   </label>
   <label>
-    <span>Target</span>
+    <span>System</span>
     <select name="target_os">
       <option value="">any</option>
       {% for o in target_oses %}
@@ -39,7 +55,7 @@
     </select>
   </label>
   <button type="submit">Search</button>
-  {% if q or state or target_os %}<a href="/ui/jobs" class="clear">clear</a>{% endif %}
+  {% if filtered %}<a href="/ui/jobs" class="clear">clear</a>{% endif %}
 </form>
 
 {% if bad_query %}
@@ -52,12 +68,12 @@
 </p>
 {% elif not jobs %}
 <div class="empty">
-  {% if q or state or target_os %}
-    <strong>Nothing matches.</strong> Try a shorter digest, or clear the filters.
+  {% if filtered %}
+    <strong>Nothing matches.</strong> Try less of the name or a shorter digest, or <a href="/ui/jobs">clear the filters</a>.
   {% elif anonymous %}
     No public analyses at the moment.
   {% else %}
-    Nothing submitted yet.
+    <strong>Nothing submitted yet.</strong> <a href="/ui/submit">Analyse a first file</a>.
   {% endif %}
 </div>
 {% else %}

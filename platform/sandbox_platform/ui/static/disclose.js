@@ -29,7 +29,8 @@
     var open = button.dataset.disclose === "open";
     // `.advanced` is a different kind of disclosure -- "all N processes as a
     // diagram" -- and expanding every group should not also draw that.
-    scope.querySelectorAll("details:not(.advanced)").forEach(function (d) {
+    // Nor should it open the sections' explanations: "Explain" does that.
+    scope.querySelectorAll("details:not(.advanced):not(.help)").forEach(function (d) {
       d.open = open;
     });
   });

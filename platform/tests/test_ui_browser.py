@@ -728,12 +728,12 @@ def test_the_wait_note_disappears_when_the_wait_does(strict_page, server, seed):
     system that is not doing what it says."""
     job_id = seed("sample.bin", state="queued")
     strict_page.goto(f"{server}/ui/jobs/{job_id}")
-    assert "Waiting" in strict_page.locator("p.note").inner_text()
+    assert "Waiting" in strict_page.locator("#job-status p.note").inner_text()
 
     _advance(job_id, "executing")
 
     strict_page.wait_for_selector("span.state[data-state='executing']", timeout=10_000)
-    assert strict_page.locator("p.note").count() == 0
+    assert strict_page.locator("#job-status p.note").count() == 0
 
 
 def test_the_tab_you_are_reading_survives_a_state_change(strict_page, server, seed):
@@ -1319,4 +1319,48 @@ def test_leaving_the_tab_stops_playback(strict_page, server, seed):
 
     assert strict_page.evaluate("window.__timers") == settled, \
         "playback kept scheduling frames for a strip that was swapped out"
+    assert strict_page.fired == [], strict_page.fired
+
+
+# --- page.js and the submit form's hint ------------------------------------
+
+def test_copy_puts_the_whole_text_on_the_clipboard(strict_page, server, seed):
+    """A digest cut on screen is still copied whole, and as text."""
+    job_id = seed("copy.bin")
+    digest = "c0" * 32
+    with psycopg.connect(DSN, autocommit=True) as c:
+        c.execute("UPDATE jobs SET sha256 = %s WHERE id = %s", (digest, job_id))
+    strict_page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=server)
+    strict_page.goto(f"{server}/ui/jobs/{job_id}")
+    button = strict_page.locator(f'button[data-copy="{digest}"]')
+    button.click()
+    strict_page.wait_for_function("b => b.textContent === 'copied'", arg=button.element_handle())
+    assert strict_page.evaluate("navigator.clipboard.readText()") == digest
+    assert strict_page.fired == [], strict_page.fired
+
+
+def test_explain_opens_every_note_and_is_remembered(strict_page, server):
+    strict_page.goto(f"{server}/ui/submit")
+    notes = strict_page.locator("details.help")
+    assert notes.count() and not notes.first.evaluate("d => d.open")
+    strict_page.locator("#explain-toggle").click()
+    assert notes.evaluate_all("all => all.every(d => d.open)")
+    strict_page.reload()
+    strict_page.wait_for_function("document.querySelector('details.help').open")
+    strict_page.locator("#explain-toggle").click()
+    assert not notes.first.evaluate("d => d.open")
+
+
+def test_a_file_for_another_system_is_pointed_out_and_not_switched(strict_page, server):
+    """It offers; the target stays the submitter's to pick (issue #3)."""
+    strict_page.goto(f"{server}/ui/submit")
+    strict_page.locator('input[name="target_os"][value="ubuntu"]').check()
+    strict_page.locator('input[type="file"]').set_input_files(
+        {"name": "<img src=x onerror=alert(1)>.exe", "mimeType": "application/octet-stream", "buffer": b"MZ"})
+    hint = strict_page.locator("#os-hint")
+    hint.wait_for(state="visible")
+    assert strict_page.locator('input[name="target_os"]:checked').input_value() == "ubuntu"
+    hint.locator("button").click()
+    assert strict_page.locator('input[name="target_os"]:checked').input_value() == "windows"
+    hint.wait_for(state="hidden")
     assert strict_page.fired == [], strict_page.fired

@@ -54,7 +54,7 @@
 <p class="note"><strong>Partial strip.</strong> {{ strip.index.status_reason }}</p>
 {% endif %}
 {% if strip.error %}
-<p class="note">Timing unavailable — {{ strip.error }} Frames are numbered by
+<p class="note">Timing unavailable — {{ strip.error }}. Frames are numbered by
   tick and played at {{ step }} s each.</p>
 {% elif not strip.timed %}
 <p class="note">This run uploaded no screenshot index, so frames are numbered

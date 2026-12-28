@@ -20,6 +20,7 @@
    or a dark-mode reader gets a white flash on every page. #}
 <script src="/ui/static/theme.js?v={{ asset_version }}"></script>
 <script src="/ui/static/htmx.min.js" defer></script>
+<script src="/ui/static/page.js?v={{ asset_version }}" defer></script>
 {% if not anonymous %}
 {# Deferred, unlike theme.js: nothing is laid out around it and a slow
    balance must not hold up the first paint. #}
@@ -50,7 +51,9 @@
     <a href="/ui/account" {% if view == 'account' %}aria-current="page"{% endif %}>Account</a>
     <a id="balance"></a>
     {% endif %}
-    <button type="button" id="theme-toggle" title="Theme">auto</button>
+    {# Opens what every section of a report says about itself (page.js) #}
+    {% if explains %}<button type="button" class="tool" id="explain-toggle" aria-pressed="false" title="Say what each section is, in plain words">Explain</button>{% endif %}
+    <button type="button" class="tool" id="theme-toggle" title="Theme">auto</button>
     {# **The only way out of a session.** `POST /api/v1/auth/logout` was
        implemented and tested with nothing in the UI calling it, so a browser
        that had signed in had no way to sign out at all.
@@ -71,7 +74,7 @@
        control is not offered rather than offered and broken. After the
        cut-over there is no other issuer and this is simply always true. #}
     {% if view != 'login' and own_session %}
-    <button type="button" id="sign-out" title="Sign out">Sign out</button>
+    <button type="button" class="tool" id="sign-out" title="Sign out">Sign out</button>
     {% endif %}
   </nav>
 </header>

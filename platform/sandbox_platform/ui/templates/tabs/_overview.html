@@ -1,56 +1,133 @@
 {#
-  The run at a glance, top to bottom: its score, the sample, how it ran, how
-  it was started, then what every other tab holds as a count.
+  The run at a glance, top to bottom: what matched, what the sample touched,
+  its ATT&CK techniques, its processes, its screen -- then the file itself and
+  how it was run, which are read when one of those raises a question.
 
-  The score is CAPE's malscore, shown since 2026-11-14 (operator; it was
-  left out on 2026-11-11). It is calc_scoring's number, computed on Dom0 --
-  this page reads it and does not re-derive it, so the method described
-  below is a summary of sandboxd's vendored scoring.py, not a second copy.
+  The score is in the header, over every tab (_job_status.html), and is not
+  said again here. Counts are on the tab bar. What this page has instead is
+  the evidence: the address, the key, the process, each a way to its tab.
+
+  Until 2026-12-28 this page began with the hashes and the run's settings, and
+  the first thing the sample did was 1,400 px down.
 #}
-{% from "tabs/_macros.html" import head, proc, hits, unscanned_row, no_report, chips, score with context %}
+{% from "tabs/_macros.html" import head, proc, hits, unscanned_row, no_report, nothing, goto, copy, tree_line, attck with context %}
 
-{% set f = report.target.file if report else none %}
-{% if report and report.malscore is not none %}
+{% if not report %}
+<section class="section">{{ no_report() }}</section>
+{% else %}
+{% set root = report.root_process %}
+{% if not root %}
+<p class="note danger">The trace has no record of the injected process: nothing below is attributed to the sample.</p>
+{% endif %}
+
 <section class="section">
-{{ head('Score') }}
-<div class="scorecard" data-status="{{ report.malstatus or 'none' }}">
-  {{ score(report.malscore, report.malstatus) }}
-  <span class="meter" role="img" aria-label="{{ '%.1f' | format(report.malscore) }} of 10"><i style="width: {{ (report.malscore * 10) | round(1) }}%"></i></span>
+{{ head('Findings', report.signatures | length,
+        'Each line is a behaviour CAPE\'s signatures recognise, the most severe first; open one to see the calls and values it matched. The score comes from them: a malware family recognised by YARA is 10, a signature of a malicious category (ransomware, RAT, rootkit, anti-sandbox) 7 to 9, only suspicious ones (network, injection, persistence, anti-debug) 4 to 6, and nothing matched 0 -- which is not proof that a file is harmless.') }}
+{% if report.signatures %}
+{% with signatures=report.signatures[:8] %}{% include "tabs/_signature_rows.html" %}{% endwith %}
+{% if report.signatures | length > 8 %}<p class="section-more">{{ goto('signatures', 'All ' ~ report.signatures | length ~ ' signatures') }}</p>{% endif %}
+{% else %}{{ nothing('No signature matched the sample\'s behaviour. An observation about this trace, not a verdict.') }}{% endif %}
+</section>
+
+{% macro more(slug, n) -%}{% if n > 0 %}<span class="more-link">{{ goto(slug, '+' ~ '{:,}'.format(n) ~ ' more') }}</span>{% endif %}{%- endmacro %}
+{% macro lines(items, slug, n=4) -%}
+{% for i in items[:n] %}<span class="item line mono break">{{ i | printable }}</span>{% endfor %}{{ more(slug, items | length - n) }}
+{%- endmacro %}
+{% set nm = report.network_map %}
+{% set taken = report.trace_split.followed %}
+{% set starts = report.autostart_writes + report.summary.get('created_services', []) %}
+{% set ran = report.summary.get('executed_commands', []) %}
+<section class="section">
+{{ head('What it touched', none, 'The sample\'s own actions only. What the guest\'s other programs did meanwhile is left out.') }}
+{% if taken or starts or nm.endpoint_map or nm.dns_intents or nm.http_requests or nm.listeners or report.dropped or ran or report.anomalies %}
+<dl class="kv touched">
+  {% if taken %}<dt>Took over</dt>
+  <dd>{% for t in taken[:4] %}<span class="item line">{{ proc(pid=t.target_pid) }} from {{ proc(pid=t.pid) }} <span class="dim">at {{ report.t(t.time) | secs }}, {{ t.how }}</span></span>{% endfor %}{{ more('behaviour', taken | length - 4) }}</dd>{% endif %}
+  {% if starts %}<dt>Set to start again</dt><dd>{{ lines(starts, 'summary') }}</dd>{% endif %}
+  {% if nm.dns_intents %}<dt>Looked up</dt>
+  <dd>{% for d in nm.dns_intents[:6] %}<span class="item mono break">{{ d.domain }}</span>{% endfor %}{{ more('network', nm.dns_intents | length - 6) }}</dd>{% endif %}
+  {% if nm.endpoint_map %}<dt>Connected to</dt>
+  <dd>{% for e in nm.endpoint_map[:6] %}<span class="item"><span class="mono">{{ e.ip_port }}</span>{% if port_name(e.port) %} <span class="dim">{{ port_name(e.port) }}</span>{% endif %}</span>{% endfor %}{{ more('network', nm.endpoint_map | length - 6) }}</dd>{% endif %}
+  {% if nm.http_requests %}<dt>Requested</dt>
+  <dd>{% for r in nm.http_requests[:3] %}<span class="item line mono break">{{ r.method or '' }} {{ (r.url or r.host or '') | printable }}</span>{% endfor %}{{ more('network', nm.http_requests | length - 3) }}</dd>{% endif %}
+  {% if nm.listeners %}<dt>Listens on</dt>
+  <dd>{% for e in nm.listeners[:6] %}<span class="item mono">{{ e.ip_port }}</span>{% endfor %}{{ more('network', nm.listeners | length - 6) }}</dd>{% endif %}
+  {% if report.dropped %}<dt>Dropped</dt>
+  <dd>{% for d in report.dropped[:4] %}<span class="item line"><span class="mono break">{{ (d.guest_path or d.display_name) | printable }}</span> <span class="dim">{{ d.size | size }}</span> {{ hits(d.hits) }}</span>{% endfor %}{{ more('dropped', report.dropped | length - 4) }}</dd>{% endif %}
+  {% if ran %}<dt>Ran</dt><dd>{{ lines(ran, 'summary') }}</dd>{% endif %}
+  {% if report.anomalies %}<dt>Probed or tampered</dt>
+  <dd>{% for a in report.anomalies[:3] %}<span class="item line">{{ a.message or a.funcname }} <span class="dim">{{ a.category }}</span></span>{% endfor %}{{ more('timeline', report.anomalies | length - 3) }}</dd>{% endif %}
+</dl>
+{% else %}{{ nothing('No injection, persistence, connection, dropped file or command of the sample was recorded.') }}{% endif %}
+</section>
+
+{% if report.techniques %}
+<section class="section">
+{{ head('ATT&CK', report.techniques | length, 'MITRE\'s catalogue of what attackers do, a column for each goal, in the order an intrusion usually takes. A technique links to its page there.') }}
+<div class="matrix">
+  {% for tactic, techniques in report.tactics %}
+  <div>
+    <h3>{{ tactic or 'Named by a signature' }}</h3>
+    {% for t in techniques %}{{ attck(t.id, t.name) }}{% endfor %}
+  </div>
+  {% endfor %}
 </div>
-<p class="sub">CAPE's malscore, from {{ report.signatures | length }} matched signature{{ 's' if report.signatures | length != 1 }}:
-  a YARA family hit on the sample scores 10; a signature in a malicious category (malware, RAT, ransomware, rootkit, anti-sandbox …) 7 to 9;
-  only suspicious categories (network, injection, persistence, anti-debug …) 4 to 6; nothing matched, 0.
-  <a href="/ui/jobs/{{ job.id }}?tab=signatures" hx-get="/ui/jobs/{{ job.id }}/tabs?tab=signatures"
-     hx-target="#job-tabs" hx-push-url="/ui/jobs/{{ job.id }}?tab=signatures">The signatures</a></p>
 </section>
 {% endif %}
+
+{% if report.processes %}
 <section class="section">
-{{ head('Sample') }}
+{{ head('Processes', report.processes | length, 'What the sample started, as a tree, and any process it took over. A badge says what a process is credited with; its name leads to its calls.') }}
+{% set shown = namespace(n=0) %}
+<ul class="ptree">
+{%- for node in report.tree recursive %}
+  {%- if shown.n < 15 %}{% set shown.n = shown.n + 1 %}
+  {%- set p = node.process %}
+  <li{% if p.seqid in report.roots %} data-root="1"{% endif %}{% if p.ended %} data-exited="1"{% endif %}>
+    <div class="pline">{{ tree_line(p, '/ui/jobs/' ~ job.id ~ '?tab=behaviour#proc-' ~ p.seqid) }}</div>
+    {%- if node.children %}<ul>{{ loop(node.children) }}</ul>{% endif %}
+  </li>
+  {%- endif %}
+{%- endfor %}
+</ul>
+{% if report.processes | length > shown.n %}<p class="section-more">{{ goto('behaviour', 'All ' ~ '{:,}'.format(report.processes | length) ~ ' processes') }}</p>{% endif %}
+</section>
+{% endif %}
+{% endif %}
+
+{% if glimpse %}
+<section class="section">
+{{ head('Screen', frame_count) }}
+<div class="glimpse">
+  {% for src in glimpse %}<a href="/ui/jobs/{{ job.id }}?tab=screenshots"><img src="{{ src }}" loading="lazy" decoding="async" alt="The guest's screen, {{ loop.index }} of {{ loop.length }} across the run"></a>{% endfor %}
+</div>
+</section>
+{% endif %}
+
+{% set f = report.target.file if report else none %}
+{% if f and (f.type or f.md5 or f.pe or f.hits or f.scan_error) %}
+<section class="section">
+{{ head('File') }}
 <dl class="kv">
-  <dt>File</dt><dd class="filename">{{ job.submitted_filename }}</dd>
-  {% if f and f.type %}<dt>Type</dt><dd>{{ f.type }}</dd>{% endif %}
-  {% if f and f.size %}<dt>Size</dt><dd class="mono">{{ f.size | size }} <span class="dim">({{ '{:,}'.format(f.size) }} bytes)</span></dd>{% endif %}
-  {% set sha256 = (f.sha256 if f and f.sha256 else job.sha256) %}
-  {% if sha256 %}<dt>SHA-256</dt><dd class="mono hash">{{ sha256 }}</dd>{% endif %}
-  {% if f and f.sha1 %}<dt>SHA-1</dt><dd class="mono hash">{{ f.sha1 }}</dd>{% endif %}
-  {% if f and f.md5 %}<dt>MD5</dt><dd class="mono hash">{{ f.md5 }}</dd>{% endif %}
-  {% if f and f.sha512 %}<dt>SHA-512</dt><dd class="mono hash">{{ f.sha512 }}</dd>{% endif %}
-  {% if f and f.pe %}
+  {% if f.type %}<dt>Type</dt><dd>{{ f.type }}</dd>{% endif %}
+  {% if f.size %}<dt>Size</dt><dd class="mono">{{ f.size | size }} <span class="dim">({{ '{:,}'.format(f.size) }} bytes)</span></dd>{% endif %}
+  {% for name, digest in (('MD5', f.md5), ('SHA-1', f.sha1), ('SHA-512', f.sha512)) if digest %}
+  <dt>{{ name }}</dt><dd class="mono hash">{{ digest }}{{ copy(digest, name) }}</dd>
+  {% endfor %}
+  {% if f.pe %}
   <dt>PE</dt>
-  <dd><span class="mono">{{ f.pe.machine_type }}</span>
-    · compiled <span class="mono">{{ f.pe.timestamp }}</span>
-    · entry <span class="mono">{{ f.pe.entrypoint }}</span>
-    · imphash <span class="mono">{{ f.pe.imphash }}</span>
-    · <a href="/ui/jobs/{{ job.id }}?tab=static" hx-get="/ui/jobs/{{ job.id }}/tabs?tab=static"
-         hx-target="#job-tabs" hx-push-url="/ui/jobs/{{ job.id }}?tab=static">static analysis</a></dd>
+  <dd><span class="mono">{{ f.pe.machine_type }}</span> · compiled <span class="mono">{{ f.pe.timestamp }}</span>
+    · entry <span class="mono">{{ f.pe.entrypoint }}</span> · {{ goto('static', 'sections, imports and strings') }}</dd>
+  {% if f.pe.imphash %}<dt>Imphash</dt><dd class="mono hash">{{ f.pe.imphash }}{{ copy(f.pe.imphash, 'imphash') }}</dd>{% endif %}
   {% endif %}
-  {% if f and f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
-  {% if f %}{{ unscanned_row(f) }}{% endif %}
+  {% if f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
+  {{ unscanned_row(f) }}
 </dl>
 </section>
+{% endif %}
 
-<section class="section">
-{{ head('Run') }}
+<details class="fold"{% if not report %} open{% endif %}>
+<summary><h2>How it was run</h2> <span class="dim">{{ job.target_os.value }}, {{ run_as }}{% if report and report.info.duration %}, {{ report.info.duration }} s{% endif %}</span></summary>
 <dl class="kv">
   <dt>Guest</dt><dd class="mono">{{ job.target_os.value }}</dd>
   <dt>Plugins</dt><dd class="mono">{{ job.plugins | join(' ') if job.plugins else 'pipeline defaults' }}</dd>
@@ -63,6 +140,18 @@
   {% endif %}
   <dt>Run as</dt><dd>{{ run_as }}</dd>
   {% if job.use_gpu %}<dt>Graphics</dt><dd>the analysis host's own card</dd>{% endif %}
+  {% if report and root %}
+  <dt>Injected process</dt><dd>{{ proc(seqid=root.seqid) }}</dd>
+  {% if root.command_line %}<dt>Command line</dt><dd class="filename">{{ root.command_line }}</dd>{% endif %}
+  <dt>Lifetime</dt>
+  <dd>
+    {% if root.exit_code_str %}<span class="exit{% if root.exited_with_error %} error{% endif %}">{{ root.exit_code_str }}</span>
+      <span class="dim mono">0x{{ '%08x' | format(root.exit_code) }}</span>
+    {% elif root.ended %}exited at {{ report.t(root.exited_ts) | secs }}
+    {% else %}<span class="dim">still running when the trace ended</span>{% endif %}
+    {% if root.killed_by is not none %} · killed by {{ proc(pid=root.killed_by) }}{% endif %}
+  </dd>
+  {% endif %}
   {% if report %}
   <dt>Traced</dt>
   <dd><span class="mono">{{ report.info.started }}</span> → <span class="mono">{{ report.info.ended }}</span>
@@ -71,8 +160,8 @@
   {#
     Network egress (DRAFT-057): the fact that decides how every other fact
     here reads. A run that saw no traffic means nothing until you know
-    whether traffic was possible. Requested and applied both show when they
-    differ: a host whose responder was down runs `offline` and says so.
+    whether traffic was possible. The header has it in a word; here is what
+    was asked for, what was applied where they differ, and why.
   #}
   <dt>Network</dt>
   <dd>
@@ -92,73 +181,19 @@
   {# An exit that blocks a port must make the report tell "no SMTP traffic"
      from "SMTP was blocked upstream". #}
   <dt>Network limits</dt>
-  <dd>{% for caveat in job.egress_applied.get('caveats') %}<span class="mono">{{ caveat }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+  <dd>{% for caveat in job.egress_applied.get('caveats') %}<span class="chip" data-kind="limit">{{ caveat }}</span>{% endfor %}
     <span class="note">Absence of matching traffic may be caused by these limits rather than by the sample.</span></dd>
   {% endif %}
 </dl>
-</section>
+</details>
 
 {% if report %}
-<section class="section">
-{{ head('Injection') }}
-{% set root = report.root_process %}
-{% if root %}
-<dl class="kv">
-  <dt>Process</dt><dd>{{ proc(seqid=root.seqid) }}</dd>
-  {% if root.command_line %}<dt>Command line</dt><dd class="filename">{{ root.command_line }}</dd>{% endif %}
-  <dt>Lifetime</dt>
-  <dd>
-    {% if root.exit_code_str %}<span class="exit{% if root.exited_with_error %} error{% endif %}">{{ root.exit_code_str }}</span>
-      <span class="dim mono">0x{{ '%08x' | format(root.exit_code) }}</span>
-    {% elif root.ended %}exited at {{ report.t(root.exited_ts) | secs }}
-    {% else %}<span class="dim">still running when the trace ended</span>{% endif %}
-    {% if root.killed_by is not none %} · killed by {{ proc(pid=root.killed_by) }}{% endif %}
-  </dd>
-  <dt>Sample processes</dt>
-  <dd>{{ report.processes | length }}{% if report.trace_split.followed %} · <span class="chip" data-kind="followed">{{ report.trace_split.followed | length }} taken over</span>{% endif %}</dd>
-</dl>
-{% else %}
-<p class="none">The trace has no record of the injected process: nothing below is attributed to the sample.</p>
-{% endif %}
-</section>
-
-{#
-  At a glance: what the other tabs hold, one row of numbers, each a way
-  there. Observations like everything here -- a count is not a score.
-#}
-{% set slugs = tabs | map(attribute='slug') | list %}
-{% macro stat(slug, n, label, sub='') -%}
-{%- if slug in slugs -%}
-<a class="stat" href="/ui/jobs/{{ job.id }}?tab={{ slug }}"
-   hx-get="/ui/jobs/{{ job.id }}/tabs?tab={{ slug }}" hx-target="#job-tabs"
-   hx-push-url="/ui/jobs/{{ job.id }}?tab={{ slug }}"{% if not n %} data-zero="1"{% endif %}>
-  <span class="n">{{ '{:,}'.format(n) }}</span><span class="k">{{ label }}</span>{% if sub %}<span class="sub">{{ sub }}</span>{% endif %}
-</a>
-{%- endif -%}
-{%- endmacro %}
-<section class="section">
-{{ head('At a glance') }}
-{% set high = report.signatures | selectattr('severity', 'ge', 3) | list | length %}
-<nav class="stats" aria-label="At a glance">
-  {{ stat('signatures', report.signatures | length, 'signatures', (high ~ ' high') if high else '') }}
-  {{ stat('signatures', report.techniques | length, 'ATT&CK techniques') }}
-  {{ stat('behaviour', report.processes | length, 'processes') }}
-  {{ stat('timeline', report.events | length, 'events') }}
-  {{ stat('summary', report.summary.get('write_files', []) | length, 'files written') }}
-  {% if job.target_os.value == 'windows' %}{{ stat('summary', report.summary.get('write_keys', []) | length, 'registry writes', (report.autostart_writes | length ~ ' autostart') if report.autostart_writes else '') }}{% endif %}
-  {{ stat('network', report.network_map.endpoint_map | length, 'endpoints', (report.network_map.dns_intents | length ~ ' DNS names') if report.network_map.dns_intents else '') }}
-  {{ stat('dropped', report.dropped | length, 'dropped files') }}
-  {{ stat('memory', report.dump_count, 'dumps') }}
-</nav>
-</section>
-
-<section class="section">
-{{ head('Analysis') }}
 {% set ts = report.trace_split %}
+<details class="fold"{% if report.section_errors %} open{% endif %}>
+<summary><h2>Trace statistics</h2> <span class="dim">{{ '{:,}'.format(ts.records.values() | sum) }} records</span></summary>
 <dl class="kv">
-  <dt>Trace</dt>
-  <dd>{{ '{:,}'.format(ts.records.values() | sum) }} records
-    {%- for plugin, n in ts.records | dictsort(by='value', reverse=true) %}{% if loop.first %} <span class="dim">—{% endif %} {{ plugin }} {{ '{:,}'.format(n) }}{% if not loop.last %} ·{% else %}</span>{% endif %}{% endfor %}</dd>
+  <dt>Records</dt>
+  <dd>{% for plugin, n in ts.records | dictsort(by='value', reverse=true) %}<span class="kind">{{ plugin }}<b>{{ '{:,}'.format(n) }}</b></span> {% endfor %}</dd>
   <dt>Processes</dt>
   <dd>{{ ts.sample_processes }} of the sample's{% if ts.processes > ts.sample_processes %} <span class="dim">({{ ts.processes }} split; the others are not shown)</span>{% endif %}</dd>
   <dt>Syscalls</dt>
@@ -172,7 +207,5 @@
   <dd>{% for name, why in report.section_errors | dictsort %}<div><span class="mono">{{ name }}</span> <span class="dim">{{ why }}</span></div>{% endfor %}</dd>
   {% endif %}
 </dl>
-</section>
-{% else %}
-<section class="section">{{ no_report() }}</section>
+</details>
 {% endif %}

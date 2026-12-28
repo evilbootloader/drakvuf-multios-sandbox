@@ -1123,7 +1123,7 @@ def list_jobs(
                       sha256=sha256, before=before, limit=limit)
 
 
-def _filters(state, target_os, sha256, sha256_prefix, before, identity):
+def _filters(state, target_os, sha256, sha256_prefix, before, identity, name=None, verdict=None):
     """WHERE fragments and their bound values.
 
     One builder, used by both the page query and the count. Two copies of this
@@ -1168,6 +1168,15 @@ def _filters(state, target_os, sha256, sha256_prefix, before, identity):
         # addition rather than a search that silently narrows.
         clauses.append("sha256 LIKE %s")
         params.append(f"{sha256_prefix}%")
+    if name:
+        # `position`, not LIKE: a submitted name may hold `%` and `_`, and
+        # here they are only characters. Anywhere in the name, because what a
+        # reader remembers of "INV_2026_scan.pdf.exe" is not how it starts.
+        clauses.append("position(lower(%s::text) in lower(submitted_filename)) > 0")
+        params.append(name)
+    if verdict:
+        clauses.append("malstatus = %s")
+        params.append(verdict.value)
     if before:
         clauses.append("created_at < %s")
         params.append(before)
@@ -1175,7 +1184,7 @@ def _filters(state, target_os, sha256, sha256_prefix, before, identity):
 
 
 def query_jobs(*, identity, state=None, target_os=None, sha256=None,
-               sha256_prefix=None, before=None, offset=0, limit=50):
+               sha256_prefix=None, before=None, offset=0, limit=50, name=None, verdict=None):
     """The route body as a plain function, so other callers can reuse it.
 
     **`identity` has no default, on purpose.** Every other argument here is a
@@ -1205,7 +1214,7 @@ def query_jobs(*, identity, state=None, target_os=None, sha256=None,
     function changing.
     """
     clauses, params = _filters(state, target_os, sha256, sha256_prefix, before,
-                               identity)
+                               identity, name, verdict)
     params.extend([limit, offset])
     sql = (
         # `owner::text`, because the column is `uuid` since 0009 while the API
@@ -1237,7 +1246,7 @@ def query_jobs(*, identity, state=None, target_os=None, sha256=None,
 
 
 def count_jobs(*, identity, state=None, target_os=None, sha256=None,
-               sha256_prefix=None, before=None) -> int:
+               sha256_prefix=None, before=None, name=None, verdict=None) -> int:
     """How many rows the same filters match, for the page links.
 
     A second query rather than `count(*) OVER ()` alongside the page: that
@@ -1249,7 +1258,7 @@ def count_jobs(*, identity, state=None, target_os=None, sha256=None,
     two statements.
     """
     clauses, params = _filters(state, target_os, sha256, sha256_prefix, before,
-                               identity)
+                               identity, name, verdict)
     sql = f"SELECT count(*) FROM jobs WHERE {' AND '.join(clauses)}"
     with connection() as conn:
         return conn.execute(sql, params).fetchone()[0]

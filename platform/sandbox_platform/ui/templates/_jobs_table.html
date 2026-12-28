@@ -13,35 +13,36 @@
   same stale value every five seconds, and a page that once had a live row
   polled for the life of the tab. Carried by the swapped markup, the server's
   answer actually reaches the filter.
+
+  The verdict is the first column: a history is scanned for what was bad. A
+  private job is the ordinary one and says nothing; a public one is marked. A
+  visitor sees no owners, whose addresses are withheld from them anyway.
 #}
 {% from "tabs/_macros.html" import score %}
-<div class="table-card" data-live="{{ '1' if live else '0' }}">
+<div class="table-wrap" data-live="{{ '1' if live else '0' }}">
 <table class="rows">
   <thead>
     <tr>
-      {# `wide` hands this column the table's slack: every other column has
-         content of a known width, and spreading a 1792px-wide table evenly
-         over seven of them put a row's state half a screen from its name. #}
-      <th>Submitted</th><th>Target</th><th class="wide">Filename</th>
-      <th>State</th><th>Score</th><th>SHA-256</th><th>Owner</th><th>Visibility</th>
+      <th>Score</th><th>File</th><th>System</th><th>State</th><th>SHA-256</th>
+      {%- if not anonymous %}<th>Owner</th>{% endif %}<th>Submitted</th>
     </tr>
   </thead>
   <tbody>
   {% for job in jobs %}
-    <tr>
-      <td class="mono"><a href="/ui/jobs/{{ job.id }}">{{ job.created_at.strftime('%Y-%m-%d %H:%M') }}</a></td>
-      <td><span class="chip">{{ job.target_os.value }}</span></td>
+    <tr{% if job.malstatus %} data-status="{{ job.malstatus }}"{% endif %}>
+      {# The row's copy of the report's malscore (0014): a list of thirty jobs
+         must not read thirty reports out of the store. An em dash for none. #}
+      <td class="nowrap">{% if job.malscore is not none %}{{ score(job.malscore, job.malstatus) }}{% else %}<span class="dim">—</span>{% endif %}</td>
       {#
         Attacker-controlled, rendered verbatim and autoescaped. `.filename`
         isolates bidi overrides so a name containing U+202E cannot reverse the
         rest of the row -- which is a display attack, not an escaping one, and
         would survive any amount of HTML escaping.
       #}
-      <td class="filename"><a href="/ui/jobs/{{ job.id }}">{{ job.submitted_filename }}</a></td>
+      <td class="filename"><a href="/ui/jobs/{{ job.id }}">{{ job.submitted_filename }}</a>
+        {%- if job.visibility.value == 'public' %} <span class="chip" data-vis="public">public</span>{% endif %}</td>
+      <td>{{ job.target_os.value }}</td>
       <td><span class="state" data-state="{{ job.state.value }}">{{ job.state.value }}</span></td>
-      {# The row's copy of the report's malscore (0014): a list of thirty jobs
-         must not read thirty reports out of the store. An em dash for none. #}
-      <td class="nowrap">{% if job.malscore is not none %}{{ score(job.malscore, job.malstatus) }}{% else %}<span class="dim">—</span>{% endif %}</td>
       {# Truncated with an explicit ellipsis and the full digest in the
          tooltip -- a silently-cut hash invites someone to compare a prefix
          against a full one and conclude they differ.
@@ -50,13 +51,13 @@
          question: "what else came from these bytes?" DRAFT-030 makes that a
          real question rather than a rhetorical one, since identical bytes
          submitted under two names are deliberately two separate jobs. #}
-      <td class="mono">
+      <td class="mono nowrap">
         {% if job.sha256 %}
         <a href="/ui/jobs?q={{ job.sha256 }}" title="{{ job.sha256 }}">{{ job.sha256[:12] }}…</a>
         {% else %}—{% endif %}
       </td>
-      <td class="dim">{{ job.owner_email or '—' }}</td>
-      <td><span class="chip" data-vis="{{ job.visibility.value }}">{{ job.visibility.value }}</span></td>
+      {% if not anonymous %}<td class="dim owner" title="{{ job.owner_email or '' }}">{{ job.owner_email or '—' }}</td>{% endif %}
+      <td class="mono dim nowrap">{{ job.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
     </tr>
   {% endfor %}
   </tbody>

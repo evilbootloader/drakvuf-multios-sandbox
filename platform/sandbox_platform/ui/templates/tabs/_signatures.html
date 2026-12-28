@@ -5,52 +5,34 @@
   Falco ran over the sample's processes; YARA over its own bytes and every
   file and dump of it.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, sev, chips, hits, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, proc, chips, hits, nothing, no_report with context %}
 {% if not report %}{{ no_report() }}{% else %}
 
 <section class="section">
 {{ head('Signatures', report.signatures | length,
-        'CAPE community signatures over the behaviour. Severity is each signature\'s own; the run\'s score, on Overview, is computed from them.') }}
+        'Known bad behaviours, recognised by CAPE\'s community rules in what the sample did. Severity is each rule\'s own, and the score is computed from them. Open one to see the calls and values it matched.') }}
 {% if report.signatures %}
-<div class="table-wrap">
-<table class="grid sigs">
-  <thead><tr><th>Severity</th><th class="fill">Signature</th><th>Categories</th><th>ATT&amp;CK</th><th class="num">Data</th></tr></thead>
-  <tbody>
-  {% for s in report.signatures %}
-  {% set id = 'sig-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}" data-level="{{ s.level }}">
-    <td>{{ sev(s) }}</td>
-    <td><div class="sig-name">{{ s.name }}</div><div class="sig-desc">{{ s.description }}</div>
-      {%- if s.families %}<div>{{ chips(s.families, 'family') }}</div>{% endif %}</td>
-    <td>{{ chips(s.categories) }}</td>
-    <td>{% for t in s.ttps %}<span class="chip" data-kind="attck">{{ t }}</span>{% endfor %}</td>
-    <td class="num">{% if s.data %}{{ toggle(id, s.data | length ~ ' ▾', '/ui/jobs/' ~ job.id ~ '/signature/' ~ loop.index0) }}{% else %}<span class="dim">–</span>{% endif %}</td>
-  </tr>
-  {% if s.data %}{{ xrow(id, 5, 'what ' ~ s.name ~ ' matched') }}{% endif %}
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+{% with signatures=report.signatures %}{% include "tabs/_signature_rows.html" %}{% endwith %}
 {% else %}
 {{ nothing('No signature matched the sample\'s behaviour. An observation about this trace, not a verdict.') }}
 {% endif %}
 </section>
 
 <section class="section">
-{{ head('ATT&CK', report.techniques | length, 'From capa\'s rules over the behaviour, and from the signatures that carry a technique.') }}
+{{ head('ATT&CK', report.techniques | length, 'MITRE\'s catalogue of what attackers do. From capa\'s rules over the behaviour, and from the signatures that carry a technique.') }}
 {% if report.techniques %}
 <div class="table-wrap">
 <table class="grid">
   <thead><tr><th>Tactic</th><th>Technique</th><th class="fill">Name</th><th>Seen by</th></tr></thead>
   <tbody>
-  {% for t in report.techniques %}
+  {% for tactic, techniques in report.tactics %}{% for t in techniques %}
   <tr>
     <td class="nowrap">{{ t.tactic or '–' }}</td>
-    <td class="mono nowrap"><span class="chip" data-kind="attck">{{ t.id }}</span></td>
+    <td class="mono nowrap">{% if t.id | attack_url %}<a class="chip" data-kind="attck" href="{{ t.id | attack_url }}" target="_blank" rel="noopener noreferrer">{{ t.id }}</a>{% else %}<span class="chip" data-kind="attck">{{ t.id }}</span>{% endif %}</td>
     <td>{{ t.name or '' }}</td>
     <td>{% if t.capa %}<span class="chip">capa</span>{% endif %}{{ chips(t.signatures, 'sig') }}</td>
   </tr>
-  {% endfor %}
+  {% endfor %}{% endfor %}
   </tbody>
 </table>
 </div>
@@ -59,7 +41,7 @@
 
 {% if report.behaviors %}
 <section class="section">
-{{ head('Malware Behavior Catalog', report.behaviors | length) }}
+{{ head('Malware Behavior Catalog', report.behaviors | length, 'MBC, a companion of ATT&CK written for malware: what the code does rather than what the attacker wants.') }}
 <div class="table-wrap">
 <table class="grid">
   <thead><tr><th>Objective</th><th class="fill">Behaviour</th><th>Id</th></tr></thead>
