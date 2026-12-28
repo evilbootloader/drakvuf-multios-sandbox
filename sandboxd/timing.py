@@ -148,9 +148,6 @@ UNPACKED_POLL = 1.0
 # a 270s guard for a phase that normally finishes in seconds.
 PRECONFIG_INJECTION_HEADROOM = 60.0
 
-# The old cleanup script's escalation, kept. Also proc.DEFAULT_GRACE.
-KILL_GRACE = 5.0
-
 # The post-destroy settle. MEASURED on Dom0 2026-08-14: `xl destroy` returns
 # before the block device is released, and `lvremove` immediately after it
 # reported "Logical volume in use", then succeeded on a retry. Not a guess --
@@ -211,7 +208,6 @@ class PhaseBudgets:
     preconfig: float
     trace: float
     collect: float
-    cleanup: float
 
 
 @dataclass(frozen=True)
@@ -239,7 +235,6 @@ class Waits:
     drop_dir_poll: float = DROP_DIR_POLL
     unpacked_timeout: float = UNPACKED_TIMEOUT
     unpacked_poll: float = UNPACKED_POLL
-    kill_grace: float = KILL_GRACE
     # The post-`xl destroy` poll, used by both the clone builder and the
     # startup sweep. Here with the rest because it is the same kind of thing:
     # a deliberate wait with a measurement behind it.
@@ -327,5 +322,4 @@ def budgets(os_: TargetOs, kind: SampleKind, trace_timeout: int,
         # `stop_wait`: the job's (guests.plugin_stop_wait).
         trace=trace_floor + stop_wait + 30.0,
         collect=COLLECT_BUDGET,
-        cleanup=CLEANUP_BUDGET,
     )

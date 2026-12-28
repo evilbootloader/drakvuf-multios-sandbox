@@ -94,9 +94,6 @@ from typing import Optional
 # signatures look for (`direct_syscall_evasion`, `unbacked_syscall_execution`)
 ORIGIN_API = "syscall"
 
-TECHNIQUES = ("direct", "indirect", "heavens_gate", "wow64_direct", "wow64_indirect",
-              "unbacked", "compat_from_64bit")
-
 _SYSTEM32 = "\\windows\\system32\\"
 _SYSWOW64 = "\\windows\\syswow64\\"
 

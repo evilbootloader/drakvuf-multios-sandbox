@@ -91,7 +91,7 @@ RPCMON_PLUGIN = "rpcmon"
 # option and the file format are its own: `--so-hooks-list`, keyed by shared
 # object rather than by DLL.
 LIBMON_PLUGIN = "libmon"
-# `--procmon-envs-list`, read by `argv_trace` and by falco_analysis's config,
+# `--procmon-envs-list`, read by `argv_trace` and by FalcoConfigSection,
 # which must agree on which variables procmon printed.
 PROCMON_ENVS_LIST = Path(__file__).parent.absolute() / "data" / "procmon-envs.txt"
 
@@ -1988,8 +1988,8 @@ def argv_trace(job: Job, component: str | None = None) -> list[str]:
     argv += ["--wait-stop-plugins", str(plugin_stop_wait(job.options.plugins))]
     for plugin in job.options.plugins:
         argv += ["-a", plugin]
-    # The names are the postprocessing package's, not literals: process_dumps
-    # reads DUMPS_DIR, and when these were spelled here by hand (2026-09-18)
+    # The names are the postprocessing package's, not literals: its plugins
+    # read DUMPS_DIR, and when these were spelled here by hand (2026-09-18)
     # `--memdump-dir` said `memdumps/` while the plugin read `dumps/`.
     argv += ["-D", str(job.result_dir / EXTRACTED_DIR),
              "--memdump-dir", str(job.result_dir / DUMPS_DIR)]
@@ -2032,7 +2032,7 @@ def argv_trace(job: Job, component: str | None = None) -> list[str]:
     # procmon/linux.cpp), and a list REPLACES those, so the file names them
     # too. The rest are what Falco's rules test (`proc.env icontains
     # GLIBC_TUNABLES`, `... HTTP_PROXY`): a variable outside the list is
-    # unknown to `falco_analysis`, not unset. One name per line and nothing
+    # unknown to those rules, not unset. One name per line and nothing
     # else -- DRAKVUF reads every line, a comment included, as a name. Only
     # Linux procmon reads it; Windows procmon ignores the option.
     if PROCMON_PLUGIN in job.options.plugins:

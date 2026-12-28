@@ -2412,10 +2412,9 @@ as JSON lines (`indexer.py`, `analysis_dir.glob("*.log")`), and
 fails to decode and is logged at ERROR, which makes a clean job read like a
 broken one.
 
-**Fix.** None applied yet: shared code on the evidenced Ubuntu path.
-Candidate: skip `preconfig.log` (and any other non-plugin log the stages
-write) in the indexer's glob, and log a skipped file at DEBUG. Until then,
-three of these per job are noise, and a fourth is not.
+**Fix.** None needed: the indexer has not run since 2026-11-10, when CAPE's
+processing replaced the chain it was in, and was deleted on 2026-12-27. A
+daemon that still logs this runs older code.
 
 ### `make setup_hooks_ubuntu` ends with `Error 32` after every step succeeded
 
@@ -2553,11 +2552,9 @@ every line, so each event record raises, is logged, and is dropped; the
 dumps themselves are parsed. Nothing is lost but the events, which no
 other consumer indexes either.
 
-**Fix.** None applied yet: shared code on the evidenced Ubuntu path.
-Candidate: in `parse_memdump`, return `None` for a record without
-`DumpsCount` (the dump filter's contract for "not a dump"), or carry those
-records into the index as memdump events with their own fields. Until then
-the lines are noise at ERROR, and a `KeyError` on any other key is not.
+**Fix.** None needed: `process_dumps` has not run since 2026-11-10, when
+CAPE's processing replaced the chain it was in, and was deleted on 2026-12-27.
+A daemon that still logs this runs older code.
 
 ### `rdtsc_search.sh`: `dom0 has no fuser to check for a running sandboxd`
 
@@ -3932,8 +3929,10 @@ said.
 
 **Cause.** The syscalls plugin prints `readlink`'s output buffer at syscall
 entry, before the kernel has written it, so the value is whatever bytes were
-there -- not UTF-8, so not JSON. **Not yet fixed in the plugin.** The lines
-are kept in `parse_errors.log`; nothing reads readlink's buffer.
+there -- not UTF-8, so not JSON. **Not yet fixed in the plugin.** The split
+that logged this has not run since 2026-11-10 and was deleted on 2026-12-27;
+such a line is mended where it is read (`drakvuf_records.read_record`), and
+nothing reads readlink's buffer.
 
 ### A process run from `/dev/shm` shows `proc_exepath=/falco-true`
 
@@ -3946,8 +3945,8 @@ still fires, on `proc.exe` (argv[0]), which is the full path.
 
 ### Falco rules show as "undetermined" instead of matching or not
 
-**Symptom.** `falco-rules.json` (and the Overview's coverage line) counts a
-rule as undetermined, with the fields it lacked.
+**Symptom.** `falco.coverage` in `cape_results.json` counts a rule as
+undetermined, with the fields it lacked.
 
 **Cause.** The trace could not answer the rule, which is not the same as the
 behaviour not happening. The common ones: `fd.num`/`evt.res` -- the job ran
@@ -4951,14 +4950,13 @@ line for that API either. Nothing errored.
    `Namespace::Method` features are managed calls in JIT'd code, and an ordinal
    (`ws2_32.#1`) can never match because capa's drakvuf extractor passes an
    empty module to `generate_symbols`. .NET is reached only by capa's static
-   pass over dumped assemblies, which needs `analyze_memdumps` — currently
-   `False`.
+   pass over dumped assemblies, which nothing here runs.
 
 4. **The rule wants a `string:` and the argument was not normalised.** capa
    yields an argument value whole, so a DRAKVUF string reaches it as
    `0x7ffc1234:"Xen"` — `substring:` matches that, `string:` and
-   `string: /regex/` do not. `capa_processor.normalise_string_arguments` exists
-   for this; if a rule with a plain `string:` still will not fire, check the
+   `string: /regex/` do not. CAPE's parser reduces it to the text
+   (`behaviour.py`, `unescape_drakvuf`); if a rule with a plain `string:` still will not fire, check the
    argument is actually typed as a string in the hook list, because an untyped
    one arrives as a number and becomes a `Number` feature instead.
 
@@ -5013,9 +5011,10 @@ rarely enough that 120 s passed between beats; the platform reaped the job at
 (`sandboxd/postprocessing/child.py`) under `RLIMIT_DATA`
 (`SANDBOXD_POSTPROCESS_MAX_MIB`, 3072 by default) and a wall-clock budget
 (`timing.POSTPROCESS_BUDGET`). An overrun is now a `MemoryError` inside one
-plugin: the next plugin runs, the manifest's `notes` name the one that failed,
-`report.json` carries it under `postprocessing_failures`, and the daemon keeps
-its clones and its heartbeats. The limit bounds the damage; it does not make
+plugin: the next plugin runs, the manifest's `notes` name the one that failed
+and what it raised, and the daemon keeps its clones and its heartbeats. (Until
+2026-12-27 the error itself went to `report.json`, which nothing had written
+since 2026-11-10, so the notes had the name alone.) The limit bounds the damage; it does not make
 the pass succeed on a trace that needs more — that is the work on the passes
 themselves (fewer fields kept per record, streaming instead of sorting).
 
@@ -5028,7 +5027,8 @@ in `incomplete`.
 **How to see it next time.** `journalctl -k --no-pager | grep -iE 'oom-kill|Killed process'`;
 the daemon's high-water mark while it runs,
 `for p in $(fuser /run/lock/sandboxd.lock 2>/dev/null); do grep -E '^VmHWM' /proc/$p/status; done`;
-and `postprocessing_failures` in the job's `report.json`.
+and the `postprocessing:` part of `notes` in the job's manifest, at the end of
+the Artifacts tab.
 
 **What is NOT the cause:** `SANDBOXD_TOTAL_MIB`. It sizes what Dom0 hands to
 clones and has nothing to do with Dom0's own memory, so lowering it changes

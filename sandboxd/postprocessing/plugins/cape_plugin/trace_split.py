@@ -134,14 +134,12 @@ class SplitStats:
     joined: int = 0            # kept: a record cut over several lines, put together
     bad_utf8: int = 0          # kept: decoded with U+FFFD for the bad bytes
     bad_control: int = 0       # kept: a raw control character escaped first
-    no_pid: int = 0            # dropped: a record that names no process
     nodes_added: int = 0       # processes procmon never reported
     out_of_scope: int = 0
     # Of those, by seqid: the records of a process the sample took over from
     # before it did
     before_takeover: Counter = field(default_factory=Counter)
     merged: Counter = field(default_factory=Counter)    # folded into a syscall, per plugin
-    api_with_kernel: int = 0   # API records given their kernel-side records
     syscalls_paired: int = 0
     syscalls_unpaired: int = 0
     kernel_syscalls_dropped: int = 0
@@ -150,8 +148,7 @@ class SplitStats:
     processes: int = 0
 
 
-# -- helpers copied rather than imported: falco/ and split_drakvuf_log are -----
-# -- part of the chain this replaces ------------------------------------------
+# -- helpers (falco/events.py has its own of the first two) --------------------
 
 def _event_uid(rec: dict) -> int:
     raw = rec.get("EventUID")
@@ -1930,8 +1927,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                  package: Optional[str] = None) -> TracePrelude:
     """The process tree from the trace's procmon lines, the injected PIDs,
     whether DRAKVUF ran with sysret, and every process making another run
-    code. procmon lines go to `tree_from_log` in file order, exactly as
-    `build_process_tree` fed it procmon.log."""
+    code. procmon lines go to `tree_from_log` in file order."""
     injected: List[Tuple[int, float]] = []
     injected_files: Dict[int, str] = {}
     transfers: List[Tuple[int, float, int, str]] = []
@@ -2363,7 +2359,6 @@ class _Attributor:
     def __call__(self, rec: dict, uid: int) -> Optional[Process]:
         pid = rec.get("PID")
         if not isinstance(pid, int):
-            self.stats.no_pid += 1
             return None
         cached = self.cache.get(pid)
         if cached is not None:
@@ -2704,7 +2699,6 @@ class _CallMerger:
             view.extend(_kernel_view(kernel))
         if view:
             rec["Kernel"] = view
-            self.stats.api_with_kernel += 1
 
     def feed(self, proc: Process, rec: dict) -> Iterator[Tuple[Process, dict]]:
         plugin = rec.get("Plugin")

@@ -1,6 +1,6 @@
 import logging
 import pathlib
-from typing import List, Optional
+from typing import Dict, Optional
 
 from .plugins import POSTPROCESS_PLUGINS
 from .plugins.plugin_base import PostprocessContext, PostprocessPlugin, PostprocessingConfig
@@ -28,9 +28,19 @@ def check_plugin_requirements(
     return True
 
 
-def run_postprocessing(context: PostprocessContext) -> List[str]:
-    """Run every plugin whose inputs exist; return the names of those that raised."""
-    failed: List[str] = []
+def _error(exc: BaseException) -> str:
+    """The exception as one short line of printable ASCII. Its text can quote
+    the sample, and it goes on a line of the child's stdout and from there into
+    the manifest, where a NUL or a lone surrogate would be refused."""
+    text = str(exc)[:300]
+    line = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    return line.encode("unicode_escape").decode("ascii")[:300]
+
+
+def run_postprocessing(context: PostprocessContext) -> Dict[str, str]:
+    """Run every plugin whose inputs exist; return those that raised, by name,
+    with what they raised."""
+    failed: Dict[str, str] = {}
     for plugin in POSTPROCESS_PLUGINS:
         plugin_name = plugin.function.__name__
         if not check_plugin_requirements(context.analysis_dir, plugin):
@@ -43,23 +53,22 @@ def run_postprocessing(context: PostprocessContext) -> List[str]:
             # allocation that would have had the daemon OOM-killed lands
             # here instead, and the next plugin runs.
             logger.exception(f"{plugin_name} failed with uncaught exception")
-            failed.append(plugin_name)
-            context.record_failure(plugin_name, exc)
+            failed[plugin_name] = _error(exc)
     return failed
 
 
 def postprocess_analysis_dir(
     analysis_dir: pathlib.Path, config: PostprocessingConfig, os_: TargetOs,
     vlan: Optional[int] = None, sample: Optional[pathlib.Path] = None,
-    work_dir: Optional[pathlib.Path] = None) -> List[str]:
+    work_dir: Optional[pathlib.Path] = None) -> Dict[str, str]:
     """Run every plugin whose inputs exist. Never raises.
 
-    Returns the names of the plugins that failed, for the child's exit status
-    (`__main__.py`). Called in the postprocessing child since 2026-11-03
-    (child.py), and before that from `Analysis.run` directly. Postprocessing
-    is derived data; a fault in it must not discard a completed trace, so
-    what `run_postprocessing`'s per-plugin handler does not catch is caught
-    here.
+    Returns the plugins that failed and what each raised, for the child's exit
+    status and summary (`__main__.py`). Called in the postprocessing child
+    since 2026-11-03 (child.py), and before that from `Analysis.run` directly.
+    Postprocessing is derived data; a fault in it must not discard a completed
+    trace, so what `run_postprocessing`'s per-plugin handler does not catch is
+    caught here.
     """
     context = PostprocessContext(
         analysis_dir=analysis_dir,
@@ -71,6 +80,6 @@ def postprocess_analysis_dir(
     context.work_dir = work_dir
     try:
         return run_postprocessing(context)
-    except Exception:  # noqa: BLE001 - the trace is the result, not this
+    except Exception as exc:  # noqa: BLE001 - the trace is the result, not this
         logger.exception("postprocessing of %s aborted", analysis_dir)
-        return ["run_postprocessing"]
+        return {"run_postprocessing": _error(exc)}

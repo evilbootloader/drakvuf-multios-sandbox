@@ -12,7 +12,6 @@ object-store credentials.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
@@ -24,8 +23,6 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StrictBool, model_validator
-
-from dataclasses import field
 
 from .. import auth
 from ..auth import Caller

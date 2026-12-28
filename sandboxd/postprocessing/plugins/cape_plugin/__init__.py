@@ -2,7 +2,7 @@
 
 CAPE finds its processing modules by importing every module of
 `modules/processing` and registering each `Processing` subclass
-(`plugins.import_package` / `load_plugins`). The modules here are few and
+(its `import_package` / `load_plugins`). The modules here are few and
 known, so they are registered by name instead; `RunProcessing` then runs
 them by `order`, exactly as CAPE does.
 """

@@ -38,7 +38,7 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator
 
 from . import timing
 

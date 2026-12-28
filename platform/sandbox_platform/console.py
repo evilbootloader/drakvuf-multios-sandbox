@@ -43,11 +43,6 @@ from enum import Enum
 # beat, which is the latency floor of dialling out rather than listening.
 PAIR_TIMEOUT = 90.0
 
-# Bounded so a stalled reader cannot grow memory without limit. Framebuffer
-# updates are large, so this is generous -- what it prevents is unbounded
-# growth, not large frames.
-QUEUE_DEPTH = 64
-
 
 # The control channel between the platform and sandboxd, in TEXT frames. All
 # console data is BINARY, so the two can never be confused and neither side

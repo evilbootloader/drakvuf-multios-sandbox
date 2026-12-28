@@ -31,20 +31,8 @@ def set_root(path) -> None:
     _ttp_map.clear()
 
 
-class CuckooOperationalError(Exception):
-    pass
-
-
-class CuckooReportError(Exception):
-    pass
-
-
 def path_exists(path) -> bool:
     return os.path.exists(path)
-
-
-def create_folder(root=".", folder=None):
-    os.makedirs(os.path.join(root, folder) if folder else root, exist_ok=True)
 
 
 def add_family_detection(results: dict, family: str, detected_by: str, detected_on: str):

@@ -18,7 +18,6 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 import logging
-import shutil
 import tempfile
 import threading
 import time
@@ -595,8 +594,8 @@ class TraceCompression:
     interpreter's lock, so a thread does it while the trace is read for the
     analysis: no second process, and no memory but its megabyte of buffer.
     The raw file is removed by `finish`, once the analysis has read the last
-    of it and the copy is complete (written under a temporary name, as
-    gzip_syscalls did). `cancel` leaves the trace as it was: an analysis that
+    of it and the copy is complete (written under a temporary name).
+    `cancel` leaves the trace as it was: an analysis that
     raised is uploaded with the raw trace, as before."""
 
     def __init__(self, analysis_dir: Path):

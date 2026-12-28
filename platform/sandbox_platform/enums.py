@@ -111,13 +111,6 @@ CONSOLE_STATES = frozenset({
 # `completed`, stranding every job one step from the end.
 LEASED_STATES = RUNNING_STATES | {JobState.CLEANING}
 
-# No clone exists yet, so cancelling is immediate and terminal.
-PRE_CLONE_STATES = frozenset({
-    JobState.RECEIVED,
-    JobState.ADMITTED,
-    JobState.QUEUED,
-})
-
 TERMINAL_STATES = frozenset({
     JobState.COMPLETED,
     JobState.REJECTED,

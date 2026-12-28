@@ -40,6 +40,10 @@ EXIT_PLUGIN_FAILED = 3
 #: names separated by spaces. Parsed by `_failed_plugins`.
 FAILED_PREFIX = "postprocessing-failed:"
 
+#: One line for each of them right before it: the plugin's name and what it
+#: raised (`postprocess._error`).
+ERROR_PREFIX = "postprocessing-error:"
+
 #: A stdout line the child prints at the end: its peak resident size in KiB
 #: (`ru_maxrss`), so a Dom0 log carries the one number that sizes
 #: `SANDBOXD_POSTPROCESS_MAX_MIB` against a real trace. Parsed by `_peak_mib`.
@@ -83,8 +87,10 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
 
     Never raises for a postprocessing failure: the trace is the result and
     this is derived from it. The note is for the manifest (`stages._collect`),
-    because a job whose `ttps.json` is missing must say why in the record a
-    reader sees, not only in a log line on Dom0.
+    because a job whose `cape_results.json` is missing must say why in the
+    record a reader sees, not only in a log line on Dom0. Under the child's
+    memory limit the usual reason is a `MemoryError`, a fact about the trace's
+    size.
     """
     result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample, work_dir=work_dir),
                         timeout=timeout, what="postprocess", started=started)
@@ -118,9 +124,20 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
 
 
 def _failed_plugins(stdout: str) -> list[str]:
-    for line in reversed((stdout or "").splitlines()):
-        if line.startswith(FAILED_PREFIX):
-            return line[len(FAILED_PREFIX):].split()
+    """The plugins the child's last lines name, each with what it raised."""
+    lines = (stdout or "").splitlines()
+    for at in range(len(lines) - 1, -1, -1):
+        if not lines[at].startswith(FAILED_PREFIX):
+            continue
+        names = lines[at][len(FAILED_PREFIX):].split()
+        errors = {}
+        # Only the summary's own lines: a plugin's output, before them, can hold any text
+        for line in reversed(lines[max(0, at - len(names)):at]):
+            if not line.startswith(ERROR_PREFIX):
+                break
+            name, _, error = line[len(ERROR_PREFIX):].strip().partition(" ")
+            errors[name] = error
+        return [f"{name} ({errors[name]})" if errors.get(name) else name for name in names]
     return []
 
 

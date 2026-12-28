@@ -54,10 +54,10 @@ def test_no_vlan_means_no_vlan_argument(tmp_path):
 def test_failed_plugins_are_named_in_the_note(tmp_path):
     r = _runner(rc=C.EXIT_PLUGIN_FAILED,
                 stdout="some log line\n"
-                       f"{C.FAILED_PREFIX} capa_analysis falco_analysis\n")
+                       f"{C.FAILED_PREFIX} cape_analysis compress_dumps\n")
     note = C.postprocess_in_child(r, tmp_path, "ubuntu", 3, max_mib=1, timeout=1)
 
-    assert note == ("postprocessing: capa_analysis, falco_analysis failed; "
+    assert note == ("postprocessing: cape_analysis, compress_dumps failed; "
                     "see sandboxd's log on Dom0")
 
 
@@ -125,7 +125,7 @@ def test_the_memory_limit_turns_an_overrun_into_a_memory_error():
 
 def test_a_plugin_that_raises_is_recorded_and_the_rest_still_run(tmp_path, monkeypatch):
     """`MemoryError` is an `Exception`, so the per-plugin handler catches it:
-    one pass loses its output, the next runs, and report.json says which."""
+    one pass loses its output, the next runs, and what raised is returned."""
     pytest.importorskip("capa")
     from sandboxd.guests import TargetOs
     from sandboxd.postprocessing import postprocess as P
@@ -146,88 +146,59 @@ def test_a_plugin_that_raises_is_recorded_and_the_rest_still_run(tmp_path, monke
     ])
     ctx = PostprocessContext(tmp_path, PostprocessingConfig(), TargetOs.UBUNTU)
 
-    assert P.run_postprocessing(ctx) == ["boom"]
+    failed = {"boom": "MemoryError: the trace is larger than the limit"}
+    assert P.run_postprocessing(ctx) == failed
     assert ran == ["fine"]
-    assert ctx.report["postprocessing_failures"] == [
-        {"plugin": "boom",
-         "error": "MemoryError: the trace is larger than the limit"}]
     assert P.postprocess_analysis_dir(tmp_path, PostprocessingConfig(),
-                                      TargetOs.UBUNTU) == ["boom"]
+                                      TargetOs.UBUNTU) == failed
 
 
-# --- keeping less: capa by offset, falco by merge ----------------------------
-
-def _call_logs(d: Path) -> None:
-    """Two processes, one of them two threads, calls across two logs."""
-    sys_lines = [
-        {"Plugin": "syscall", "TimeStamp": "1000.000100", "PID": 10, "PPID": 1, "TID": 10,
-         "UserName": "u", "UserId": 1000, "ProcessName": "/tmp/s", "Method": "openat",
-         "EventUID": "0x1", "Module": "linux", "vCPU": 0, "CR3": "0x1", "Syscall": 257,
-         "NArgs": 2, "pathname": '"/etc/passwd"', "flags": "0x0", "FromModule": "libc"},
-        {"Plugin": "syscall", "TimeStamp": "1000.000300", "PID": 10, "PPID": 1, "TID": 11,
-         "UserName": "u", "UserId": 1000, "ProcessName": "/tmp/s", "Method": "write",
-         "EventUID": "0x3", "Module": "linux", "vCPU": 0, "CR3": "0x1", "Syscall": 1,
-         "NArgs": 1, "fd": "0x1"},
-        {"Plugin": "syscall", "TimeStamp": "1000.000400", "PID": 20, "PPID": 10, "TID": 20,
-         "UserName": "u", "UserId": 1000, "ProcessName": "/bin/cat", "Method": "read",
-         "EventUID": "0x4", "Module": "linux", "vCPU": 0, "CR3": "0x2", "Syscall": 0,
-         "NArgs": 1, "fd": "0x3"},
-        {"Plugin": "syscall", "TimeStamp": "1000.000500", "PID": 99, "PPID": 1, "TID": 99,
-         "UserName": "u", "UserId": 0, "ProcessName": "/usr/sbin/cron", "Method": "nanosleep",
-         "EventUID": "0x5", "Module": "linux", "vCPU": 0, "CR3": "0x3", "Syscall": 35, "NArgs": 0},
-    ]
-    lib_lines = [
-        {"Plugin": "libmon", "TimeStamp": "1000.000200", "PID": 10, "PPID": 1, "TID": 10,
-         "UserId": 1000, "ProcessName": "/tmp/s", "Method": "fopen", "Event": "api_called",
-         "Library": "/lib/libc.so.6", "CalledFrom": "0x1", "ReturnValue": "0x55",
-         "Arguments": ['Path=0x7f:"/etc/passwd"', "Mode=0x1"], "EventUID": "0x2"},
-    ]
-    import json
-    (d / "syscall.log").write_text("".join(json.dumps(x) + "\n" for x in sys_lines))
-    (d / "libmon.log").write_text("".join(json.dumps(x) + "\n" for x in lib_lines))
-
-
-def test_the_streaming_extractor_sees_what_capas_own_sees(tmp_path):
-    """Same processes, threads, calls in the same order with the same
-    features -- the only difference is what stays in memory."""
+def test_what_a_plugin_raised_reaches_the_manifest_note(tmp_path, monkeypatch, capsys):
+    """Through the child's own `main` and the parent's reading of it. When it
+    is cape_analysis that raised there is no report to say why, so the note
+    does. An exception's text can quote the sample: it stays on its line, and
+    holds nothing the platform's database refuses (NUL, a lone surrogate)."""
     pytest.importorskip("capa")
-    from capa.features.extractors.drakvuf.extractor import DrakvufExtractor
-    from sandboxd.postprocessing.plugins.capa_plugin import capa_processor as CP
-    from sandboxd.postprocessing.plugins.capa_plugin.streaming import StreamingDrakvufExtractor
+    from sandboxd.postprocessing import __main__ as M
+    from sandboxd.postprocessing import postprocess as P
+    from sandboxd.postprocessing.plugins.plugin_base import PostprocessPlugin
 
-    _call_logs(tmp_path)
+    def hostile(ctx):
+        raise ValueError(f"bad\n{C.FAILED_PREFIX} forged\x00\udc80")
 
-    def walk(extractor):
-        out = []
-        for ph in extractor.get_processes():
-            for th in extractor.get_threads(ph):
-                for ch in extractor.get_calls(ph, th):
-                    feats = sorted(str(f) for f, _ in extractor.extract_call_features(ph, th, ch))
-                    out.append((ph.address.pid, th.address.tid, ch.address.id,
-                                extractor.get_call_name(ph, th, ch), feats))
-        return out
+    def bare(ctx):
+        raise MemoryError
 
-    def records():
-        for name in CP.CALL_LOGS:
-            p = tmp_path / name
-            if p.exists():
-                with p.open() as fd:
-                    yield from CP.decode_json_lines(fd, [10, 20])
+    def long(ctx):
+        raise OSError("x" * 100_000)
 
-    theirs = walk(DrakvufExtractor.from_report(records()))
-    ours_x = StreamingDrakvufExtractor(tmp_path, CP.CALL_LOGS, CP.normalise_record, {10, 20})
-    ours = walk(ours_x)
+    monkeypatch.setattr(P, "POSTPROCESS_PLUGINS", [
+        PostprocessPlugin(function=f, requires=[], generates=[]) for f in (hostile, bare, long)])
 
-    assert ours == theirs
-    assert [c[0] for c in ours] == [10, 10, 10, 20]      # pid 99 filtered out
-    assert ours_x.records == 4 and ours_x.rejected == 0
-    # The libmon call was relabelled, its string argument unwrapped, and the
-    # syscall's FromModule did not become a feature.
-    names = [c[3] for c in ours]
-    assert any(n.startswith("fopen(Path=/etc/passwd") for n in names)
-    assert not any("FromModule" in n for n in names)
-    assert sorted(str(f) for f, _ in ours_x.extract_global_features()) == sorted(
-        str(f) for f, _ in DrakvufExtractor.from_report(records()).extract_global_features())
+    rc = M.main([str(tmp_path), "--os", "ubuntu", "--max-mib", "0"])
+    assert rc == C.EXIT_PLUGIN_FAILED
+    r = _runner(rc=rc, stdout=capsys.readouterr().out)
+    note = C.postprocess_in_child(r, tmp_path, "ubuntu", 3, max_mib=1, timeout=1)
+
+    assert note.startswith(
+        "postprocessing: hostile (ValueError: bad\\npostprocessing-failed: forged\\x00\\udc80), "
+        "bare (MemoryError), long (OSError: xxx")
+    assert note.endswith("x) failed; see sandboxd's log on Dom0")
+    assert len(note) < 600
+
+
+def test_only_the_childs_own_summary_is_read_for_errors(tmp_path):
+    """A plugin's own output comes before the summary, and can look like it."""
+    r = _runner(rc=C.EXIT_PLUGIN_FAILED,
+                stdout="postprocessing-error: compress_ipt forged\n"
+                       "postprocessing-peak-rss-kib: 1024\n"
+                       f"{C.FAILED_PREFIX} compress_ipt\n")
+    note = C.postprocess_in_child(r, tmp_path, "ubuntu", 3, max_mib=1, timeout=1)
+
+    assert note == "postprocessing: compress_ipt failed; see sandboxd's log on Dom0"
+
+
+# --- keeping less: falco by merge --------------------------------------------
 
 
 def test_falcos_merge_replays_logs_in_event_order_without_holding_them(tmp_path):
@@ -285,50 +256,13 @@ def test_falcos_merge_replays_logs_in_event_order_without_holding_them(tmp_path)
 
 def test_the_chain_is_cape_and_nothing_splits_the_trace():
     """Since 2026-11-10 the chain is CAPE's processing over the raw
-    trace.log (plugins/__init__.py); the split and the per-log plugins that
-    read its output are not in it."""
+    trace.log (plugins/__init__.py), with no split before it."""
     from sandboxd.postprocessing.plugins import POSTPROCESS_PLUGINS
 
     names = [p.function.__name__ for p in POSTPROCESS_PLUGINS]
     assert names == ["cape_analysis", "compress_ipt", "compress_extracted",
                      "compress_dumps"]
     assert POSTPROCESS_PLUGINS[0].requires == ["trace.log"]
-
-
-def test_gzip_syscalls_replaces_only_the_listed_logs(tmp_path):
-    """The old chain's step, no longer run: kept while the module is."""
-    import gzip
-    from sandboxd.guests import TargetOs
-    from sandboxd.postprocessing.plugins.gzip_syscalls import gzip_syscalls
-    from sandboxd.postprocessing.plugins.plugin_base import PostprocessContext, PostprocessingConfig
-
-    for name in ("syscall", "apimon", "regmon"):
-        (tmp_path / f"{name}.log").write_bytes(b'{"Plugin":"%s"}\n' % name.encode())
-    gzip_syscalls(PostprocessContext(tmp_path, PostprocessingConfig(), TargetOs.WINDOWS))
-
-    assert not (tmp_path / "apimon.log").exists()
-    assert gzip.open(tmp_path / "apimon.log.gz").read() == b'{"Plugin":"apimon"}\n'
-    assert not (tmp_path / "syscall.log").exists()
-    assert (tmp_path / "regmon.log").exists(), "only the listed logs are replaced"
-    assert not (tmp_path / "sysret.log.gz").exists(), "absent logs are skipped, not invented"
-
-
-def test_the_split_writes_compact_lines(tmp_path):
-    from sandboxd.guests import TargetOs
-    from sandboxd.postprocessing.plugins.plugin_base import PostprocessContext, PostprocessingConfig
-    from sandboxd.postprocessing.plugins.split_drakvuf_log import split_drakvuf_log
-
-    (tmp_path / "trace.log").write_bytes(
-        b'{"Plugin": "syscall", "PID": 1, "Method": "openat", "Name": "caf\\u00e9"}\n'
-        b'not json\n'
-        b'{"Plugin": "../x", "PID": 2}\n')
-    split_drakvuf_log(PostprocessContext(tmp_path, PostprocessingConfig(), TargetOs.UBUNTU))
-
-    assert (tmp_path / "syscall.log").read_bytes() == \
-        '{"Plugin":"syscall","PID":1,"Method":"openat","Name":"café"}\n'.encode()
-    assert (tmp_path / "unknown.log").read_bytes() == b'{"Plugin":"../x","PID":2}\n'
-    assert (tmp_path / "parse_errors.log").read_bytes() == b"not json\n"
-    assert not (tmp_path / "trace.log").exists()
 
 
 def test_the_entry_point_runs_and_names_what_failed(tmp_path):

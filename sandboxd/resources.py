@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .naming import MAX_VLAN, MIN_VLAN
@@ -321,13 +321,6 @@ class ResourceTable:
     def held(self) -> list[Held]:
         with self._lock:
             return list(self._held.values())
-
-    def holder_of(self, vlan: int) -> Held | None:
-        with self._lock:
-            for h in self._held.values():
-                if h.vlan == vlan:
-                    return h
-            return None
 
     def live_job_ids(self) -> list[str]:
         """What `POST /worker/reconcile` is told is still running.

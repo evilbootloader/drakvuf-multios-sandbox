@@ -1,8 +1,7 @@
 """How DRAKVUF writes a string argument, for every reader of its records.
 
-Here rather than in `capa_processor`, which imports capa and vivisect at the
-top: `falco` reads libmon's string arguments the same way and must not pay
-for capa to do it.
+One place, because `cape_plugin` and `falco` read them the same way. Imports
+nothing heavy.
 """
 import re
 from typing import Iterable, List, Optional, Tuple

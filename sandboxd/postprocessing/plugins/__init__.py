@@ -7,9 +7,8 @@ adding to report.json. All of it is now CAPE processing modules
 tlskeys, capa) and CAPE signatures, run by `cape_analysis` in one pass over
 the raw trace; `cape_results.json` is the result.
 
-The old plugin modules are still in this directory. `cape_plugin` imports
-what it reuses from them (the falco package, falco_analysis's profiles);
-the rest is reference until it is deleted, and none of it runs.
+The old plugins were deleted on 2026-12-27. What `cape_plugin` reuses of
+them stayed: the falco package and falco_analysis's profiles.
 
 The platform's job page reads `cape_results.json` and, for the process
 panels' calls, `calls.jsonl.gz` through `calls_index.json` (since

@@ -8,7 +8,7 @@ line for every list that was cut.
 """
 import re
 from collections import Counter
-from typing import List, Optional
+from typing import List
 
 from .incomplete import note
 

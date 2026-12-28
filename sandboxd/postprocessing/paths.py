@@ -1,14 +1,13 @@
 """Names inside a job directory that more than one module must agree on.
 
 The equivalent of upstream drakvuf-sandbox's `drakrun/lib/paths.py`. The
-values are upstream's, unchanged: `process_dumps` packs DUMPS_DIR into
-DUMPS_ZIP with DUMPS_DIR as the member prefix, and `capa_processor` unpacks it
-expecting that prefix, so the two are one contract rather than two literals.
+values are upstream's, unchanged: `compress_dumps` packs DUMPS_DIR into
+DUMPS_ZIP with DUMPS_DIR as the member prefix.
 
 `sandboxd.guests.argv_trace` and `sandboxd.stages` import these too -- the
 directories DRAKVUF is told to write are the directories the plugins read, and
-on 2026-09-18 they disagreed (`--memdump-dir` pointed at `memdumps/`,
-`process_dumps` read `dumps/`) and every memory dump would have been lost.
+on 2026-09-18 they disagreed (`--memdump-dir` pointed at `memdumps/`, the
+plugin read `dumps/`) and every memory dump would have been lost.
 This module has no imports so that importing it costs nothing.
 
 The layout these describe is docs/architecture/result-schema.md 4.1.
@@ -65,7 +64,6 @@ SCREENSHOTS_INDEX = "screenshots.json"
 # because stages.py imports this package, and sandboxd/tests/test_postprocessing.py
 # asserts the two agree. Upstream calls the same file drakmon.log; the port
 # first read drakvuf.log, which nothing wrote, and the whole chain was a
-# no-op until 2026-09-18. split_drakvuf_log replaces it with one
-# `<plugin>.log` per DRAKVUF plugin plus parse_errors.log and removes it, so
-# the raw stream is never uploaded -- the per-plugin logs are.
+# no-op until 2026-09-18. cape_analysis replaces it with `trace.log.gz`, so
+# the raw stream is never uploaded.
 TRACE_LOG = "trace.log"

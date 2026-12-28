@@ -7,8 +7,8 @@ three things in a fixed order, and the order is the point:
    the limit covers capa's and vivisect's own imports too;
 2. configure logging to stderr, which the daemon captures and re-logs;
 3. import and run the plugins, and exit 0 when every plugin that had its
-   inputs ran to the end, `child.EXIT_PLUGIN_FAILED` when any raised, naming
-   them on the last line of stdout.
+   inputs ran to the end, `child.EXIT_PLUGIN_FAILED` when any raised, with
+   what each raised on the last lines of stdout and their names on the last.
 
 `RLIMIT_DATA` rather than `RLIMIT_AS`: since Linux 4.7 it counts the heap and
 private anonymous mappings -- what Python's allocator and glibc's malloc use
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     # Only now: everything above ran under the limit, and these imports are
     # what pull in capa and vivisect.
     from ..guests import TargetOs
-    from .child import EXIT_PLUGIN_FAILED, FAILED_PREFIX, PEAK_PREFIX
+    from .child import ERROR_PREFIX, EXIT_PLUGIN_FAILED, FAILED_PREFIX, PEAK_PREFIX
     from .plugins.plugin_base import load_postprocessing_config
     from .postprocess import postprocess_analysis_dir
 
@@ -76,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     print(PEAK_PREFIX, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
           flush=True)
     if failed:
+        for name, error in failed.items():
+            print(ERROR_PREFIX, name, error)
         print(FAILED_PREFIX, " ".join(failed), flush=True)
         return EXIT_PLUGIN_FAILED
     return 0

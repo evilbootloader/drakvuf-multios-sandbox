@@ -189,7 +189,6 @@ def test_a_vlan_whose_clone_survived_is_reported_dirty(tmp_path):
     not die, the next clone on that VLAN restores onto a snapshot whose
     predecessor is still alive -- DRAFT-033's cross-sample contamination, which
     is not a crash and so goes unreported."""
-    survivor = XL_LIST.replace("android_sandbox-2-clone", "android_sandbox-9-clone")
     r = FakeRunner()
     r.script(("xl", "list"), stdout=XL_LIST, times=1)
     r.script(("lvs",), stdout=LVS, times=1)

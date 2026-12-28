@@ -9,7 +9,7 @@ def compress_ipt(context: PostprocessContext) -> None:
     """Pack the ipt plugin's output directory into IPT_ZIP and remove it.
 
     Intel PT traces are large and compress well, and the zip carries the
-    directory's own layout (`ipt/<file>`), the shape process_dumps gives
+    directory's own layout (`ipt/<file>`), the shape compress_dumps gives
     dumps.zip. Runs only when IPT_DIR exists, which `stages._trace` creates
     and `guests.argv_trace` names with `--ipt-dir` only for a job that
     selected the `ipt` plugin -- so a job without it has no `ipt.zip` rather

@@ -10,6 +10,6 @@ and `engine` runs the rules. docs/architecture/falco-rules.md has the field
 coverage and the three-valued logic that keeps missing data from raising an
 alert.
 
-Imported by `plugins/falco_analysis.py` only, and imports nothing heavy, so
-the rest of the postprocessing package does not pay for it.
+Imported by `Falco` (`plugins/cape_plugin/modules.py`) and
+`plugins/falco_analysis.py` only, and imports nothing heavy.
 """

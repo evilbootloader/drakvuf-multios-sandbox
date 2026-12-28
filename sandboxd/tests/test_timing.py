@@ -151,7 +151,7 @@ def test_the_kill_grace_matches_cleanups_escalation():
     real work: DRAKVUF flushes and detaches its introspection state on SIGINT,
     and killing it outright can leave stealth breakpoints in guest memory."""
     from sandboxd import proc
-    assert T.KILL_GRACE == proc.DEFAULT_GRACE == 5.0
+    assert proc.DEFAULT_GRACE == 5.0
 
 
 def test_the_destroy_settle_matches_clone():

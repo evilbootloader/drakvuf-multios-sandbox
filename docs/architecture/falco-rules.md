@@ -1,10 +1,10 @@
 # Falco rules over the Linux trace
 
 `sandboxd/postprocessing/falco/` evaluates Falco's rule language against the
-records DRAKVUF writes, as the postprocessing plugin `falco_analysis`, and
-`get_falco_info` puts the result in `report.json` (`falco`,
-`falco_coverage`). The Overview tab lists the findings; the Network tab lists
-the ones tagged `network`, beside the connections.
+records DRAKVUF writes, as the CAPE processing module `Falco`
+(`cape_plugin/modules.py`), which puts the result in `cape_results.json`
+(`falco`: `alerts`, `coverage`). The Signatures tab lists the
+alerts.
 
 **Linux guests only** (Ubuntu, Android). Falco's rules describe Linux
 syscalls; Windows has no row in `falco_analysis.FALCO_PROFILES`.
@@ -55,7 +55,7 @@ process whose parent the trace never saw. So:
   **UNKNOWN** (this trace cannot say);
 - `and`, `or` and `not` follow Kleene's logic;
 - only a definite True is an alert. An UNKNOWN is counted against the rule as
-  undetermined, with the fields that made it so (`falco-rules.json`);
+  undetermined, with the fields that made it so (`falco.coverage`);
 - an alert is one rule in one process, with its number of matches. The bound
   (`falco.max_alerts`) is on those, and the first process of every rule that
   matched is always listed, so a loop of one rule cannot push another out. What
@@ -101,7 +101,7 @@ A field in none of these is not supported: the rule that uses it is marked
   `libmon.yaml` holds rules of source `libmon` over libmon's calls: `evt.type`
   is the function, `api.arg[Name]` an argument by the hook list's name,
   `api.ret` the return value.
-- **The clone's own /24 is the only local network.** `falco_analysis`
+- **The clone's own /24 is the only local network.** `falco_analysis.py`
   replaces `rfc_1918_addresses` with the job's `egress.vlan_subnet(vlan)`, so a
   sample reaching any other private address counts as outbound.
 

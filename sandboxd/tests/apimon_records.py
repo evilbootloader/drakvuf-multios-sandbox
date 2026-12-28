@@ -15,7 +15,6 @@ from functools import lru_cache
 from sandboxd.postprocessing.plugins.cape_plugin import api_tables
 from sandboxd.tests.test_cape_split import rec
 
-STRINGS = {"lpstr", "lpcstr", "lpctstr", "lpcwstr", "lpwstr", "bstr", "punicode_string"}
 # Printers that read through the pointer when the call returns
 THROUGH = {"lpvoid*", "pulong", "pulonglong"}
 NARROW = {"dword", "int", "uint", "bool", "regsam", "access_mask", "alg_id", "lcid"}

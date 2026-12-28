@@ -1,7 +1,5 @@
 import datetime
-import json
 import logging
-import mmap
 import os
 import re
 import struct
@@ -27,7 +25,6 @@ from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_i
 from .incomplete import module_failed, note
 from . import bits_jobs
 from .api_tables import category as api_category
-from .incomplete import note
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
 from .syscall_origin import classify as syscall_origin
@@ -94,12 +91,6 @@ def bytes2str(convert):
         except UnicodeDecodeError:
             return "".join(chr(c) for c in convert)
     return convert
-
-
-def default_converter(v):
-    if isinstance(v, int):
-        return v & 0xFFFFFFFFFFFFFFFF if v & 0xFFFFFFFF00000000 else v & 0xFFFFFFFF
-    return v
 
 
 def logtime(dt):
@@ -560,7 +551,6 @@ class ParseProcessLog(list):
         """@param log_path: log file path."""
         self._log_path = log_path
         self.fd = None
-        self.reporting_mode = False
         self.process_id = None
         self.process_name = None
         self.parent_id = None
@@ -850,9 +840,6 @@ class ParseProcessLog(list):
         if header.get("CommandLineUnread") is True:
             self.identity["command_line_unread"] = True
 
-    def log_thread(self, context, pid):
-        pass
-
     def log_environ(self, context, environdict):
         """log user/process environment information for later use in behavioral signatures
 
@@ -864,23 +851,6 @@ class ParseProcessLog(list):
             for key in ("UserName", "ComputerName", "TempPath", "CommandLine"):
                 environdict[key] = _clean_path(environdict[key], self.options.replace_patterns)
         self.environdict.update(environdict)
-
-    def log_anomaly(self, subcategory, tid, funcname, msg):
-        """log an anomaly parsed from data file
-
-        @param subcategory:
-        @param tid: Thread ID
-        @param funcname:
-        @param msg:
-        """
-        self.lastcall = {
-            "thread_id": tid,
-            "category": "anomaly",
-            "api": "",
-            "subcategory": subcategory,
-            "funcname": funcname,
-            "msg": msg,
-        }
 
     def log_api(self, context, apiname, caller, parentcaller, arguments, kernel=None):
         """log an api call from data file
@@ -1014,26 +984,6 @@ class ParseProcessLog(list):
         self.lastcall = self._parse_unixsocketmon(
             [time, tid, mtype, apiname, sockettype] + data
         )
-
-    def log_error(self, emsg):
-        """Log an error"""
-        log.warning("ParseProcessLog error condition on log %s: %s", self._log_path, emsg)
-
-    def begin_reporting(self):
-        self.reporting_mode = True
-        if self.options.ram_boost:
-            idx = 0
-            ent = self.api_call_cache[idx]
-            while ent:
-                # remove the values we don't want to encode in reports
-                for arg in ent["arguments"]:
-                    with suppress(KeyError):
-                        if "raw_value" in arg:
-                            del arg["raw_value"]
-                        elif "raw_value_string" in arg:
-                            del arg["raw_value_string"]
-                idx += 1
-                ent = self.api_call_cache[idx]
 
     def _call(self, timestamp, thread_id, plugin, api_name, return_value, arguments, status=True):
         """A call in CAPE's shape, with every key CAPE's consumers index
@@ -2459,8 +2409,7 @@ class Summary:
         if cmdline:
             self._add(self.executed_commands, cmdline)
 
-    # -- from get_modified_files_info.py, the classification the old chain
-    # used for report.json's modified/read/deleted files ---------------------
+    # -- which opens and calls count as a write, a read, a delete --------------
 
     _WIN_FILE_ACCESS_WRITE = ("GENERIC_WRITE", "FILE_WRITE_DATA", "FILE_APPEND_DATA", "DELETE")
     _WIN_FILE_ACCESS_READ = ("GENERIC_READ", "FILE_READ_DATA")

@@ -103,11 +103,10 @@
   - **capa's 395 .NET features are still unreachable**, and not for the reason
     it looks. They are managed calls, so no export hook sees them; capa gets
     them from its *static* `BACKEND_DOTNET` pass over dumped assemblies, which
-    `memdump`'s `AssemblyNative::LoadImage` hook exists to feed. That pass is
-    gated behind `analyze_memdumps`, which is **`False` while three places in
-    the tree claim it is on** (`plugin_base.py:18`, and `docs/DEVELOPING.md`
-    until today). Reconciling that — and deciding whether unsandboxed vivisect
-    as root is acceptable — is what unlocks the .NET half of capa.
+    `memdump`'s `AssemblyNative::LoadImage` hook exists to feed. Nothing runs
+    that pass: the old chain's was switched off, and was deleted with it on
+    2026-12-27. Writing one — and deciding whether unsandboxed vivisect as root
+    is acceptable — is what unlocks the .NET half of capa.
 
 - **50 Win32 names capa wants are still unhooked.** What is left after
   win32metadata and phnt: .NET hosting (`CLRCreateInstance`,

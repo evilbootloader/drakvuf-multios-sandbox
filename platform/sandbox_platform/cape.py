@@ -1675,11 +1675,3 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
         return _too_large(entry.size_bytes)
     return _load(objects.result_prefix(job_id, key_prefix) + RESULTS_NAME, entry.sha256)
 
-
-def artifact_link(artifacts: dict[str, str], *names: str) -> str | None:
-    """The download link of the first of `names` the job has."""
-    for name in names:
-        if name in artifacts:
-            return artifacts[name]
-    return None
-

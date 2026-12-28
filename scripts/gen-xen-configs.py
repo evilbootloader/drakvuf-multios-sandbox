@@ -39,9 +39,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORM_ENV = ROOT / "automation" / "platform.env"
-MISC = ROOT / "misc"
-
-
 CONFIG_PY = ROOT / "sandboxd" / "config.py"
 
 

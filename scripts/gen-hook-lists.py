@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Derive both DRAKVUF hook lists from the APIs capa actually looks for.
 
-**Why this exists.** `capa_analysis` matches rules against the calls in
-`apimon.log` (Windows) and `libmon.log` (Linux), and those logs contain only
-what the hook lists asked DRAKVUF to hook. A capa rule naming an API we do not
+**Why this exists.** capa matches rules against apimon's calls (Windows) and
+libmon's (Linux), and a trace holds only what the hook lists asked DRAKVUF to
+hook. A capa rule naming an API we do not
 hook can never fire, however good the rule is. Neither list was derived from
 what capa looks for: `hooks.txt` came from drakvuf-sandbox and
 `so-hooks-linux.txt` was written by hand. Measured against capa-rules v9.4.0,
@@ -79,10 +79,9 @@ recorded in the generated block header so a regeneration is reproducible.
   JIT-compiled code; no export-table hook can see them. We DO hook .NET, but as
   one CLR internal -- `AssemblyNative::LoadImage`, by RVA out of `--json-clr`
   (`memdump/userhook.cpp:209`) -- which exists to notice assembly loads so
-  memdump can dump them. capa reaches those 395 features through its STATIC
-  `BACKEND_DOTNET` pass over the dumped assemblies
-  (`capa_processor.static_capa_analysis`), not through any call log. That pass is
-  gated behind `analyze_memdumps`.
+  memdump can dump them. capa reaches those 395 features only through its STATIC
+  `BACKEND_DOTNET` pass over the dumped assemblies, not through any call log, and
+  nothing here runs that pass (the old chain's was off, and went on 2026-12-27).
 - **Ordinal imports (`dll.#N`, 26 features).** The drakvuf extractor passes
   `dll=""` to `generate_symbols`, so an ordinal can only ever yield `.#N` and
   never matches. Nothing to hook.
@@ -251,9 +250,8 @@ def arg_list(fn: dict) -> str:
     """Bare type per parameter, in order, exactly as long as the signature.
 
     **Bare, not `Name:type`.** The grammar allows both and nothing in this
-    repository reads argument names -- every consumer is positional
-    (`parse_apimon_arguments`, `get_http_info`) or takes `Arguments` whole
-    (capa's `extractors/drakvuf/models.py`) -- so the metadata parameter names
+    repository read argument names when this was decided -- every consumer was
+    positional or took `Arguments` whole -- so the metadata parameter names
     bought readability in the raw log at the cost of a format that differs from
     the 302 curated lines above the block and from upstream's. DRAKVUF names
     them `Arg<n>` itself (`libusermode/utils.cpp::parse_arguments`, numbered

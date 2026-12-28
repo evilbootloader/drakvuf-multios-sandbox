@@ -292,16 +292,14 @@ def test_the_manifest_is_the_draft_018_shape(tmp_path):
         assert entry["size_bytes"] >= 0
 
 
-def test_raw_dumps_upload_unless_process_dumps_packed_them(tmp_path):
+def test_raw_dumps_upload_unless_compress_dumps_packed_them(tmp_path):
     """`dumps/` uploads as it is when there is no `dumps.zip`; beside one it
     holds what did not fit, which uploads after everything else (until
     2026-12-24 it did not upload, and was deleted with the job's directory).
 
-    process_dumps needs a process tree, which needs procmon, which no
-    non-Windows job runs -- so for those the raw directory is all there is.
-    The first version of the exclusion was unconditional (2026-09-18), and
-    every memory dump of every Ubuntu job would have vanished from the
-    manifest with nothing to say so."""
+    The first version of the exclusion was unconditional (2026-09-18), when
+    nothing packed the dumps of a Linux job: every one of them would have
+    vanished from the manifest with nothing to say so."""
     from sandboxd.postprocessing.paths import DUMPS_DIR, DUMPS_ZIP
     cfg = config(tmp_path)
     job_dir = tmp_path / "results" / "job"
@@ -426,12 +424,11 @@ def test_a_report_from_before_trace_split_named_the_sample_is_all_sample(tmp_pat
         "procdumps/procdump.0", "procdumps/procdump.0.metadata"]
 
 
-def test_the_raw_trace_never_uploads_even_when_the_split_left_it(tmp_path):
-    """The per-plugin logs are the stream; `trace.log` is what they were
-    split from. `split_drakvuf_log` removes it on success, and `_collect`
-    skips it regardless -- a failed split must not turn the largest file of
-    the job into an upload beside the partial logs it did write. It stays in
-    the job directory on Dom0, which nothing removes."""
+def test_the_raw_trace_never_uploads_even_when_the_analysis_left_it(tmp_path):
+    """`cape_analysis` replaces `trace.log` with its .gz on success, and
+    `_collect` skips it regardless -- a failed analysis must not turn the
+    largest file of the job into an upload. It stays in the job directory on
+    Dom0, which nothing removes."""
     cfg = config(tmp_path)
     job_dir = tmp_path / "results" / "job"
     job_dir.mkdir(parents=True)
@@ -1157,7 +1154,7 @@ def test_the_domain_is_destroyed_before_collecting(tmp_path):
 
 
 def test_the_sample_is_still_staged_for_postprocessing(tmp_path, monkeypatch):
-    """`yara_analysis` scans the staged sample, so it outlives the domain and
+    """`cape_analysis` scans the staged sample, so it outlives the domain and
     goes only once collection is done."""
     seen = {}
 
@@ -1907,17 +1904,18 @@ def test_postprocessing_runs_after_the_domain_is_gone_and_before_the_upload(tmp_
 
 
 def test_a_failed_postprocessing_plugin_is_a_manifest_note_not_a_failed_job(tmp_path):
-    """The trace is the result; ttps.json and falco.json derive from it. A
-    plugin that raised -- MemoryError under the child's limit, typically --
-    is named where a reader of the job will see it."""
+    """The trace is the result; cape_results.json derives from it. A plugin
+    that raised -- MemoryError under the child's limit, typically -- is named,
+    with its error, where a reader of the job will see it."""
     r = runner_ready()
     r.script((sys.executable, "-m", "sandboxd.postprocessing"), rc=3,
-             stdout="postprocessing-failed: capa_analysis falco_analysis\n",
+             stdout="postprocessing-error: cape_analysis MemoryError\n"
+                    "postprocessing-failed: cape_analysis compress_dumps\n",
              stderr="MemoryError\n")
     outcome, api = run(tmp_path, runner=r)
 
     assert outcome.state == "completed"
-    assert ("postprocessing: capa_analysis, falco_analysis failed"
+    assert ("postprocessing: cape_analysis (MemoryError), compress_dumps failed"
             in api.completed[0]["notes"])
 
 
@@ -1935,12 +1933,12 @@ def test_the_trace_note_and_the_postprocessing_note_share_the_field(tmp_path):
     r = runner_ready()
     r.script(("drakvuf",), rc=1)
     r.script((sys.executable, "-m", "sandboxd.postprocessing"), rc=3,
-             stdout="postprocessing-failed: yara_analysis\n")
+             stdout="postprocessing-failed: compress_dumps\n")
     _, api = run(tmp_path, runner=r)
 
     notes = api.completed[0]["notes"]
     assert notes.startswith("drakvuf exited 1")
-    assert "; postprocessing: yara_analysis failed" in notes
+    assert "; postprocessing: compress_dumps failed" in notes
 
 
 def test_the_daemon_no_longer_imports_the_plugins():

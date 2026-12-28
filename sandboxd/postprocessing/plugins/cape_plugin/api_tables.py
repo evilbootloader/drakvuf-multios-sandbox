@@ -42,13 +42,10 @@ FORMATS = Path(__file__).with_name("data") / "api_formats.json"
 # sandboxd/data/hooks.txt: what apimon was told to print for each argument.
 HOOKS = Path(__file__).resolve().parents[3] / "data" / "hooks.txt"
 
-# The hook-list types that make apimon read THROUGH the argument, at return
-# (libusermode/utils.cpp::make_arg_printer). Any other type prints the
-# argument itself, which for an output is the address of the caller's
-# variable.
-DEREFERENCING_TYPES = frozenset(("lpvoid*", "pulong", "pulonglong"))
-# The ones that print that address for a pointer; the rest print a number the
-# caller passed, or a text.
+# The hook-list types that print a pointer's address, which for an output is
+# that of the caller's variable. `lpvoid*`, `pulong` and `pulonglong` make
+# apimon read THROUGH it at return (libusermode/utils.cpp::make_arg_printer);
+# the rest print a number the caller passed, or a text.
 ADDRESS_TYPES = frozenset(("lpvoid", "phkey", "lpdword", "pdword"))
 
 # Outputs capemon's hooks do not show mechanically: DRAKVUF's own spelling

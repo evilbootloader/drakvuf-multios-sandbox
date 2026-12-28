@@ -142,14 +142,11 @@ Since 2026-11-03 the phase runs in a **child process with a memory limit**
 (`timing.POSTPROCESS_BUDGET`), after a 20-minute trace had the daemon itself
 OOM-killed (TROUBLESHOOTING, "`sandboxd` disappears after a long trace"). A
 plugin that raises -- `MemoryError` included -- leaves its outputs absent;
-the manifest's `notes` name it, and `report.json` lists it under
-`postprocessing_failures`. Every line of the trace is still parsed -- the
-operator's decision, 2026-11-03: no pass caps its input -- and `report.json`
-records under `capa.records` how many calls the capa pass read. The passes
-keep less instead: capa reads calls back from the per-plugin logs by offset
-(`capa_plugin/streaming.py`), falco merges the logs as streams
-(`falco/events.py`), and the per-plugin logs themselves are written compact,
-one JSON object per line with no padding (`split_drakvuf_log`).
+the manifest's `notes` name it and what it raised. Every line of the trace is
+still parsed -- the operator's decision, 2026-11-03. The passes keep less
+instead: capa reads a thread's calls back from its process's log when it asks
+for them (`cape_plugin/capa_integration.py`), and falco reads `trace.log` as a
+stream (`falco/events.py`).
 
 ```text
 results/<job_id>/
@@ -176,7 +173,7 @@ results/<job_id>/
   trace.log.gz         the raw stream, gzipped once        reserved
                        CAPE has processed it
   report.json          the behavioural report the UI      reserved -- written
-                       rendered (generate_report.py)       until 2026-11-10
+                       rendered                            until 2026-11-10
   process_tree.json    from procmon.log (Windows)          reserved
   ttps.json            capa, ATT&CK/MBC per process        reserved
   dumps_ttp/…          capa, per memory dump               prefix
@@ -206,12 +203,12 @@ results/<job_id>/
 ```
 
 **`trace.log` is written and then replaced.** `stages._trace` writes
-DRAKVUF's stdout to it; `split_drakvuf_log` turns it into one `<plugin>.log`
-per DRAKVUF plugin plus `parse_errors.log`, which together are the raw stream
-byte for byte, and removes it. It is never in the manifest: `stages._collect`
-skips the name whether or not the split removed the file, so a split that
-failed part-way uploads the logs it wrote and leaves the raw stream in the job
-directory on Dom0 rather than beside them. Until 2026-09-19 this
+DRAKVUF's stdout to it; `cape_analysis` compresses it to `trace.log.gz` while
+it reads it, and removes the raw file once the copy is whole. (Until
+2026-11-10 it was split into one `<plugin>.log` per DRAKVUF plugin plus
+`parse_errors.log`.) It is never in the manifest: `stages._collect` skips the
+name, so an analysis that failed leaves the raw stream in the job directory on
+Dom0, which is then kept (`_remove_results`). Until 2026-09-19 this
 section reserved it as an uploaded artifact, and `test_stages.py` asserted so;
 keeping both copies would double a trace that on its own exceeds the per-job
 result budget (a Windows trace measured 1.2 GB, of which `syscall.log` was

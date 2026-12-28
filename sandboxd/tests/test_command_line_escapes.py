@@ -22,7 +22,7 @@ def analysed(trace, tmp_path, os_=TargetOs.UBUNTU):
     """The report of the postprocessing child, or a failure naming the plugin that raised."""
     (tmp_path / "trace.log").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in trace.records), encoding="utf-8")
-    assert postprocess_analysis_dir(tmp_path, CONFIG, os_) == []
+    assert postprocess_analysis_dir(tmp_path, CONFIG, os_) == {}
     return json.loads((tmp_path / "cape_results.json").read_text())
 
 

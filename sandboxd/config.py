@@ -317,8 +317,8 @@ ARCHIVE_MAX_MIB = 1024
 #: (`dom0_mem`), two clone slots means two children can run at once, and
 #: DRAKVUF, tcpdump, the page cache and the daemon need the rest, so 2 x 3072
 #: leaves about 2 GiB. A host with more slots or less memory lowers it. The
-#: cost of a limit that is too low is a job without `ttps.json` or
-#: `falco.json`, named in its manifest notes -- never a lost trace.
+#: cost of a limit that is too low is a job without `cape_results.json`,
+#: with the error in its manifest notes -- never a lost trace.
 POSTPROCESS_MAX_MIB = 3072
 
 

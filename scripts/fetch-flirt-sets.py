@@ -74,8 +74,6 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-import struct
-
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("gen_flirt_pats", HERE / "gen-flirt-pats.py")

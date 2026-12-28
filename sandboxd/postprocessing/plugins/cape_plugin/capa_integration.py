@@ -65,7 +65,6 @@ try:
     import capa.rules.cache
     from capa.exceptions import EmptyReportError, UnsupportedFormatError
     from capa.features.address import DynamicCallAddress
-    from capa.features.common import FORMAT_CAPE, OS_AUTO
     from capa.features.extractors.base_extractor import CallHandle
     from capa.features.extractors.cape.models import Call as CapeCall
     from capa.features.extractors.cape.models import CapeReport

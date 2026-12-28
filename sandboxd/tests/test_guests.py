@@ -841,7 +841,7 @@ def test_the_two_output_directories_stay_separate(tmp_path):
     the same directory as the JSON log put three kinds of artifact in one flat
     namespace.
 
-    The names are the postprocessing package's: `process_dumps` reads
+    The names are the postprocessing package's: its plugins read
     DUMPS_DIR, and the day they were spelled here by hand `--memdump-dir`
     said `memdumps/` while the plugin read `dumps/` (2026-09-18). `-D` gets
     result-schema.md 4.1's name for files the sample wrote."""

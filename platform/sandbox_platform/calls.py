@@ -146,10 +146,6 @@ class Argument:
     value: str
     pretty: str = ""
 
-    @property
-    def long(self) -> bool:
-        return len(self.value) > 96 or "\n" in self.value
-
 
 @dataclass(frozen=True)
 class Call:
@@ -170,10 +166,6 @@ class Call:
     @property
     def failed(self) -> bool:
         return self.status is False
-
-    @property
-    def has_long(self) -> bool:
-        return any(a.long for a in self.arguments)
 
 
 def _s(value: Any, limit: int = MAX_VALUE) -> str:

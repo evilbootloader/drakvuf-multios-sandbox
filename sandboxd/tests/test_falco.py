@@ -191,7 +191,7 @@ def libmon(uid, pid, ppid, method, arguments, ret):
 
 
 def job(tmp_path, procmon=(), syscalls=(), sysrets=None, libmons=(), injected=100) -> Path:
-    """A job directory after split_drakvuf_log: one log per plugin."""
+    """A job directory with one log per plugin, as `Trace` reads them."""
     running = [{"Plugin": "procmon", "TimeStamp": "999.0", "PID": 1, "PPID": 0,
                 "RunningProcess": "/usr/lib/systemd/systemd", "Bitness": 0},
                {"Plugin": "procmon", "TimeStamp": "999.0", "PID": 50, "PPID": 1,
@@ -399,33 +399,6 @@ def test_the_shipped_libmon_rules_name_hooked_functions_and_arguments():
             assert any(name in hooks[fn] for fn in rule.event_types), f"{rule.name}: no argument {name}"
 
 
-def test_the_plugin_writes_alerts_and_coverage_and_the_report_groups_them(tmp_path):
-    pytest.importorskip("yara_x")   # the plugins package imports it
-    from sandboxd.guests import TargetOs
-    from sandboxd.postprocessing.plugins import plugin_base
-    from sandboxd.postprocessing.plugins.falco_analysis import falco_analysis
-    from sandboxd.postprocessing.plugins.get_falco_info import get_falco_info
-
-    rules = tmp_path / "rules.yaml"
-    rules.write_text(json.dumps([{**OPEN_SHADOW, "output": "%fd.name", "priority": "WARNING"}]))
-    (tmp_path / "job").mkdir()
-    d = job(tmp_path / "job", procmon=shell_and_cat(),
-            syscalls=[syscall(0x30 + i, 101, 100, "openat", 257, dirfd="0xffffff9c",
-                              pathname="/etc/shadow", flags="0x0", mode="0x0") for i in (0, 2)],
-            sysrets=[sysret(0x31 + i, 101, 100, "openat", 257, 3) for i in (0, 2)])
-    config = plugin_base.PostprocessingConfig(falco=plugin_base.FalcoConfigSection(
-        rules_files=[rules], local_rules_directory=tmp_path / "none"))
-    ctx = plugin_base.PostprocessContext(d, config, TargetOs.UBUNTU, vlan=5)
-    falco_analysis(ctx)
-    coverage = json.loads((d / "falco-rules.json").read_text())
-    # The clone's own /24, from the same helper the NAT rules use
-    from sandboxd.egress import vlan_subnet
-    assert coverage["lab_network"] == vlan_subnet(5)
-    get_falco_info(ctx)
-    [entry] = ctx.report["falco"]
-    assert entry["count"] == 2 and entry["output"] == "/etc/shadow"
-
-
 def test_windows_has_no_falco_profile():
     pytest.importorskip("yara_x")
     from sandboxd.guests import TargetOs
@@ -452,16 +425,14 @@ def ssh_connect(tmp_path, remote_ip, ret):
     return d
 
 
-def vendored_network_rules(lab_subnet=None) -> RuleSet:
+def vendored_network_rules(vlan=None) -> RuleSet:
+    pytest.importorskip("yara_x")   # the plugins package imports it
+    from sandboxd.postprocessing.plugins.falco_analysis import _lab_network_overrides
     if not (VENDORED / "falco_rules.yaml").exists():
         pytest.skip("sandboxd/data/falco-rules is not checked out")
     rs = RuleSet()
     rs.load_file(VENDORED / "falco_rules.yaml")
-    if lab_subnet:
-        # what falco_analysis._lab_network_overrides adds for the job's VLAN
-        rs._apply({"list": "sandbox_lab_network", "items": [f'"{lab_subnet}"']}, "t")
-        rs._apply({"list": "rfc_1918_addresses", "items": ["sandbox_lab_network"],
-                   "override": {"items": "replace"}}, "t")
+    _lab_network_overrides(rs, vlan)
     for name in list(rs.rules):
         rs.rules[name].enabled = name == "Disallowed SSH Connection Non Standard Port"
     return rs
@@ -486,37 +457,9 @@ def test_an_outbound_ssh_connect_is_judged_by_its_result(tmp_path, ret, alerts):
         assert "->203.0.113.9:443" in result.alerts[0]["output"]
 
 
-@pytest.mark.parametrize("lab,alerts", [(None, 0), ("172.16.5.0/24", 1)])
-def test_only_the_clones_own_network_is_local(tmp_path, lab, alerts):
+@pytest.mark.parametrize("vlan,alerts", [(None, 0), (5, 1)])
+def test_only_the_clones_own_network_is_local(tmp_path, vlan, alerts):
     """Upstream counts all of RFC 1918 as local. In the sandbox the clone's
     /24 is the only local network, so 10.1.2.3 is outbound there."""
-    result = run_rules(ssh_connect(tmp_path, "10.1.2.3", -115), vendored_network_rules(lab))
+    result = run_rules(ssh_connect(tmp_path, "10.1.2.3", -115), vendored_network_rules(vlan))
     assert len(result.alerts) == alerts
-
-
-def test_linux_connections_and_unix_sockets_come_from_unixsocketmon(tmp_path):
-    pytest.importorskip("yara_x")
-    from sandboxd.guests import TargetOs
-    from sandboxd.postprocessing.plugins import plugin_base
-    from sandboxd.postprocessing.plugins.build_process_tree import build_process_tree
-    from sandboxd.postprocessing.plugins.get_socket_info import get_socket_info
-
-    d = ssh_connect(tmp_path, "203.0.113.9", -115)
-    jsonl(d / "unixsocketmon.log", [
-        usm(0x33, 101, 100, "connect", Type="AF_INET", Protocol="TCP", RemoteIp="203.0.113.9", RemotePort=443),
-        usm(0x40, 101, 100, "sock_sendmsg", Type="AF_INET", Protocol="TCP", LocalIp="172.16.5.2",
-            LocalPort=40000, RemoteIp="203.0.113.9", RemotePort=443, Connected=1, Size=21),
-        usm(0x42, 101, 100, "sock_sendmsg", Type="AF_LOCAL", RemotePath="/run/systemd/journal/stdout",
-            Connected=1, Size=64),
-        # the desktop's own D-Bus traffic, outside the sample's subtree
-        {**usm(0x44, 910, 1, "sock_sendmsg", Type="AF_LOCAL", RemotePath="/run/dbus/system_bus_socket",
-               Connected=1, Size=300), "ProcessName": "/usr/bin/dbus-daemon"},
-    ])
-    ctx = plugin_base.PostprocessContext(d, plugin_base.PostprocessingConfig(), TargetOs.UBUNTU)
-    build_process_tree(ctx)
-    get_socket_info(ctx)
-    [conn] = ctx.report["connections"]
-    assert (conn["protocol"], conn["local_ip"], conn["local_port"], conn["remote_ip"], conn["remote_port"]) \
-        == ("tcp", "172.16.5.2", 40000, "203.0.113.9", 443)
-    [unix] = ctx.report["unix_sockets"]
-    assert unix["peer_path"] == "/run/systemd/journal/stdout" and unix["bytes"] == 64

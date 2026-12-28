@@ -28,10 +28,8 @@ from __future__ import annotations
 import gzip
 import hashlib
 import ipaddress
-import importlib
 import json
 import logging
-import os
 import posixpath
 import tempfile
 import time
@@ -81,9 +79,8 @@ def aux_records(aux_path, plugin: str) -> Iterator[dict]:
 
 @lru_cache(maxsize=2)
 def _yara_rules(rules_dir: str):
-    """Every .yar/.yara under `rules_dir`, compiled once per process (the
-    old yara_analysis's compilation, sources added one by one so `origin`
-    names the file in an error)."""
+    """Every .yar/.yara under `rules_dir`, compiled once per process, sources
+    added one by one so `origin` names the file in an error."""
     root = Path(rules_dir)
     compiler = yara_x.Compiler()
     compiler.add_include_dir(str(root))
@@ -287,7 +284,7 @@ class _Module(Processing):
 class Dropped(_Module):
     """Files fileextractor wrote to `extracted/`, as CAPE's `dropped`.
 
-    The directory is the ground truth (process_extracted's rule): Windows
+    The directory is the ground truth: Windows
     files are `file.NNNNNN.mm` with a `.metadata` sidecar naming the guest
     path and the process; Linux files are named in the fileextractor record's
     `DumpFile`. One entry per content (sha256), its guest paths merged, as
@@ -515,7 +512,7 @@ class ProcDump(_Module):
 class MemDumps(_Module):
     """memdump's region dumps (`dumps/`), as CAPE's `procmemory`: one entry
     per process, its dumped regions as `address_space`, YARA hits collected
-    over them. From process_dumps: a dump is listed when its file exists and
+    over them. A dump is listed when its file exists and
     its process is not System; no size cap, because nothing is zipped here."""
 
     key = "procmemory"
@@ -884,10 +881,9 @@ class TlsKeys(_Module):
 # -- falco ----------------------------------------------------------------------
 
 class Falco(_Module):
-    """Falco's rules over the Linux trace: falco_analysis and get_falco_info
-    in one, with the engine reading trace.log itself (`_TraceLog`) instead
-    of the per-plugin logs. Returns `{alerts, coverage}`; the alerts are
-    aggregated per (rule, process) as the report had them."""
+    """Falco's rules over the Linux trace, the engine reading trace.log
+    itself (`_TraceLog`). Returns `{alerts, coverage}`; the alerts are
+    aggregated per (rule, process)."""
 
     key = "falco"
     order = 2
@@ -895,8 +891,7 @@ class Falco(_Module):
     def run(self):
         # Imported here: the falco package is Linux-only work and pulls in
         # the rule compiler; a Windows job should not pay for it.
-        # The module: `plugins/__init__` binds the plugin function to its name.
-        fa = importlib.import_module("..falco_analysis", __package__)
+        from .. import falco_analysis as fa
         from ...falco import events as falco_events
         from ...falco.engine import Engine
         from ...falco.fields import FieldTable
@@ -979,7 +974,7 @@ class Falco(_Module):
                 "records": trace.stats.records, "events": trace.stats.events,
                 "alerts_written": result.matched, "alerts_dropped": result.dropped_alerts,
                 "rules_matched": {name: o.matched for name, o in result.outcomes.items() if o.matched},
-                # What each rule came to (falco_analysis's falco-rules.json):
+                # What each rule came to:
                 # a rule that could not be evaluated is not one that found
                 # nothing. `ok` rules that neither matched nor were left
                 # undetermined are only counted.

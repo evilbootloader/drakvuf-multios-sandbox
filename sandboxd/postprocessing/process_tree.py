@@ -191,27 +191,12 @@ class ProcessTree:
             parent.children.append(process)
         return process
 
-    def get_process_for_evtid(self, pid: int, evtid: int) -> Optional[Process]:
-        for process in self.processes:
-            if process.pid == pid:
-                if evtid >= process.evtid_from and (
-                    (not process.evtid_to) or evtid <= process.evtid_to
-                ):
-                    return process
-        return None
-
     def get_process(self, pid: int) -> Optional[Process]:
         """
         Get last seen active process with given PID.
         """
         for process in reversed(self.processes):
             if process.pid == pid:
-                return process
-        return None
-
-    def get_process_by_pid_ppid(self, pid: int, ppid: int) -> Optional[Process]:
-        for process in reversed(self.processes):
-            if process.pid == pid and process.ppid == ppid:
                 return process
         return None
 
@@ -791,40 +776,3 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
                 logger.exception(f"procmon record not applied to the process tree: {line[:500]}")
             pstree.unread += 1
     return pstree
-
-
-def tree_from_dict(tree_dict: List[Dict[str, Any]]) -> ProcessTree:
-    """
-    Parses ProcessTree.as_dict result back to ProcessTree object.
-    """
-    process_tree = ProcessTree()
-
-    def parse_children(
-        children: List[Dict[str, Any]], parent: Optional[Process] = None
-    ):
-        for entry in children:
-            process = Process(
-                seqid=entry["seqid"],
-                pid=entry["pid"],
-                ppid=entry["ppid"],
-                procname=entry["procname"],
-                args=entry["args"],
-                ts_from=entry["ts_from"],
-                ts_to=entry["ts_to"],
-                evtid_from=entry["evtid_from"],
-                evtid_to=entry["evtid_to"],
-                parent=parent,
-                children=[],
-                exit_code=entry.get("exit_code"),
-                exit_code_str=entry.get("exit_code_str"),
-                killed_by=entry.get("killed_by"),
-            )
-            process_tree.processes.append(process)
-            if parent is not None:
-                parent.children.append(process)
-            if entry["children"]:
-                parse_children(entry["children"], parent=process)
-
-    parse_children(tree_dict)
-    process_tree.processes = sorted(process_tree.processes, key=lambda p: p.seqid)
-    return process_tree

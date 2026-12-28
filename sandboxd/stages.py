@@ -26,7 +26,7 @@ Nothing in collection needs a live guest -- postprocessing reads files, the
 upload sends them -- and a guest left running meant a console could still type
 into it while its artifacts were being pulled (the `KNOWN GAP (DRAFT-056)`
 that `routers/console.py` carried). The staged sample is the one thing that
-outlives the domain: `yara_analysis` scans it, so `_remove_staging` runs last.
+outlives the domain: `cape_analysis` scans it, so `_remove_staging` runs last.
 
 ## Why the heartbeat is not optional
 
@@ -279,9 +279,6 @@ class Config:
     results_dir: Path = config.RESULTS_DIR
     config_dir: Path = config.CONFIG_DIR
     repo_root: Path = config.DOM0_REPO_ROOT
-    ubuntu_injection_pid: int = config.INJECTION_PID_UBUNTU
-    windows_injection_pid: int = config.INJECTION_PID_WINDOWS
-    android_injection_pid: int = config.INJECTION_PID_ANDROID
     # Per-host, as the Android env file's ${APK_INSTALL_WAIT:-20} already was.
     # Lowering one below what was measured is how a preconfig starts handing a
     # still-running install to the trace -- see `timing.py` for each number and
@@ -1737,12 +1734,11 @@ class Analysis:
         left_over = {directory for directory, archive in
                      ((DUMPS_DIR, DUMPS_ZIP), (EXTRACTED_DIR, EXTRACTED_ZIP))
                      if (job_dir / archive).exists()}
-        # `trace.log` never uploads, split or not. The per-plugin logs ARE the
-        # stream (split_drakvuf_log removes the raw file once it has written
-        # them), and a raw copy that outlived a failed split would double the
-        # largest artifact of the job. It is not lost: a surviving `trace.log`
+        # `trace.log` never uploads: `trace.log.gz` is the stream, and
+        # cape_analysis removes the raw file once that is whole. A raw trace
+        # that outlived a failed analysis is gigabytes. It is not lost: it
         # keeps the job directory on Dom0 after the upload (`_remove_results`),
-        # and the split's own log line says what went wrong.
+        # and the postprocessing note says what went wrong.
         skipped = packed | {TRACE_LOG}
         # procdump2's dumps upload for the sample's processes only, as
         # cape_results.json names the sample (operator, 2026-11-12): it dumps
@@ -1844,7 +1840,7 @@ class Analysis:
                     "documents": documents, "truncated": truncated}
         # The platform bounds `notes` at 4096 characters (result-schema.md
         # 4.2); every part is a short sentence, the postprocessing one at
-        # most a list of plugin names.
+        # most a list of plugins with a line of error each.
         notes = [n for n in (self._unpack_note, self._trace_note, self._second_pass_note,
                              self._postprocess_note, procdump_note, upload_note,
                              *(f"not complete: {cut['what']} ({cut['why']})"
@@ -1963,7 +1959,7 @@ class Analysis:
 
         It reached Dom0 disk because `injector -m writefile -B` takes a path
         and there is no stdin form. Removed after collection rather than with
-        the domain: `yara_analysis` scans it during postprocessing.
+        the domain: `cape_analysis` scans it during postprocessing.
         """
         try:
             shutil.rmtree(_work_dir(sample), ignore_errors=True)
@@ -2001,10 +1997,10 @@ class Analysis:
 
           * a **truncated** manifest -- the MAX_ARTIFACTS cap or COLLECT_BUDGET
             stopped the upload, and the files past that point were never sent;
-          * a raw **`trace.log`** still present -- `split_drakvuf_log` removes
-            it once the per-plugin logs are written, so one that survived means
-            the split failed. It never uploads (`_collect`), and it may be the
-            only whole copy of the trace.
+          * a raw **`trace.log`** still present -- `cape_analysis` removes it
+            once `trace.log.gz` is whole, so one that survived means the
+            analysis failed (or `compress_trace` is off). It never uploads
+            (`_collect`), and it may be the only whole copy of the trace.
 
         Files `_collect` skips on purpose go with the directory: `ipt/` beside
         `ipt.zip` is in the store as the archive. A file `dumps.zip` or
@@ -2026,7 +2022,7 @@ class Analysis:
                         "its files never reached the store", job_dir)
             return
         if (job_dir / TRACE_LOG).exists():
-            log.warning("keeping %s: %s survived, so splitting it failed and "
+            log.warning("keeping %s: %s was not replaced by its .gz, so "
                         "it is the only copy of the trace", job_dir, TRACE_LOG)
             return
         try:
