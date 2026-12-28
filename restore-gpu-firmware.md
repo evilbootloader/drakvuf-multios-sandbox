@@ -30,6 +30,7 @@ a clean card does not undo that.
 - A SOIC-8 test clip: Pomona 5250.
 - Six female-female jumper wires, 10 cm.
 - A multimeter. A phone camera or a magnifier for the chip's marking.
+- A 1 kΩ resistor, only for a chip that refuses to be written (§7).
 - Perhaps thermal paste: the chip can be under the cooler.
 
 **Not a CH341A programmer** as it is sold: many put 5 V on the data lines of a
@@ -203,9 +204,17 @@ cmp after.bin gpu-flash-2026-12-28-chip-order.bin && echo SAME
 
 - *It fails or does not verify*: **leave everything connected** and run it again.
   The chip can be written as often as needed as long as it answers.
-- *It answers and refuses to be written*: `sudo flashrom -p $P --wp-status`. If
-  it is protected, or WP is held down by the board: leg 3 through 10 kΩ to the
-  Pi's pin 1 (3.3 V), and again.
+- *`Block protection could not be disabled!` or `Unsetting lock bit(s) failed.`*:
+  the chip is write-protected and WP, leg 3, holds the protection. Without that,
+  flashrom lifts a protection by itself before it writes. Pi off, leg 3 through
+  **1 kΩ** to the Pi's pin 1 (3.3 V), Pi on, and measure from leg 3 to leg 4:
+  - *2.5 V or more*: write again.
+  - *less*: the board holds leg 3 down. Not a smaller resistor: §8.
+
+  `--wp-status` does not help here. flashrom 1.3 (Debian 12) has it for none of
+  the chips in §3, and 1.4 (Debian 13) only for the `25X20`. For the others it
+  says `WP operations are not implemented for this chip`, which is not a fault of
+  the chip.
 
 ```
 EVIDENCE 7
