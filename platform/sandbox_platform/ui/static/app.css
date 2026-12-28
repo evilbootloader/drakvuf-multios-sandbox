@@ -197,7 +197,9 @@ a.proc:hover { border-color: var(--fg-faint); }
 .score .num { font-family: var(--mono); }
 .score b { color: var(--tone); font-weight: 600; }
 .score .of { color: var(--fg-faint); font-size: var(--t-xs); }
-.score .word { color: var(--tone); font-weight: 600; font-size: var(--t-md); }
+/* The verdict as a tag. Clean and Undetected have the outline and no hue */
+.score .word { padding: 0 0.5rem; border: 1px solid var(--tone-dim, var(--line)); border-radius: var(--radius); background: var(--tone-wash, none);
+    color: var(--tone); font: 600 var(--t-xs)/1.7 var(--sans); text-align: center; }
 .heat { display: inline-block; flex: none; width: 5rem; height: 0.55rem;
         background: linear-gradient(to right, var(--tone) calc(var(--v) * 10%), var(--line) 0);
         -webkit-mask: repeating-linear-gradient(to right, #000 0 calc(10% - 2px), transparent 0 10%);
@@ -309,7 +311,7 @@ table.rows .state[data-state="completed"] { color: var(--fg-faint); }
 table.rows td:first-child { box-shadow: inset 3px 0 0 var(--tone-dim, transparent); }
 table.rows tr[data-status="Malicious"] td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 table.rows .score .num { min-width: 3.6rem; }
-table.rows .score .word { min-width: 5.2rem; }
+table.rows .score .word { min-width: 5.6rem; }
 table.rows td.owner { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sample-banner .mono { color: var(--fg-faint); word-break: break-all; }
 .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.9rem 0 0; font-size: var(--t-md); }
@@ -334,7 +336,7 @@ h2.job-title { margin: 0 0 0.75rem; font-size: var(--t-xl); font-weight: 600; li
 .facts .rest > .wide { flex-basis: 100%; }
 .scorecard .score { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; gap: 0 0.7rem; }
 .scorecard .score b { font-size: 1.9rem; line-height: 1.2; letter-spacing: -0.03em; }
-.scorecard .score .word { font-size: var(--t-lg); }
+.scorecard .score .word { align-self: center; font-size: var(--t-md); }
 .scorecard .heat { grid-column: 1 / -1; width: 11rem; margin-top: 0.35rem; }
 @media (max-width: 48rem) {
     .facts { flex-direction: column; }
