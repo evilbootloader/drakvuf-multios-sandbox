@@ -215,7 +215,7 @@ cd /opt/platform/src
 sudo -u platform git status --short          # expect empty
 sudo -u platform git branch --show-current
 sudo -u platform git fetch origin
-sudo -u platform git pull --ff-only
+sudo -u platform git pull origin master --ff-only
 git log --oneline -1
 ```
 

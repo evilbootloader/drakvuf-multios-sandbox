@@ -145,9 +145,6 @@ SC2086 and SC2009 came out when the scripts carrying their findings were
 deleted, so both are **live again**. Read that file before reading a clean run
 as clean code.
 
-**IMPORTANT: do not modify Ubuntu pipeline behaviour unless explicitly
-requested.** It is the evidenced path.
-
 ---
 
 ## Development rules
