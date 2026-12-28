@@ -143,7 +143,9 @@ off and the ROM was the original. And never the copy the kernel shows for a boot
 display whose ROM the host's firmware left in memory, which is that of the last
 boot. That needs CSM, so CSM stays off.
 
-**KNOWN GAP: it is noticed, not prevented.**
+**KNOWN GAP: it is noticed, not prevented.** A flash chip whose write-protect leg
+is soldered to ground would prevent it: `restore-gpu-firmware.md`, first option,
+not done yet.
 
 - A Dom0 that crashes or loses power during such a job boots with whatever is in
   the flash. Secure Boot is off, so nothing else looks at it.

@@ -1,14 +1,203 @@
-# Write the display card's firmware back with an external programmer
+# Lock the display card's firmware, or write it back
 
 > **Status: NOT EXECUTED.** Written 2026-12-28, parked at the repository root
 > until its EVIDENCE blocks are filled, then filed as `docs/runbooks/NN-…`.
 > **Every command below is Candidate.** The image was made and checked on Dom0
 > (`docs/runbooks/19-gpu-passthrough.md` §2 and §7); nothing has been read or
 > written with a programmer yet, and the chip on this card has not been looked at.
+> The locking commands ran on 2026-12-28 against the chip that flashrom 1.4.0
+> simulates (`-p dummy`), a larger Winbond, and not against a real one.
 
-For the GeForce GTX 970 of Dom0, after `sandboxd` or `scripts/gpu-firmware.py`
-said `CHANGED`. A Raspberry Pi with a clip on the card's flash chip writes the
-kept image back, with the card out of the PC.
+For the GeForce GTX 970 of Dom0, in this order:
+
+1. **First option: a chip that cannot be rewritten** (L1 to L6). Once, while the
+   card is healthy. After it, no sample can change the card's firmware.
+2. **Second option: write the original back** (§1 to §9), after `sandboxd` or
+   `scripts/gpu-firmware.py` said `CHANGED`.
+
+---
+
+## First option: a chip that cannot be rewritten
+
+A new chip of the same type gets the kept image and a lock, on the desk. Then it
+is soldered in place of the old one, with **leg 3 lifted and joined to leg 4**.
+The old chip is not written to: it is the way back.
+
+**Why it holds.** Leg 3 is WP and leg 4 is ground. With its protection on and
+leg 3 at ground, the chip refuses every write, and refuses to take the
+protection off, whatever software asks
+([datasheet](https://www.mouser.com/datasheet/2/949/w25x20cl_revf_20150806-1489633.pdf),
+8.1.6 and 8.1.7). It takes a soldering iron to undo.
+
+**Why not the chip that is on the card.** To lock that one it has to be clipped,
+and on the board of the JetStream a capacitor, C86, stands where the jaw of the
+clip would go: the clip is 6.6 mm wide and the chip 4.9 (estimated from the
+photo in L1). Where there is room: clip it (§4), do §5 and §6, then L3 from
+`--wp-enable` on, lift and join leg 3 in place as in L5, clip it again and do L4.
+
+### L1. The card and its chip
+
+| | |
+|---|---|
+| Maker, BIOS | Palit, 84.04.31.00.07, part `N10669`: [a JetStream's](https://www.techpowerup.com/vgabios/207407/207407) |
+| Outputs | DVI-I, HDMI and three DisplayPort in the firmware's table, three mini-DisplayPort on the card: [the JetStream has them](https://www.techpowerup.com/gpu-specs/palit-gtx-970-jetstream.b3051) |
+| Exact model | **Palit GeForce GTX 970 JetStream**, `NE5X970H14G2J` by the operator's record of the purchase. `NE5X970H14G2-2041J` is the same product: both are sold under EAN 4710636268540 ([short](https://www.komputronik.pl/product/244270/palit-geforce-gtx-970-4gb-jetstream.html), [long](https://www.quietpc.com/pal-ne5x970h14g2-2041j)) |
+
+The model does not settle the chip: a maker changes it between batches, and the
+photo below is of a reviewer's card from 2014.
+
+On the JetStream's board
+([photo](http://www.kitguru.net/wp-content/uploads/2014/09/DSCF33001.jpg), outputs
+on the left) the chip is **U10**: on the front, under the cooler, between the
+uppermost coil and the GPU, just above the crystal Y1. A white dot marks leg 1,
+and legs 1 to 4 are the upper row, **from right to left**. The marking is hard to
+read there and fits `winbond 25X20CL…`, `1411`. The other chip with eight legs,
+above it to the right, is a regulator (`RT9059`).
+
+Whoever takes the cooler off reads the marking of U10 first and looks it up in
+§3. **1.8 V: stop.** Another 3.3 V make than Winbond: the new chip should do as
+well, which nobody has tried on this card.
+
+```
+EVIDENCE L1   marking of U10, photo
+
+
+```
+
+### L2. What it needs
+
+- Two Winbond **`W25X20CLSNIG`** (SOIC-8, 3.9 mm wide), one of them a spare. No
+  longer made, still sold singly. Not a `25LD020`: later versions have a command
+  that opens a protected sector again
+  ([ISSI's datasheet](https://issi.com.cn/WW/pdf/25CD512-010-020.pdf), appendix 2).
+- A socket adapter from SOIC-8 to DIP-8, the **150 mil** one.
+- The Raspberry Pi and the image of §1, and eight female-female jumper wires.
+- **flashrom 1.4 or later** (`flashrom --version`), which Raspberry Pi OS has
+  since Debian 13. 1.3 cannot lock this chip.
+- For L5: hot air, flux, a fine tip and a microscope, so a repair shop, unless you
+  do this often. Thermal paste.
+
+### L3. Write the new chip and lock it
+
+Pi off. The chip in the socket, leg 1 at the socket's mark:
+
+| Leg of the chip | | Pin of the Pi's header |
+|---|---|---|
+| 1, at the dot | CS | 24 |
+| 2 | data out | 21 |
+| 3 | WP | **20, ground** |
+| 4 | ground | 25 |
+| 5 | data in | 19 |
+| 6 | clock | 23 |
+| 7 | HOLD | 1, 3.3 V |
+| 8 | 3.3 V | 17 |
+
+Leg 3 is at ground from the start, as it will be on the card. The first write
+works all the same: WP counts once the protection is on. Check the table again,
+then switch the Pi on.
+
+```bash
+P=linux_spi:dev=/dev/spidev0.0,spispeed=1000
+IMG=gpu-flash-2026-12-28-chip-order.bin
+sha256sum $IMG                        # the line in §1
+sudo flashrom -p $P                   # must name "W25X20" (256 kB, SPI)
+sudo flashrom -p $P -w $IMG           # has to end in VERIFIED
+sudo flashrom -p $P --wp-enable --wp-range=0x0,0x40000
+sudo flashrom -p $P --wp-status
+```
+
+The last one has to say:
+
+```
+Protection range: start=0x00000000 length=0x00040000 (all)
+Protection mode: hardware
+```
+
+### L4. Try to break the lock
+
+Pi off for ten seconds, and on again: the lock has to survive that. **Both
+commands with flashrom's `-w` and `--wp-disable` have to fail.** `test.bin` is the
+image with another last byte, which nothing uses.
+
+```bash
+cp $IMG test.bin
+printf '\377' | dd of=test.bin bs=1 seek=262143 conv=notrunc
+sudo flashrom -p $P --wp-disable      # Failed to apply new WP settings
+sudo flashrom -p $P -w test.bin       # Block protection could not be disabled! … Write Failed!
+sudo flashrom -p $P -r after.bin
+cmp after.bin $IMG && echo SAME
+```
+
+- **Both failed, and `SAME`: it is locked.**
+- *One of them worked*: it is not. Look at the wire of leg 3, and do L3 again from
+  the start, because `test.bin` may be in the chip.
+
+To take the lock off again, for another image: leg 3 to 3.3 V instead of ground,
+then `--wp-disable --wp-range=0x0,0x0`.
+
+```
+EVIDENCE L4
+
+
+```
+
+### L5. Solder it in
+
+Take the card out as in §2. For whoever does it:
+
+1. Cooler off. Photo of U10 with its dot, before anything is heated.
+2. Shield the capacitor C86 beside it. Take U10 off with hot air, **keep it**, and
+   mark it as the original.
+3. On the new chip, bend **leg 3 up** until it cannot touch its pad.
+4. Solder the other seven legs, leg 1 at the dot. The pad under leg 3 stays empty.
+5. Join **leg 3 to leg 4**, the one beside it, with a short piece of thin wire.
+   The metal tab about half a millimetre from leg 4 belongs to the regulator U12
+   and is not ground: no solder there.
+6. Measure, then cooler on with new thermal paste.
+
+**Leg 3 must be lifted.** On a GTX 1080 it was
+[wired straight to the supply](https://hardforum.com/threads/my-evga-1080-ftw-has-died-please-help.2015556/).
+Joined to leg 4 while on such a pad, it shorts the card's 3.3 V.
+
+With the multimeter, the card without power:
+
+| Between | Has to be |
+|---|---|
+| leg 3 and leg 4 | below 1 Ω: this is the lock |
+| leg 8 and leg 4 | not a short, and about what it was before the work |
+| leg 3 and leg 2 | not a short |
+
+```
+EVIDENCE L5   the three measurements, photo
+
+
+```
+
+### L6. Back in the PC
+
+As in §9. The contents are the ones from before, so the copies in `state/` stay
+as they are and `check` has to find nothing.
+
+- *No picture*: off at once, and the old chip back in.
+- **Read the old chip in the socket**, wired as in L3 but with leg 3 at 3.3 V or
+  free: §5 and §6. `SAME` proves the image against the chip itself. Then keep it
+  with the card's papers.
+
+`sandboxd` goes on comparing: that is how a joint that came loose would show. An
+update of the card's firmware is no longer possible without undoing this.
+
+```
+EVIDENCE L6
+
+
+```
+
+---
+
+## Second option: write the original back
+
+A Raspberry Pi with a clip on the card's flash chip writes the kept image back,
+with the card out of the PC.
 
 **Why not from Dom0.** The rewritten card would take part in its own repair: it
 can refuse the write or show a result that is not in the flash. Out of the PC
@@ -27,7 +216,8 @@ a clean card does not undo that.
 ## 1. What it needs
 
 - A Raspberry Pi with the 40-pin header; the 4B is fine. Its pins are 3.3 V.
-- A SOIC-8 test clip: Pomona 5250.
+- A SOIC-8 test clip: Pomona 5250. **Look first whether there is room for it**
+  (§4).
 - Six female-female jumper wires, 10 cm.
 - A multimeter. A phone camera or a magnifier for the chip's marking.
 - A 1 kΩ resistor, only for a chip that refuses to be written (§7).
@@ -136,6 +326,10 @@ the rest of the card as well. Go to §8.
 The legs count anticlockwise from the dot, seen from above. **17 is 3.3 V; 2 and
 4 on that header are 5 V.** WP and HOLD are normally held up by the board.
 
+**Room for the clip**: 6.6 mm along the chip, and the jaws outside both rows of
+legs. On the JetStream's board C86 is probably in the way at leg 5 (L1). Do not
+press it against a part: §8.
+
 Put the clip on the chip first, then the wires on the Pi, check the table once
 more, then switch the Pi on. If it does not start or restarts, switch it off at
 once: the card draws too much. §8.
@@ -230,8 +424,8 @@ The board loads the lines, or something is in the clip's way. Then the chip has
 to come off the board (hot air), into a SOIC-8 socket or adapter on the same
 wires, with 10 kΩ from legs 3 and 7 to leg 8 and 100 nF between legs 8 and 4. A
 new chip of the same type, written first and soldered in place of the old one,
-is as good and leaves the old one as evidence. A repair shop for graphics cards
-does this every day: give them the image.
+is as good and leaves the old one as evidence. Then make it a locked one: L2 to
+L5. A repair shop for graphics cards does this every day: give them the image.
 
 Another card of the same model is the other way out. The template knows the
 card by its slot and model; its own firmware is then a new copy (runbook 19 §2).
@@ -262,7 +456,8 @@ EVIDENCE 9
 
 | | |
 |---|---|
-| Once, soon | §1 to §6, to prove the image and the clip |
+| Once, soon | the first option, L1 to L6 |
+| Once, without the first option, and if the clip fits | §1 to §6, to prove the image and the clip |
 | `CHANGED` | all of it, and do not start the PC with the card in it before |
 | Dom0 crashed, hung or lost power **during** an analysis with the card, or the card did not come back from one | §2 to §6 before the next start. It was not compared |
 | Before an ordinary reboot | not this: `scripts/gpu-firmware.py check` |
@@ -274,5 +469,7 @@ Sources: flashrom on the [Raspberry Pi](https://flashrom.org/user_docs/raspberry
 (the pins) and [in a circuit](https://flashrom.org/user_docs/in_system.html); chips
 seen on GTX 970 boards: [ASUS](https://schemcad.com/s/board/laptops/ASUS/ASUS_GTX970_4GD5_REV1.01_60PA06W0-VG0A31.fz),
 [ASUS Strix](https://schemcad.com/s/board/laptops/ASUS/ASUS_GEFORCE_GTX970_STRIX_OC_C2004PM_REV._1.00_60YV07F0-VG0A05.fz),
-Gigabyte and the forum thread above; the 1 kΩ limit is
+Gigabyte and the forum thread above; the clip's
+[width](https://datasheet.sic-components.com/2074413g-en-2019_Pomona_Catalog_w.pdf);
+the 1 kΩ limit is
 [a rule of thumb](https://forums.tomshardware.com/threads/recovering-a-motherboard-graphics-card-from-a-bad-bios-flash-with-ch341-flasher-1-8v-adapter-and-a-soic-8-clip.3593910).
