@@ -18,10 +18,17 @@ and the GTX 970 has no per-function reset (`Inappropriate ioctl for device`,
 Dom0 2026-12-23), so without this the next sample gets the card as the last one
 left it, and a card still doing DMA after its domain is gone floods Xen's log
 with IOMMU faults.
+
+**The firmware is compared after every reset**, so before a clone gets the
+device and after it is gone. A guest that has the card can rewrite its flash,
+the reset does not undo that, and the host's firmware runs it at the next boot.
+It is noticed, not prevented. After the reset, because a guest can also make
+the card show something else than its flash (`_check_firmware`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import struct
@@ -29,6 +36,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 log = logging.getLogger("sandboxd.passthrough")
 
@@ -46,9 +54,18 @@ _FUNCTION = re.compile(
 _STATUS, _CAPABILITIES = 0x06, 0x34
 _CAP_MSI, _CAP_MSIX = 0x05, 0x11
 
+# The ROM's line in sysfs' `resource`, and the flag of it (linux/ioport.h,
+# IORESOURCE_ROM_SHADOW) that says `rom` reads a copy in Dom0's memory.
+_ROM_LINE, _ROM_SHADOW = 6, 0x2
+
 
 class PassthroughError(RuntimeError):
     """The device cannot be given to a clone, or did not come back from one."""
+
+
+class FirmwareError(PassthroughError):
+    """The device's firmware is not the copy kept of it, or cannot be compared.
+    No clone gets the device again until the daemon is restarted and it is."""
 
 
 @dataclass(frozen=True)
@@ -102,11 +119,16 @@ def argv_attach(domid: int, function: Function) -> list[str]:
 class Passthrough:
     """The device, and whose turn it is. One per daemon: jobs share the lock."""
 
-    def __init__(self, functions: tuple[Function, ...], *, sysfs: Path = SYSFS):
+    def __init__(self, functions: tuple[Function, ...], *, firmware: Path,
+                 sysfs: Path = SYSFS):
+        """`firmware`: the directory with the copy of each function's firmware."""
         if not functions:
             raise ValueError("a passed-through device needs at least one function")
         self.functions = functions
         self.lock = threading.Lock()
+        # Why no clone may have the device any more (`FirmwareError`)
+        self.withdrawn: str | None = None
+        self._firmware = firmware
         self._sysfs = sysfs
 
     def __str__(self) -> str:
@@ -114,6 +136,8 @@ class Passthrough:
 
     def problem(self, runner) -> str | None:
         """Why this device cannot be passed through now, or None."""
+        if self.withdrawn:
+            return self.withdrawn
         assignable = self._assignable(runner)
         missing = [f.bdf for f in self.functions if f.bdf not in assignable]
         if missing:
@@ -134,6 +158,7 @@ class Passthrough:
         if problem := self.problem(runner):
             raise PassthroughError(problem)
         self._reset()
+        self._check_firmware()
         for function in self.functions:
             result = runner.run(argv_attach(domid, function), timeout=CMD_TIMEOUT,
                                 what="xl pci-attach")
@@ -154,13 +179,59 @@ class Passthrough:
         return _interrupts_on(raw)
 
     def give_back(self, runner) -> None:
-        """After the domain is destroyed: wait for the device, and reset it."""
+        """After the domain is destroyed: wait for the device, reset it, and
+        compare its firmware."""
+        if self.withdrawn:
+            return      # `attach` refused it to this clone, which changed nothing
         deadline = time.monotonic() + RETURN_BUDGET
         while problem := self.problem(runner):
             if time.monotonic() >= deadline:
                 raise PassthroughError(problem)
             time.sleep(0.5)
         self._reset()
+        self._check_firmware()
+
+    # -- the firmware --------------------------------------------------------
+
+    def _check_firmware(self) -> None:
+        """Compare each function's option ROM with the copy kept of it.
+
+        **Only right after a reset.** NVIDIA's cards can show video memory in
+        place of the flash (config register 0x50, bit 0), where a guest can put
+        the original. The reset turns that off (Dom0 2026-12-28).
+
+        What is read is what the host's firmware would run: the images the
+        card presents, not the whole flash. A copy that is missing or a ROM
+        that cannot be read is refused like a changed one: a guest can bring
+        about the second, and neither says that nothing changed."""
+        for function in self.functions:
+            device = self._sysfs / function.bdf
+            kept = self._firmware / f"{function.bdf.replace(':', '-')}.rom"
+            if not (device / "rom").exists() and not kept.exists():
+                continue        # the card's HDMI audio has none
+            try:
+                known = kept.read_bytes()
+            except OSError as exc:
+                self._withdraw(f"no copy of the firmware of {function.bdf} to compare it "
+                               f"with: {exc} (docs/runbooks/19-gpu-passthrough.md §2)")
+            try:
+                found = _read_rom(device)
+            except OSError as exc:
+                self._withdraw(f"the firmware of {function.bdf} cannot be read: {exc}")
+            if found != known:
+                digest = hashlib.sha256(found).hexdigest()
+                changed = kept.with_suffix(f".changed-{digest[:12]}.rom")
+                try:
+                    changed.write_bytes(found)
+                except OSError as exc:
+                    log.warning("the changed firmware is not kept: %s", exc)
+                self._withdraw(f"the firmware of {function.bdf} CHANGED: sha256 {digest}, "
+                               f"not that of {kept}. Do not reboot Dom0 with the card in it "
+                               f"(docs/TROUBLESHOOTING.md, \"The display card's firmware changed\")")
+
+    def _withdraw(self, reason: str) -> NoReturn:
+        self.withdrawn = reason
+        raise FirmwareError(reason)
 
     # -- sysfs ---------------------------------------------------------------
 
@@ -184,6 +255,20 @@ class Passthrough:
             self._reset_file().write_text("1")
         except OSError as exc:
             raise PassthroughError(f"reset of {self._port().name}: {exc}") from exc
+
+
+def _read_rom(device: Path) -> bytes:
+    """A function's option ROM, which sysfs shows between writing 1 and 0."""
+    flags = (device / "resource").read_text().splitlines()[_ROM_LINE].split()[2]
+    if int(flags, 16) & _ROM_SHADOW:
+        raise OSError("Dom0's kernel shows the copy the host's firmware left in memory, "
+                      "not the card's own (turn CSM off in the firmware setup)")
+    rom = device / "rom"
+    rom.write_text("1")
+    try:
+        return rom.read_bytes()
+    finally:
+        rom.write_text("0")
 
 
 def _interrupts_on(config: bytes) -> bool:

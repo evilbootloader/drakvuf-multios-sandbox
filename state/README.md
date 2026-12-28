@@ -46,6 +46,14 @@ compares the template with the config inside the image before each clone and
 refuses the job when they differ; copying this file back is the repair.
 Not tracked, like everything else here: it carries the identity.
 
+## The display card's firmware
+
+`state/<PCI address>.rom`, `0000-01-00.0.rom` here, is what `sandboxd` compares
+the card's firmware with around every analysis that has it
+(`docs/runbooks/19-gpu-passthrough.md` §2). Without it the card is not offered.
+`….changed-<sha256>.rom` beside it is what was found when they differed
+(`docs/TROUBLESHOOTING.md`, "The display card's firmware changed").
+
 ## Producing one
 
 Out-of-band, once per sandbox template, and **not** part of an analysis

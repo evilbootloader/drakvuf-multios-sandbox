@@ -58,7 +58,7 @@ from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
 from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
-from .passthrough import Passthrough, configured
+from .passthrough import FirmwareError, Passthrough, configured
 from .proc import CommandError
 from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
                                    EXTRACTED_ZIP, IPT_DIR, IPT_ZIP, PROCDUMPS_DIR,
@@ -435,7 +435,7 @@ class Config:
     # The display card a Windows job can ask for, or None. One object, shared by
     # every job: it holds the lock that makes a second one wait.
     passthrough: Passthrough | None = field(default_factory=lambda: (
-        Passthrough(functions)
+        Passthrough(functions, firmware=config.DOM0_REPO_ROOT / "state")
         if (functions := configured("SANDBOXD_PASSTHROUGH_WINDOWS",
                                     config.PASSTHROUGH_WINDOWS))
         else None))
@@ -512,11 +512,14 @@ class Analysis:
         self._second_pass_note: str | None = None
         # The files of a submitted archive the guest did not get (`_unpack`)
         self._unpack_note: str | None = None
+        # The display card's firmware is not what it was (`_return_device`)
+        self._firmware_note: str | None = None
         # What of the run in the job directory was cut or passed over while
         # it ran, for the report's `incomplete` list (`_write_incomplete`)
         self._incomplete: list[dict] = []
         # The passed-through device while this job holds it
         self._device: Passthrough | None = None
+        self._device_job: str | None = None
         # What the teardown came to, for whoever gives the VLAN back. Not only
         # on the outcome: `run` raises when the platform refuses its last
         # reports, and that says nothing about the clone. None until the
@@ -867,7 +870,7 @@ class Analysis:
             log.info("waiting for %s: another analysis has it", device)
             while not device.lock.acquire(timeout=1.0):
                 self._check(beat)
-        self._device = device
+        self._device, self._device_job = device, lease.job_id
 
     def _await_device(self, job: Job, beat: Heartbeat) -> None:
         """Run the clone until its driver has the device.
@@ -899,6 +902,12 @@ class Analysis:
             return []
         try:
             device.give_back(self._runner)
+        except FirmwareError as exc:
+            # Said on the job, which had the card since it was last compared.
+            # Not a dirty teardown: the clone is gone and its VLAN is clean.
+            # The daemon withdraws the card (`_withdraw_gpu`).
+            log.error("after job %s: %s", self._device_job, exc)
+            self._firmware_note = f"display card: {exc}"
         except Exception as exc:  # noqa: BLE001 - teardown never raises
             # The next job's attach checks it again and fails with the reason.
             log.error("%s did not come back: %s", device, exc)
@@ -1841,7 +1850,8 @@ class Analysis:
         # The platform bounds `notes` at 4096 characters (result-schema.md
         # 4.2); every part is a short sentence, the postprocessing one at
         # most a list of plugins with a line of error each.
-        notes = [n for n in (self._unpack_note, self._trace_note, self._second_pass_note,
+        notes = [n for n in (self._firmware_note, self._unpack_note, self._trace_note,
+                             self._second_pass_note,
                              self._postprocess_note, procdump_note, upload_note,
                              *(f"not complete: {cut['what']} ({cut['why']})"
                                for cut in self._incomplete)) if n]

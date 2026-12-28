@@ -29,6 +29,8 @@ from sandboxd.tests.fake import FakeRunner  # noqa: E402
 CARD, AUDIO = "0000:01:00.0", "0000:01:00.1"
 SETTING = "01:00.0@4,01:00.1@5"
 CLONE, ORIGIN = "windows_sandbox-1-clone", "windows_sandbox"
+FIRMWARE, REWRITTEN = b"\x55\xaa the vendor's", b"\x55\xaa a sample's"
+KEPT = "0000-01-00.0.rom"
 
 
 def config_space(*, msi: bool) -> bytes:
@@ -52,12 +54,25 @@ def sysfs(tmp_path):
         (bus / bdf).symlink_to(port / bdf)
     (port / "0000:00:01.0:pcie001").mkdir()     # a port service, not a device
     (port / "reset_subordinate").write_text("")
-    return SimpleNamespace(bus=bus, port=port, reset=port / "reset_subordinate")
+    (port / CARD / "rom").touch()               # the audio function has none
+    return SimpleNamespace(bus=bus, port=port, reset=port / "reset_subordinate",
+                           flash=FIRMWARE)
 
 
 @pytest.fixture
-def device(sysfs):
-    return P.Passthrough(P.parse(SETTING), sysfs=sysfs.bus)
+def device(sysfs, tmp_path, monkeypatch):
+    """The card, with the copy of its firmware that runbook 19 §2 makes. Until
+    it is reset it shows the original, whatever is in its flash."""
+    def read(_device):
+        shown = sysfs.flash if sysfs.reset.read_text() == "1" else FIRMWARE
+        if isinstance(shown, OSError):
+            raise shown
+        return shown
+
+    monkeypatch.setattr(P, "_read_rom", read)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / KEPT).write_bytes(FIRMWARE)
+    return P.Passthrough(P.parse(SETTING), firmware=tmp_path / "state", sysfs=sysfs.bus)
 
 
 def assignable(runner: FakeRunner, *bdfs, **kw) -> FakeRunner:
@@ -141,6 +156,65 @@ def test_it_is_waited_for_and_reset_after_the_domain_is_gone(device, sysfs, monk
     assert len(runner.calls) == 3
 
 
+# --- its firmware ------------------------------------------------------------
+
+def test_a_card_whose_firmware_changed_is_given_to_no_clone(device, sysfs, tmp_path):
+    """Whoever changed it: a VM started by hand can have had the card since."""
+    sysfs.flash = REWRITTEN
+    runner = assignable(FakeRunner(), CARD, AUDIO)
+    with pytest.raises(P.FirmwareError, match="CHANGED"):
+        device.attach(runner, 42)
+
+    assert not [c for c in runner.calls if c.argv[1] == "pci-attach"]
+    assert "CHANGED" in device.problem(runner)
+    saved, = (tmp_path / "state").glob("*.changed-*.rom")
+    assert saved.read_bytes() == REWRITTEN
+    assert (tmp_path / "state" / KEPT).read_bytes() == FIRMWARE
+
+
+@pytest.mark.parametrize("why", ["no copy", "cannot be read"])
+def test_a_firmware_that_cannot_be_compared_is_refused_like_a_changed_one(
+        device, sysfs, tmp_path, why):
+    """A guest can make its ROM unreadable, so that is no reason to go on."""
+    if why == "no copy":
+        (tmp_path / "state" / KEPT).unlink()
+    else:
+        sysfs.flash = OSError(5, "Input/output error")
+    with pytest.raises(P.FirmwareError, match=why):
+        device.give_back(assignable(FakeRunner(), CARD, AUDIO))
+    assert device.withdrawn
+
+
+def test_the_changed_firmware_is_refused_when_there_is_no_room_to_keep_it(
+        device, sysfs, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    sysfs.flash = REWRITTEN
+    monkeypatch.setattr(P.Passthrough, "_reset", lambda self: sysfs.reset.write_text("1"))
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(P.FirmwareError, match="CHANGED"):
+        device.give_back(assignable(FakeRunner(), CARD, AUDIO))
+
+
+def test_the_rom_is_shown_only_while_it_is_read(tmp_path):
+    lines = ["0x0 0x0 0x0"] * 6 + ["0x53000000 0x5307ffff 0x46200"]
+    (tmp_path / "resource").write_text("\n".join(lines))
+    (tmp_path / "rom").touch()
+    assert P._read_rom(tmp_path) == b"1", "sysfs shows the ROM after a 1 is written"
+    assert (tmp_path / "rom").read_text() == "0"
+
+
+def test_the_copy_in_dom0s_memory_is_not_taken_for_the_cards(tmp_path):
+    """The kernel shows that one for the boot display when the host's firmware
+    left it there. It is of the last boot: a rewritten card would pass."""
+    lines = ["0x0 0x0 0x0"] * 6 + ["0xc0000 0xdffff 0x212"]
+    (tmp_path / "resource").write_text("\n".join(lines))
+    (tmp_path / "rom").touch()
+    with pytest.raises(OSError, match="CSM"):
+        P._read_rom(tmp_path)
+
+
 # --- the clone ---------------------------------------------------------------
 
 def spec(tmp_path, device, *, iommu=True) -> C.CloneSpec:
@@ -217,7 +291,7 @@ class Beat:
         self.console_wanted = threading.Event()
 
 
-GPU = SimpleNamespace(use_gpu=True)
+GPU = SimpleNamespace(use_gpu=True, job_id="job-with-the-card")
 
 
 def config(tmp_path, device, **kw) -> S.Config:
@@ -311,6 +385,35 @@ def test_a_device_that_does_not_come_back_dirties_the_teardown_and_frees_the_tur
     assert not device.lock.locked()
 
 
+def test_a_job_that_changed_the_firmware_says_so_and_leaves_a_clean_vlan(
+        tmp_path, device, sysfs, caplog):
+    """A dirty teardown would withhold the VLAN of a clone that is gone."""
+    runner = assignable(FakeRunner(), CARD, AUDIO)
+    a = analysis(tmp_path, runner, device)
+    a._take_device(GPU, TargetOs.WINDOWS, Beat())
+    device.attach(runner, 42)
+    sysfs.flash = REWRITTEN
+
+    assert a._return_device() == []
+    assert "CHANGED" in a._firmware_note
+    assert GPU.job_id in caplog.text
+    assert not device.lock.locked()
+
+
+def test_a_job_that_was_refused_the_card_is_not_said_to_have_changed_it(
+        tmp_path, device, sysfs, caplog):
+    sysfs.flash = REWRITTEN
+    runner = assignable(FakeRunner(), CARD, AUDIO)
+    a = analysis(tmp_path, runner, device)
+    a._take_device(GPU, TargetOs.WINDOWS, Beat())
+    with pytest.raises(P.FirmwareError):
+        device.attach(runner, 42)
+
+    assert a._return_device() == []
+    assert a._firmware_note is None and GPU.job_id not in caplog.text
+    assert not device.lock.locked()
+
+
 def test_a_job_that_did_not_ask_is_as_it_was(tmp_path, device):
     runner = FakeRunner()
     a = S.Analysis(None, runner, config(tmp_path, device))
@@ -363,3 +466,37 @@ def test_a_card_someone_has_at_startup_is_still_offered(tmp_path, device, monkey
     assert d._offer_gpu() is True
     assert d._gpu_free() is False
     assert d._gpu_free() is True
+
+
+def test_a_card_whose_firmware_changed_is_not_offered_at_startup(tmp_path, device, sysfs):
+    """What a daemon that was killed during a job finds when it is back."""
+    sysfs.flash = REWRITTEN
+    d = daemon(tmp_path, assignable(FakeRunner(), CARD, AUDIO), device)
+    assert d._offer_gpu() is False
+    assert d._gpu_free() is False
+
+
+def test_a_card_whose_firmware_changed_is_withdrawn_from_the_form(tmp_path, device, sysfs):
+    """Said as not free, it would be waited for: the platform takes jobs for it
+    for as long as a host is registered with one."""
+    said, refuse = [], [True]
+
+    def register(**kw):
+        if refuse:
+            refuse.pop()
+            raise D.ProtocolError("503")
+        said.append(kw)
+
+    d = daemon(tmp_path, assignable(FakeRunner(), CARD, AUDIO), device)
+    d._api, d._registration = SimpleNamespace(register=register), {"total_slots": 2}
+    assert d._offer_gpu() is True
+    d._withdraw_gpu()
+    assert refuse, "nothing is wrong with it yet"
+
+    sysfs.flash = REWRITTEN
+    with pytest.raises(P.FirmwareError):
+        device.give_back(d._runner)
+    assert d._gpu_free() is False
+    for _ in range(3):      # refused, said, and not said again
+        d._withdraw_gpu()
+    assert said == [{"total_slots": 2, "gpu": False}]

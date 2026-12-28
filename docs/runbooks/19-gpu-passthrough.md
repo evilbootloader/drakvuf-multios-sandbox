@@ -65,15 +65,21 @@ xen-pciback.hide=(01:00.0)(01:00.1)
 
 ## 2. Keep a copy of the card's firmware
 
-A guest that has the card could rewrite its video BIOS, and nothing here would
-notice (`gpu-passthrough.md` §6). A copy from before the first analysis is what
-a later one is compared with. No VM may have the card.
+A guest that has the card could rewrite its video BIOS. `sandboxd` compares it
+with this copy around every analysis that has the card, and **does not offer the
+card without one** (`gpu-passthrough.md` §6). Make it before the first analysis:
+what is copied here is what counts as right. No VM may have the card.
 
 ```bash
 cd /sys/bus/pci/devices/0000:01:00.0
 echo 1 > rom; cat rom > /root/vbios-$(date +%F).rom; echo 0 > rom
 sha256sum /root/vbios-*.rom
+cp /root/vbios-$(date +%F).rom /root/drakvuf-multios-sandbox/state/0000-01-00.0.rom
 ```
+
+The name in `state/` is the card's PCI address with `-` for `:`. A host that has
+a copy from before the check existed (2026-12-28) needs the last line only, with
+that copy's date. **Candidate**: the last line has run in a scratch tree only (§7).
 
 ```
 EVIDENCE 2                                                        2026-12-23
@@ -204,13 +210,46 @@ Then, as the acceptance test:
 
 ---
 
-## 7. Taking it out again
+## 7. The firmware check
+
+On Dom0, 2026-12-28, after the board's firmware went to F18b, through `sandboxd`'s
+own code in a scratch tree, with a script in the platform's place. **Not
+installed yet**: that comes with the next pull, the `cp` of §2 and a restart of
+`sandboxd`.
+
+**The card's flash was not written.** A rewrite was simulated by changing the
+copy while a clone had the card, so this shows that a difference is noticed and
+what follows, not that a sample can make one.
+
+The first three lines are the ROM window with NVIDIA's register 0x50 set as a
+guest could set it, and after the reset (`gpu-passthrough.md` §6).
+
+```
+EVIDENCE 7                                                        2026-12-28
+clean      NV50 = 00000000 | 138240 bytes af497848da59 same=True
+redirected NV50 = 00000001 | OSError(5, 'Input/output error')
+after reset NV50 = 00000000 | 138240 bytes af497848da59 same=True
+STARTUP right: offered=True free=True in 0.20s
+STARTUP missing: offered=False free=False in 0.14s
+STARTUP other: offered=False free=False in 0.21s
+JOB card, firmware unchanged: completed / None / cleanup clean / 58s / 25 artifacts
+AFTER withdrawn: None free: True
+JOB card, firmware different afterwards: completed / None / cleanup clean / 59s / 25 artifacts
+    notes: display card: the firmware of 0000:01:00.0 CHANGED: sha256 af497848da5996000ec5c9a52521b3317761d76809708a376713da32422f81d2, not that of /root/gpu-fw/tree/state/0000-01-00.0.rom. Do not reboot Dom0 with the card in it (docs/TROUBLESHOOTING.md, "The display card's firmware changed")
+AFTER free: False registered: [{'total_slots': 2, 'gpu': False}] saved: [('0000-01-00.0.changed-af497848da59.rom', True)]
+JOB the next one that asks: failed / passthrough / cleanup clean / 9s / 0 artifacts
+FLASH still the original: True
+```
+
+---
+
+## 8. Taking it out again
 
 ```bash
 # No analysis may be running
 sed -i '/^SANDBOXD_PASSTHROUGH_WINDOWS=/d; /^SANDBOXD_INJECTION_PID_WINDOWS_GPU/d' /etc/sandboxd/sandboxd.env
 lvremove /dev/vg-root/windows_gpu_sandbox
-rm state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg
+rm state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg state/0000-01-00.0.rom
 ```
 
 and restart `sandboxd`. The form stops offering the card at its next

@@ -1875,6 +1875,32 @@ refused the writes, which is what it is for. They stop at the reset.
 **When it is a problem.** If they do not stop: the card was not reset. Any
 domain holding it, or `xl pci-assignable-list` without it, says why.
 
+### The display card's firmware changed
+
+**Symptom.** The submit form no longer offers the graphics card. `sandboxd` logs
+`the firmware of 0000:01:00.0 CHANGED`, or `cannot be read`, or `no copy of the
+firmware`, and a job that had the card may say the same in its notes.
+
+**`no copy`.** None was made: runbook 19 §2. The check is from 2026-12-28, so a
+host set up before that has none in `state/` until it is put there.
+
+**`CHANGED`.** Someone wrote the card's flash after the copy was made: you, with
+a firmware update of the card, or the sample of the job named in the log, which
+had the card between two comparisons. If nobody updated it, take it for the
+sample.
+
+- **Do not reboot Dom0 with the card in it.** The host's firmware runs that ROM
+  before Xen, and Secure Boot is off. Shut down, take the card out, then start.
+- Keep `state/0000-01-00.0.changed-<sha256>.rom`: it is what the sample wrote.
+- The copy in `state/` is what the card presents and **not an image of its whole
+  flash**. Do not flash it back. Restoring the card needs the vendor's full image
+  and another machine; not tried here.
+- After an update of your own, or with another card, make the copy again.
+
+**`cannot be read`.** Treated the same, because a sample can cause it. If the
+message names CSM, the board's firmware setup has it on: turn it off. Otherwise
+restart `sandboxd`, which resets the card and looks again.
+
 ### An analysis with the display card has a black, blank or frozen screen
 
 **Symptom.** The screenshots are all one black 1920x1080 frame; or 640x480 of one

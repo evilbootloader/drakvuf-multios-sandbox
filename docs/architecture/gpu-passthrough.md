@@ -26,9 +26,9 @@ sample asks.
 | Submit | "Use the real graphics card", for Windows, when a host has one. The form says whether it is free. API: `use_gpu`, refused for another guest |
 | Admission | no host with a card: rejected, `no_gpu`. A card in use is not a reason to refuse |
 | Queue | Dom0 says `gpu_free` with every claim. While it is not, the job is passed over and the ones behind it run (`queries.CLAIM` has why that starves nobody). When it is, the job is the head again |
-| Clone | from `windows_gpu_sandbox`, restored paused; memory types recomputed; the card reset and attached; then the first instruction |
+| Clone | from `windows_gpu_sandbox`, restored paused; memory types recomputed; the card reset, its firmware compared (§6) and attached; then the first instruction |
 | Before the sample | sandboxd waits until the guest's driver runs the card. 120 s without that fails the job: a report made without the card looks the same as one made with it |
-| Teardown | the domain is destroyed, the card waited for and reset |
+| Teardown | the domain is destroyed, the card waited for and reset, its firmware compared |
 
 **Whether a VM has it is asked of Xen**, not remembered: `xl pci-assignable-list`
 has a function only while no domain holds it. So the golden VM being tuned, or
@@ -122,11 +122,35 @@ own memory; the lab's has interrupt remapping too. After a teardown Xen may log
 a few `DMAR:[DMA Write] ... Present bit in context entry is clear`: the card's
 last writes, refused, until the reset.
 
-**KNOWN GAP: the card's firmware.** The reset clears the card's state and not
-its flash. A sample with a driver of its own could rewrite the video BIOS, which
-outlives the clone and which the host's firmware runs at the next boot. Nothing
-checks it. By hand, with no VM holding the card: runbook 19 §6 reads it and
-compares its hash.
+**The card's firmware.** The reset clears the card's state and not its flash. A
+sample with a driver of its own could rewrite the video BIOS, which outlives the
+clone and which the host's firmware runs at the next boot, before Xen. So
+`sandboxd` compares it with a copy kept in `state/` (runbook 19 §2) after every
+reset: when it starts, before a clone gets the card, and after that clone is gone
+(`passthrough._check_firmware`). When it differs, cannot be read, or has no copy:
+
+- no clone gets the card again, and the platform stops offering it, until
+  `sandboxd` is restarted and finds it right. Other analyses go on;
+- the job that had the card says so in its notes, and what was read is kept
+  beside the copy, as `….changed-<sha256>.rom`.
+
+After the reset and not before, because a guest can make the card show something
+else: with bit 0 of NVIDIA's config register 0x50 set, the ROM window shows video
+memory. Dom0, 2026-12-28: set, the ROM could not be read; after the reset it was
+off and the ROM was the original. And never the copy the kernel shows for a boot
+display whose ROM the host's firmware left in memory, which is that of the last
+boot. That needs CSM, so CSM stays off.
+
+**KNOWN GAP: it is noticed, not prevented.**
+
+- A Dom0 that crashes or loses power during such a job boots with whatever is in
+  the flash. Secure Boot is off, so nothing else looks at it.
+- A card that does not come back from a clone (`did not come back` in the log)
+  was not compared. Do not reboot to get it back: shut down and take it out, or
+  restart `sandboxd`, which tries the reset again and compares.
+- What is compared is what the card presents as its option ROM, 138240 bytes of
+  this one: what the host's firmware runs. The rest of the flash is not read, and
+  a card rewritten to show the original would pass.
 
 ## 7. Measured, Dom0, 2026-12-23
 
@@ -136,3 +160,4 @@ compares its hash.
 | Clone's first instruction to the driver running the card | 2 s in the known slot, 47 s in another |
 | Reset | through the port above the card (`reset_subordinate`). It has no reset of its own: libxl's attempt fails with `Inappropriate ioctl for device`, which it prints on a successful attach too |
 | DRAKVUF with the card in the guest | traces as without it |
+| Reset and comparison of the firmware, 2026-12-28 | 0.2 s, of which the ROM's read 0.07 s |

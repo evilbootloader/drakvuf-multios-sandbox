@@ -292,7 +292,8 @@ def test_an_answer_is_not_taken_from_a_part_of_the_output():
             find()
     with pytest.raises(vnc.ConsoleUnavailable, match="printed more"):
         vnc.resolve_vnc_port(runner, 7, "x")
-    device = passthrough.Passthrough(passthrough.configured("X", "01:00.0@4"))
+    device = passthrough.Passthrough(passthrough.configured("X", "01:00.0@4"),
+                                     firmware=Path("/nonexistent"))
     assert device._assignable(runner) == set()
     assert not egress.tunnel_ready("wg0", run=lambda argv: runner.run(argv))
 

@@ -52,7 +52,7 @@ from pathlib import Path
 from . import config, disk, egress, guests, proc, resources, sweep
 from .api import Idle, Lease, ProtocolError, Reserved, Unusable, WorkerAPI
 from .guests import TargetOs
-from .passthrough import PassthroughError
+from .passthrough import FirmwareError, PassthroughError
 from .resources import Exhausted, ResourceTable, required_mib
 from .runner import Runner
 from .stages import Analysis, Config
@@ -503,12 +503,12 @@ class Daemon:
                         sorted(report.dirty_vlans))
 
         pipelines = self._pipelines()
-        self._api.register(total_mib=self._s.total_mib,
-                           total_vlans=len(self._s.vlans),
-                           total_slots=self._s.total_slots,
-                           pipelines=pipelines,
-                           exits=self._cfg.exits,
-                           gpu=self._offer_gpu())
+        self._registration = {"total_mib": self._s.total_mib,
+                              "total_vlans": len(self._s.vlans),
+                              "total_slots": self._s.total_slots,
+                              "pipelines": pipelines,
+                              "exits": self._cfg.exits}
+        self._api.register(**self._registration, gpu=self._offer_gpu())
 
         # Empty by construction: the sweep destroyed everything. Whatever the
         # platform thought this host held is marked interrupted, which is true.
@@ -603,6 +603,9 @@ class Daemon:
             return False
         try:
             device.give_back(self._runner)
+        except FirmwareError as exc:
+            log.error("not offering the display card: %s", exc)
+            return False
         except PassthroughError as exc:
             # Offered all the same: a VM that has it now may give it back, and
             # `_gpu_free` looks again at every claim.
@@ -621,6 +624,23 @@ class Daemon:
         if not self._gpu_offered or self._gpu_jobs:
             return False
         return self._cfg.passthrough.problem(self._runner) is None
+
+    def _withdraw_gpu(self) -> None:
+        """Take the card out of the submit form once its firmware is not what
+        it was. `_gpu_free` alone would leave jobs waiting for it for ever.
+
+        By registering again, which changes nothing for the jobs that run. A
+        refusal is tried again at the next turn and holds up no claim."""
+        if not self._gpu_offered or not self._cfg.passthrough.withdrawn:
+            return
+        try:
+            self._api.register(**self._registration, gpu=False)
+        except ProtocolError as exc:
+            log.warning("the platform still offers the display card: %s", exc)
+            return
+        self._gpu_offered = False
+        log.error("the display card is withdrawn until sandboxd is restarted: %s",
+                  self._cfg.passthrough.withdrawn)
 
     # -- the loop -----------------------------------------------------------
 
@@ -682,6 +702,7 @@ class Daemon:
 
     def _claim_once(self, table: ResourceTable):
         """One turn. **The only place that acquires.**"""
+        self._withdraw_gpu()
         free = table.free()
         if free.vlans < 1 or free.slots < 1 or not self._results.room():
             return None

@@ -18,6 +18,8 @@ state/xen-identity.json
 state/firmware/
 # The config each saved state was made with, kept beside it. Same identity.
 state/*.cfg
+# The display card's firmware, and what a sample made of it (runbook 19 §2)
+state/*.rom
 # Written whole by scripts/windows-gpu-template.sh, with that identity in it
 misc/xen-vms/windows_gpu_sandbox.cfg
 
