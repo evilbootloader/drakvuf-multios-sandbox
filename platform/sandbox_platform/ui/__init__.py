@@ -37,7 +37,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query
 from pydantic import AfterValidator, BeforeValidator
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
@@ -109,6 +109,13 @@ ASSET_VERSION = _asset_version()
 router = APIRouter(prefix="/ui", tags=["ui"],
                    dependencies=[Depends(auth.caller_identity)])
 
+# The history and the job pages, which a visitor without an account may open
+# too. Everything on it reads through `auth.visible_to`, which gives a visitor
+# (`auth.ANONYMOUS`) the published analyses still within retention. Submit and
+# Account are on `router` above, and so is a view added without a thought.
+reading_router = APIRouter(prefix="/ui", tags=["ui"],
+                           dependencies=[Depends(auth.reader_identity)])
+
 # **A second router, because `dependencies=[]` on a route does not remove the
 # router's.** That was the first attempt and it is simply not how FastAPI
 # composes them: router-level dependencies always run, so `/ui/login` sat behind
@@ -135,7 +142,17 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
 
 @public_router.get("/login", response_class=HTMLResponse)
 def login_view(request: Request) -> HTMLResponse:
-    return _render(request, "login.html", view="login")
+    signed_in = auth.session_is_ours(request.cookies.get("sandbox_access"))
+    return _render(request, "login.html", view="login", anonymous=not signed_in)
+
+
+@reading_router.get("", response_model=None)
+def home(request: Request, identity: auth.Reader = None) -> HTMLResponse | RedirectResponse:
+    """Where the bare hostname leads: the submit form, or for a visitor
+    without an account the published analyses."""
+    if identity is auth.ANONYMOUS:
+        return RedirectResponse("/ui/jobs", status_code=302)
+    return submit_view(request)
 
 
 @router.get("/account", response_class=HTMLResponse)
@@ -146,7 +163,6 @@ def account_view(request: Request) -> HTMLResponse:
     return _render(request, "account.html", view="account")
 
 
-@router.get("", response_class=HTMLResponse)
 @router.get("/submit", response_class=HTMLResponse)
 def submit_view(request: Request) -> HTMLResponse:
     first = next(iter(TargetOs))
@@ -354,6 +370,7 @@ def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
         "states": [s.value for s in JobState],
         "target_oses": [o.value for o in TargetOs],
         "jobs": rows, "page": page, "pages": pages, "total": total,
+        "anonymous": identity is auth.ANONYMOUS,
         "first": 0 if not total else (page - 1) * PAGE + 1,
         "last": min(page * PAGE, total),
         # A window rather than every page number: 400 pages of links is not
@@ -384,13 +401,13 @@ def _jobs_context(q: str, state, target_os, page: int, identity) -> dict:
     }
 
 
-@router.get("/jobs/table", response_class=HTMLResponse)
+@reading_router.get("/jobs/table", response_class=HTMLResponse)
 def jobs_table(request: Request,
                q: str = Query("", max_length=64),
                state: BlankableState = None,
                target_os: BlankableOs = None,
                page: int = Query(1, ge=1),
-               identity: auth.Identity = None) -> HTMLResponse:
+               identity: auth.Reader = None) -> HTMLResponse:
     """Just the table, for the poll on the history page (F9).
 
     Takes the same query parameters as the full view and builds its context
@@ -401,13 +418,13 @@ def jobs_table(request: Request,
                    **_jobs_context(q, state, target_os, page, identity))
 
 
-@router.get("/jobs", response_class=HTMLResponse)
+@reading_router.get("/jobs", response_class=HTMLResponse)
 def jobs_view(request: Request,
               q: str = Query("", max_length=64),
               state: BlankableState = None,
               target_os: BlankableOs = None,
               page: int = Query(1, ge=1),
-              identity: auth.Identity = None) -> HTMLResponse:
+              identity: auth.Reader = None) -> HTMLResponse:
     """History, with a search over the sample digest.
 
     Matches from the START of the digest, which is the only partial form
@@ -504,6 +521,9 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
     return {
         **timeline,
         "job": job,
+        # No account: base.html offers signing in, the Artifacts tab says that
+        # downloads need it
+        "anonymous": identity is auth.ANONYMOUS,
         # Where the sample was dropped, for Overview. Display only, from this
         # platform's username -- see `launch.drop_dir`.
         "drop_dir": launch.drop_dir(job.target_os, job.drop_location,
@@ -571,39 +591,39 @@ def _filled(job, loaded: cape.Loaded) -> set[str]:
     return filled
 
 
-@router.get("/jobs/{job_id}", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_view(request: Request,
              job_id: UUID = PathParam(),
              tab: str = Query("overview"),
              seqid: BlankableSeqid = None,
              at: BlankableRow = None,
              q: str = Query("", max_length=timeline_store.MAX_QUERY),
-             identity: auth.Identity = None) -> HTMLResponse:
+             identity: auth.Reader = None) -> HTMLResponse:
     """`seqid`, `at` and `q` place the Timeline tab: one process's rows, a
     row by its number, a search text marked."""
     return _render(request, "job.html", view="jobs",
                    **_job_context(job_id, tab, identity, (seqid, at, q)))
 
 
-@router.get("/jobs/{job_id}/live", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/live", response_class=HTMLResponse)
 def job_live(request: Request,
              job_id: UUID = PathParam(),
              tab: str = Query("overview"),
-             identity: auth.Identity = None) -> HTMLResponse:
+             identity: auth.Reader = None) -> HTMLResponse:
     """The job's live region, for job.js's SSE refresh. The same partial the
     full page includes, so there is one definition of what a job page shows."""
     ctx = _job_context(job_id, tab, identity)
     return _render(request, "_job_live.html", **ctx)
 
 
-@router.get("/jobs/{job_id}/tabs", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/tabs", response_class=HTMLResponse)
 def job_tabs(request: Request,
              job_id: UUID = PathParam(),
              tab: str = Query("overview"),
              seqid: BlankableSeqid = None,
              at: BlankableRow = None,
              q: str = Query("", max_length=timeline_store.MAX_QUERY),
-             identity: auth.Identity = None) -> HTMLResponse:
+             identity: auth.Reader = None) -> HTMLResponse:
     """Just the tab bar and its body, for a tab click. Narrower than `/live`
     deliberately: that also carries the live console (DRAFT-056), and swapping
     it on a tab click would kill an open session. The nav is inside this
@@ -631,11 +651,11 @@ def _calls_for(job, key_prefix: str) -> calls_store.Available:
     return calls_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
 
 
-@router.get("/jobs/{job_id}/process/{seqid}", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/process/{seqid}", response_class=HTMLResponse)
 def process_view(request: Request,
                  job_id: UUID = PathParam(),
                  seqid: int = PathParam(ge=0, le=10_000_000),
-                 identity: auth.Identity = None) -> HTMLResponse:
+                 identity: auth.Reader = None) -> HTMLResponse:
     """One of the sample's processes: the panel a tree node opens in place.
     Its facts, its calls per category, its own share of the report, and the
     first page of its calls, parsed. `seqid`, not PID: the report's own
@@ -653,7 +673,7 @@ def process_view(request: Request,
                    filters={}, list_page=LIST_PAGE)
 
 
-@router.get("/jobs/{job_id}/process/{seqid}/calls", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/process/{seqid}/calls", response_class=HTMLResponse)
 def calls_view(request: Request,
                job_id: UUID = PathParam(),
                seqid: int = PathParam(ge=0, le=10_000_000),
@@ -663,7 +683,7 @@ def calls_view(request: Request,
                tid: str = Query("", max_length=32),
                failed: bool = Query(False),
                part: str = Query("block", pattern=r"^(block|rows)$"),
-               identity: auth.Identity = None) -> HTMLResponse:
+               identity: auth.Reader = None) -> HTMLResponse:
     """A process's calls, filtered: the whole block (filter change) or the
     next rows (`part=rows`, which "more" appends in place of itself)."""
     job, key_prefix, report = _report_for(job_id, identity)
@@ -682,13 +702,13 @@ def calls_view(request: Request,
                    page=page, filters=filters)
 
 
-@router.get("/jobs/{job_id}/call", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/call", response_class=HTMLResponse)
 def call_view(request: Request,
               job_id: UUID = PathParam(),
               cid: int = Query(ge=0, le=1 << 40),
               seqid: int | None = Query(None, ge=0, le=10_000_000),
               pid: int | None = Query(None, ge=0, le=1 << 31),
-              identity: auth.Identity = None) -> HTMLResponse:
+              identity: auth.Reader = None) -> HTMLResponse:
     """One call, whole, opened in place: under its row in a process's calls
     (by seqid), or under a signature's mark (by PID and cid, as mark_call
     names it)."""
@@ -703,11 +723,11 @@ def call_view(request: Request,
     return _render(request, "tabs/_call.html", job=job, report=report, process=process, call=found)
 
 
-@router.get("/jobs/{job_id}/signature/{index}", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/signature/{index}", response_class=HTMLResponse)
 def signature_view(request: Request,
                    job_id: UUID = PathParam(),
                    index: int = PathParam(ge=0, le=100_000),
-                   identity: auth.Identity = None) -> HTMLResponse:
+                   identity: auth.Reader = None) -> HTMLResponse:
     """What a signature matched, classified: opened in place under its row."""
     job, _, report = _report_for(job_id, identity)
     if index >= len(report.signatures):
@@ -753,7 +773,7 @@ def _timeline_for(job_id: UUID, identity):
     return job, report, _timeline_source(job, key_prefix, report)
 
 
-@router.get("/jobs/{job_id}/timeline", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/timeline", response_class=HTMLResponse)
 def timeline_view(request: Request,
                   job_id: UUID = PathParam(),
                   seqid: BlankableSeqid = None,
@@ -762,7 +782,7 @@ def timeline_view(request: Request,
                   start: int = Query(0, ge=0, le=1 << 40),
                   end: int = Query(0, ge=0, le=1 << 40),
                   part: str = Query("block", pattern=r"^(block|rows|before)$"),
-                  identity: auth.Identity = None) -> HTMLResponse:
+                  identity: auth.Reader = None) -> HTMLResponse:
     """The timeline block at a row (`at`, filter or row-number change), or
     the 20 rows after `start` (`rows`, scrolling down) or before `end`
     (`before`, scrolling up)."""
@@ -780,14 +800,14 @@ def timeline_view(request: Request,
                    later=window.next if part == "rows" else None)
 
 
-@router.get("/jobs/{job_id}/timeline/find", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/timeline/find", response_class=HTMLResponse)
 def timeline_find(request: Request,
                   job_id: UUID = PathParam(),
                   q: str = Query(min_length=1, max_length=timeline_store.MAX_QUERY),
                   start: int = Query(0, ge=0, le=1 << 40),
                   dir: str = Query("next", pattern=r"^(next|prev)$"),
                   seqid: BlankableSeqid = None,
-                  identity: auth.Identity = None) -> HTMLResponse:
+                  identity: auth.Reader = None) -> HTMLResponse:
     """The next (or previous) row from `start` holding `q`. Found: the whole
     block, at that row and marking it, swapped over the old one
     (HX-Retarget). Not found in this request's share of the file: the status
@@ -808,13 +828,13 @@ def timeline_find(request: Request,
                    tl_seqid=seqid, found=found, dir=dir)
 
 
-@router.get("/jobs/{job_id}/timeline/matches", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/timeline/matches", response_class=HTMLResponse)
 def timeline_matches(request: Request,
                      job_id: UUID = PathParam(),
                      q: str = Query(min_length=1, max_length=timeline_store.MAX_QUERY),
                      start: int = Query(0, ge=0, le=1 << 40),
                      part: str = Query("block", pattern=r"^(block|rows)$"),
-                     identity: auth.Identity = None) -> HTMLResponse:
+                     identity: auth.Reader = None) -> HTMLResponse:
     """One Network row's own timeline: only the rows naming its address or
     name, 20 at a time, opened in place under the row. Each links to its
     place in the whole timeline."""
@@ -831,13 +851,13 @@ def timeline_matches(request: Request,
 _LISTS = cape.SUMMARY_KEYS
 
 
-@router.get("/jobs/{job_id}/list/{name}", response_class=HTMLResponse)
+@reading_router.get("/jobs/{job_id}/list/{name}", response_class=HTMLResponse)
 def list_view(request: Request,
               job_id: UUID = PathParam(),
               name: str = PathParam(max_length=32),
               offset: int = Query(0, ge=0, le=1 << 30),
               seqid: int | None = Query(None, ge=0, le=10_000_000),
-              identity: auth.Identity = None) -> HTMLResponse:
+              identity: auth.Reader = None) -> HTMLResponse:
     """The rest of one of the summary's lists, after its first page: one
     process's (`seqid`), or the whole sample's for a report from before the
     per-process lists."""

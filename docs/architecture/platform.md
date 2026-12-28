@@ -626,6 +626,7 @@ all are live inside a double-quoted guest shell word. Two consequences:
 | `sandboxd` → platform | The host's worker token, over TLS that authenticates the platform only (mutual TLS until 2026-09-15) — least privilege, **not containment**, and the one factor on the LAN | A compromise of the daemon short of root, or anyone on the LAN with the token, can update job state and upload artifacts; it cannot read the DB or enumerate the store |
 | Platform → CA | **The signing key is not on this machine** | Nothing: a full host compromise cannot mint a certificate that Dom0 or a browser would believe |
 | Browser → API | The platform's own sessions since 2026-09-15 (Cloudflare Access, JWT `iss` + `aud` verified, before), through nginx on 443 or the tunnel | Ordinary web auth surface |
+| Visitor without an account → the analyses | The same predicate, which gives a visitor the published analyses younger than `RETENTION_DAYS`, and routers that are closed to one unless named otherwise (`auth.reader_identity`) — see below | Whoever reaches the site reads private analyses |
 | Browser user → another browser user | **One SQL predicate**, `auth.visible_to`, in the WHERE clause of every browser read (#40) | One user reads, cancels and streams another's analyses, samples and extracted payloads included. Deployed 2026-09-10 — see below |
 | Platform → internet | Outward only with the Cloudflare Tunnel; TCP 443 inward where the operator forwards it instead (`automation/web-front.conf`) | M8 |
 
@@ -658,6 +659,25 @@ and are recorded because the shape of each answer matters:
   (2026-12-24, `routers/jobs.py::_time_for_run`). Until then only finished jobs
   counted, and one second bought any number of 20-minute runs. An account may
   still overdraw by one job, and by what its jobs take beyond the estimate.
+
+**A visitor without an account may look around** (2026-12-28, in the repository
+and not deployed). `/` leads them to the history instead of the sign-in page;
+they see published analyses, open the report and its screenshots, and can sign
+in. Three limits:
+
+- **Nothing older than `RETENTION_DAYS`**, the age at which the store deletes a
+  run's files. With an account the old rows stay, as before.
+- **No downloads, no submission, no account page, no JSON API.** Those ask to
+  sign in. A download is live malware, and what was published before this was
+  published to the accounts.
+- **A job they may not see asks them to sign in**, whether it is private, too old
+  or never existed. A session lasts an hour, so it may be their own.
+
+Until then publishing meant "readable by every account", so whatever is public
+when this is deployed becomes readable by everybody who reaches the site. All
+visitors together count as one tenant for the event streams; nothing else limits
+how often one asks, and the reports they open are read through the same few
+places as everybody's (`loading.py`).
 
 One boundary the same migration moved: **`jobs.owner` is NOT NULL**, so there
 is no longer an ownerless shared pool. The `owner IS NULL` arm of
@@ -714,6 +734,9 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | `GET /api/v1/jobs/{id}/screenshot?name=` | One screenshot frame, as `image/png` — the one artifact served raw, see below |
 | `GET /api/v1/jobs/{id}/events` | SSE, backed by `LISTEN`/`NOTIFY`. 429 past `MAX_EVENT_STREAMS_PER_TENANT` (32) open at once, 503 past `MAX_EVENT_STREAMS` (256) over all tenants; the job page then asks every 15 s instead |
 | `POST /api/v1/jobs/{id}/cancel` | Cancel: at once while no VM exists, else a request the host takes with its next heartbeat. The job page's Terminate button |
+
+Of these, `screenshot` and `events` also answer a visitor without an account, for
+a published job within retention: the job page needs them.
 
 > **Amended 2026-08-27 (code review): artifacts leave wrapped, not raw.**
 > `GET /api/v1/jobs/{id}` used to mint a presigned GET per artifact, pointing

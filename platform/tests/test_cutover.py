@@ -186,9 +186,10 @@ def test_a_session_is_scoped_to_its_own_tenant(client, conn, no_identity,
 # --- nothing at all is refused -----------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/api/v1/jobs", "/ui/jobs", "/ui/account"])
+@pytest.mark.parametrize("path", ["/api/v1/jobs", "/ui/submit", "/ui/account"])
 def test_an_anonymous_caller_is_refused(client, no_identity, path):
     """**The half that must not regress while making the other half work.**
+    (`/ui/jobs` is open since 2026-12-28, to published analyses: test_anonymous.py.)
 
     Removing Cloudflare from in front of these routes is only safe because
     `caller_identity` refuses when neither credential produced an identity. A

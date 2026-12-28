@@ -54,6 +54,8 @@
 <div class="empty">
   {% if q or state or target_os %}
     <strong>Nothing matches.</strong> Try a shorter digest, or clear the filters.
+  {% elif anonymous %}
+    No public analyses at the moment.
   {% else %}
     Nothing submitted yet.
   {% endif %}

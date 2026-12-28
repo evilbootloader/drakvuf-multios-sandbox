@@ -25,7 +25,7 @@ import contextlib
 import json
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Hashable, Iterator
 from uuid import UUID
 
 import psycopg
@@ -60,8 +60,9 @@ class TooManyStreams(Exception):
 
 
 @contextlib.contextmanager
-def slot(who: str | None) -> Iterator[None]:
+def slot(who: Hashable | None) -> Iterator[None]:
     """One open stream of `who`'s; None is infrastructure, held to the total only.
+    Visitors without an account are one `who` together (`auth.ANONYMOUS`).
 
     On the event loop only, which is what makes the count exact without a lock.
     """

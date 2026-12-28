@@ -20,9 +20,11 @@
    or a dark-mode reader gets a white flash on every page. #}
 <script src="/ui/static/theme.js?v={{ asset_version }}"></script>
 <script src="/ui/static/htmx.min.js" defer></script>
+{% if not anonymous %}
 {# Deferred, unlike theme.js: nothing is laid out around it and a slow
    balance must not hold up the first paint. #}
 <script src="/ui/static/balance.js?v={{ asset_version }}" defer></script>
+{% endif %}
 {% if view != 'login' and own_session %}
 {# Loaded on the same condition as the button it binds to -- see the masthead
    below. Not on the sign-in page, which renders no control, and not while an
@@ -35,10 +37,19 @@
 <header class="masthead">
   <h1><a href="/ui/jobs"><span class="mark">▍</span> DRAKVUF <span class="sub">MultiOS Sandbox</span></a></h1>
   <nav>
+    {# `anonymous`: a visitor without an account, who may read the published
+       analyses and nothing else. Not offered what would only send them to the
+       sign-in page; the routes refuse them by themselves. #}
+    {% if not anonymous %}
     <a href="/ui/submit" {% if view == 'submit' %}aria-current="page"{% endif %}>Submit</a>
+    {% endif %}
     <a href="/ui/jobs" {% if view == 'jobs' %}aria-current="page"{% endif %}>History</a>
+    {% if anonymous %}
+    <a href="/ui/login" {% if view == 'login' %}aria-current="page"{% endif %}>Sign in</a>
+    {% else %}
     <a href="/ui/account" {% if view == 'account' %}aria-current="page"{% endif %}>Account</a>
     <a id="balance"></a>
+    {% endif %}
     <button type="button" id="theme-toggle" title="Theme">auto</button>
     {# **The only way out of a session.** `POST /api/v1/auth/logout` was
        implemented and tested with nothing in the UI calling it, so a browser

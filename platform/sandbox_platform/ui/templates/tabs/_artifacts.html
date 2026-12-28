@@ -59,6 +59,9 @@
   quarantining the file mid-download. It is packaging, not protection —
   anything here may be live, so open it in an isolated environment.
 </p>
+{% if anonymous %}
+<p class="note">Downloading takes an account: <a href="/ui/login">sign in</a> first.</p>
+{% endif %}
 <p>
   <a class="button" href="/api/v1/jobs/{{ job.id }}/artifacts.zip" rel="noopener nofollow">
     Download all {{ job.artifacts | length }} artifacts</a>

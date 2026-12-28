@@ -33,6 +33,7 @@ from .routers import auth as auth_router
 from .routers import jobs, worker, account
 from .ui import (
     public_router as ui_router_public,
+    reading_router as ui_router_reading,
     router as ui_router,
     static as ui_static,
 )
@@ -333,6 +334,7 @@ app.exception_handlers = {kind: _letting_go(handler) for kind, handler in app.ex
 
 
 app.include_router(jobs.router)
+app.include_router(jobs.reading_router)
 app.include_router(worker.router)
 app.include_router(account.router)
 # Login, refresh and logout. The one router with no identity
@@ -350,6 +352,9 @@ app.include_router(console_router.worker_router)
 # path-routed at /analysis on this same hostname (#37), so the root namespace
 # is shared and a catch-all here would be a collision waiting to happen.
 app.include_router(ui_router)
+# The history and the job pages, which a visitor without an account may open
+# too: they see what is published and nothing else (`auth.reader_identity`).
+app.include_router(ui_router_reading)
 # The sign-in page, and nothing else that could ever need an identity. A
 # SEPARATE router because route-level `dependencies=[]` does not remove a
 # router's -- so the page you reach when you have no session cannot live on the
@@ -372,11 +377,9 @@ def root() -> RedirectResponse:
     report index, or anything else. This costs one redirect per visit and
     keeps the decision reversible.
 
-    Deliberately not carrying the Access dependency the routers do. Cloudflare
-    intercepts before this is reached on the browser path, so an
-    unauthenticated visitor sees the login page rather than this route at all;
-    adding auth here would only affect the LAN path, where it would turn a
-    helpful redirect into a 401.
+    Deliberately without an identity dependency: `/ui` decides where a caller
+    lands, the submit form with an account and the published analyses without
+    one (`ui.home`).
     """
     return RedirectResponse("/ui", status_code=302)
 

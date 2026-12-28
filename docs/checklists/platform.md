@@ -188,6 +188,11 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   publishing, typed in without a date or pasted output; the event stream and the
   console socket were not tried there. Left unticked for the operator to judge.
 
+  **Visitors without an account read published analyses** since 2026-12-28 in
+  the repository, within `RETENTION_DAYS` and without the downloads
+  (`auth.reader_identity`, `platform/tests/test_anonymous.py`;
+  `docs/architecture/platform.md`, trust boundaries). Not deployed.
+
   **Decisions 7 and 8 landed 2026-09-07**, both in migration 0008. Objects
   gain a per-user key prefix, `u/<owner>/<3 hex of job id>/`, taken from the
   row rather than from whoever is asking — the shard bounds directory fan-out

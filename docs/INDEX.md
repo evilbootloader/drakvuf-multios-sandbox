@@ -524,12 +524,12 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/platform.md:551` — [The database lease is a different object](architecture/platform.md#the-database-lease-is-a-different-object)
     - `docs/architecture/platform.md:564` — [Untrusted input](architecture/platform.md#untrusted-input)
     - `docs/architecture/platform.md:583` — [Trust boundaries, stated](architecture/platform.md#trust-boundaries-stated)
-  - `docs/architecture/platform.md:699` — [API surface](architecture/platform.md#api-surface)
-  - `docs/architecture/platform.md:763` — [Schema sketch](architecture/platform.md#schema-sketch)
-  - `docs/architecture/platform.md:805` — [Why not Redis, and what would change the answer](architecture/platform.md#why-not-redis-and-what-would-change-the-answer)
-  - `docs/architecture/platform.md:832` — [What this changes in `automation/`](architecture/platform.md#what-this-changes-in-automation)
-  - `docs/architecture/platform.md:871` — [Open questions](architecture/platform.md#open-questions)
-  - `docs/architecture/platform.md:904` — [Prerequisites this design assumes but does not provide](architecture/platform.md#prerequisites-this-design-assumes-but-does-not-provide)
+  - `docs/architecture/platform.md:719` — [API surface](architecture/platform.md#api-surface)
+  - `docs/architecture/platform.md:786` — [Schema sketch](architecture/platform.md#schema-sketch)
+  - `docs/architecture/platform.md:828` — [Why not Redis, and what would change the answer](architecture/platform.md#why-not-redis-and-what-would-change-the-answer)
+  - `docs/architecture/platform.md:855` — [What this changes in `automation/`](architecture/platform.md#what-this-changes-in-automation)
+  - `docs/architecture/platform.md:894` — [Open questions](architecture/platform.md#open-questions)
+  - `docs/architecture/platform.md:927` — [Prerequisites this design assumes but does not provide](architecture/platform.md#prerequisites-this-design-assumes-but-does-not-provide)
 
 ## `docs/architecture/rdtsc-poc.md`
 
@@ -840,8 +840,8 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/checklists/platform.md:26` — [Status legend](checklists/platform.md#status-legend)
 - `docs/checklists/platform.md:35` — [M7 — Web platform MVP](checklists/platform.md#m7--web-platform-mvp)
 - `docs/checklists/platform.md:153` — [M8 — Public hardening + legal gate](checklists/platform.md#m8--public-hardening--legal-gate)
-  - `docs/checklists/platform.md:262` — [Known gaps carried from the deployment](checklists/platform.md#known-gaps-carried-from-the-deployment)
-  - `docs/checklists/platform.md:272` — [Testing](checklists/platform.md#testing)
+  - `docs/checklists/platform.md:267` — [Known gaps carried from the deployment](checklists/platform.md#known-gaps-carried-from-the-deployment)
+  - `docs/checklists/platform.md:277` — [Testing](checklists/platform.md#testing)
 
 ## `docs/checklists/ubuntu.md`
 

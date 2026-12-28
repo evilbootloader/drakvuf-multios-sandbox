@@ -81,6 +81,14 @@ router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"],
                    dependencies=[Depends(require_csrf_header),
                                  Depends(auth.caller_identity)])
 
+# What the page of a published analysis fetches, open to a visitor without an
+# account (`auth.reader_identity`): the state stream and the screenshots. A
+# second router because a router's dependencies always run. GET only, so
+# nothing here needs the CSRF header. The downloads are not on it: they hand
+# out live malware, and stay with whoever has an account.
+reading_router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"],
+                           dependencies=[Depends(auth.reader_identity)])
+
 
 # --- models ---------------------------------------------------------------
 
@@ -918,6 +926,19 @@ def _contradicts(detected: str, target: TargetOs) -> bool:
 # below, for the same reason.
 
 
+def _no_such_job(identity: Caller) -> HTTPException:
+    """The refusal for a job this caller may not see, whether or not it exists.
+
+    A visitor is sent to sign in instead of told 404. A session lasts an hour,
+    and an owner who follows a link to their own job after that is a visitor:
+    "no such job" would be wrong, and signing in is what they have to do. The
+    same for every id, so it says no more about which exist than the 404 does.
+    """
+    if identity is auth.ANONYMOUS:
+        return auth.sign_in()
+    return HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
+
+
 def _visible_or_404(conn, job_id: UUID, identity: Caller) -> None:
     """Refuse unless this caller may see this job.
 
@@ -930,11 +951,10 @@ def _visible_or_404(conn, job_id: UUID, identity: Caller) -> None:
         f"SELECT 1 FROM jobs WHERE id = %s AND {scope}", (job_id, *params)
     ).fetchone()
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
+        raise _no_such_job(identity)
 
 
-def _redact_foreign_owner(job: JobSummary,
-                          identity: str | auth._Everything) -> None:
+def _redact_foreign_owner(job: JobSummary, identity: Caller) -> None:
     """Blank both identifying fields on a published job, for a stranger.
 
     **Publishing the RESULT is not publishing the SUBMITTER** (#40, decision 6).
@@ -1002,7 +1022,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
                     (job_id, *scope_params))
         row = cur.fetchone()
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
+        raise _no_such_job(identity)
 
     # Past the retention window the store has expired the objects, so minting URLs
     # would produce download links that 404. Computed from age rather than a
@@ -1283,7 +1303,7 @@ def _for_download(job_id: UUID, identity: Caller):
             (job_id, *scope_params))
         row = cur.fetchone()
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
+        raise _no_such_job(identity)
 
     if (settings.retention_days
             and row["created_at"] < datetime.now(UTC)
@@ -1390,16 +1410,16 @@ _FRAME_HEADERS = {
     # another origin has a reason to embed a malware run's screen.
     "Cross-Origin-Resource-Policy": "same-origin",
     # A frame never changes once uploaded -- a retried attempt writes a new
-    # job's results -- and the caller is authenticated, so private.
+    # job's results -- and most are one tenant's, so private.
     "Cache-Control": "private, max-age=86400, immutable",
 }
 
 
-@router.get("/{job_id}/screenshot")
+@reading_router.get("/{job_id}/screenshot")
 def screenshot_frame(
     job_id: Annotated[UUID, Path()],
     name: Annotated[str, Query(description="a screenshots/NNN.png artifact")],
-    identity: auth.Identity = None,
+    identity: auth.Reader = None,
 ) -> StreamingResponse:
     """One frame of the run's filmstrip, as an image."""
     # Tenancy, retention and the manifest first -- the same gate the download
@@ -1650,9 +1670,9 @@ class _EventStream(StreamingResponse):
             ) from exc
 
 
-@router.get("/{job_id}/events")
+@reading_router.get("/{job_id}/events")
 def job_events(job_id: Annotated[UUID, Path()],
-               identity: auth.Identity = None) -> StreamingResponse:
+               identity: auth.Reader = None) -> StreamingResponse:
     """Server-sent events for one job, backed by Postgres LISTEN/NOTIFY.
 
     No Redis, and no polling loop on the server: migration 0002's trigger
@@ -1669,9 +1689,9 @@ def job_events(job_id: Annotated[UUID, Path()],
     exactly like the stream not working.
 
     429 past MAX_EVENT_STREAMS_PER_TENANT, 503 past MAX_EVENT_STREAMS: see
-    `_EventStream`. A sync `def`, because the visibility check waits for a
-    pooled connection, up to 10 s, and on the event loop that was everybody's
-    wait.
+    `_EventStream`. All visitors without an account count as one tenant. A
+    sync `def`, because the visibility check waits for a pooled connection, up
+    to 10 s, and on the event loop that was everybody's wait.
     """
     with connection() as conn:
         _visible_or_404(conn, job_id, identity)
@@ -1719,7 +1739,11 @@ def _owned_or_404(conn, job_id: UUID, owner: str) -> str:
 @router.post("/{job_id}/publish")
 def publish_analysis(job_id: Annotated[UUID, Path()],
                      identity: auth.Identity = None) -> VisibilityResponse:
-    """Make a finished analysis readable by every authenticated user.
+    """Make a finished analysis readable by everybody who reaches the site.
+
+    Without an account that is the report and its screenshots, for as long as
+    the store keeps the files; the downloads, the sample among them, take an
+    account (`reading_router`).
 
     **Terminal states, not `completed` alone.** A run that failed, was cancelled
     or was interrupted is frequently the thing worth sharing -- a sample that

@@ -64,8 +64,9 @@
   <dd>
     <span class="mono" data-visibility="{{ job.visibility.value }}">{{ job.visibility.value }}</span>
     {#
-      One control, never two. Unpublish when the job is public; Publish when it
-      is private AND finished; nothing otherwise -- absent rather than disabled,
+      One control, never two. Unpublish when the job is public and the reader
+      its owner (the route answers anyone else 404); Publish when it is
+      private AND finished; nothing otherwise -- absent rather than disabled,
       for the reason the console block below gives, that a control which looks
       available and does nothing reads as a fault.
 
@@ -74,19 +75,20 @@
       would be free to disagree about when publishing is offered.
     #}
     {% if job.visibility.value == 'public' %}
-        <button type="button" data-publish="unpublish">Unpublish</button>
+        {% if job.owner != 'REDACTED' %}<button type="button" data-publish="unpublish">Unpublish</button>{% endif %}
     {% elif job.state.value in terminal_states %}
         <button type="button" data-publish="publish"
-          data-warning="Publishing cannot be undone. Every authenticated user will be able to download this analysis in full, including the sample.">Publish…</button>
+          data-warning="Publishing cannot be undone. Anybody who reaches this site will be able to read the report without an account, and every user with one can download everything, including the sample.">Publish…</button>
         <dialog id="publish-warning">
         {# method="dialog" closes it on submit and sets returnValue to the
            button's value, so no JS is needed to dismiss it. #}
         <form method="dialog">
           <p class="note danger">
             <strong>Publishing cannot be undone.</strong>
-            Every authenticated user of this deployment will be able to read
-            this analysis in full — the sample itself and everything under
-            <span class="mono">extracted/</span> included. They arrive as
+            Anybody who reaches this site will be able to read the report and
+            see its screenshots, without an account. Every user with an account
+            can also download everything — the sample itself and all of
+            <span class="mono">extracted/</span> included. Downloads arrive as
             password-protected archives, so nothing acts on the bytes in
             transit, but they are retrievable.
           </p>

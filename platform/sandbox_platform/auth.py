@@ -515,6 +515,24 @@ class _Everything:
 EVERYTHING = _Everything()
 
 
+class _Anonymous:
+    """A visitor with no credential: reads published analyses, changes nothing.
+
+    A type of its own for the reason `_Everything` is one, from the other end:
+    "nobody signed in" must be a value a route asks for by name (`Reader`), and
+    not what a failure to produce an identity turns into. There is one
+    instance, `ANONYMOUS`, and only `reader_identity` gives it out.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:          # pragma: no cover - debugging aid
+        return "ANONYMOUS"
+
+
+ANONYMOUS = _Anonymous()
+
+
 #: What a resolved caller can be, for the helpers that take one as an ordinary
 #: argument rather than through `Depends`.
 #:
@@ -527,7 +545,7 @@ EVERYTHING = _Everything()
 #: annotation here survives: it misleads a reader and a type checker and
 #: nothing else. Naming the union once means the next value added to it reaches
 #: all six.
-Caller = str | _Everything | None
+Caller = str | _Everything | _Anonymous | None
 
 
 def session_identity(
@@ -582,10 +600,33 @@ def caller_identity(
         return resolve_tenant(access)
     if settings.infrastructure_listener:
         return EVERYTHING
-    raise HTTPException(
+    raise sign_in()
+
+
+def sign_in() -> HTTPException:
+    """The way to the sign-in page, for whoever needs an account to go on."""
+    return HTTPException(
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Location": "/ui/login"},
     )
+
+
+def reader_identity(
+    session: Annotated[str | None, Depends(session_identity)] = None,
+    access: AccessIdentity = None,
+) -> "str | _Everything | _Anonymous":
+    """`caller_identity`, except that a visitor with no credential may stay.
+
+    For the pages that show published analyses, and attached to routers of
+    their own (`ui.reading_router`, `routers.jobs.reading_router`): a route is
+    closed to visitors unless it was put on one of those.
+
+    A listener with `REQUIRE_ACCESS_JWT` set stays closed to them entirely,
+    because `access_identity` refuses before this runs.
+    """
+    if session is None and access is None and not settings.infrastructure_listener:
+        return ANONYMOUS
+    return caller_identity(session, access)
 
 
 def session_is_ours(
@@ -626,6 +667,9 @@ def session_is_ours(
 # this platform began issuing its own sessions. The NAME has not changed either
 # time, which is why none of its consumers moved.
 Identity = Annotated["str | _Everything", Depends(caller_identity)]
+
+# The same, or `ANONYMOUS`. Only for a route that reads through `visible_to`.
+Reader = Annotated["str | _Everything | _Anonymous", Depends(reader_identity)]
 
 
 def required_identity(identity: Identity = None) -> str:
@@ -677,7 +721,8 @@ RequiredIdentity = Annotated[str, Depends(required_identity)]
 # --- browser scope --------------------------------------------------------
 #
 # Issue #40 (DRAFT-047), decision 4: a user reads their own jobs plus published
-# ones, and nothing else.
+# ones, and nothing else. A visitor without an account reads the published ones
+# whose files the store still keeps.
 #
 # **One predicate, used by every browser read**, so the rule exists once and is
 # greppable. Before this, `owner` was written on every submission and enforced
@@ -767,9 +812,17 @@ def visible_to(identity: Caller) -> tuple[str, list]:
     passed by name, and `caller_identity` will only produce it where
     `INFRASTRUCTURE_LISTENER` says so.
 
+    **`ANONYMOUS` gets the third arm alone, and only within the retention
+    window** (operator, 2026-12-28). A job's row outlives its files, so without
+    the second half a visitor's history would fill with analyses that have
+    nothing left to open. The age is the one `routers.jobs._detail` calls
+    expired; `RETENTION_DAYS=0` keeps objects for ever, and hides nothing.
     """
     if identity is EVERYTHING:
         return "TRUE", []
+    if identity is ANONYMOUS:
+        return ("(jobs.visibility = 'public' AND (%s = 0 OR jobs.created_at >= now() - make_interval(days => %s)))",
+                [settings.retention_days, settings.retention_days])
 
     # **None is a bug, and is refused as one.** It used to mean "see
     # everything", on the reasoning that only the certificate-gated listener

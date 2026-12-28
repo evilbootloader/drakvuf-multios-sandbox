@@ -153,9 +153,9 @@ and the platform: `scripts/bazaar-submit.py` asks for the abuse.ch Auth-Key
 and the platform login, pulls recent `exe` and `elf` samples, keeps the ones
 whose headers say x86 or x86-64, submits each to the matching guest with a
 trace length drawn at random between 120 and 1200 seconds, keeps two jobs in
-flight (`--concurrent`), and publishes each as it ends, readable by every
-account on the platform; `--private` leaves each analysis to the submitting
-account. Samples
+flight (`--concurrent`), and publishes each as it ends: everybody who reaches the
+site can read the report, and every account can download the files. `--private`
+leaves each analysis to the submitting account. Samples
 over `--max-bytes` are skipped, by default
 just under 100 MB: that is where the Cloudflare tunnel's free plan stops a
 request body, well before the platform's own 1 GiB cap. Without the tunnel it

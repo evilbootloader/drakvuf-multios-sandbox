@@ -20,9 +20,9 @@ What goes where:
   value drawn per sample, within 120 and the platform's cap of 1200.
 * Egress is the platform's default, offline, unless `--egress` says otherwise.
   Never `direct` from here: that is a per-host decision, not a submitter's.
-* Each analysis is published once it has finished, whatever the outcome: every
-  account on the platform can then read it, sample and extracted files
-  included. The sample is public on MalwareBazaar already, and a run that
+* Each analysis is published once it has finished, whatever the outcome:
+  everybody who reaches the site can then read the report, and every account
+  can download the sample and the extracted files. The sample is public on MalwareBazaar already, and a run that
   bailed is a finding too. `--private` leaves it to the submitting account.
 * Samples over `--max-bytes` are skipped before they are downloaded, from the
   `file_size` MalwareBazaar reports, and again after extraction from the real
@@ -454,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--poll", type=int, default=20, help="seconds between job polls")
     ap.add_argument("--private", action="store_true",
                     help="leave each analysis readable by this account only; by default it is "
-                         "published once it has finished, to every account on the platform")
+                         "published once it has finished, to everybody who reaches the site")
     ap.add_argument("--keep", action="store_true", help="keep the extracted samples after upload")
     ap.add_argument("--dry-run", action="store_true", help="select and sniff, submit nothing")
     ap.add_argument("--seed", type=int, default=None, help="for a reproducible --seconds draw")
