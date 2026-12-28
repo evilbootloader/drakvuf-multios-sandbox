@@ -154,6 +154,8 @@ boot. That needs CSM, so CSM stays off.
   original at the comparison and something else at a boot would pass. Only a
   programmer on the chip does not ask the card (`restore-gpu-firmware.md`).
 - Of a card that is not NVIDIA's, only the option ROM is compared.
+- Of a card with two BIOS chips, only the one in use is read. Not known yet
+  whether this card has a second (`restore-gpu-firmware.md` §3).
 
 **The whole flash can be compared because nothing writes it in ordinary use.**
 Measured on Dom0 on 2026-12-28: its 262144 bytes were read after each of nine

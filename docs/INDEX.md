@@ -442,7 +442,7 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/gpu-passthrough.md:79` — [4. Seeing the screen](architecture/gpu-passthrough.md#4-seeing-the-screen)
   - `docs/architecture/gpu-passthrough.md:101` — [5. What a sample can still see](architecture/gpu-passthrough.md#5-what-a-sample-can-still-see)
   - `docs/architecture/gpu-passthrough.md:118` — [6. What the card adds to the risk](architecture/gpu-passthrough.md#6-what-the-card-adds-to-the-risk)
-  - `docs/architecture/gpu-passthrough.md:165` — [7. Measured, Dom0, 2026-12-23](architecture/gpu-passthrough.md#7-measured-dom0-2026-12-23)
+  - `docs/architecture/gpu-passthrough.md:167` — [7. Measured, Dom0, 2026-12-23](architecture/gpu-passthrough.md#7-measured-dom0-2026-12-23)
 
 ## `docs/architecture/guest-identity.md`
 

@@ -95,10 +95,15 @@ all known to flashrom:
 Look up the datasheet of the exact marking all the same. **Stop if it says
 1.8 V** (`25Q20EW`, `25LQ20`, `25U20…`): the Pi's 3.3 V can destroy it.
 
-**Two such chips side by side?** Some GTX 970 have two BIOSes and choose by the
-output the monitor is on
-([Gigabyte's G1](https://zanevaniperen.com/kb/0019-gtx970-bios-fix)). Do both,
-and note which is which: the image is the one that was in use on 2026-12-28.
+**Two such chips?** Some cards have a second BIOS in a chip of its own, chosen by
+a switch or by the output the monitor is on
+([Gigabyte's GTX 970 G1](https://zanevaniperen.com/kb/0019-gtx970-bios-fix)).
+**The two can differ, so the image must not be written to both.** It is of one of
+them, the one in use on 2026-12-28. Read both (§5), and give the files names that
+say which chip they are of. The one that is `SAME` in §6 is the image's chip, and
+the only one it may be written to. Keep the other's file as its own backup. A
+small switch on the card, or "Dual BIOS" on its box, says the same before the
+cooler is off.
 
 Take a photo, with the dot that marks pin 1.
 
