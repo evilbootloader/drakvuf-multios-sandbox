@@ -654,7 +654,7 @@ msvcrt.dll,_mkdir,log,_Path:lpcstr
 msvcrt.dll,_read,log,_FileHandle:dword,_DstBuf:lpvoid,_MaxCharCount:dword
 msvcrt.dll,_rmdir,log,_Path:lpcstr
 msvcrt.dll,_stricmp,log,_String1:lpcstr,_String2:lpcstr
-msvcrt.dll,_wcsicmp,log,_String1:lpcwstr,_String2:lpcwstr
+msvcrt.dll,_wcsicmp,no-retval,log,_String1:lpcwstr,_String2:lpcwstr
 msvcrt.dll,_wmkdir,log,_Path:lpcwstr
 msvcrt.dll,_wremove,log,_FileName:lpcwstr
 msvcrt.dll,_wrename,log,_OldFileName:lpcwstr,_NewFileName:lpcwstr
@@ -940,7 +940,7 @@ ucrtbase.dll,_mkdir,log,_Path:lpcstr
 ucrtbase.dll,_read,log,_FileHandle:dword,_DstBuf:lpvoid,_MaxCharCount:dword
 ucrtbase.dll,_rmdir,log,_Path:lpcstr
 ucrtbase.dll,_stricmp,log,_String1:lpcstr,_String2:lpcstr
-ucrtbase.dll,_wcsicmp,log,_String1:lpcwstr,_String2:lpcwstr
+ucrtbase.dll,_wcsicmp,no-retval,log,_String1:lpcwstr,_String2:lpcwstr
 ucrtbase.dll,_wmkdir,log,_Path:lpcwstr
 ucrtbase.dll,_wremove,log,_FileName:lpcwstr
 ucrtbase.dll,_wrename,log,_OldFileName:lpcwstr,_NewFileName:lpcwstr

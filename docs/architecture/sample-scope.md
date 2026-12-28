@@ -126,6 +126,13 @@ Three more edits are in the same commit, none of them a removal:
 - A `kernelbase.dll,CreateProcessInternalW` line is added, beside the
   `kernel32.dll` ones that were already there.
 
+**2026-12-28: `_wcsicmp` in msvcrt and ucrtbase is `no-retval` too.** It was
+195,932 of the 614,327 API calls in one kept 150 s Windows trace (32 %), and
+its return trap about 10 % of that trace's breakpoint hits. No CAPE signature,
+capa rule or `cape_plugin` code names it beyond its category, so nothing reads
+its result; both strings are still recorded. **The effect on a job's speed is
+UNMEASURED**: these are shares of one recorded trace.
+
 **The file's size, for anyone meeting an older figure:** 1,403 hook lines
 before `3857c8b`, 1,358 at it, **1,352** at `3cbb3f2` (lines that are
 neither blank nor a comment). `CURRENT-STATE.md` §2b has the superseded
