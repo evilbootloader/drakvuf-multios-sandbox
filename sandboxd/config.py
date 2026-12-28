@@ -150,9 +150,13 @@ DOM0_PCPUS = "0,2,4,6,8,10,12,14"
 #: Analysis clones, written into `misc/*_sandbox.cfg`. All clones share this
 #: set; it is not divided per slot and does not need to be, because memory
 #: binds concurrency long before cores do.
+#:
+#: **Not in force** (2026-12-28): clones are restored with
+#: `misc/xen-vms/*_sandbox.cfg` (`stages.Config.domain_config`), which the
+#: Makefile writes without a `cpus` line, so they run on any pCPU.
 CLONE_PCPUS = "16-27"
 
-#: The platform DomU, written into `misc/platform.cfg`. Disjoint from
+#: The platform DomU, written into `misc/xen-vms/platform.cfg`. Disjoint from
 #: `CLONE_PCPUS` on purpose: it is a long-running service and clones are
 #: transient, so overlapping would put analysis load on the domain that records
 #: the analysis.
@@ -314,9 +318,12 @@ ARCHIVE_MAX_MIB = 1024
 #: So the heavy passes run in a child with a hard allocation limit, and an
 #: overrun becomes a `MemoryError` inside ONE plugin -- caught, logged, the
 #: next plugin runs -- instead of a dead daemon. The number: Dom0 has 8192 M
-#: (`dom0_mem`), two clone slots means two children can run at once, and
+#: (`dom0_mem`), two jobs at a time means two children can run at once, and
 #: DRAKVUF, tcpdump, the page cache and the daemon need the rest, so 2 x 3072
-#: leaves about 2 GiB. A host with more slots or less memory lowers it. The
+#: leaves about 2 GiB. Two is what memory admits on this host, whatever
+#: SANDBOXD_MAX_CLONES says: guests have 8192 MiB, and a job holds its memory
+#: until its postprocessing is over. A host that admits more, with smaller
+#: guests or more memory, lowers it. The
 #: cost of a limit that is too low is a job without `cape_results.json`,
 #: with the error in its manifest notes -- never a lost trace.
 POSTPROCESS_MAX_MIB = 3072

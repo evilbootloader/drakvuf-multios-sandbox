@@ -3,7 +3,9 @@
 > **Status: NOT EXECUTED.** Written 2026-11-01, parked at the repository root
 > until its EVIDENCE blocks are filled, then filed as `docs/runbooks/NN-…`
 > (the `runbook` skill). **Every command below is Candidate.** None has run
-> on this project's Dom0.
+> on this project's Dom0. Parts A, B, C and E were rewritten 2026-12-28 for the
+> files a job leaves now, `cape_results.json` and `trace.log.gz`; the code this
+> verifies has been deployed since November, so part A only checks for it.
 
 What this verifies (design: `docs/architecture/analysis-pipeline.md`, "Where
 the sample is dropped, and its command line"):
@@ -35,25 +37,26 @@ sample. One per guest:
 
 ## A. Deploy
 
-There is a migration (`0013_launch_options.sql`), so the platform is deployed
-with `docs/DEVELOPING.md` §5.4: **stop, migrate, start**, in that order. Run
-`--status` first and expect `0013_launch_options.sql` as the only pending
-file. Then:
+Both hosts have had this code since November 2026, migration
+`0013_launch_options.sql` included. To deploy something newer first, follow
+`docs/DEVELOPING.md` §5 and §6. Then check the name both sides use for the
+analysis user:
 
 ```bash
 # PLATFORM DOMU
 grep -n '^ANALYSIS_USERNAME=' /etc/sandbox_platform/api.env || echo "unset: the form shows 'user'"
 ```
 
-`api.env` gains `ANALYSIS_USERNAME` only the next time `make web_sandbox`
-renders it. Until then, add the line by hand with the Makefile's
-`ANALYSIS_VM_USER`, keeping mode 600.
+If it is unset, add the line by hand with the Makefile's `ANALYSIS_VM_USER`,
+keep mode 600, and restart `sandbox-api`. `make web_sandbox` does not add it: it
+keeps an `api.env` that is already there.
 
 ```bash
 # DOM0
-cd /root/drakvuf-multios-sandbox && git pull --ff-only && git log --oneline -1
-grep -n '^ANALYSIS_USERNAME' sandboxd/config.py
+grep -n '^SANDBOXD_ANALYSIS_USERNAME=' /etc/sandboxd/sandboxd.env
 ```
+
+Expect the same name. `sandboxd/config.py` has only the default.
 
 **Parts B–E read each job's results on Dom0**, which `sandboxd` now deletes
 after a successful upload. Set `SANDBOXD_KEEP_RESULTS=1` in
@@ -77,11 +80,17 @@ completes:
 # DOM0 -- J is the job id
 J=<job-id>
 grep -c '"/usr/bin/mkdir"' /var/log/sandboxd/*.log || echo "no mkdir injected"
-zcat /var/lib/sandboxd/results/$J/syscall.log.gz | grep -m1 do_execveat_common
+python3 - /var/lib/sandboxd/results/$J/cape_results.json <<'EOF'
+import json, sys
+for p in json.load(open(sys.argv[1]))["behavior"]["processes"]:
+    print(p["process_id"], p["parent_id"], "launcher" if p.get("launcher") else "-",
+          p["module_path"], "|", p["environ"].get("CommandLine"))
+EOF
 ```
 
-Expect `no mkdir injected`, and the execve's `FileName` under the Desktop
-path that CURRENT-STATE §1.4 gives.
+It prints one line per process of the sample: PID, parent, `launcher` for
+`sandboxd`'s own, the program, its command line. Expect `no mkdir injected`, and
+the sample's program under the Desktop path that CURRENT-STATE §1.4 gives.
 
 ```text
 EVIDENCE B
@@ -104,16 +113,22 @@ the job completes:
 ```bash
 # DOM0
 J=<job-id>
-zcat /var/lib/sandboxd/results/$J/syscall.log.gz | grep -m1 do_execveat_common
+python3 - /var/lib/sandboxd/results/$J/cape_results.json <<'EOF'
+import json, sys
+for p in json.load(open(sys.argv[1]))["behavior"]["processes"]:
+    print(p["process_id"], p["parent_id"], "launcher" if p.get("launcher") else "-",
+          p["module_path"], "|", p["environ"].get("CommandLine"))
+EOF
 grep -h 'injector writefile\|injector mkdir' /var/log/sandboxd/*.log | tail -5
 ```
 
 Expect:
 
-- `FileName` = `/tmp/a b/c/<file>`.
+- The sample's program is `/tmp/a b/c/<file>`.
 - The binary's printed argv shows **five** separate arguments: `--name`,
-  `two words`, `$(id)`, `;`, `x"y`. If the `procmon` output carries argv, use
-  that; otherwise use the screenshot strip or the binary's own output file.
+  `two words`, `$(id)`, `;`, `x"y`. Read it from the screenshot strip or the
+  binary's own output file: the command line above is one string and does not
+  show where one argument ends.
 - The number of `writefile` attempts, which is the measured answer to
   `DROP_DIR_TIMEOUT`.
 
@@ -125,8 +140,10 @@ EVIDENCE C
 
 ## D. Android: a subfolder under `/data/local/tmp`
 
-Choose **android**, subfolder `drop`, arguments `-v 1`. Expect `FileName` =
-`/data/local/tmp/drop/<file>` and two arguments. Then submit any benign APK
+**Not possible on Dom0 as of 2026-12-28**: it has no saved Android state
+(CURRENT-STATE §1.4). When it has one: choose **android**, subfolder `drop`,
+arguments `-v 1`. Expect the sample's program to be
+`/data/local/tmp/drop/<file>`, with two arguments. Then submit any benign APK
 with arguments set: it should complete, and its notes should read "command
 line not passed: an APK is started by its launcher activity".
 
@@ -154,9 +171,16 @@ For each:
 ```bash
 # DOM0
 J=<job-id>
-python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('startup'))" \
-  /var/lib/sandboxd/results/$J/report.json
+python3 - /var/lib/sandboxd/results/$J/cape_results.json <<'EOF'
+import json, sys
+for p in json.load(open(sys.argv[1]))["behavior"]["processes"]:
+    print(p["process_id"], p["parent_id"], "launcher" if p.get("launcher") else "-",
+          p["module_path"], "|", p["environ"].get("CommandLine"))
+EOF
 ```
+
+In the delayed form the sample's parent is the `cmd.exe` marked `launcher`; in
+the direct one there is no such `cmd.exe`.
 
 ```text
 EVIDENCE E

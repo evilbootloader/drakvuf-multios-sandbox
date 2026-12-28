@@ -174,9 +174,12 @@ results/<job_id>/
                        CAPE has processed it
   report.json          the behavioural report the UI      reserved -- written
                        rendered                            until 2026-11-10
-  process_tree.json    from procmon.log (Windows)          reserved
-  ttps.json            capa, ATT&CK/MBC per process        reserved
-  dumps_ttp/…          capa, per memory dump               prefix
+  process_tree.json    from procmon.log (Windows)          reserved -- written
+                                                           until 2026-11-10
+  ttps.json            capa, ATT&CK/MBC per process: now   reserved -- written
+                       capa_summary in cape_results.json   until 2026-11-10
+  dumps_ttp/…          capa, per memory dump               prefix -- written
+                                                           until 2026-11-10
   wireshark_key_file.txt  from tlsmon.log                  reserved
   log_index            per-process offsets into the logs   reserved -- written
                                                            until 2026-11-10
@@ -292,8 +295,8 @@ with their reasons, and when the trace started and ended. It is the first
 document `sandboxd` names in the manifest's `documents`.
 
 **Frames upload after every other artifact.** Sorted by path alone,
-`screenshots/` would come before `syscall.log.gz`, `trace.stderr` and
-`ttps.json`, so the artifact cap or an exhausted collection budget would have
+`screenshots/` would come before `timeline.jsonl.gz`, `trace.log.gz` and
+`trace.stderr`, so the artifact cap or an exhausted collection budget would have
 kept frames and dropped the trace. `stages._collect` orders them last.
 
 **`capture.pcap` may legitimately be zero bytes.** A sample that made no
@@ -310,10 +313,11 @@ is lenient about unknown keys on purpose. These are listed because each one
 exists so that an absence is not read as a finding, and a reader who does not
 know the key will read it that way.
 
-**Status: in the working tree, not committed, not deployed.** No job on the
-deployment has these keys. They were produced by replaying the post-processing
-over five recorded traces; `sample-scope.md` §1 says what that does and does
-not show.
+**Status: in the code since `3cbb3f2` (2026-11-13), and on Dom0 since that
+day**, the later keys since the change that added each. They were checked by
+replaying the post-processing over five recorded traces; `sample-scope.md` §1
+says what that does and does not show, and no report from the deployment has been
+read against this table.
 
 | Key | Meaning | Absent or empty means |
 |---|---|---|

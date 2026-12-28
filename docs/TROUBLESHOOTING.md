@@ -213,6 +213,9 @@ CI's gets failures nobody else can reproduce.
 
 ### `Recv failure: Connection reset by peer` from 8443
 
+> **The 8443 listener was retired 2026-09-15**, and with it client certificates:
+> everything is on 8000. This entry is for a deployment that still has it.
+
 **Symptom.** `curl --cacert ca.crt https://192.168.1.10:8443/healthz` fails with
 `curl: (56) Recv failure: Connection reset by peer`. The service is running and
 the browser listener on 8000 answers fine, so it reads as the worker channel
@@ -245,6 +248,10 @@ against a TLS listener — a different entry in this file.
 recorded as a failure against a listener that was healthy, 2026-09-10.*
 
 ### `ConnectionRefusedError` to `192.168.1.10:8000` from `sandboxd/vnc.py`
+
+> **History.** The API has been one process on the platform's LAN address since
+> 2026-09-15, behind its own login. A refusal today means that `sandbox-api` is
+> down or `SANDBOXD_CONSOLE_API` names another address than `SANDBOXD_API`.
 
 **Symptom.** Every trace logs a stack trace ending
 `ConnectionRefusedError: [Errno 111] Connect call failed ('192.168.1.10', 8000)`
@@ -1943,8 +1950,9 @@ because, from its side, nothing went wrong.
 **Fix.** Match the scheme to the listener rather than guessing:
 
 ```bash
-curl -sS --cacert /etc/sandbox-platform/tls/ca.crt https://127.0.0.1:8000/healthz
-systemctl cat sandbox-api-browser | grep -- --ssl-      # is TLS configured at all?
+# <platform>: its LAN address. The API does not listen on loopback
+curl -sS --cacert /etc/sandbox_platform/tls/ca.crt https://<platform>:8000/healthz
+systemctl cat sandbox-api | grep -- --ssl-      # is TLS configured at all?
 ```
 
 `--cacert` rather than `-k`: it answers the scheme *and* proves the certificate
@@ -2009,6 +2017,9 @@ proves that is the only fault; then install `ca.crt` into `~/.mc/certs/CAs/`
 rather than leaving `--insecure` in a command someone will copy.
 
 ### `curl: (56) OpenSSL SSL_read: … unexpected eof while reading`, exit 56
+
+> **The 8443 listener was retired 2026-09-15**, and with it client certificates:
+> everything is on 8000. This entry is for a deployment that still has it.
 
 **Symptom.** `curl --cacert ca.crt https://<platform>:8443/healthz` fails with an
 unexpected EOF rather than a TLS error.
@@ -2095,6 +2106,9 @@ land on the neighbouring unit. *Cost a round on 2026-08-24.*
 
 ### Restarting one API service left the other running old code
 
+> **There is one API service since 2026-09-15**, `sandbox-api`. Restart that; the
+> rest of this entry is for a deployment that still has two.
+
 **Symptom.** A Python change appears to have no effect for Dom0 while working in
 the browser, or the reverse.
 
@@ -2127,12 +2141,12 @@ migration is not a stopped deployment.
 **Symptom.** A health check fails with a scheme error, suggesting the API is
 misconfigured or down.
 
-**Cause.** The check was pointed at **port 9000, which is MinIO**, not the API —
-and MinIO is TLS here. So the error was about the wrong service *and* the wrong
+**Cause.** The check was pointed at **port 9000, which is the object store**, not
+the API — and the store is TLS here. So the error was about the wrong service *and* the wrong
 scheme.
 
-**Fix.** 8443 is the mTLS listener (`--ssl-cert-reqs 2`), 8000 is the browser
-listener, 9000/9001 are MinIO. Pointing `sandboxd` at 9000 produces a TLS error
+**Fix.** 8000 is the API, for browsers and for Dom0; 9000 is the object store,
+behind nginx. Pointing `sandboxd` at 9000 produces a TLS error
 that reads like a certificate problem rather than a wrong port.
 
 **What it is not:** evidence the API is down.
@@ -4590,9 +4604,9 @@ from there. `platform/tests/test_second_pass.py` fails if platform code names
 
 # The object store — Garage
 
-**Nothing here describes the deployment yet.** It runs MinIO; runbook 18 is the
-migration and has not been executed. Every symptom below was met while
-rehearsing it in the development container on 2026-10-02/04, and is filed here
+**The deployment has run Garage since 2026-10-02.** Every symptom below was met
+while rehearsing the migration (`migrate-object-store-to-garage.md`) in the
+development container on 2026-10-02/04, and is filed here
 because the next person to run `platform/garage/provision.sh` or
 `scripts/dev-services.sh OBJECT_STORE=garage` will meet them too.
 
@@ -4607,7 +4621,7 @@ application is using.
 name collisions included. Running a provisioning step twice is enough.
 
 **Fix.** Decide which id is live by reading the consumer, not the store:
-`grep '^S3_ACCESS_KEY=' /etc/sandbox-platform/api.env`. Delete the other:
+`grep '^S3_ACCESS_KEY=' /etc/sandbox_platform/api.env`. Delete the other:
 
 ```bash
 garage -c /etc/garage.toml key list
@@ -4925,8 +4939,8 @@ step 3.
 ### A capa rule that should obviously match produces nothing
 
 **Symptom.** A sample plainly calls `OpenProcess` / `CreateRemoteThread` /
-`GetTickCount`, `ttps.json` has no matching TTP, and `apimon.log` contains no
-line for that API either. Nothing errored.
+`GetTickCount`, `capa_summary` in `cape_results.json` has no matching rule, and
+`trace.log.gz` has no apimon record of that API either. Nothing errored.
 
 **Three separate causes, and they look identical from the outside.**
 
@@ -4934,7 +4948,7 @@ line for that API either. Nothing errored.
    to hook. Until 2026-09-27, 811 of the API names capa can match were not in
    `sandboxd/data/hooks.txt` at all. Check with
    `grep -c ',<Function>,' sandboxd/data/hooks.txt`, and regenerate per
-   `docs/DEVELOPING.md` 6 if a `flare-capa` bump moved the rules on.
+   `docs/DEVELOPING.md` 6 if the `capa-rules` pin has moved.
 
 2. **The hook names the wrong DLL, and failing to resolve is SILENT.**
    `libusermode/userhook.cpp:370` logs a failed symbol lookup through

@@ -1,23 +1,22 @@
 # Sample scope — what is the sample's, and what is not
 
-> **Status (2026-11-12): implemented and unit-tested in the development
-> container. Not deployed, never run on Dom0, never run against a guest.**
-> The post-processing half was **replayed** over the recorded traces of five
-> jobs; the DRAKVUF half and the analysis clock have been exercised by no
-> trace at all. Every sentence below about what a guest, DRAKVUF or Dom0
+> **Status: committed 2026-11-13 (`3cbb3f2`) and on Dom0 since that day. Jobs
+> have run on it, and what they show has not been checked against this
+> document.** When it was written, on 2026-11-12, the post-processing half had
+> been **replayed** over the recorded traces of five jobs, and the DRAKVUF half
+> and the analysis clock had been exercised by no trace at all. Every sentence
+> below about what a guest, DRAKVUF or Dom0
 > *does* is read from code, and is unverified until the boxes in
 > `docs/checklists/windows.md`, "To confirm on Dom0: the sample-scope work",
 > and `docs/checklists/ubuntu.md`, "To confirm on Dom0: the sample-scope
 > work", are ticked by a transcript.
 >
-> **What is committed and what is not, as of this writing.** `3857c8b`
-> (2026-11-12) carries the first batch of hook removals and pins the drakvuf
-> submodule at `9722578`. Everything else here is in the **working tree
-> only**: `sandboxd/` (clock, launcher, network scope, followed processes,
-> the second batch of `hooks.txt`), the `drakvuf` submodule (38 files changed
-> on top of `9722578`, one new), and the `sandboxd/data/cape-community`
-> submodule (15 signature files on top of `56243c85`). Nothing in this
-> document is a statement about Dom0 — `docs/CURRENT-STATE.md` §1.2 is.
+> **Which commit has what.** `3857c8b` (2026-11-12) carries the first batch of
+> hook removals and pins the drakvuf submodule at `9722578`. `3cbb3f2` carries
+> everything else here: `sandboxd/` (clock, launcher, network scope, followed
+> processes, the second batch of `hooks.txt`), the `drakvuf` submodule at
+> `c660962`, and the `sandboxd/data/cape-community` submodule at `5ca7d20`. What
+> Dom0 runs is `docs/CURRENT-STATE.md` §1.2's to say.
 
 A job's page answers "what did this sample do". Until 2026-11-12 it answered
 "what happened in the guest between the injection and `-t`, in the processes
@@ -97,7 +96,7 @@ Removed with the operator's approval. **Committed in `3857c8b`:**
 | ntdll `RtlAllocateHeap`, `RtlCopyMemory`, `RtlMoveMemory` | only `optional` terms in two capa rules; 70 % of apimon's events on the `SteamSetup.exe` job (the commit's own figure) |
 | the 42 ntdll `Zw*` lines that share an address with an `Nt*` line | DRAKVUF printed one record for the pair, the `Nt` one — the `Zw` line never produced a record of its own |
 
-**In the working tree, uncommitted:**
+**In `3cbb3f2`:**
 
 | Hook | Why |
 |---|---|
@@ -106,7 +105,7 @@ Removed with the operator's approval. **Committed in `3857c8b`:**
 | kernelbase `GetProcessHeap` | its capa rule is `dynamic: unsupported` |
 | `memcmp` in msvcrt and ucrtbase | nothing reads it |
 
-`no-retval` added, same working tree: advapi32 and cryptsp
+`no-retval` added, same commit: advapi32 and cryptsp
 `CryptCreateHash`/`CryptHashData`, advapi32 `CryptGetHashParam`/
 `CryptDestroyHash`, bcrypt `BCryptCreateHash`/`BCryptHashData`/
 `BCryptFinishHash`/`BCryptDestroyHash`. A RAT spent its whole window in key
@@ -114,7 +113,7 @@ derivation, nine hooked calls per round; these are the hooks of that loop.
 Something reads them — `encrypted_ioc` filters on `CryptHashData` — so they
 stay, at one trap each instead of two.
 
-Three more edits ride in the same uncommitted diff, none of them a removal:
+Three more edits are in the same commit, none of them a removal:
 
 - `LdrGetProcedureAddress`, `…Ex` and `…ForCaller` type `ProcedureName` as
   **`pansi_string`**, a new apimon argument type (§7.1). **On a DRAKVUF that
@@ -128,7 +127,7 @@ Three more edits ride in the same uncommitted diff, none of them a removal:
   `kernel32.dll` ones that were already there.
 
 **The file's size, for anyone meeting an older figure:** 1,403 hook lines
-before `3857c8b`, 1,358 at it, **1,352** in the working tree (lines that are
+before `3857c8b`, 1,358 at it, **1,352** at `3cbb3f2` (lines that are
 neither blank nor a comment). `CURRENT-STATE.md` §2b has the superseded
 counts.
 
@@ -761,7 +760,7 @@ The result keys these add are in `result-schema.md` §4.1a.
 ### 7.3 Signatures
 
 In `sandboxd/data/cape-community` (our fork `evilbootloader/community`,
-branch `stable`), uncommitted. `falco-rules.md` covers the Falco rule set, not
+branch `stable`), since `5ca7d20`. `falco-rules.md` covers the Falco rule set, not
 these, so the Linux list lives here.
 
 **New, Linux:**

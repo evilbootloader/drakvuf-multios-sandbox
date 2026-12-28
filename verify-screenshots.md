@@ -3,7 +3,9 @@
 > **Status: NOT EXECUTED.** Written 2026-10-30, parked at the repository root
 > until its EVIDENCE blocks are filled, then filed as `docs/runbooks/NN-…`
 > (the `runbook` skill). **Every command below is Candidate** — none has run
-> on this project's Dom0.
+> on this project's Dom0. Parts A and C were corrected 2026-12-28; the code this
+> verifies has been deployed since November, and jobs have frames
+> (CURRENT-STATE §1.5), but nobody has recorded these checks.
 
 What this verifies, from DRAFT-054's evidence list and the operator's
 2026-10-30 additions:
@@ -31,11 +33,13 @@ platform first, as `docs/DEVELOPING.md` §6 orders it. There is no migration.
 
 ```bash
 # PLATFORM DOMU
-cd /opt/platform/src && sudo -u platform git pull --ff-only && git log --oneline -1
-sudo systemctl restart sandbox-api && systemctl is-active sandbox-api
+cd /opt/platform/src && sudo -u platform git pull origin master --ff-only && sudo -u platform git log --oneline -1 && sudo systemctl restart sandbox-api && systemctl is-active sandbox-api
 ```
 
-Expect `active`.
+Expect the commit you mean to run, then `active`. The remote and the branch are
+named because `make web_sandbox` leaves this checkout detached, where a bare
+`git pull` fails. If the pull brings migrations, use `docs/DEVELOPING.md` §5.4
+instead of this line.
 
 ```bash
 # DOM0
@@ -129,7 +133,7 @@ restart it normally again. Then compare:
 ```bash
 # DOM0
 for J in <job-with-capture> <job-without-capture>; do
-  echo "$J $(zcat /var/lib/sandboxd/results/$J/syscall.log.gz | wc -l) syscalls"
+  echo "$J $(zcat /var/lib/sandboxd/results/$J/trace.log.gz | grep -c '"Plugin": *"syscall"') syscalls"
 done
 ```
 
@@ -219,7 +223,7 @@ Then check the route's refusals:
 
 ```bash
 # PLATFORM DOMU -- J is a Part B job id; <platform-address> is the DomU's LAN address
-# (CURRENT-STATE says .10, the Makefile now .12 -- use whichever it is). Expect 200 image/png, then 404.
+# (CURRENT-STATE 1.3). Expect 200 image/png, then 404.
 curl -sk -o /dev/null -w '%{http_code} %{content_type}\n' -b "sandbox_access=<a session cookie>" \
   "https://<platform-address>:8000/api/v1/jobs/$J/screenshot?name=screenshots%2F000.png"
 curl -sk -o /dev/null -w '%{http_code}\n' -b "sandbox_access=<a session cookie>" \

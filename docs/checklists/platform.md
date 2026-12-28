@@ -19,8 +19,8 @@
 | Current phase | **M7 delivered and running**; M8 (public hardening) partly done, partly open |
 | Job queue technology | **Postgres**, `FOR UPDATE SKIP LOCKED` with head-of-line reservation. Not RQ+Redis — decided 2026-08-21 (DRAFT-041), because the queue and the job records want the same transaction |
 | Web framework | **FastAPI**, server-rendered Jinja2 UI, htmx vendored rather than fetched |
-| Object store | **MinIO**, presigned object-scoped PUT/GET; sample bytes never touch the API's filesystem |
-| Runtime | **Xen PVH DomU** at `192.168.1.10` since 2026-08-28, replacing the unprivileged LXC (CT 102) |
+| Object store | **Garage** since 2026-10-02 (MinIO before), presigned object-scoped PUT/GET; sample bytes never touch the API's filesystem |
+| Runtime | **Xen PVH DomU** since 2026-08-28, at the address in `docs/CURRENT-STATE.md` §1.3, replacing the unprivileged LXC (CT 102) |
 | Licensing gate | **Not a blocker for lab work**, and never was. `docs/architecture/licensing.md` says so in its own header: *"This does not block internal lab automation work happening now."* It gates **commercial/paywalled** use, which is an M8+ question |
 
 ### Status legend
@@ -43,13 +43,15 @@
 - [x] **Multi-OS target selection** — `catalogue.py` refuses to invent a
   package for a target that has never executed, which is why Windows raises
   rather than defaulting to the Linux options.
-- [x] **MinIO bucket layout, policy and presigned access** (#37).
-  `platform/minio/provision.sh` is the single re-appliable copy; step 15 of
-  runbook 08 is superseded by it.
+- [x] **Bucket layout, policy and presigned access** (#37). On Garage
+  `platform/garage/provision.sh` is the single re-appliable copy, and the policy
+  is nginx's (`platform/garage/objects.conf`); on MinIO, until 2026-10-02, it was
+  `platform/minio/provision.sh`.
 - [x] **Minimal UI: upload, status, results** (#38). Server-rendered, autoescape
   on, `| safe` greppable. Artifact ZIP downloads implemented and tested here.
-- [x] **The Dom0 orchestrator** (#41) — `sandboxd/`, claiming over mutual TLS,
-  with host-global admission instead of fixed clone slots.
+- [x] **The Dom0 orchestrator** (#41) — `sandboxd/`, claiming over TLS with
+  a token of its own (mutual TLS as well until 2026-09-15), with host-global
+  admission instead of fixed clone slots.
 - [x] **Live console** — off by default on both ends. Since 2026-10-30 its
   window closes when the trace ends: the clone is destroyed before
   `collecting`, and `enums.CONSOLE_STATES` leaves that state out.
@@ -166,12 +168,13 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
 - [x] **Transport security** (#39) — Cloudflare Tunnel outward, an internal CA
   inward. The CA's signing key lives on the operator's workstation and
   deliberately not on the platform: a platform compromise must not be able to
-  mint worker certificates.
+  mint a certificate that Dom0 believes.
 - [ ] **A way in without Cloudflare** — nginx on the platform's 443 joins the
   UI, the API and the store into one origin, as the tunnel's ingress rules do
   (`automation/web-front.conf`, installed by `make web_sandbox`). Written and
   tested 2026-12-27 against a real nginx, Garage and Chromium in the
-  development container (`platform/tests/test_web_front.py`). **Not deployed**:
+  development container (`platform/tests/test_web_front.py`). **Deployed the same
+  day** (`docs/CURRENT-STATE.md` §1.5), and not checked as this box asks:
   tick it when a sample was submitted at `https://<SANDBOX_WEB>` with the tunnel
   stopped.
 - [ ] **AuthZ / per-user isolation** (#40) — open, and partly landed.
@@ -180,8 +183,10 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   followed on 2026-09-06 — migration 0007, `POST /jobs/{id}/publish` and
   `/unpublish` gated on `owner = %s` rather than on that predicate, and the UI
   control behind an irreversibility warning. `platform/tests/test_tenancy.py`
-  covers both against a second user. **Not deployed and not verified on the
-  deployment**, so this stays unticked.
+  covers both against a second user. **Deployed 2026-09-10** (runbook 16). Its
+  EVIDENCE 12-13 has the operator's answers for two identities, reads and
+  publishing, typed in without a date or pasted output; the event stream and the
+  console socket were not tried there. Left unticked for the operator to judge.
 
   **Decisions 7 and 8 landed 2026-09-07**, both in migration 0008. Objects
   gain a per-user key prefix, `u/<owner>/<3 hex of job id>/`, taken from the
@@ -202,10 +207,8 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   unbounded lag for a reconcile. That decision is why the charge lives in the
   worker routes rather than in a trigger.
 
-  **`owner` is NOT NULL as of 0008**, for traceability. The mTLS listener can
-  therefore no longer submit — `auth.required_identity` refuses it with a 403
-  — which resolves once the CLI routes through the tunnel and carries an
-  Access service token. `visible_to`'s `owner IS NULL` arm is now unreachable
+  **`owner` is NOT NULL as of 0008**, for traceability, so nothing submits
+  without an account: `auth.required_identity` answers 403. `visible_to`'s `owner IS NULL` arm is now unreachable
   and kept deliberately; see the docstring there.
 
   **Decision 3 was deployed 2026-09-06 and REVERSED 2026-09-10.** The browser
@@ -213,14 +216,12 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
   (`platform-domu.md` §E4a). It held for four days, and what ended it was the
   live console: `sandboxd` dials that same listener from Dom0, and loopback is
   not reachable across machines, so every trace logged a
-  `ConnectionRefusedError`. The listener is back on the LAN address and
-  **`REQUIRE_ACCESS_JWT=1` is the whole gate** — the bind was defence in depth
-  behind it.
+  `ConnectionRefusedError`. The listener is back on the LAN address, and
+  **the platform's own login is the whole gate** (`REQUIRE_ACCESS_JWT=1` was,
+  until 2026-09-15).
 
-  Two things that costs, both being the pre-2026-09-06 state rather than new:
-  a lost `access.conf` drop-in is now a config slip on a LAN socket, and the
-  console's worker end on `:8000` has no `--ssl-ca-certs`, so attaching to a
-  running clone over the LAN needs only the bearer token.
+  What that costs: attaching to a running clone's console over the LAN needs
+  only the bearer token, because the listener asks for no client certificate.
 
   **DRAFT-061 delivered its half on 2026-09-15** (runbook 17): that bearer
   token is now per worker, issued by `create_worker.py`, stored as a sha256
@@ -263,7 +264,7 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
 | Gap | Where it is recorded |
 |---|---|
 | **Storage capacity is a shared failure domain.** `platform_data` sits in `vg-root/thinpool` alongside the golden images and every clone snapshot; a full pool stops the analysis lab | `docs/architecture/platform.md`, `docs/CURRENT-STATE.md` §1.1 |
-| **Two uvicorn processes over one app**, so the console relay's in-process registry differs between them — both ends of a session must reach the same listener | `docs/CURRENT-STATE.md` §1.3 |
+| **The console relay's registry is in the API's memory**, so the API has to stay one process: with a second one the two ends of a session could miss each other | `docs/CURRENT-STATE.md` §1.3 |
 | **Direct kernel boot**: a guest `apt upgrade` does not change what Xen boots. The kernel must be re-copied to Dom0 by hand | `platform-domu.md` §F2 |
 | **Job history and artifacts from before 2026-08-28 are gone** — CT 102's backup was encrypted with a key held only on the erased Proxmox host | `platform-domu.md` FINDING E-1 |
 | **`libmagic1t64` is a runtime dependency pip does not install.** `python-magic` is a ctypes wrapper; the LXC template happened to carry libmagic and a debootstrap base does not | `platform-domu.md` FINDING E-4 |
@@ -273,7 +274,7 @@ AES-256, which Windows Explorer, macOS Archive Utility and `unzip` cannot open.
 Never against the deployment — the `conn` fixture truncates the jobs table.
 
 ```bash
-scripts/dev-services.sh                        # Postgres + MinIO, locally
+scripts/dev-services.sh                        # Postgres + an object store, locally
 cd platform && .venv/bin/python -m pytest -q
 ```
 

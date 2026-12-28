@@ -1,6 +1,6 @@
 # DRAKVUF Multi-OS Sandbox — Project Roadmap
 
-> Last updated: 2026-08-29. This roadmap is a living document — update it as
+> Last updated: 2026-08-29, and the Windows status on 2026-12-28. This roadmap is a living document — update it as
 > milestones close, decisions get made, and new gaps are found. It does not
 > replace the per-OS checklists under `docs/checklists/`; those track
 > execution evidence, this tracks direction and sequencing.
@@ -26,10 +26,10 @@ with a web platform in its own PVH DomU alongside. All three OS targets are
   evidenced through the
   platform** — native ELF, and APK install + `am start` (operator, 2026-08-29).
   That closes the last "implemented but never run" item on this track.
-- **Windows** — no execution evidence. The track is open and its design
-  constraints are fixed by issue #6's conformance checklist; DRAFT-034 is its
-  head. `catalogue.py` raises rather than defaulting to the Linux options,
-  deliberately, so nothing invents evidence for it.
+- **Windows** — evidenced end to end with a transcript on 2026-11-04
+  (`docs/runbooks/18-deploy-with-makefile.md` §6b), and in regular use since
+  (`docs/CURRENT-STATE.md` §1.5). What is missing is the per-plugin validation:
+  that a job completes does not say that every plugin produced what it should.
 - **The platform** — M7 delivered and serving; M8 partly open. See
   `docs/checklists/platform.md`.
 
@@ -102,18 +102,15 @@ Phase 2 through the MVP gate is **100% unstarted** — every item is `[ ]`,
 explicitly labelled "Candidate." The Issue log (`AND-001..003`) and Change
 log are placeholder rows.
 
-**Windows** — a current target, with no execution evidence yet. No golden
-VM, no baseline selected, no scripts. What it does have is a fixed design
-contract rather than an open design space: issue #6's conformance checklist
-(C1–C10 in `docs/architecture/analysis-pipeline.md`) already settles
-delivery via `injector -m writefile`, the no-in-guest-collection rule, and
-what a per-guest configuration has to supply. **C1's "create four per-OS
-files" is superseded** — there are no per-OS files since 2026-09-15; a guest
-is a `TargetOs` member plus rows in `sandboxd/guests.py` and
-`sandboxd/stages.py`, and Windows already has skeleton rows with no
-execution evidence behind them. `docs/checklists/windows.md` records the
-requirements. **DRAFT-034 is the track head** and is drafted but not
-published.
+**Windows** — a current target, on an image the Makefile builds
+(`make windows_analysis_vm`, Windows 11 23H2) and traced end to end since
+2026-11-04. Its design contract is issue #6's conformance checklist (C1–C10 in
+`docs/architecture/analysis-pipeline.md`): delivery via `injector -m writefile`,
+the no-in-guest-collection rule, and what a per-guest configuration has to
+supply. **C1's "create four per-OS files" is superseded** — a guest is a
+`TargetOs` member plus rows in `sandboxd/guests.py` and `sandboxd/stages.py`.
+DRAFT-034, the track head, is closed; `docs/checklists/windows.md` lists what
+still wants a transcript.
 
 ## Ecosystem research — what to reuse vs. build
 

@@ -17,7 +17,7 @@ code for those.
 
 ## The problem it solves
 
-Facts about this lab are spread across 30+ documents and 43k lines, much of it
+Facts about this lab are spread across 50+ documents and 51k lines, much of it
 append-only runbook evidence that is accurate *as of its date* and misleading
 now. On 2026-08-27 a review produced four confident, wrong statements, each
 answerable from something already written down:

@@ -1,6 +1,8 @@
 # The object store
 
-Garage, since the migration off MinIO — runbook 18. MinIO's community edition
+Garage, since the migration off MinIO —
+[`migrate-object-store-to-garage.md`](../../migrate-object-store-to-garage.md),
+whose Parts, DECISIONs and FINDINGs this directory cites. MinIO's community edition
 was archived upstream on 2026-04-25 and
 [CVE-2026-97731](https://app.opencve.io/cve/CVE-2026-97731) (CVSS 7.1,
 CWE-347) is unfixed in it: MinIO does not verify that every `x-amz-*` header
@@ -131,7 +133,7 @@ Then `conformance.py`, which takes the API's key and **no owner credential**:
 S3_ACCESS_KEY=GK… S3_SECRET_KEY=… \
   /opt/platform/src/platform/.venv/bin/python \
     /opt/platform/src/platform/garage/conformance.py \
-      --front  https://192.168.1.10:9000 \
+      --front  https://<platform>:9000 \
       --direct http://127.0.0.1:3900 \
       --origin https://sandbox.evilbootloader.com
 ```

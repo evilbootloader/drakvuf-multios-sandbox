@@ -92,7 +92,7 @@ class Settings:
 
     # CA bundle for verifying the store's certificate on the internal link.
     # Garage serves plain HTTP and nginx terminates TLS in front of it, so this
-    # verifies that certificate (runbook 18 Part E). Empty
+    # verifies that certificate (platform/garage/README.md). Empty
     # means system trust, which is right in development and wrong in
     # deployment -- the LAN certificate is signed by the internal CA (#39).
     s3_ca_bundle: str = os.environ.get("S3_CA_BUNDLE", "")

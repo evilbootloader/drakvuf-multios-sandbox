@@ -328,15 +328,16 @@ defect rather than a broken deployment.
 
 `misc/`, not `automation/`: `misc/ubuntu.cfg` (golden `ubuntu`),
 `misc/ubuntu_sandbox.cfg` (`ubuntu_sandbox`), `misc/android.cfg` (golden
-`android`), `misc/android_sandbox.cfg` (`android_sandbox`), `misc/windows.cfg`,
-and `misc/platform.cfg`.
+`android`), `misc/android_sandbox.cfg` (`android_sandbox`), `misc/windows.cfg`.
+**The configs in use are in `misc/xen-vms/`** since the Makefile writes them
+(2026-10-11): the Ubuntu and Windows ones, and `platform.cfg`.
 
 These were renamed from `linux.cfg`/`linux_sandbox.cfg` in issue #1 — those
 names were historical and misleading, since the files define Ubuntu domains and
 not a generic "linux" one. The Dom0 copies were renamed to match on 2026-08-08.
 
 `scripts/gen-xen-configs.py` owns **only** the `cpus =` line in
-`misc/*_sandbox.cfg` and `misc/platform.cfg`, and the assignment lines in
+`misc/*_sandbox.cfg` and `misc/xen-vms/platform.cfg`, and the assignment lines in
 `automation/platform.env`. Every comment in those files is hand-maintained and
 survives a regeneration untouched — which is deliberate, because those comments
 carry the reasoning about `altp2m`, `hap` and `viridian` that a generated file

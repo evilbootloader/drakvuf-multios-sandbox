@@ -22,8 +22,8 @@ It skips unless `S3_FRONT_ENDPOINT` names a front, because
 the deployment's shape needs a certificate and a privileged port. A skipped
 run leaves the absences **unverified**, which is what the skip message says.
 
-    S3_FRONT_ENDPOINT=https://192.168.1.10:9000 \\
-    S3_FRONT_CA=/etc/sandbox-platform/tls/ca.crt \\
+    S3_FRONT_ENDPOINT=https://<platform>:9000 \\
+    S3_FRONT_CA=/etc/sandbox_platform/tls/ca.crt \\
       .venv/bin/python -m pytest -q tests/test_object_front.py
 """
 
@@ -53,7 +53,7 @@ pytestmark = pytest.mark.skipif(
     not FRONT,
     reason="S3_FRONT_ENDPOINT is unset, so the capability front is NOT under "
            "test and `no ListBucket` / `no DeleteObject` are UNVERIFIED. "
-           "Point it at a front (runbook 18 Part E) to assert them.",
+           "Point it at a front (platform/garage/objects.conf) to assert them.",
 )
 
 

@@ -1,6 +1,8 @@
 #!/bin/sh
 #
-# Provision the analysis object store on Garage. Runbook 18, Part D.
+# Provision the analysis object store on Garage:
+# migrate-object-store-to-garage.md, Part D. "Part", "DECISION" and "FINDING"
+# below are that file's.
 #
 # Replaces `platform/minio/provision.sh`, which provisioned MinIO -- archived
 # upstream 2026-04-25 and carrying CVE-2026-97731 unfixed. Same contract: one
@@ -14,7 +16,7 @@
 # implies ListObjects while `write` implies DeleteObject, DeleteObjects and
 # CopyObject (`src/api/s3/router.rs`). The capabilities `api-policy.json`
 # withheld are therefore withheld by the TLS front instead -- see
-# `objects.conf` in runbook 18 Part E, DECISION A2 -- and this script cannot
+# `objects.conf`, Part E, DECISION A2 -- and this script cannot
 # assert them. `conformance.py` does, and this script ends by telling you to
 # run it.
 #
@@ -58,7 +60,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 GARAGE_BIN=${GARAGE_BIN:-garage}
 GARAGE_CONFIG=${GARAGE_CONFIG:-/etc/garage.toml}
 
-# Garage's S3 API, which binds LOOPBACK only (runbook 18 Part C). The two
+# Garage's S3 API, which binds LOOPBACK only (Part C). The two
 # bucket-level controls below are the only S3 calls this script makes, and
 # both are PUTs that the front refuses on purpose -- so they go straight to
 # the store, which is also why this script has to run on the DomU itself.
@@ -155,8 +157,8 @@ config_region=$(awk -F'"' '/^[[:space:]]*s3_region[[:space:]]*=/ { print $2; exi
 # non-final `&&` operand is a subtlety nobody should have to recall here.
 if g status | grep -q 'NO ROLE ASSIGNED'; then
   die "this node has no layout role, so it will accept no writes. Run
-  \`garage layout assign\` and \`garage layout apply\` first -- runbook 18
-  Part C."
+  \`garage layout assign\` and \`garage layout apply\` first --
+  migrate-object-store-to-garage.md, Part C."
 fi
 
 # --- the ephemeral owner key, and its cleanup -----------------------------

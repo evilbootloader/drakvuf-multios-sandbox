@@ -12,7 +12,7 @@ Garage has no policy language. Permissions are per key, per bucket, and `read`
 implies ListObjects while `write` implies DeleteObject, DeleteObjects and
 CopyObject (`src/api/s3/router.rs`). So "GetObject and PutObject, and nothing
 else" is not expressible as a credential here, and it is enforced by the TLS
-front instead -- runbook 18 DECISION A2. That makes it a property of a config
+front instead -- DECISION A2 of migrate-object-store-to-garage.md. That makes it a property of a config
 file on one host rather than of the credential, which is exactly the kind of
 claim that rots quietly. This is the thing that notices.
 
@@ -398,7 +398,7 @@ def main() -> int:
                    default=int(os.environ.get("RETENTION_DAYS", "30")))
     p.add_argument("--ca", default=None,
                    help="CA bundle for the front's certificate "
-                        "(default: /etc/sandbox-platform/tls/ca.crt if it exists)")
+                        "(default: /etc/sandbox_platform/tls/ca.crt if it exists)")
     p.add_argument("--keep-probe", action="store_true",
                    help="leave the probe object behind instead of deleting it")
     args = p.parse_args()
@@ -411,7 +411,7 @@ def main() -> int:
 
     ca = args.ca
     if ca is None and args.front.startswith("https"):
-        default_ca = "/etc/sandbox-platform/tls/ca.crt"
+        default_ca = "/etc/sandbox_platform/tls/ca.crt"
         ca = default_ca if os.path.exists(default_ca) else None
 
     front = client(args.front, access, secret, args.region, ca)

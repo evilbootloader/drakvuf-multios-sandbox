@@ -18,7 +18,7 @@ what you type.
 
 ## 0. Orient — three greps, not a reading pass
 
-`docs/` is 43k lines. Do not read it linearly.
+`docs/` is 51k lines. Do not read it linearly.
 
 ```bash
 # DEV CONTAINER
@@ -110,7 +110,7 @@ scripts/gen-xen-configs.py
 scripts/check-refs.py
 ```
 
-### 2.3 `platform` — needs Postgres and MinIO
+### 2.3 `platform` — needs Postgres and an object store
 
 ```bash
 # DEV CONTAINER
@@ -148,7 +148,7 @@ git config core.hooksPath .githooks
 The development container is not Dom0 and not the DomU. `xl`, `drakvuf`,
 `injector`, `vmi-process-list`, `lvcreate`/`lvremove`/`lvs`/`vgs`, `ovs-vsctl`,
 `iptables` and `nft` are all out of reach, and so is anything touching the real
-Postgres, MinIO or running API. Write those down as steps for the host instead
+Postgres, Garage or running API. Write those down as steps for the host instead
 of approximating them — CI cannot substitute either, and says so in
 `.github/workflows/static-checks.yml`.
 
@@ -202,10 +202,31 @@ anyone who fetched.
 
 ## 5. Deploy — the platform DomU
 
-Checkout `/opt/platform/src`, owned by `platform`; the service reads
-`/etc/sandbox-platform/api.env`; two units have existed historically and
-`sandbox-api-browser` is the one that serves. Confirm against
-`docs/CURRENT-STATE.md` §1.3 before assuming any of that is still true.
+Checkout `/opt/platform/src`, owned by `platform`; one unit, `sandbox-api`,
+which reads `/etc/sandbox_platform/api.env`. The underscore matters:
+`/etc/sandbox-platform/` and the unit `sandbox-api-browser` belonged to an
+earlier platform, are still named in older runbooks, and do not exist on this
+one. Confirm against `docs/CURRENT-STATE.md` §1.3 before assuming any of that is
+still true.
+
+**Two routes, and what the change touches decides which:**
+
+| The change touches | Route |
+|---|---|
+| Only `platform/sandbox_platform/`, `platform/migrations/` or `platform/requirements.txt` | 5.1 to 5.4, by hand |
+| What `make web_sandbox` installs: the `sandbox-api` unit, nginx (`automation/web-front.conf`, `platform/garage/objects.conf`), Garage, the certificates | `make web_sandbox`, on Dom0 |
+
+`make web_sandbox` checks out **Dom0's own `HEAD`** on the platform, detached, so
+that commit has to be pushed first. It then installs the requirements, applies
+the pending migrations and restarts Garage, the API and nginx. Three things it
+leaves to you: it takes no dump (5.4), it does not stop the API before it
+migrates, and it keeps an existing `api.env`, so a new setting still goes in by
+hand (5.3). With no job running, and the dump taken:
+
+```bash
+# DOM0 (Xen), as root. <platform> is the address in CURRENT-STATE.md 1.3
+cd /root/drakvuf-multios-sandbox && ssh root@<platform> 'systemctl stop sandbox-api' ; make web_sandbox
+```
 
 ### 5.1 Fetch, without starting it
 
@@ -213,17 +234,16 @@ Checkout `/opt/platform/src`, owned by `platform`; the service reads
 # PLATFORM DOMU
 cd /opt/platform/src
 sudo -u platform git status --short          # expect empty
-sudo -u platform git branch --show-current
 sudo -u platform git fetch origin
 sudo -u platform git pull origin master --ff-only
-git log --oneline -1
+sudo -u platform git log --oneline -1        # the commit you mean to deploy
 ```
 
-> **Check the branch before the pull.** Runbooks 16 and 17 deployed from a
-> `platform-domu` branch. As of 2026-09-15 `origin` publishes only `master`,
-> and that branch's commits are in it — so a checkout still sitting on
-> `platform-domu` has an upstream that no longer exists and `git pull --ff-only`
-> will not do what it looks like it did. `git checkout master` first if so.
+> **Name the remote and the branch in the pull.** `make web_sandbox` leaves this
+> checkout detached, and there a bare `git pull --ff-only` stops with "You are
+> not currently on a branch" and changes nothing, while the commands after it go
+> on to restart the old code. `git pull origin master --ff-only` moves a detached
+> checkout forward.
 
 ### 5.2 Dependencies, only if `requirements.txt` changed
 
@@ -251,13 +271,13 @@ a line without a hash, and on a shared package the two pin differently.
 
 ### 5.3 Environment, only if the change added settings
 
-Edit `/etc/sandbox-platform/api.env`, then verify with an **anchored** grep —
+Edit `/etc/sandbox_platform/api.env`, then verify with an **anchored** grep —
 an unanchored one also matches a line that was commented out rather than
 deleted, and answers 1 against a file that is correct:
 
 ```bash
 # PLATFORM DOMU
-sudo grep -cE '^NEW_SETTING' /etc/sandbox-platform/api.env
+sudo grep -cE '^NEW_SETTING' /etc/sandbox_platform/api.env
 ```
 
 ### 5.4 Stop, migrate, start — in that order
@@ -300,7 +320,7 @@ sudo -u postgres pg_dump -Fc sandbox_platform \
 ```
 
 That dump is the rollback. Job rows and the `manifest` JSON cannot be rebuilt;
-MinIO objects can be re-fetched, so they are out of scope — but a restore then
+the store's objects are not in it — so a restore
 gives you rows pointing at artifacts the lifecycle rule may since have expired.
 
 ---
@@ -322,31 +342,39 @@ every Ubuntu and ordinary Windows job then has no display and no network, and
 since 2026-12-23 `sandboxd` refuses it (`docs/TROUBLESHOOTING.md`). If a pull is
 refused over another file, check out that file by name.
 
-**`git pull` does not touch submodules**, and since 2026-09-26 this repository
-has one: `drakvuf/`, the engine from our own fork. A pull that moves the pin
-leaves the working tree at the old commit, and a *fresh* checkout leaves
-`drakvuf/` an empty directory — neither says anything, so run this whenever the
-pin moved:
+**`git pull` does not touch submodules**, and this repository has five:
+`drakvuf/`, the engine from our own fork, and four rule sets under
+`sandboxd/data/`. A pull that moves a pin leaves that tree at the old commit and
+says nothing. Look after every pull:
 
 ```bash
-# DOM0 -- Candidate: not yet run there
-cd /root/drakvuf-multios-sandbox
-git submodule sync --recursive
-git submodule update --init --recursive
-git -C drakvuf log --oneline -1
+# DOM0
+cd /root/drakvuf-multios-sandbox && git submodule status    # a leading + : not at its pin
 ```
 
-**`sync` first, since 2026-10-21.** DRAKVUF's own `libvmi` submodule moved from
-upstream `libvmi/libvmi` to `evilbootloader/libvmi`, and an existing checkout
-keeps fetching from the URL it was cloned with — where the pinned commit does
-not exist. `sync` copies the new URL from `.gitmodules`; a fresh clone does not
-need it, and `make sandboxd` runs it either way.
+| Not at its pin | Then |
+|---|---|
+| Only trees under `sandboxd/data/` | `git submodule sync && git submodule update --init` |
+| `drakvuf` | **`make sandboxd`**, which updates the submodules itself and builds the engine |
 
-`--recursive` is required, not tidiness: DRAKVUF carries `xen`, `libvmi`,
-`volatility3` and `dwarf2json` of its own, and without them the tree does not
-build. Budget ~265 MB. **This is not the tree that built the deployed
-binaries** — that is `~/drakvuf`, and `CURRENT-STATE.md` §1.2 keeps the two
-apart. Nothing here is compiled or installed by this step.
+**A moved `drakvuf` pin is not deployed until the engine is built.** The binaries
+in `/usr/local` are built from this submodule, its own `libvmi` included, and
+restarting `sandboxd` alone runs the new Python on the old engine. With
+`sandboxd` stopped and no clone running:
+
+```bash
+# DOM0 (Xen), as root
+cd /root/drakvuf-multios-sandbox && cp -a /etc/sandboxd/sandboxd.env /root/sandboxd.env.before-$(date +%Y%m%d) && make sandboxd 2>&1 | tee /root/make-sandboxd-$(date +%Y%m%d-%H%M).log | tail -40
+ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0*    # dated now
+/usr/local/bin/drakvuf -h 2>&1 | grep -m1 ' v[0-9]'          # v1.1-<the pin's first digits>
+```
+
+libvmi and DRAKVUF are built and installed together because they go together.
+The target does more than build: it rotates this host's worker token, **writes
+`sandboxd.env` again from its template, keeping only the injection PIDs** — any
+other line you added by hand is in the copy taken above — and reinstalls the
+egress responders. What each step prints is in
+`docs/runbooks/18-deploy-with-makefile.md` §5.
 
 Dependencies only if `sandboxd/requirements.txt` changed:
 
@@ -368,43 +396,58 @@ uv pip compile --universal --generate-hashes -c sandboxd/requirements.in \
     platform/requirements.in -o platform/requirements.txt
 ```
 
-**capa's rules are not in the repository** (`.gitignore`), and without them
-`capa_analysis` logs "capa rules directory is empty or non-existant" and
-produces no `ttps.json` — the job still completes. Once per Dom0, and again
-whenever the `flare-capa` pin changes major version, at the tag matching that
-pin (`v9.4.0` for `flare-capa==9.4.0`; a rules tree from another major
-version fails to load with a schema error, not a version message):
+**capa's rules are the submodule `sandboxd/data/capa-rules`**, so the step above
+brings them and nothing is cloned by hand. Without them the job still completes:
+the log says "FLARE CAPA rules missing at …" and `cape_results.json` has no
+capabilities. A tree somewhere else is named in `sandboxd.env`, in the CAPE
+section's own setting:
 
-```bash
-# DOM0 -- Candidate: not yet run there
-cd /root/drakvuf-multios-sandbox
-git clone --depth 1 --branch v9.4.0 https://github.com/mandiant/capa-rules \
-  sandboxd/postprocessing/data/capa-rules
+```
+SANDBOXD_POSTPROCESS_CAPE='{"capa_rules": "/path/to/capa-rules"}'
 ```
 
-The location is `CapaConfigSection.rules_directory`'s default; a different
-one is `SANDBOXD_POSTPROCESS_CAPA='{"rules_directory": "/path"}'` in the
-environment file.
+The rules' tag need not be `flare-capa`'s: `v10.0.0-2` loads under
+`flare-capa==9.4.0` (1,397 rules, 2026-12-28). After moving either pin, check
+that they still load together:
+
+```bash
+# DEV CONTAINER, repository root
+platform/.venv/bin/python -c "import pathlib, capa.loader, capa.rules, capa.rules.cache; print(len(capa.rules.get_rules([pathlib.Path('sandboxd/data/capa-rules')], enable_cache=False).rules))"
+```
+
+A clone that an earlier version of this section put into
+`sandboxd/postprocessing/data/` is read by nothing.
 
 **The same rules drive the hook lists, and that is a DEV CONTAINER step, not a
-Dom0 one.** `sandboxd/data/hooks.txt` and `sandboxd/data/so-hooks-linux.txt`
-are generated from capa's `api:` features, so a `flare-capa` major-version bump
-means new rules and a stale hook list — a capa rule naming an API we do not
-hook can never fire. Re-run it then, and only then; the output is committed:
+Dom0 one.** The generated blocks of `sandboxd/data/hooks.txt` and
+`sandboxd/data/so-hooks-linux.txt` come from capa's `api:` features, so a moved
+`capa-rules` pin means new rules and a stale hook list — a capa rule naming an
+API we do not hook can never fire. Regenerate then, and only then; the output is
+committed.
+
+**Two generators write those blocks, and they are not interchangeable.** The
+block in `hooks.txt` today is `scripts/gen-hook-lists-speakeasy.py`'s, whatever
+its `BEGIN` line says: the header under that line names the Speakeasy, phnt and
+capa-rules revisions, `xwin=enabled`, and 120 hooks retained from the list
+before. `scripts/gen-hook-lists.py`, the older one, would replace it with a block
+that has neither the retained hooks nor the SDK's argument types. The command
+line of the last run is not recorded, so this one is reconstructed from the
+header:
 
 ```bash
-# DEV CONTAINER -- needs three inputs, none of them in the repository
-git clone --depth 1 --branch v9.4.0 https://github.com/mandiant/capa-rules /tmp/capa-rules
-git clone --depth 1 https://github.com/marlersoft/win32json /tmp/win32json
-git clone --depth 1 https://github.com/winsiderss/phnt /tmp/phnt
-platform/.venv/bin/python scripts/gen-hook-lists.py \
-  --rules /tmp/capa-rules --win32json /tmp/win32json --phnt /tmp/phnt
-platform/.venv/bin/python scripts/gen-hook-lists.py ... --report   # what did not resolve
+# DEV CONTAINER -- Candidate: reconstructed, not run. Speakeasy and the xwin
+# splat are not in the repository
+cp sandboxd/data/hooks.txt /tmp/hooks.before
+platform/.venv/bin/python scripts/gen-hook-lists-speakeasy.py \
+  --rules sandboxd/data/capa-rules --speakeasy /tmp/speakeasy --xwin /tmp/xwin \
+  --retain-hooks /tmp/hooks.before --compare-hooks /tmp/hooks.before \
+  --fail-on-hook-loss --report
+git diff --stat sandboxd/data/hooks.txt sandboxd/data/so-hooks-linux.txt
 ```
 
-It is **not** one of the three suite-enforced generators, for that reason. See
-its module docstring for why the DLL names come from Microsoft's metadata and
-what is deliberately left out.
+Neither is one of the three suite-enforced generators, because of those inputs.
+The module docstring of `gen-hook-lists.py` says why the DLL names come from
+Microsoft's metadata and what is deliberately left out.
 
 **After `hooks.txt`, the tables read from capemon.** CAPE's signatures ask for
 an argument under the name capemon logs it under (`StartAddress`), apimon
@@ -445,19 +488,6 @@ number comes back for another file, so drop the old entry when a call returns
 the number, and prefer the name the using call itself has (`HandleName`). And
 a path that is excluded with `r"\\device\\"` (doubled backslashes in a raw
 string) is not excluded.
-
-**vivisect is not a separate install.** The static pass over memory dumps runs
-capa's vivisect backend, and vivisect
-is a core dependency of `flare-capa`, so the `pip install` above brings it
-(1.3.2 with `flare-capa==9.4.0`). The check that the pass has what it imports:
-
-```bash
-# DOM0 -- Candidate: not yet run there
-/root/drakvuf-multios-sandbox/.venv-sandboxd/bin/python -c "import vivisect, viv_utils, capa.features.extractors.viv.extractor; print('ok')"
-```
-
-An `ImportError` there is an incomplete install of `requirements.txt`, not a
-pin to add.
 
 **Restarting `sandboxd` means stopping and re-running it.** There is no systemd
 unit: `systemctl stop sandboxd` and `journalctl -u sandboxd` both report
@@ -590,4 +620,4 @@ Candidate must never appear inside an `EVIDENCE` block.
   not repeat.
 - `docs/workflow-ci.md` — what each CI tier is for, and what the unbuilt ones
   would cover.
-- `platform/README.md` — migrations and local Postgres/MinIO setup in detail.
+- `platform/README.md` — migrations and the local Postgres and object store in detail.

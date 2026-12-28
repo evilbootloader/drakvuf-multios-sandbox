@@ -1,8 +1,8 @@
 # CI / self-hosted runner design
 
-> **Status: draft, open to change.** Reviewed 2026-08-08, not yet
-> implemented — no `.github/workflows/` files exist in this repository
-> yet. This is a design document, not a specification frozen in place;
+> **Status: Level 1 is implemented** — `.github/workflows/static-checks.yml`,
+> on every push to `master` and every pull request. **Levels 2 and 3, the
+> self-hosted runner, are not.** This is a design document, not a specification frozen in place;
 > revise it in place as decisions are validated (or invalidated) on real
 > hardware, rather than letting it silently drift from whatever the actual
 > workflow files end up doing. Written so a future developer can recreate
@@ -192,7 +192,7 @@ fi
 The real coverage at this tier is now the two pytest jobs the workflow
 also runs: `sandboxd` (which needs no infrastructure, and which re-runs
 all three generators and the reference checker) and `platform` (Postgres
-and MinIO as service containers). Those are what actually exercise the
+as a service container, and Garage started by a step). Those are what actually exercise the
 pipeline's logic.
 
 *Superseded: this section used to explain that `dirwatch.c` was not

@@ -8,18 +8,17 @@
 # all. A documented command that fails is worse than an undocumented one,
 # because the failure looks like a defect in the code under test.
 #
-# **Two object stores, selected by `OBJECT_STORE`.** MinIO is the default
-# because MinIO is what the deployment runs today; `OBJECT_STORE=garage` is
-# the store the deployment is migrating TO (runbook 18). Both paths exist
-# because a suite that only ever meets one of them cannot tell you that the
-# code works against either -- and CI runs both for the same reason.
+# **Two object stores, selected by `OBJECT_STORE`.** The deployment has run
+# Garage since 2026-10-02 and CI runs the suite against Garage alone, so
+# `garage` is the one that tells you what they will:
 #
 #     OBJECT_STORE=garage scripts/dev-services.sh
 #
-# **Flip the default to garage in the same change that cuts the deployment
-# over**, and delete the MinIO half once nothing runs it. Until then the
-# summary line names the store that is up, loudly, because a developer who
-# does not know which store answered cannot read a failure.
+# MinIO is still the default here. It was the deployment's store when this was
+# written, and the default was to change with it; it has not, so that a
+# container set up for MinIO keeps working. The summary line names the store
+# that is up, loudly, because a developer who does not know which store
+# answered cannot read a failure.
 #
 # Idempotent by design -- running it when everything is already up changes
 # nothing and prints the same summary, which is what makes it safe to put in
@@ -38,7 +37,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 TEST_DB="sandbox_platform_test"
 
-# minio | garage. See the header for why minio is the default.
+# minio | garage. See the header for which to use.
 OBJECT_STORE="${OBJECT_STORE:-minio}"
 
 MINIO_DATA="${MINIO_DATA:-/tmp/minio-data}"
@@ -122,7 +121,7 @@ elif [ -z "$MINIO_BIN" ]; then
     # the pin in .github/workflows/static-checks.yml -- a developer whose MinIO
     # differs from CI's gets failures nobody can reproduce.
     #
-    # **This is also the whole argument for runbook 18.** The community edition
+    # **This is also the whole argument for Garage.** The community edition
     # was archived on 2026-04-25 and CVE-2026-97731 is unfixed in it, so this
     # pin can never move again. `OBJECT_STORE=garage` is the way out.
     MINIO_REL="RELEASE.2025-09-07T16-13-09Z"
@@ -207,7 +206,7 @@ elif [ -z "$GARAGE_BIN" ]; then
     say "              mkdir -p $GARAGE_DIR && curl -fsSLo $GARAGE_DIR/garage \\"
     say "                https://garagehq.deuxfleurs.fr/_releases/$GARAGE_VERSION/x86_64-unknown-linux-musl/garage"
     say "              chmod +x $GARAGE_DIR/garage"
-    say "              (nothing publishes a checksum beside it -- runbook 18 FINDING C-1)"
+    say "              (nothing publishes a checksum beside it; the Makefile's GARAGE_SHA256 is v2.4.1's)"
 else
     mkdir -p "$GARAGE_DIR/meta" "$GARAGE_DIR/data"
     # Rewritten every run: the rpc_secret is throwaway, and a config left from

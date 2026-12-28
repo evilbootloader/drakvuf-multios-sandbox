@@ -110,9 +110,9 @@ private/*
 
 samples/*
 
-# capa's rules, a checkout of github.com/mandiant/capa-rules at the tag that
-# matches the flare-capa pin in sandboxd/requirements.txt (~1,000 YAML files).
-# Cloned onto Dom0 by the step in docs/DEVELOPING.md 6, never committed.
+# Where capa's rules were cloned by hand until they became the submodule
+# sandboxd/data/capa-rules. Nothing reads this directory; Dom0's checkout still
+# has one (2026-12-28), and without this line it would show as untracked there.
 sandboxd/postprocessing/data/
 # FLIRT sets: Hex-Rays' (ida/flirt/, scripts/install-ida-flirt.py), and any
 # made from toolchains' libraries (scripts/fetch-flirt-sets.py): data

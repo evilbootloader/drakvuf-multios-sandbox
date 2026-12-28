@@ -1,19 +1,23 @@
 # Analysis platform architecture — web tier, job store, and Dom0
 
-**Status: design record, 2026-08-21. Nothing in this document has been
-built or executed.** It is the third architecture concern alongside
-`analysis-pipeline.md` and `networking.md`, not a section of either, and it
-discharges DRAFT-040 PLAN step 5.
+**Status: the design record of 2026-08-21, of a platform that has been built and
+runs.** It is the third architecture concern alongside `analysis-pipeline.md`
+and `networking.md`, not a section of either, and it discharges DRAFT-040 PLAN
+step 5.
 
-Every command, endpoint, schema and bucket key below is **Candidate** in the
-sense `docs/checklists/` uses the word. Treat none of it as proven.
+Read it for why the platform has its shape. It was corrected in place where the
+building changed something, each time with a date, and a section still marked
+**Candidate** is the design's own sketch: the code in `platform/` is what the API
+and the schema are, and `docs/CURRENT-STATE.md` §1.3 is what runs. The object
+store was MinIO when this was written and has been **Garage** since 2026-10-02;
+where the difference matters, the text says so.
 
 **Decided by the maintainer on 2026-08-21**, in the session that produced
 this document:
 
 | Question | Decision | Was |
 |---|---|---|
-| Object storage | **MinIO on the platform server** | DRAFT-040 D5, no recommendation |
+| Object storage | **MinIO on the platform server** (Garage since 2026-10-02) | DRAFT-040 D5, no recommendation |
 | Job state and queue | **Postgres for both**, Redis deferred | DRAFT-040 D1, "move off the filesystem" |
 | Transport | **Dom0 polls an HTTPS API** | DRAFT-040 D4, "Dom0 dials out" |
 | Orchestrator language | **Python** | DRAFT-010, open |
@@ -72,7 +76,7 @@ make them.
 > do not.** Proxmox was erased in the bare-metal migration
 > (`docs/runbooks/12-baremetal-trial.md` §A1b), and with it went the L0 that
 > could host a sibling container. The platform was rebuilt as a PVH domain,
-> `misc/platform.cfg`, argued in full at `platform-domu.md` §A1.
+> `misc/xen-vms/platform.cfg`, argued in full at `platform-domu.md` §A1.
 >
 > Three things change, and the third is the one that bites:
 >
@@ -328,8 +332,6 @@ Bucket layout:
 
 ```text
 samples/<job_id>/<submitted filename>
-results/<job_id>/<plugin>.log          the trace, split per DRAKVUF plugin
-results/<job_id>/parse_errors.log
 results/<job_id>/trace.stderr
 results/<job_id>/preconfig.log
 results/<job_id>/capture.pcap
@@ -338,8 +340,6 @@ results/<job_id>/cape_results.json     postprocessing (CAPE); what the job page 
 results/<job_id>/calls.jsonl.gz        the sample's calls, parsed, read a member at a time
 results/<job_id>/calls_index.json      where each process's calls are in calls.jsonl.gz
 results/<job_id>/trace.log.gz          the raw stream, once processed
-results/<job_id>/process_tree.json     postprocessing, Windows
-results/<job_id>/ttps.json             postprocessing, Windows
 results/<job_id>/dumps.zip             memdump output, packed -- or dumps/… raw
 results/<job_id>/extracted/…
 results/<job_id>/screenshots/NNN.png    the guest's screen, one per 2 s tick (DRAFT-054)
@@ -347,8 +347,11 @@ results/<job_id>/screenshots.json      when each frame was taken, and why any is
 results/<job_id>/manifest.json
 ```
 
-There is no `trace.log` in the bucket: it is split before upload
-(`result-schema.md` §4.1, amended 2026-09-19).
+There is no `trace.log` in the bucket: it is uploaded compressed, as
+`trace.log.gz`, once it has been processed (`result-schema.md` §4.1). Jobs from
+before 2026-11-10 have the trace split into one log per plugin instead, and
+`report.json`, `process_tree.json` and `ttps.json`, which nothing writes now:
+the process tree and capa's findings are in `cape_results.json`.
 
 The reserved names, which prefix holds sample-chosen leaf names, and the
 envelope every `<capability>.json` shares are specified in
@@ -457,7 +460,7 @@ unimplemented. Here it is one row.
 
 **One scoped API token**, valid only for `/api/v1/worker/*`.
 
-**No MinIO credentials, ever.** Every object access is a presigned URL scoped
+**No credentials of the object store, ever.** Every object access is a presigned URL scoped
 to a single key with a short TTL, issued by the API for a job Dom0 currently
 holds a lease on. A sample that escapes into Dom0 therefore cannot enumerate
 the bucket, read another job's artifacts, or reach the job history.
@@ -469,15 +472,30 @@ currently leasing.
 
 ### What the API holds — and what it deliberately cannot do (#37)
 
-One MinIO service account, `GetObject` and `PutObject` on `analysis/*`. The
-policy is tracked at `platform/minio/api-policy.json` and applied by
-`platform/minio/provision.sh`; both absences below are asserted by
-`platform/tests/test_objects.py` rather than read off the file.
+**One key of the object store, and it can do more than the API needs.** Garage
+has no policy language: a key that may read a bucket may list it, and one that
+may write to it may delete and copy its objects. What keeps the API's key to
+fetching and uploading is nginx in front of the store
+(`platform/garage/objects.conf`), which refuses the other requests before any
+signature is looked at.
 
-| Absent | What that costs an attacker who takes the API |
-|---|---|
-| `s3:ListBucket` | Cannot enumerate a store of live malware. It also keeps anonymous misses answering 403 rather than 404 — with `ListBucket` granted, S3 turns "no such key" into a 404 and unauthenticated requests become an existence oracle over submitted filenames |
-| `s3:DeleteObject` | Cannot destroy evidence. Retention is done by MinIO's own lifecycle rule, so this capability buys nothing operationally |
+| Request | Through the front, from the network | On the platform itself, at Garage's loopback port |
+|---|---|---|
+| List the bucket | refused | **allowed** |
+| Delete an object | refused | **allowed** |
+| Copy an object | refused | **allowed** |
+| Change the bucket's CORS or lifecycle | refused | refused: the key is not the owner's |
+
+**So whoever takes the platform has the bucket**: they can enumerate the live
+malware in it and destroy every result. From the network, a leaked presigned URL
+or the key itself does neither. The measurement, and what closing the gap would
+take, is FINDING D-2 in `platform/garage/README.md`;
+`platform/garage/conformance.py` asserts the front's half at the end of every
+`make web_sandbox`, and `platform/tests/test_object_front.py` in CI.
+
+Until 2026-10-02 the store was MinIO, whose policy for the service account
+(`platform/minio/api-policy.json`) withheld `s3:ListBucket` and `s3:DeleteObject`
+from the credential itself, and a platform compromise could do neither.
 
 **Retention is decided, provisionally: 30 days, lifecycle expiry over the whole
 bucket.** Not object-lock retention, which is the opposite — it *prevents*
@@ -491,7 +509,7 @@ carry third-party traffic and memdumps carry whatever was in guest memory.
 
 **A job row outlives its objects**, and the API knows it: past the window
 `GET /jobs/{id}` returns `artifacts_expired` and mints no URLs, rather than
-handing out download links for objects MinIO removed. The manifest still lists
+handing out download links for objects the store removed. The manifest still lists
 what the run produced, so "collected a trace, and it is gone" stays
 distinguishable from "collected nothing".
 
@@ -572,17 +590,17 @@ all are live inside a double-quoted guest shell word. Two consequences:
 >   memory image, or simply mount `/dev/vg-root/platform` and
 >   `/dev/vg-root/platform_data`. Both are LVs in Dom0's own volume group.
 > - **So the "Dom0 → platform" row below is no longer a containment
->   boundary.** The scoped token over mTLS is still worth having — it is what
+>   boundary.** The scoped token is still worth having — it is what
 >   limits a compromise of the `sandboxd` *process* short of root — but it
 >   does not survive Dom0 root, and it must not be cited as though it does.
 > - **The "Dom0 → L0" row describes a boundary that no longer exists.** There
 >   is nothing beneath Dom0 to escape into. A Dom0 compromise is a bare-metal
 >   compromise of the whole lab, immediately.
-> - **The one thing that still holds is the CA.** Runbook 08 step 16 put the
->   signing key on the operator's workstation and deliberately not on the
->   platform. That decision was made for a different reason and pays off here:
->   it is the only secret in this system that a full host compromise does not
->   reach.
+> - **The one thing that still holds is the CA.** Its signing key is on neither
+>   machine: `make web_sandbox` destroys it on the platform once the
+>   certificates are issued, and the copy of this deployment's is on the
+>   operator's workstation (`tls/README.md`, Custody). It is the only secret in
+>   this system that a full host compromise does not reach.
 >
 > **What this does not mean.** The design is not broken — a sandbox host with
 > hypervisor privileges over its own control plane is a normal shape, and the
@@ -594,26 +612,28 @@ all are live inside a double-quoted guest shell word. Two consequences:
 | Boundary | Holds | If it falls |
 |---|---|---|
 | L2 clone → Dom0 | Xen guest isolation, altp2m, per-VLAN network isolation | **Attacker gets the whole lab.** Dom0 is the metal, and the platform is its guest |
-| Dom0 → platform | **Nothing, against Dom0 root.** Dom0 is the platform's hypervisor and owns its disks | Job history, artifacts, the MinIO service account, the API's TLS key |
-| `sandboxd` → platform | Scoped worker token over mTLS — least privilege, **not containment** | A compromise of the daemon short of root can update job state and upload artifacts; it cannot read the DB or enumerate MinIO |
-| Platform → CA | **The signing key is not on this machine** | Nothing: a full host compromise cannot mint worker certificates |
+| Dom0 → platform | **Nothing, against Dom0 root.** Dom0 is the platform's hypervisor and owns its disks | Job history, artifacts, the object store's key, the API's TLS key |
+| `sandboxd` → platform | The host's worker token, over TLS that authenticates the platform only (mutual TLS until 2026-09-15) — least privilege, **not containment**, and the one factor on the LAN | A compromise of the daemon short of root, or anyone on the LAN with the token, can update job state and upload artifacts; it cannot read the DB or enumerate the store |
+| Platform → CA | **The signing key is not on this machine** | Nothing: a full host compromise cannot mint a certificate that Dom0 or a browser would believe |
 | Browser → API | The platform's own sessions since 2026-09-15 (Cloudflare Access, JWT `iss` + `aud` verified, before), through nginx on 443 or the tunnel | Ordinary web auth surface |
-| Browser user → another browser user | **One SQL predicate**, `auth.visible_to`, in the WHERE clause of every browser read (#40) | One user reads, cancels and streams another's analyses, samples and extracted payloads included. **Not yet deployed** — see the caveat below |
+| Browser user → another browser user | **One SQL predicate**, `auth.visible_to`, in the WHERE clause of every browser read (#40) | One user reads, cancels and streams another's analyses, samples and extracted payloads included. Deployed 2026-09-10 — see below |
 | Platform → internet | Outward only with the Cloudflare Tunnel; TCP 443 inward where the operator forwards it instead (`automation/web-front.conf`) | M8 |
 
-**The browser-to-browser row is code, not yet a deployed property**
-(2026-09-05, still true 2026-09-07). The scope predicate and its tests are in
-the repository; nothing has been deployed or verified against the running
-platform. Until that happens the operating constraint is the one it exists to
-remove: **Cloudflare Access must admit only people who may see everything.**
+**The browser-to-browser row has been on the deployment since 2026-09-10**
+(runbook 16, migrations 0007 and 0008). EVIDENCE 12-13 there has the operator's
+answers for two identities: the other's job is a 404, before publication and
+after it is withdrawn. They are typed in, without a date or pasted output, and
+they are about HTTP reads and publishing; the event stream and the console socket
+rest on `platform/tests/test_tenancy.py`.
 
-The three gaps listed here on 2026-09-05 have since closed in the repository,
+The three gaps listed here on 2026-09-05 have since closed,
 and are recorded because the shape of each answer matters:
 
-- **Browser routes bind loopback** — decision 3, **deployed and verified
-  2026-09-06** (`platform-domu.md` §E4a). It closes the LAN path, not every
-  path: both listeners still serve one ASGI app, so a client-certificate
-  holder reaches the browser routes on 8443. Splitting the app is deferred.
+- **Browser routes bound loopback** — decision 3, deployed 2026-09-06
+  (`platform-domu.md` §E4a) and **reversed 2026-09-10**, because the console dials
+  the same listener from Dom0. The browser routes are on the LAN address, and
+  the platform's own sessions are the gate. The mutual-TLS listener that also
+  served them went on 2026-09-15.
 - **Publishing exists** — 2026-09-06, migration 0007. Owner-only, after the
   fact, and gated on `owner = %s` rather than on `visible_to`, which is
   reflexive: once a job is public every caller is inside that predicate, so a
@@ -849,13 +869,14 @@ implementation issue:
    uplink, with **mTLS** between `sandboxd` and the API so both ends are
    pinned. Because they share a host, the Proxmox firewall is what makes
    "Dom0 reaches the API and nothing else" true; it is not true by topology.~~
-   **Rewritten 2026-08-28.** The platform is a **DomU on Dom0**, reachable at
-   `192.168.1.10` over `xenbr0`, with mTLS between `sandboxd` and the API. The
-   mTLS survives and is still the right mechanism. What does not survive is the
-   Proxmox firewall as the enforcement layer — see the trust-boundary revision
-   above. If the platform ever moves to separate hardware this needs WireGuard
-   rather than bare TLS, and that move is now the *remedy* for the inverted
-   boundary rather than a hypothetical.
+   **Rewritten 2026-08-28, and again 2026-12-28.** The platform is a **DomU on
+   Dom0**, reachable on the LAN over `xenbr0`. `sandboxd` verifies its
+   certificate and presents its own token; the client certificate it presented
+   too was dropped on 2026-09-15. The Proxmox firewall did not survive as the
+   enforcement layer — see the trust-boundary revision above. If the platform
+   ever moves to separate hardware this needs WireGuard rather than bare TLS, and
+   that move is now the *remedy* for the inverted boundary rather than a
+   hypothetical.
 2. **Does `/malware_incoming/<os>` survive as an operator submission route?**
    Recommended: keep it, but as a thin local adapter that calls the same API
    over localhost, so there is exactly one queue and one order — not a second

@@ -1068,8 +1068,8 @@ class Analysis:
                 f"no injection PID configured for {os_.value}: it is a "
                 f"property of that guest's saved memory image, and re-saving "
                 f"the template almost certainly changes it. Re-derive it from "
-                f"the new .bak and set it in StageConfig.injection_pids -- "
-                f"see the anchor note there."
+                f"the new .bak and set SANDBOXD_INJECTION_PID_{os_.name} in "
+                f"/etc/sandboxd/sandboxd.env -- see state/README.md."
             )
 
         return Job(

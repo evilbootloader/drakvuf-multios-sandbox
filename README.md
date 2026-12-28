@@ -13,7 +13,8 @@ Xen Dom0 on bare metal + DRAKVUF/LibVMI
 A sample is analysed under DRAKVUF inside a disposable clone of the guest for
 its target OS, and the clone is destroyed afterwards. **There is one way in:**
 a sample is uploaded through the web UI, queued in Postgres, and claimed by
-`sandboxd` on Dom0 over mutual TLS.
+`sandboxd` on Dom0, over TLS that authenticates the platform, with a token that
+authenticates Dom0.
 
 ## Installing the lab
 
@@ -105,6 +106,10 @@ make web_vm                            # the platform DomU from nothing. Asks fo
 make web_sandbox                       # Postgres, migrations, Garage, TLS, the API, nginx. Re-runnable: keeps what exists.
                                        # It checks out THIS checkout's HEAD on the DomU from GitHub, so that commit must be pushed
 make sandboxd                          # libvmi + DRAKVUF, tor + FakeNet-NG, Dom0's certificates, the daemon's venv and env file. Re-runnable
+
+# Optional: names for the library functions of statically linked samples. Hex-Rays' signature bundle, downloaded
+# from their portal by hand; without it a stripped static sample is hooked by its Go table or not at all
+make signature_sets IDA_SIGNATURES=<signatures-bundles-<version>.zip>
 
 make gen_firmware_vms
 
@@ -343,8 +348,10 @@ because there is no safe default for how much memory a Dom0 may hand to clones.
 `docs/CURRENT-STATE.md` §1.2 has the exact invocation.
 
 Host configuration lives in `sandboxd/config.py`, which is the source of truth;
-`scripts/gen-xen-configs.py` pushes its values into `automation/platform.env`
-and `misc/*.cfg`, which cannot import Python.
+`scripts/gen-xen-configs.py` pushes its values into `automation/platform.env`,
+`misc/*_sandbox.cfg` and `misc/xen-vms/platform.cfg`, which cannot import Python.
+The clones are not pinned by it: they are restored with the configs in
+`misc/xen-vms/`, which have no `cpus` line.
 
 A fresh checkout also needs a LibVMI profile in `profiles/` and a saved
 guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
@@ -380,6 +387,10 @@ guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
   sandbox away under DRAKVUF, and which Xen build hides it best. Run from a
   second machine, because they reboot Dom0. See below, and
   `evasion-tests/README.md`.
+- `injection-tests/` — small programs that run code in a process they did not
+  start, one technique each, and the scripts that run them in clones on Dom0 and
+  print what the report followed. For after a change to `trace_split.py`, the
+  plugins that feed it or an injection signature. `injection-tests/README.md`.
 - `scripts/` — repository tooling: the suite-enforced generators
   (`gen-current-state.py`, `gen-doc-index.py`, `gen-xen-configs.py`),
   `check-refs.py`, `check-secrets.sh`, `xen-identity.py` (the guests'
@@ -432,7 +443,7 @@ shellcheck SCRIPT
 make -n TARGET       # the Makefile: expands a recipe without running it
 
 platform/.venv/bin/python -m pytest sandboxd/tests -q   # sandboxd; needs no infrastructure
-scripts/dev-services.sh                                  # bring up Postgres + MinIO locally
+scripts/dev-services.sh                                  # bring up Postgres + an object store locally
 cd platform && .venv/bin/python -m pytest -q             # platform; needs both
 ```
 

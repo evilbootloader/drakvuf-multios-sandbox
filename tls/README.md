@@ -10,21 +10,34 @@ the platform, and for the browser's way in on 443 unless you bring your own.
 | Browser → web front on 443 (UI, API and store) | This CA's `sandbox_web`, so the browser has to import `ca.crt`; or the operator's own certificate (README, "Reaching it from a browser") |
 | Browser → Cloudflare Tunnel, where there is one | Cloudflare's certificate — **not this CA** |
 | Web front, tunnel → API and store, on the platform itself | **This CA. Server cert** |
-| **Dom0 → API** | **This CA. mTLS: server cert + client cert + bearer token** |
-| **Dom0 → MinIO** | **This CA. Server cert + presigned URL** |
+| **Dom0 → API** | **This CA. Server cert, and the host's bearer token. No client certificate** |
+| **Dom0 → object store** | **This CA. Server cert + presigned URL** |
 | API → Postgres | Unix socket, peer auth — no TLS, no network hop |
 
-Three certificates: `api`, `minio`, and one client certificate per analysis
-host.
+Three certificates, all of them server certificates, issued by
+`make web_sandbox`:
+
+| Name | Used by |
+|---|---|
+| `sandbox_web` | the API on 8000, and nginx's front on 443 unless you bring your own |
+| `s3bucket_web` | nginx in front of the object store on 9000, and the installers' mirror on 9100 |
+| `dom0-lab` | nothing. `make sandboxd` copies it to Dom0, and `SANDBOXD_CLIENT_CERT` names it |
+
+**The worker channel is one factor on the LAN**, since 2026-09-15 (runbook 17
+step 11): the token. Until then a second listener on 8443 asked Dom0 for a client
+certificate as well. The API on 8000 asks for none, so whoever holds a host's
+token can use the channel from anywhere on the LAN; `create_worker.py --rotate`
+is what takes it away from them.
 
 ## The rule that matters
 
 **The CA root key never goes on the platform container, or on Dom0.**
 
 A CA mints identities. An attacker holding this key can issue themselves a
-client certificate indistinguishable from Dom0's and walk into the worker
-channel — turning a credential theft into an identity forgery, and growing
-the blast radius of a platform compromise from "the credentials that host
+server certificate for the platform's name, which Dom0 and every browser that
+imported `ca.crt` believe: Dom0 then hands its worker token to them, and a user
+their password. That turns a credential theft into an identity forgery, and
+grows the blast radius of a platform compromise from "the credentials that host
 holds" to "any identity in the system, including ones not yet issued".
 
 Kept off those hosts, a compromise gets the certificates already there and
@@ -63,12 +76,15 @@ committed either.
 ```bash
 ./issue-cert.sh init                              # once, ever
 
-./issue-cert.sh server api   192.168.1.10 platform.lan
-./issue-cert.sh server minio 192.168.1.10 platform.lan
-./issue-cert.sh client dom0-lab
+# <name>: what browsers use, SANDBOX_WEB. <address>: the platform's, VMADDR
+./issue-cert.sh server sandbox_web  <name> <address>
+./issue-cert.sh server s3bucket_web <name> <address>
 
-./issue-cert.sh verify api
+./issue-cert.sh verify sandbox_web
 ```
+
+`./issue-cert.sh client <host>` still issues a client certificate, for a listener
+that asks for one. None does today.
 
 Server certificates always gain `127.0.0.1` and `localhost` on top of the
 SANs given, because `cloudflared` reaches its origins over loopback and the web
@@ -86,12 +102,11 @@ verification altogether.
 valid for both roles could authenticate *to* the service it also identifies.
 Asserted by `platform/tests/test_tls.py`.
 
-**The client certificate's CN is decoration.** It carries the worker id so a
-human can tell the files apart. Nothing authorises against it: the bearer
-token says what a caller may do, and `lease_owner` bounds which jobs it may
-touch. mTLS here is a transport gate, not an identity source — do not
-"simplify" later by deriving worker identity from the subject without
-redesigning the authorisation that depends on it.
+**A client certificate's CN would be decoration.** If a listener ever asks for
+one again, it is a transport gate and not an identity source: the bearer token
+says what a caller may do, and `lease_owner` bounds which jobs it may touch. Do
+not derive worker identity from the subject without redesigning the
+authorisation that depends on it.
 
 **825 days for leaf certificates.** The ceiling public CAs enforce, adopted
 here so the habit matches the constraint you would hit anywhere else. Longer
@@ -111,9 +126,11 @@ Manual issuance and no monitoring means the failure mode is the platform
 stopping on a date nobody wrote down. `verify` prints `notAfter`; record it
 somewhere it will be read.
 
+Read from the platform on 2026-12-28:
+
 ```
-CA         expires  ____________________
-api        expires  ____________________
-minio      expires  ____________________
-dom0-lab   expires  ____________________
+CA             expires  2036-10-30
+sandbox_web    expires  2029-02-04
+s3bucket_web   expires  2029-02-04
+dom0-lab       expires  2029-02-04
 ```

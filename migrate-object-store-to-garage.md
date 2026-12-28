@@ -20,7 +20,9 @@
 > are still empty.
 >
 > **Parked at the repository root**, and it belongs at
-> `docs/runbooks/18-migrate-object-store-to-garage.md`.
+> `docs/runbooks/NN-migrate-object-store-to-garage.md`. The number is open: 18,
+> which this file and some comments used for it, went to
+> `18-deploy-with-makefile.md`.
 > `scripts/gen-current-state.py` counts `docs.rglob("*.md")` off the filesystem,
 > so a new `.md` under `docs/` fails `sandboxd/tests/test_current_state.py`
 > while it is still untracked. Move and rename at commit time, then regenerate.

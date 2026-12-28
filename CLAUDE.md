@@ -4,7 +4,7 @@ Automation for a DRAKVUF malware-analysis laboratory.
 
 ```
 Dom0: Xen on bare metal + DRAKVUF  →  guests: Ubuntu / BlissOS / Windows
-                                   →  platform: a PVH DomU (Postgres, MinIO, API)
+                                   →  platform: a PVH DomU (Postgres, Garage, API)
 ```
 
 **Two layers, not three.** Proxmox was erased on 2026-08-28 and Xen boots the
@@ -15,11 +15,12 @@ invalidated.
 A watcher sees a sample, launches a disposable clone of the right OS, traces it
 under DRAKVUF, collects artifacts, destroys the clone.
 
-**All three OS targets are current.** Ubuntu is evidenced end to end; Android
-has an evidenced native-ELF path; Windows ran end to end once, operator-
-confirmed for 2026-09-05, with **no runbook and no per-plugin validation
-behind it** — the weakest of the three, and the one to re-confirm rather than
-assert. Fix shared code once for three OS families, not for Ubuntu and then
+**All three OS targets are current.** Ubuntu and Windows are evidenced end to end
+with a transcript (runbook 18, 2026-11-04) and in regular use; Windows still has
+**no per-plugin validation behind it**, so a completed job does not say that
+every plugin produced what it should. Android ran both sample kinds in August
+and **cannot run on Dom0 today**: its saved state and profile are not there
+(`docs/CURRENT-STATE.md` §1.4). Fix shared code once for three OS families, not for Ubuntu and then
 twice more by rediscovery.
 
 ---
@@ -56,7 +57,7 @@ Its derived half is generated: `scripts/gen-current-state.py`, enforced by
 | Full contribution lifecycle | `CONTRIBUTING.md` |
 | **Making a change, end to end** | **`docs/DEVELOPING.md`** — the commands, in order, from edit to deployed on both hosts |
 
-**`docs/` is 43k lines across 30 documents**, and the four largest are over
+**`docs/` is 51k lines across 51 documents**, and 18 of them are over
 1,000 lines each. `docs/INDEX.md` exists so that finding the right section costs
 one grep instead of reading a 3,000-line checklist or guessing at keywords.
 
@@ -66,10 +67,10 @@ one grep instead of reading a 3,000-line checklist or guessing at keywords.
 |---|---|
 | `automation/` | **not the pipeline** — host provisioning and deployment assets: `network-setup.sh` (run by `sandboxd` at every daemon start), host-global `platform.env`, the egress configs, and the Xen patch and GRUB config `make xen` installs. The shell/C pipeline that lived here was deleted 2026-09-15 |
 | `sandboxd/` | **the pipeline**, and the Dom0 orchestrator: clone, preconfig, trace, collect, destroy. Python, with its own tests |
-| `misc/` | **the Xen guest `.cfg` files** — golden, `_sandbox` templates, and `platform.cfg`. Not in `automation/` |
-| `platform/` | the FastAPI service, migrations, MinIO provisioning, UI, tests |
+| `misc/` | **the Xen guest `.cfg` files**. The ones in use are in `misc/xen-vms/`: golden, `_sandbox` templates, and `platform.cfg`. `misc/*.cfg` is an older set. Not in `automation/` |
+| `platform/` | the FastAPI service, migrations, Garage provisioning, UI, tests |
 | `scripts/` | repository tooling: the three **suite-enforced** generators (`gen-current-state.py`, `gen-doc-index.py`, `gen-xen-configs.py`), `check-refs.py`, `dev-services.sh`, and `gen-hook-lists.py` — which is **not** in that set, because its inputs (capa-rules, win32metadata, phnt) are not in the repository. Its output is committed and `sandboxd/tests` pins invariants of it instead |
-| `drakvuf/` | **a git submodule, and not our code** — the DRAKVUF engine from our own fork `evilbootloader/drakvuf`, added 2026-09-26 for when we patch it. Recursive: its own `xen`, `libvmi`, `volatility3` and `dwarf2json` submodules are initialised too, so the tree can build. **A fresh checkout needs `git submodule update --init --recursive` or this is an empty directory.** Not the same tree as Dom0's `~/drakvuf`, which built the deployed binaries — `docs/CURRENT-STATE.md` §1.2 keeps them apart |
+| `drakvuf/` | **a git submodule, and not our code** — the DRAKVUF engine from our own fork `evilbootloader/drakvuf`, added 2026-09-26 for when we patch it. Recursive: its own `xen`, `libvmi`, `volatility3` and `dwarf2json` submodules are initialised too, so the tree can build. **A fresh checkout needs `git submodule update --init --recursive` or this is an empty directory.** **Dom0's binaries are built from this submodule** in its own checkout, by `make sandboxd`, so a moved pin is not deployed until that has run (`docs/DEVELOPING.md` §6) |
 | `evasion-tests/` | the **RDTSC and al-khaser searches**: build Xen variants on Dom0 and record whether a red pill or al-khaser detects the sandbox under DRAKVUF. **Bash, not dash**, and run from a second machine, because they **reboot Dom0** twice per Xen build. They test the DRAKVUF built in Dom0's `drakvuf` submodule and refuse to run when it differs from this checkout's. Host settings go in an untracked `site.conf`; `evasion-tests/README.md` |
 | `injection-tests/` | the **cross-process tests**: small programs that run code in a process they did not start, one technique each (akamai's Linux examples, a Windows injector, controls), and the scripts that run them in clones on Dom0 with a private engine build and a private copy of `sandboxd`, neither installed, and print what the report followed. Run them after a change to `trace_split.py`, the plugins that feed it or an injection signature. Host settings go in an untracked `site.conf`; `injection-tests/README.md`, evidence in `docs/runbooks/21-verify-injection-following.md` |
 | `.claude/skills/` | **tracked** — routers to the docs below: `deployment-state`, `runbook`, `dom0-handoff`. The rest of `.claude/` is not |
@@ -180,7 +181,7 @@ as clean code.
 ```
 bash -n SCRIPT && dash -n SCRIPT && shellcheck SCRIPT     # shell
 platform/.venv/bin/python -m pytest sandboxd/tests -q     # sandboxd, no infra needed
-scripts/dev-services.sh                                   # bring up postgres + minio first
+scripts/dev-services.sh                                   # bring up postgres + an object store first
 cd platform && .venv/bin/python -m pytest -q              # platform, needs both
 ```
 
@@ -194,10 +195,16 @@ scripts/gen-xen-configs.py      scripts/check-refs.py
 ```
 
 **The CPU partition's source of truth is `sandboxd/config.py`**;
-`scripts/gen-xen-configs.py` pushes it into `automation/platform.env` and
-`misc/*.cfg`, which cannot import Python. Editing an assignment or a `cpus =`
-line by hand is reverted on the next run. **Comments in those files are NOT
-generated** and are hand-maintained — the generator rewrites values only.
+`scripts/gen-xen-configs.py` pushes it into `automation/platform.env`,
+`misc/*_sandbox.cfg` and `misc/xen-vms/platform.cfg`, which cannot import Python.
+Editing an assignment or a `cpus =` line by hand is reverted on the next run.
+**Comments in those files are NOT generated** and are hand-maintained — the
+generator rewrites values only.
+
+**That does not pin the clones.** `sandboxd` restores them with
+`misc/xen-vms/*_sandbox.cfg`, which the Makefile writes and which has no `cpus`
+line; `misc/*_sandbox.cfg` is an older set that nothing restores with
+(`docs/CURRENT-STATE.md` §1.2, "Capacity").
 
 After changing shared Ubuntu/Android code, verify Ubuntu behaviour is unchanged.
 

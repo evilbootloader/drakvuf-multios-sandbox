@@ -26,8 +26,7 @@ on Dom0, reboots into it and runs the tests. A variant with no `#define`s
 > plain kernel as the default entry while a search runs, each variant's Xen
 > booted once with `grub-reboot`, Dom0 put back as `make xen` left it when
 > the search ends, and `restore_dom0.sh` (§5). **All of that ran on the
-> lab's Dom0 on 2026-11-04** (`docs/runbooks/18-deploy-with-makefile.md` §7, parked at the
-> repository root until it is filed): one `baseline` search from this
+> lab's Dom0 on 2026-11-04** (`docs/runbooks/18-deploy-with-makefile.md` §7): one `baseline` search from this
 > checkout, two reboots and a build in six minutes, Dom0 back on `make xen`'s
 > package at the end. The first run's test gave `none` because `site.conf`
 > sent the detector to an in-guest path the rebuilt guest no longer had; the
@@ -76,7 +75,7 @@ configurations run at the same time, one per VM, and swap VMs every test.
   - The guests were installed and saved by `ubuntu_analysis_vm` +
     `setup_hooks_ubuntu` and `windows_analysis_vm` + `modify_windows` +
     `setup_hooks_windows`. That gives `state/*_sandbox.bak`, `profiles/` and
-    `INJECTION_PID_WINDOWS` in `sandboxd/config.py`.
+    `SANDBOXD_INJECTION_PID_WINDOWS` in `/etc/sandboxd/sandboxd.env`.
   - Dom0 needs `git` and `gcc`, which `make xen` installs, and `fuser` from
     `psmisc`, which `make sandboxd` installs since 2026-11-04: the searches
     refuse to start when they cannot see whether `sandboxd` holds its lock

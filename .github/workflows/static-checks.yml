@@ -314,14 +314,12 @@ jobs:
   # -------------------------------------------------------------------------
   platform:
     runs-on: ubuntu-latest
-    # **Both object stores, every run.** MinIO is what the deployment runs
-    # today; Garage is what runbook 18 migrates it to. The suite's assertions
-    # are written against properties rather than one vendor's error strings
-    # (tests/test_objects.py says so at the top), and this matrix is what keeps
-    # that true -- four of those assertions were MinIO-shaped until 2026-10-04
-    # and passed only because nothing else had ever answered them.
-    #
-    # Drop the `minio` leg in the same change that cuts the deployment over.
+    # **Garage only**, the deployment's store since 2026-10-02. The suite's
+    # assertions are written against properties rather than one vendor's error
+    # strings (tests/test_objects.py says so at the top): four of them were
+    # MinIO-shaped until 2026-10-04 and passed only because nothing else had
+    # ever answered them. The `minio` steps below run if it is put back into
+    # the matrix, which is how to check that against a second store.
     strategy:
       fail-fast: false
       matrix:
@@ -422,8 +420,8 @@ jobs:
         # that moves under it turns a real regression and an upstream change
         # into the same red X.
         #
-        # **Nothing publishes a checksum beside the binary** -- runbook 18
-        # FINDING C-1 -- so the digest is pinned here instead, and a mismatch
+        # **Nothing publishes a checksum beside the binary**
+        # (migrate-object-store-to-garage.md, FINDING C-1), so the digest is pinned here instead, and a mismatch
         # fails the job rather than being installed.
         #
         # It binds 127.0.0.1:9000 because that is where conftest.py's fixed
@@ -510,7 +508,7 @@ jobs:
         # file that carries a security property: Garage's permission model
         # cannot express "GetObject and PutObject only", so the capabilities
         # MinIO's api-policy.json withheld are refused by nginx instead
-        # (runbook 18 DECISION A2). Nothing else in this repository runs the
+        # (platform/garage/README.md, DECISION A2). Nothing else in this repository runs the
         # front, so without this step nothing notices if it stops filtering.
         #
         # The shipped file is installed verbatim and only its three
@@ -523,7 +521,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends nginx-light
           sudo rm -f /etc/nginx/sites-enabled/default
 
-          # 755, where runbook 18 Part E uses 700 on the DomU: there nothing
+          # 755, where `make web_sandbox` uses 700 on the DomU: there nothing
           # unprivileged reads this directory, and here the health check and
           # pytest both do. A 644 file inside a 700 directory is still
           # unreadable, and curl reports that as the option being "badly used".

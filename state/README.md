@@ -5,6 +5,8 @@ OS, named after the origin domain:
 
 ```
 state/ubuntu_sandbox.bak
+state/windows_sandbox.bak
+state/windows_gpu_sandbox.bak (the template with the display card)
 state/android_sandbox.bak     (when the Android template exists)
 ```
 
@@ -52,9 +54,20 @@ the full procedure — in outline, boot the template domain, bring it to
 the state every clone should start from (including the long-lived process
 whose PID becomes `INJECTION_PID`), then `xl save` it.
 
-Re-saving a template almost certainly changes that PID. Update the entry
-for that OS in `StageConfig.injection_pids` (`sandboxd/stages.py`) in the
-same change, or every subsequent injection attaches to nothing — **and it
+Re-saving a template almost certainly changes that PID. It lives in
+`/etc/sandboxd/sandboxd.env` on Dom0, not in the repository:
+
+| Guest | Variables |
+|---|---|
+| Ubuntu | `SANDBOXD_INJECTION_PID_UBUNTU`, always 1 |
+| Windows | `SANDBOXD_INJECTION_PID_WINDOWS` (`explorer.exe`) and `SANDBOXD_INJECTION_PID_WINDOWS_NETCFG` (`services.exe`, for the network step) |
+| Windows with the display card | `SANDBOXD_INJECTION_PID_WINDOWS_GPU` and `SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG` |
+| Android | `SANDBOXD_INJECTION_PID_ANDROID`, by hand |
+
+`make setup_hooks_ubuntu`, `setup_hooks_windows` and `setup_hooks_windows_gpu`
+write theirs while the template runs, before you save it; do not restart the
+guest in between. After a save made any other way, write them by hand and
+restart `sandboxd`. Otherwise every injection attaches to nothing — **and it
 fails silently**, because `injector` attaches to whatever holds the PID.
 `docs/CURRENT-STATE.md` §2b lists the values that are valid only for the
 `.bak` they were read from.

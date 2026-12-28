@@ -1,10 +1,11 @@
 # Live console — session model and threat model
 
-> **Status: design, not built.** Written first and deliberately, per
-> DRAFT-056's own PLAN step 1: *"Write the threat model first, and get it
-> reviewed before code. This is the one issue here where the design decision is
-> the whole risk."* Nothing in this document has been implemented, and two
-> parts of it amend the draft rather than restate it.
+> **Status: built, and in use** (`docs/CURRENT-STATE.md` §1.5). This was written
+> before the code and deliberately, per DRAFT-056's own PLAN step 1: *"Write the
+> threat model first, and get it reviewed before code. This is the one issue
+> here where the design decision is the whole risk."* Two parts of it amend the
+> draft rather than restate it, and the parts about authentication were brought
+> up to date on 2026-12-28.
 
 Letting an analyst see and drive a clone while it runs is the one capability
 automation does not replace — CAPTCHAs, password-protected documents,
@@ -336,12 +337,13 @@ What bounds it instead:
   coherent thing to leave off.
 - The job must have a live clone — `CONSOLE_STATES`, per §2.1. Outside that
   window both endpoints refuse.
-- The worker token is still required, over mutual TLS on the LAN.
+- The worker token is still required, on the LAN, over TLS that authenticates
+  the platform and not the caller.
 - **The dialling worker must hold the job's lease**, checked against
   `jobs.lease_owner` from the `X-Worker-Id` header the rest of the worker
   channel already sends.
 - The socket terminates at the platform. Reaching it from outside still needs
-  Cloudflare Access, unchanged.
+  a session of the platform's own (Cloudflare Access until 2026-09-15).
 - It closes with the trace, on every path.
 
 > **Amended 2026-08-27, from code review.** Three of the five bullets above
@@ -400,13 +402,13 @@ would be acceptable if it were on by default, which is why it is not.
 
 ### 4.1c The console dial uses the browser listener, and what that implies
 
-The relay pairs two sockets in one process, and the platform runs two --
-mutual TLS on 8443 for the worker channel, and 8000 behind cloudflared for the
-browser. So both ends of a session must reach the same one, and it has to be
-the browser's: a browser cannot present a client certificate.
-
-`sandboxd` therefore dials `SANDBOXD_CONSOLE_API`, pointed at the browser
-listener, while the rest of the worker channel stays on the mTLS one.
+The relay pairs two sockets in one process, so both ends of a session must
+reach the same one. **There is one listener, on 8000, since 2026-09-15**, for
+browsers and for the whole worker channel. Until then there were two, each a
+process of its own — mutual TLS on 8443 for the worker channel, 8000 for the
+browser — and it had to be the browser's, because a browser cannot present a
+client certificate. `SANDBOXD_CONSOLE_API` is from that time: the console's
+address, set apart from the rest of the channel's. Both name 8000 now.
 
 **That listener is the internet-facing one**, and until 2026-09-10 the tunnel's
 ingress rule for `sandbox.evilbootloader.com` carried no path restriction — so
@@ -420,7 +422,7 @@ that listener, so the exposure became worth closing rather than tolerating.
 
 **The fix belonged at the ingress, not in the code** — a path rule that 404s
 `^/api/v1/worker(/|$)` at the edge, ahead of the catch-all. `sandboxd` reaches
-`192.168.1.10:8000` directly over the LAN and is unaffected; nothing on the
+port 8000 directly over the LAN and is unaffected; nothing on the
 internet needs those paths. The browser's own console socket is at
 `/api/v1/jobs/{id}/console` and stays routed.
 
@@ -456,8 +458,7 @@ route. That is the property step 5 checks and this design preserves.
 that runs malware, and it is worth stating plainly. But Dom0 already opens
 authenticated outbound connections to this exact endpoint for `/claim`,
 `/heartbeat` and artifact upload. The relay adds a socket, not a trust
-relationship: the same worker token, the same client certificate, the same
-service.
+relationship: the same worker token, the same service.
 
 The relay's own exposure is bounded by section 1.2 — it moves bytes between two
 sockets and consults a message-type table.
@@ -467,54 +468,46 @@ sockets and consults a message-type table.
 The two halves of a session authenticate differently, and conflating them was
 an error in the first draft of this document.
 
-**Browser → platform: Cloudflare Access**, inherited because the endpoint
-lives on the router that already carries the dependency. **No second auth
-system exists to misconfigure**, which was the decisive argument against
-Guacamole: it brings its own user and authentication model, and two auth
-systems on one door is how the weaker one gets forgotten.
+**Browser → platform: a session this platform issued**, inherited because the
+endpoint lives on the router that already carries the dependency: a password,
+an optional second factor, signed access and refresh tokens, since 2026-09-15.
+Cloudflare Access did this before, and is gone; the tunnel that remains is
+transport. **No second auth system exists to misconfigure**, which was the
+decisive argument against Guacamole: it brings its own user and authentication
+model, and two auth systems on one door is how the weaker one gets forgotten.
 
 **Dom0 → platform: the LAN, server-authenticated TLS, and the worker token.**
 It does **not** pass through Cloudflare — `sandboxd` reaches the platform
-directly at `192.168.1.10:8000`, over the LAN. Access protects the tunnel
-hostname; this is a different door on a different network.
+directly on port 8000, over the LAN. Dom0 validates the platform's certificate
+against the internal CA (`vnc.py` passes the same `SSLContext` the rest of the
+channel uses), and the platform authenticates the caller by the bearer worker
+token plus `X-Worker-Id`, which `worker_console` checks against the job's
+`lease_owner`. One credential, not two: the listener asks for no client
+certificate, and neither does any other part of the worker channel since 8443
+was retired.
 
-> **CORRECTED 2026-09-10. This section previously said "mutual TLS… the client
-> certificate the platform requires (`--ssl-cert-reqs 2`)", and that is wrong
-> for the console.** It describes the *worker channel on 8443*. The console
-> dials **8000**, which has no `--ssl-ca-certs` and therefore asks for no
-> client certificate — §4.1c says so, and these two sections contradicted each
-> other for five weeks. §4.4 is the one headed "Authentication", so it is the
-> one a reader checks.
->
-> The console hop is: **TLS with the SERVER authenticated** (Dom0 validates the
-> platform's certificate against the internal CA, `vnc.py` passes the same
-> `SSLContext` the rest of the channel uses), and **the caller authenticated by
-> the bearer worker token plus `X-Worker-Id`**, which `worker_console` checks
-> against the job's `lease_owner`. One credential, not two.
->
-> **The consequence, stated:** anything holding the worker token can attach to
-> a running clone's console over the LAN. On 8443 that would additionally need
-> a client certificate signed by our CA. The console is the one part of the
-> worker channel that cannot have that, because both ends must land in the same
-> uvicorn process and a browser cannot present a certificate.
+> **The consequence, stated:** anything holding a host's worker token can attach
+> to the console of a clone that host is running, from anywhere on the LAN.
+> Tokens are per host and revocable (`create_worker.py --rotate`); a second
+> factor is not there, by the decision at the head of
+> `docs/runbooks/17-deploy-own-identity.md`.
 
 So the relay socket needs no new credential in either direction. It reuses what
 each side already presents:
 
 ```text
-browser  ──> Cloudflare Access ──> platform :8000   (Access JWT)
-sandboxd ──> LAN, 192.168.1.10 ──> platform :8000   (worker token; server-auth TLS)
-sandboxd ──> LAN, 192.168.1.10 ──> platform :8443   (mTLS + worker token)  ← everything else
+browser  ──> nginx on 443, or the tunnel ──> platform :8000   (the platform's session)
+sandboxd ──> LAN ─────────────────────────> platform :8000   (worker token; server-auth TLS)
 ```
 
-Stating this precisely matters because the three are easy to blur into "the
+Stating this precisely matters because the two are easy to blur into "the
 relay is authenticated", which would leave the reader unable to tell which
-failure removes which protection. Losing Access exposes the console to the
-internet; losing the worker token exposes it to the LAN. Until F12 below was
-closed on 2026-09-10 it exposed it to the internet too. They are not the same
+failure removes which protection. A session taken over exposes its owner's
+consoles to the internet; a lost worker token exposes that host's to the LAN.
+Until F12 (§4.1c) was closed on 2026-09-10 it exposed them to the internet too. They are not the same
 incident.
 
-> **Scoped as of #40** (2026-09-05, in the repository — not yet deployed).
+> **Scoped as of #40** (2026-09-05; deployed 2026-09-10, runbook 16).
 > Both console routes now resolve the job through `auth.visible_to`: the
 > browser socket passes the authenticated user, and someone else's job closes
 > with the same `no such job` reason a missing id gets, so the socket cannot

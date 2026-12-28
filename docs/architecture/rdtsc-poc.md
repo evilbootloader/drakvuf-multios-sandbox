@@ -1,12 +1,13 @@
 # RDTSC compensation — the guest's TSC without DRAKVUF's time in it
 
-> **Status (2026-11-01): measured on Dom0 with the search tooling outside this
-> repository; `make xen` has not installed it yet.** The Xen code is
+> **Status: on Dom0, installed by `make xen` since 2026-11-04**
+> (`docs/runbooks/18-deploy-with-makefile.md` §2). The measurements below are of
+> 2026-11-01, on Xen 4.20.1 builds of the search tooling; Dom0 has run 4.22.0
+> since 2026-11-22, and they have not been repeated on it. The Xen code is
 > `automation/xen-rdtsc-poc.patch`, a squash of the operator's `drakvuf-dev/xen`
 > branch `rdtsc-poc` (5fa34725a4, dc30449605, 18aaea8adf). `make xen` applies it
 > and puts `rdtsc-poc=1` on the boot line; `automation/xen-rdtsc-poc.service`
-> presses the `d` key once per boot. Dom0 runs builds of that branch, installed
-> by the search scripts rather than by `make xen`. Those scripts are now in
+> presses the `d` key once per boot. The search scripts are in
 > [`evasion-tests/`](../../evasion-tests/README.md) (2026-11-02), with how to run
 > them and how to adapt the limits below to another CPU's TSC rate.
 

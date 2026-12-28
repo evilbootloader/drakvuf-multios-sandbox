@@ -101,13 +101,13 @@ not happen — ask.
 
 Kept short and current rather than complete; `CURRENT-STATE.md` is the record.
 
-- `python3 -V` and `xl info` — Dom0's interpreter version is still
-  **UNCONFIRMED** after the move from jammy to noble, and `sandboxd`'s
-  `websockets` pin rests on it.
-- The `dom0_max_vcpus=6` → `8` boot-line change plus reboot, then
-  `xl vcpu-list 0` to confirm all eight pins took.
-- `xl shutdown platform && xl create misc/platform.cfg` for the 4096 MiB /
-  4 vCPU change — memory and vCPU count are boot-time properties.
+- **`dom0_max_vcpus`.** Dom0 boots with 6; the Makefile's `XEN_CMDLINE` says 8
+  since 2026-11-23. Taking it means `make xen`, or the same edit in
+  `/etc/default/grub.d/xen.cfg` and `update-grub2`, then a reboot and
+  `xl vcpu-list 0` to confirm that all eight pins took (read 2026-12-28).
+- **The clones are not pinned**, although `sandboxd/config.py` declares a set for
+  them (`CURRENT-STATE.md` §1.2, "Capacity"). Whether they should be is the
+  operator's decision; the change would be in the Makefile's `*_sandbox.cfg`.
 
 ## Related
 
