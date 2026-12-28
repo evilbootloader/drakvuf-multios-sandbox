@@ -319,7 +319,8 @@ received → admitted → queued → cloning → preparing → executing → col
 exits
   admitted           → rejected     admission failed; no clone made
   queued             → cancelled    cancelled before a clone existed
-  cloning…executing  → cleaning → cancelled
+  cloning, preparing → cleaning → cancelled
+  executing          → collecting → cleaning → cancelled   with what it recorded
   cloning…collecting → cleaning → failed        + failure_stage/failure_reason
   any non-terminal   → cleaning → interrupted   owning process died
 ```
@@ -445,6 +446,15 @@ Cancellation splits on whether a clone exists:
   under way is interrupted, and killed if it is still there one heartbeat
   later. The heartbeats go on until the clone is gone, so the job ends as
   `cancelled` and not, its lease run out, as `interrupted`.
+
+**Asked for while the sample runs, it keeps the results** (2026-12-28): the
+trace has 30 s to finish instead of one heartbeat, and what was recorded is
+postprocessed, uploaded and reported through `/complete` with
+`"state": "cancelled"`. This is what the job page's **Terminate** button does.
+Both halves are needed. With a `sandboxd` from before it the button stops the
+VM and the job has no results; with a platform from before it there is no
+button, and a run cancelled through the API is recorded as `completed`, with a
+note in its manifest.
 
 The first case is the acceptance test DRAFT-040 named, and it is worth being
 precise about why it was hard before: today a queued job is *a file in a watch
@@ -703,7 +713,7 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | `GET /api/v1/jobs/{id}/artifact.zip?name=` | One artifact, encrypted |
 | `GET /api/v1/jobs/{id}/screenshot?name=` | One screenshot frame, as `image/png` — the one artifact served raw, see below |
 | `GET /api/v1/jobs/{id}/events` | SSE, backed by `LISTEN`/`NOTIFY`. 429 past `MAX_EVENT_STREAMS_PER_TENANT` (32) open at once, 503 past `MAX_EVENT_STREAMS` (256) over all tenants; the job page then asks every 15 s instead |
-| `POST /api/v1/jobs/{id}/cancel` | Cancel |
+| `POST /api/v1/jobs/{id}/cancel` | Cancel: at once while no VM exists, else a request the host takes with its next heartbeat. The job page's Terminate button |
 
 > **Amended 2026-08-27 (code review): artifacts leave wrapped, not raw.**
 > `GET /api/v1/jobs/{id}` used to mint a presigned GET per artifact, pointing
@@ -746,7 +756,7 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | `POST /api/v1/worker/jobs/{id}/state` | Transition, with `queue_reason`/`failure_*` |
 | `POST /api/v1/worker/jobs/{id}/heartbeat` | Keepalive; response carries `cancel_requested` |
 | `POST /api/v1/worker/jobs/{id}/artifacts` | Request presigned PUT URLs |
-| `POST /api/v1/worker/jobs/{id}/complete` | Manifest and score; terminal state |
+| `POST /api/v1/worker/jobs/{id}/complete` | Manifest and score; terminal state: `completed`, or `cancelled` when the host says so |
 
 ---
 

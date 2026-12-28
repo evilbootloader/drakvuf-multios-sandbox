@@ -193,6 +193,12 @@ POSTPROCESS_BUDGET = 1800.0
 # a second for a megabyte of code with a glibc signature set. A sample that
 # takes longer than this gets the static hook list, as every job did before.
 SAMPLEHOOKS_BUDGET = 120.0
+# What DRAKVUF is given to finish once a cancellation has asked it to: the wait
+# its plugins have at the end of any trace. Not procdump2's longer one
+# (guests.PROCDUMP_STOP_WAIT, 120 s): the sample runs on during it, and it was
+# stopped because somebody wants it stopped. A Windows sample's memory dump that
+# is not done by then is not in the results; the trace is.
+CANCEL_GRACE = float(PLUGIN_STOP_WAIT)
 # Between the two runs of a job that asked for a second pass
 # (sandboxd/stagehints.py): the first run's process dumps are read through
 # gzip, a gigabyte in a few seconds, and the locators run on each image of

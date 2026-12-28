@@ -17,6 +17,29 @@
 {% include "_job_live.html" %}
 </div>
 
+{# What the Terminate button asks first. Outside the live region: a job goes
+   from cloning to executing within seconds, and each change replaces that
+   region with everything in it. #}
+{% if job.state.value not in terminal_states and job.owner != 'REDACTED' %}
+<dialog id="terminate-warning">
+  <form method="dialog">
+    <p class="note danger">
+      <strong>Terminate this job?</strong> Its virtual machine is stopped now
+      and the analysis cannot be continued.
+    </p>
+    <p class="note">
+      What was recorded until then is kept: the trace, the network capture,
+      the screenshots and the report made from them. A job whose sample has
+      not started yet leaves nothing.
+    </p>
+    <menu>
+      <button value="cancel">Keep running</button>
+      <button value="terminate">Terminate</button>
+    </menu>
+  </form>
+</dialog>
+{% endif %}
+
 <script src="/ui/static/job.js?v={{ asset_version }}" defer></script>
 {# Drag-to-pan for the Behaviour tab's diagrams. Here rather than in the
    tab's fragment: it is swapped on every tab click, and a script that ships

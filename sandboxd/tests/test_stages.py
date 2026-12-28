@@ -146,18 +146,20 @@ class FakeApi:
     def upload_artifact(self, ticket, name, path):
         self.uploaded.append(name)
 
-    def complete(self, job_id, manifest, score=None):
+    def complete(self, job_id, manifest, score=None, state="completed"):
         self.scores.append(score)
         # Same rule the server enforces: reachable only from `cleaning`, and it
         # is what SETS `completed` -- together with the manifest, in one
-        # committed row. That is what makes publication atomic.
+        # committed row. That is what makes publication atomic. `cancelled` is
+        # the other state a run with a manifest ends in.
+        assert state in ("completed", "cancelled")
         if self.job_state != "cleaning":
             raise AssertionError(
                 f"job is {self.job_state}; /complete is reachable only from "
                 f"cleaning (routers/worker.py:476)"
             )
-        self.job_state = "completed"
-        self.states.append(("completed", {}))
+        self.job_state = state
+        self.states.append((state, {}))
         self.completed.append(manifest)
 
 
@@ -1801,7 +1803,7 @@ class _WatchingApi(FakeApi):
         self.refuse = refuse
         self.existed_at_complete = None
 
-    def complete(self, job_id, manifest, score=None):
+    def complete(self, job_id, manifest, score=None, state="completed"):
         self.existed_at_complete = self.job_dir.is_dir()
         if self.refuse:
             raise A.ProtocolError("/complete refused with 409: not cleaning")

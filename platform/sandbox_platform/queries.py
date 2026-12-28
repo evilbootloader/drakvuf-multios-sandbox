@@ -137,7 +137,8 @@ RETURNING id
 # CANCEL, while running.
 #
 # Request only. sandboxd sees cancel_requested in its next heartbeat RESPONSE
-# and tears down through its own cleanup stage, passing through 'cleaning'. The heartbeat
+# and tears down through its own cleanup stage, passing through 'cleaning' -- and
+# through 'collecting' first when the sample ran, for what it recorded. The heartbeat
 # is the only channel because Dom0 has no inbound listener and never will --
 # a push cancel would require one, which is the hardest constraint in
 # platform.md.

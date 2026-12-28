@@ -27,6 +27,9 @@
     get a downloadable result.
   {% elif job.state.value == 'completed' %}
     <strong>This run produced no artifacts.</strong>
+  {% elif job.state.value in terminal_states %}
+    <strong>This run ended without uploading its results</strong>, so there
+    is nothing to download.
   {% else %}
     <strong>Not collected yet.</strong> Artifacts appear when the run completes.
   {% endif %}

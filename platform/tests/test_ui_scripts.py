@@ -82,6 +82,43 @@ GARAGE_FULL = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDen
                " reached, maximum total size of objects for this bucket: 4194304.</Message></Error>")
 
 
+@pytest.mark.parametrize("closed_with, status, outcome, after", [
+    # asked, and the page waits for the state to change: no swap, which would take the live console down early
+    ("terminate", 200, "cancel_requested", {"posts": 1, "button": True, "waiting": False, "said": "", "swaps": 0}),
+    # behind the job: draw it as it is
+    ("terminate", 200, "not_cancellable", {"posts": 1, "button": True, "waiting": False, "said": "", "swaps": 1}),
+    ("terminate", 404, None, {"posts": 1, "button": False, "waiting": True, "said": "not terminated (404)", "swaps": 0}),
+    # "Keep running", and Escape
+    ("cancel", 200, "cancel_requested", {"posts": 0, "button": False, "waiting": True, "said": "", "swaps": 0}),
+    ("", 200, "cancel_requested", {"posts": 0, "button": False, "waiting": True, "said": "", "swaps": 0}),
+])
+def test_terminate_asks_first_and_then_says_that_it_is_under_way(closed_with, status, outcome, after):
+    out = run("job.js", f"""
+        Object.assign($("job-live").dataset, {{ jobId: "J", terminal: "completed cancelled", state: "executing" }});
+        class EventSource {{ addEventListener() {{}} close() {{}} }}
+        window.htmx = {{ ajax(method, url) {{ calls.push(["swap", url]); return Promise.resolve(); }} }};
+        const parts = {{ "[data-terminate]": $("button"), "[data-terminating]": $("waiting"), "[data-terminate-error]": $("said") }};
+        $("waiting").hidden = true;
+        $("job-live").querySelector = (s) => parts[s] || null;
+        const dialog = $("terminate-warning");
+        dialog.removeEventListener = (t, fn) => {{ dialog.listeners[t] = dialog.listeners[t].filter((f) => f !== fn); }};
+        dialog.showModal = () => {{ calls.push(["asked"]); }};
+        answers = {{ "POST /api/v1/jobs/J/cancel": [{status}, {{ outcome: {json.dumps(outcome)} }}] }};
+        """, f"""
+        const target = {{ closest: (s) => (s === "[data-terminate]" ? $("button") : null) }};
+        $("job-live").fire("click", {{ target }});
+        const before = calls.length;
+        dialog.returnValue = {json.dumps(closed_with)};
+        dialog.fire("close");
+        await settle();
+        const posts = calls.filter((c) => c[0] === "POST");
+        print({{ asked: calls[0][0], before, header: posts.every((c) => c[3] === "1"), left: dialog.listeners.close.length,
+                state: {{ posts: posts.length, button: $("button").hidden, waiting: $("waiting").hidden, said: $("said").textContent,
+                         swaps: calls.filter((c) => c[0] === "swap").length }} }});
+        """)
+    assert out == {"asked": "asked", "before": 1, "header": True, "left": 0, "state": after}
+
+
 @pytest.mark.parametrize("status, answer, job, said", [
     (403, GARAGE_FULL, None, "The object store is full"),
     (400, "<Error><Message>Policy: size</Message></Error>", None, "refused the upload (400): Policy: size"),

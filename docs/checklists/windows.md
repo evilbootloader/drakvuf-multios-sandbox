@@ -227,9 +227,12 @@ the easier way to look.
   host's command line, not as the image.
 - [ ] **A sample that never starts runs to the ceiling and says so.**
   Observable: the note above, on a job whose launch was made to fail.
-- [ ] **A job cancelled mid-trace still stops.** `_await_trace` owns the wait
-  now. Observable: the clone is gone and the job is `cancelled` within the
-  usual grace.
+- [ ] **A job cancelled mid-trace still stops, and keeps what it recorded.**
+  `_await_trace` owns the wait now. Observable: after **Terminate** on the job
+  page the clone is gone within a heartbeat and `timing.CANCEL_GRACE` (10 + 30
+  s) and the teardown; the job then ends as `cancelled`, and its report says
+  above the tabs that the trace was ended on request. Look whether the
+  sample's memory dump made it: a Windows dump takes 6 to 35 s.
 
 **What the report calls the sample's** *(post-processing)*:
 

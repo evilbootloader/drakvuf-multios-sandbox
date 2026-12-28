@@ -299,6 +299,9 @@ class CompleteRequest(BaseModel):
     # postprocessing wrote no report has no score, and a sandboxd from before
     # this field sends none -- the row stays NULL until backfill_scores.py.
     score: Score | None = None
+    # `cancelled`: the run was ended on request while the sample ran, and this
+    # is what it had recorded by then.
+    state: Literal[JobState.COMPLETED, JobState.CANCELLED] = JobState.COMPLETED
 
 
 # --- registration and recovery --------------------------------------------
@@ -758,7 +761,8 @@ def artifact_urls(job: LeasedJob,
 
 @router.post("/jobs/{job_id}/complete", status_code=status.HTTP_204_NO_CONTENT)
 def complete(job: LeasedJob, req: CompleteRequest) -> None:
-    """Terminal: record the manifest and mark the job completed.
+    """Terminal: record the manifest and mark the job completed, or cancelled
+    for one that was ended on request and has results all the same.
 
     **This one call is what makes publication atomic.** The artifacts are
     already in the object store, but a reader sees nothing until this row
@@ -783,7 +787,7 @@ def complete(job: LeasedJob, req: CompleteRequest) -> None:
                    malscore = %s, malstatus = %s
              WHERE id = %s AND state = %s AND lease_owner = %s
             """,
-            (JobState.COMPLETED.value, req.manifest.model_dump_json(),
+            (req.state.value, req.manifest.model_dump_json(),
              req.score.malscore if req.score else None,
              req.score.malstatus.value if req.score and req.score.malstatus else None,
              job["id"], job["state"], job["lease_owner"]),

@@ -197,10 +197,12 @@ class Heartbeat:
         # this without polling the API itself.
         self.console_wanted = threading.Event()
         self._thread: threading.Thread | None = None
-        # The command the run is blocked on, if a cancellation may end it, and
-        # the one that was asked to end.
+        # The command the run is blocked on, if a cancellation may end it, how
+        # long it may take to, and the one that was asked and when.
         self._child = None
+        self._grace = 0.0
         self._asked = None
+        self._asked_at = 0.0
 
     def __enter__(self) -> Heartbeat:
         self._thread = threading.Thread(target=self._run, daemon=True,
@@ -213,54 +215,60 @@ class Heartbeat:
         if self._thread:
             self._thread.join(timeout=self._interval)
 
-    def ends(self, child) -> None:
-        """A cancellation ends `child`: a command that may take minutes and
-        whose result nobody wants then. The run finds out as it returns."""
-        self._child = child
+    def ends(self, child, grace: float = 0.0) -> None:
+        """A cancellation ends `child`, a command that may take minutes. The
+        run finds out as it returns. `grace`: seconds it is given to finish
+        what it writes, for one whose output is wanted all the same."""
+        self._child, self._grace = child, grace
         if self.cancelled.is_set():
             self._end()
 
     def _end(self) -> None:
         """Ask first, for DRAKVUF to take its hooks out of the guest; kill
-        what is still there a beat later."""
+        what is still there at the first beat after its grace."""
         child = self._child
         try:
             if child is None or not child.running():
                 return
-            if child is self._asked:
-                child.stop(grace=0)
-            else:
-                self._asked = child
+            if child is not self._asked:
+                self._asked, self._asked_at = child, time.monotonic()
                 child.interrupt()
+            elif time.monotonic() - self._asked_at >= self._grace:
+                child.stop(grace=0)
         except ProcessLookupError:
             pass            # it ended by itself, just now
 
     def _run(self) -> None:
         while not self._stop.wait(self._interval):
-            try:
-                beat = self._api.heartbeat(self._job_id)
-            except Exception:
-                # Not fatal on its own: the platform may be restarting, and the
-                # lease has room for a missed beat -- four fit inside
-                # LEASE_SECONDS=120.
-                #
-                # **A sustained outage is NOT handled here, deliberately.** A
-                # counter of consecutive failures used to be kept, with a
-                # comment arguing that "one blip" and "the platform is gone"
-                # need different answers -- but nothing ever read it, so the
-                # answer was the same either way. Rather than leave a field
-                # describing behaviour that does not exist, the honest position
-                # is recorded: if the platform stays away the lease lapses,
-                # `maintenance.reap` marks the job `interrupted`, and this run
-                # traces to the end of its budget and then gets a 409 on its
-                # terminal report. Wasteful, bounded, and not silent. The VLAN
-                # is not part of the cost: `Analysis.cleanup_status`.
-                continue
-            if beat.console_requested:
-                self.console_wanted.set()
-            if beat.cancel_requested:
-                self.cancelled.set()
-                self._end()
+            self.beat()
+
+    def beat(self) -> None:
+        """One beat: the thread's, and the run's own where it has to know now
+        whether it was cancelled."""
+        try:
+            beat = self._api.heartbeat(self._job_id)
+        except Exception:
+            # Not fatal on its own: the platform may be restarting, and the
+            # lease has room for a missed beat -- four fit inside
+            # LEASE_SECONDS=120.
+            #
+            # **A sustained outage is NOT handled here, deliberately.** A
+            # counter of consecutive failures used to be kept, with a
+            # comment arguing that "one blip" and "the platform is gone"
+            # need different answers -- but nothing ever read it, so the
+            # answer was the same either way. Rather than leave a field
+            # describing behaviour that does not exist, the honest position
+            # is recorded: if the platform stays away the lease lapses,
+            # `maintenance.reap` marks the job `interrupted`, and this run
+            # traces to the end of its budget and then gets a 409 on its
+            # terminal report. Wasteful, bounded, and not silent. The VLAN
+            # is not part of the cost: `Analysis.cleanup_status`.
+            return
+        if beat.console_requested:
+            self.console_wanted.set()
+        if beat.cancel_requested:
+            self.cancelled.set()
+            self._end()
 
 
 @dataclass
@@ -618,17 +626,20 @@ class Analysis:
                                         sample, launch, archive)
                         job = self._sample_hooks(job, sample, hints)
                         self._run_once(job, lease, vlan, beat, first=run_number == 1)
-                    except Cancelled:
-                        raise
+                        if run_number == 2:
+                            self._check(beat)
                     except Exception as exc:  # noqa: BLE001 - see below
                         if run_number == 1:
                             raise
                         # The second run is an addition. A clone that would
                         # not build or a preconfig that failed takes it away
                         # and leaves the job what it was without it: the
-                        # first run, put back.
-                        log.warning("job %s: the second run failed (%s); the "
-                                    "first run is the result", lease.job_id, exc)
+                        # first run, put back. So does a cancellation: a
+                        # whole first run is worth more than part of a second.
+                        why = ("was ended on request" if isinstance(exc, Cancelled)
+                               else f"failed ({type(exc).__name__}: {exc})"[:300])
+                        log.warning("job %s: the second run %s; the "
+                                    "first run is the result", lease.job_id, why)
                         self._stop_observers(self._console)
                         problems += self._destroy(clone, vlan)
                         destroyed = True
@@ -636,13 +647,10 @@ class Analysis:
                         # The report is the first run's, and the lines are
                         # still good for a job made later
                         self._mark_hints(sample, applied=False)
-                        self._incomplete = first_incomplete
+                        self._incomplete, self._trace_note = first_incomplete, first_note
                         if hints is not None and hints.is_file() and not given:
                             shutil.copyfile(hints, job_dir / HINTS)
-                        self._second_pass_note = (
-                            f"second pass: the second run failed "
-                            f"({type(exc).__name__}: {exc})"[:300]
-                            + "; this is the first run")
+                        self._second_pass_note = f"second pass: the second run {why}; this is the first run"
                         break
 
                     # **The domain goes BEFORE collection** (2026-10-30). The
@@ -663,7 +671,12 @@ class Analysis:
                     if run_number == 2 or given:
                         break
                     asked = getattr(lease, "second_pass", False)
-                    hints = self._stage_hints(job, sample, asked, started=beat.ends)
+                    hints = (None if beat.cancelled.is_set() else
+                             self._stage_hints(job, sample, asked, started=beat.ends))
+                    if beat.cancelled.is_set():
+                        self._second_pass_note = ("second pass: not made, the job was ended on request"
+                                                  if asked else unread)
+                        break
                     if hints is None:
                         break
                     # Not now: not asked for, or a clone that did not go away
@@ -677,16 +690,23 @@ class Analysis:
                                 "second pass: not made, the first clone did not go away "
                                 f"cleanly; the lines are kept ({HINTS})")
                         break
-                    self._check(beat)
                     self._set_first_run_aside(job_dir, sample)
-                    first_incomplete = self._incomplete
+                    first_incomplete, first_note = self._incomplete, self._trace_note
                     self._mark_hints(sample, applied=True)
 
                 if unread and self._second_pass_note != unread:
                     self._second_pass_note = f"{unread}; {self._second_pass_note}"
 
-                self._check(beat)
                 self._api.report_state(lease.job_id, "collecting")
+                # **A cancellation asked for while the sample ran ends the
+                # clone, not the job**: what was recorded until then is
+                # analysed and uploaded like any run's, and the job ends as
+                # `cancelled` with it. The beat is made here because the
+                # request may be up to an interval old and still untold. One
+                # that comes later was asked for during collection, and ends
+                # that with nothing uploaded, as it always did.
+                beat.beat()
+                stopped = beat.cancelled.is_set()
                 self._write_incomplete(sample)
 
                 # In a child process with a memory limit, through the Runner
@@ -699,10 +719,13 @@ class Analysis:
                     self._runner, job_dir, os_.value, vlan,
                     max_mib=self._cfg.postprocess_max_mib,
                     timeout=timing.POSTPROCESS_BUDGET, sample=sample,
-                    work_dir=_work_dir(sample), started=beat.ends)
+                    work_dir=_work_dir(sample), started=None if stopped else beat.ends)
 
-                self._check(beat)
+                if not stopped:
+                    self._check(beat)
                 outcome = self._collect(lease, job_dir)
+                if stopped:
+                    outcome.state = "cancelled"
 
             except Cancelled:
                 outcome = Outcome(state="cancelled")
@@ -745,9 +768,9 @@ class Analysis:
         # **Only here, after `/complete` has RETURNED.** It raises on any
         # refusal or unreachable platform, so reaching this line means the
         # manifest is committed and every file it lists is in the store. A
-        # failed or cancelled run never gets here with `completed`, and keeps
-        # its directory for whoever investigates it.
-        if outcome.state == "completed":
+        # run without one -- failed, or cancelled before there was anything
+        # to upload -- keeps its directory for whoever investigates it.
+        if outcome.manifest is not None:
             self._remove_results(job_dir, outcome.manifest)
         return outcome
 
@@ -1603,17 +1626,25 @@ class Analysis:
             if marker is None:
                 def began(child) -> None:
                     size_watch.trace(child)
-                    beat.ends(child)
+                    beat.ends(child, grace=timing.CANCEL_GRACE)
                 result = self._runner.run(guests.argv_trace(job, component),
                                           timeout=budgets.trace, what="drakvuf",
                                           started=began, **outputs)
-                self._check(beat)
             else:
                 child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
                 size_watch.trace(child)
                 result, started = self._await_trace(
                     child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
                     unless=guests.NOT_THE_START if job.command else ())
+            # Not raised: the sample ran, and what it did is the result
+            # (`run`). Seconds of trace, not of the sample's own time where
+            # its start was not seen.
+            stopped = beat.cancelled.is_set()
+            traced = result.duration - (started or 0)
+            if stopped and traced < job.options.timeout:    # else it was at its end anyway
+                self._incomplete.append({
+                    "what": "the trace", "limit": None, "count": None,
+                    "why": f"it was ended on request after {traced:.0f} of {job.options.timeout} s"})
             if self._screens is not None:
                 self._screens.mark("trace_end")
             # NOT `check=True`, and the choice is deliberate rather than an
@@ -1636,8 +1667,10 @@ class Analysis:
             # where a bare `completed` is not.
             notes = []
             if marker is not None and started is None:
-                notes.append(f"the sample was not seen to start: traced for "
-                             f"{job.options.timeout + job.options.launch_slack}s from DRAKVUF's start")
+                notes.append("the sample was not seen to start"
+                             + (" before the trace was ended" if stopped else
+                                f": traced for {job.options.timeout + job.options.launch_slack}s "
+                                "from DRAKVUF's start"))
             if not result.ok:
                 notes.append(
                     f"drakvuf exited {result.returncode}"
@@ -1998,7 +2031,8 @@ class Analysis:
     def _remove_results(self, job_dir: Path, manifest: dict) -> None:
         """Delete a job's results directory once the store holds it. Never raises.
 
-        Called only after `/complete` succeeded (operator, 2026-11-01). Before
+        Called only after `/complete` succeeded (operator, 2026-11-01), for a
+        run cancelled during its trace as for a completed one. Before
         that, results directories were never removed by anything, so Dom0's
         disk held a copy of every run.
 
@@ -2017,8 +2051,8 @@ class Analysis:
         `extracted.zip` had no room for uploads on its own, and one that could
         not makes the manifest a truncated one.
 
-        A failure to delete is logged, not reported. The job is already
-        `completed` and nothing it uploaded depends on the Dom0 copy; what
+        A failure to delete is logged, not reported. The job has already
+        ended and nothing it uploaded depends on the Dom0 copy; what
         a leftover costs is disk, which the log line names.
 
         `job_dir` was proven inside `results_dir` at the top of `run`, and
@@ -2062,13 +2096,16 @@ class Analysis:
         # and because `/complete` is the ONLY writer of `jobs.manifest`, the
         # run finishes with its artifacts in the store and no record of them.
         # Observed on Dom0 2026-08-26, F3.
-        if outcome.state == "completed":
-            if outcome.manifest is None:
-                raise RuntimeError(
-                    "a completed run has no manifest; /complete is the only "
-                    "writer of jobs.manifest and it cannot be skipped"
-                )
-            self._api.complete(lease.job_id, outcome.manifest, outcome.score)
+        #
+        # **A cancelled run that has results goes the same way**, for the same
+        # manifest: `/complete` records it as `cancelled`.
+        if outcome.state == "completed" and outcome.manifest is None:
+            raise RuntimeError(
+                "a completed run has no manifest; /complete is the only "
+                "writer of jobs.manifest and it cannot be skipped"
+            )
+        if outcome.manifest is not None:
+            self._api.complete(lease.job_id, outcome.manifest, outcome.score, state=outcome.state)
             return
 
         self._api.report_state(lease.job_id, outcome.state, **extra)
@@ -2099,15 +2136,19 @@ class Analysis:
         was made, which only lengthens the window. `budget` guards the phase
         as before: past it the group is killed.
 
-        A line that holds any of `unless` is not that record."""
+        A line that holds any of `unless` is not that record.
+
+        A cancellation ends the trace in the same way, with less time to
+        finish: the caller looks at `beat` for it."""
         began = time.monotonic()
         started = end_at = None
         # In pieces: how much is written between two polls is the sample's
         trace = stagehooks.TraceTail(trace_log, marker[0])
         while child.running() and time.monotonic() - began < budget:
             if beat.cancelled.is_set():
-                child.stop()
-                raise Cancelled()
+                child.interrupt()
+                budget = min(budget, time.monotonic() - began + timing.CANCEL_GRACE)
+                break
             now = time.monotonic()
             if end_at is None:
                 if any(all(part in line for part in marker) and not any(part in line for part in unless)

@@ -90,12 +90,12 @@ class FakeApi:
     def upload_artifact(self, ticket, name, path):
         pass
 
-    def complete(self, job_id, manifest, score=None):
+    def complete(self, job_id, manifest, score=None, state="completed"):
         # /complete is what SETS `completed`, together with the manifest, in
         # one committed row -- that is what makes publication atomic. The
         # worker never reports `completed` through /state, and a fake that did
         # not model this let the wrong sequence pass (Dom0 2026-08-26, F3).
-        self.states.append((job_id, "completed"))
+        self.states.append((job_id, state))
         self.manifests.append(manifest)
 
 

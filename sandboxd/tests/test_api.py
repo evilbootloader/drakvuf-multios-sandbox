@@ -168,6 +168,21 @@ def test_the_score_rides_with_the_manifest_and_satisfies_the_server_model():
     assert "score" not in sent[1] and CompleteRequest.model_validate(sent[1]).score is None
 
 
+def test_a_cancelled_run_with_results_says_so_and_satisfies_the_server_model():
+    """A completed one says nothing new: a platform from before the field gets what it always got."""
+    sent = []
+    def handler(request):
+        sent.append(__import__("json").loads(request.content))
+        return httpx.Response(204)
+
+    manifest = {"schema_version": 1, "artifacts": []}
+    api(handler).complete("job-1", manifest, None, state="cancelled")
+    api(handler).complete("job-1", manifest)
+
+    assert CompleteRequest.model_validate(sent[0]).state.value == "cancelled"
+    assert "state" not in sent[1] and CompleteRequest.model_validate(sent[1]).state.value == "completed"
+
+
 def test_artifact_sizes_satisfy_the_server_model():
     sent = {}
     def handler(request):

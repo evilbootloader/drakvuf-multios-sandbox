@@ -11,8 +11,11 @@ import gzip
 import json
 import struct
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -477,6 +480,34 @@ def test_a_second_run_that_fails_leaves_the_first_as_the_result(tmp_path):
     assert "the second run failed" in outcome.manifest["notes"]
     assert "this is the first run" in outcome.manifest["notes"]
     assert stages.states_of(api)[-1] == "completed"
+
+
+@pytest.mark.parametrize("in_run", [1, 2])
+def test_a_job_ended_on_request_has_one_whole_or_cut_run_and_says_which(tmp_path, in_run):
+    """In the first run: no second one. In the second: the first, which is whole."""
+    r, state = two_run_runner()
+    api = stages.FakeApi()
+    plain = r.run
+
+    def run(argv, **kw):
+        if Path(argv[0]).name == "drakvuf" and state["clones"] == in_run:
+            api.cancel_after = 0
+            time.sleep(0.2)
+        return plain(argv, **kw)
+    r.run = run
+    cfg = stages.config(tmp_path)
+    cfg.config_dir.mkdir(parents=True, exist_ok=True)
+    cfg.heartbeat_interval, cfg.keep_results = 0.01, True
+    outcome = stages.S.Analysis(api, r, cfg).run(Lease(plugins=PLUGINS), 3)
+
+    assert outcome.state == "cancelled" and outcome.cleanup_status == "clean" and api.completed
+    assert state["clones"] == in_run and state["stagehints"] == in_run - 1
+    assert (tmp_path / "results" / Lease().job_id / "first-run-marker").exists() is (in_run == 2)
+    notes = outcome.manifest["notes"]
+    assert ("the job was ended on request" if in_run == 1 else
+            "the second run was ended on request; this is the first run") in notes
+    # The first run's trace was not cut when the second one's was
+    assert ("not complete: the trace" in notes) is (in_run == 1)
 
 
 def test_a_job_that_does_not_ask_leaves_the_lines_for_a_later_one(tmp_path):

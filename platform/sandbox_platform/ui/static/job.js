@@ -244,23 +244,79 @@
       });
   });
 
+  // Terminate (POST /cancel): the host stops the VM and uploads what the run
+  // has by then. It hears of it at its next heartbeat, so nothing changes at
+  // once, and the state changes that follow arrive over the event stream.
+  // Delegated on `root`, for the reason publishing is.
+  var terminating = false;
+
+  root.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-terminate]");
+    if (!button || terminating) return;
+    confirmed("terminate-warning", "terminate", button, terminate);
+  });
+
+  function terminate() {
+    terminating = true;
+    showTerminating(true);
+
+    fetch("/api/v1/jobs/" + encodeURIComponent(jobId) + "/cancel", {
+      method: "POST",
+      headers: { "X-Sandbox-Request": "1" }
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("not terminated (" + r.status + ")");
+        return r.json();
+      })
+      .then(function (answer) {
+        // Not refresh() on success: that replaces the live console too, and
+        // the VM is there for some seconds more. `not_cancellable` is a page
+        // behind the job -- it ended, or another tab asked already.
+        if (answer.outcome === "not_cancellable") refresh();
+      })
+      .catch(function (err) {
+        showTerminating(false);
+        var note = root.querySelector("[data-terminate-error]");
+        if (note) note.textContent = err.message;
+      })
+      .finally(function () {
+        terminating = false;
+      });
+  }
+
+  // Looked up here and not kept from the click: the region may have been
+  // replaced while the dialog was open.
+  function showTerminating(on) {
+    var button = root.querySelector("[data-terminate]");
+    var note = root.querySelector("[data-terminating]");
+    if (button) button.hidden = on;
+    if (note) note.hidden = !on;
+  }
+
   function confirmThenPublish(button) {
-    // Looked up per click, never cached: refresh() replaces this region's
+    confirmed("publish-warning", "publish", button, function () {
+      send("publish", button);
+    });
+  }
+
+  // Runs `act` once the dialog `id` was closed with `yes`.
+  function confirmed(id, yes, button, act) {
+    // Looked up per click, never cached: refresh() replaces the live region's
     // innerHTML, so a reference taken at load time points at a detached node.
-    var warning = root.querySelector("#publish-warning");
+    var warning = document.getElementById(id);
 
     if (!warning || typeof warning.showModal !== "function") {
-      // No <dialog> support. Falling through to the POST would publish with no
-      // warning at all, which is the one outcome this control must never have,
-      // so degrade to the ugly-but-universal prompt instead.
-      if (window.confirm(button.dataset.warning)) send("publish", button);
+      // No <dialog> support. Falling through to the POST would act with no
+      // warning at all, which is the one outcome these controls must never
+      // have, so degrade to the ugly-but-universal prompt instead.
+      if (window.confirm(button.dataset.warning)) act();
       return;
     }
 
     warning.returnValue = "";
     warning.addEventListener("close", function once() {
       warning.removeEventListener("close", once);
-      if (warning.returnValue === "publish") send("publish", button);
+      if (warning.returnValue === yes) act();
     });
     warning.showModal();
   }

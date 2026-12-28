@@ -142,12 +142,14 @@ class FakeWorker:
             if self._heartbeat(job_id):
                 print("  cancel requested; tearing down")
                 self._state(job_id, "cleaning", cleanup_status="cancelled")
-                # **`cancelled` through /state, NOT /complete.** /complete is
-                # the writer of `completed` and accepts any job in `cleaning`,
-                # so calling it here drove a cancelled job to `completed` --
-                # the UI and the job history then showed a cancellation as a
-                # successful run with an empty manifest. This module is the
-                # reference for the worker protocol, and it was wrong on
+                # **`cancelled` through /state, NOT /complete.** /complete
+                # comes with a manifest and records `completed` unless it is
+                # told `"state": "cancelled"`, which is for a run that has
+                # results (sandboxd, for one cancelled during its trace). This
+                # worker has none. Calling it here drove a cancelled job to
+                # `completed` -- the UI and the job history then showed a
+                # cancellation as a successful run with an empty manifest. This
+                # module is the reference for the worker protocol, and it was wrong on
                 # exactly the path an operator uses to check that cancellation
                 # works. sandboxd's `_report_terminal` has always been right.
                 #

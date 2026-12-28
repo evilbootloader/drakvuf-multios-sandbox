@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -131,6 +132,25 @@ def test_a_sample_never_seen_runs_to_drakvufs_own_timeout(tmp_path):
     child = Drakvuf(runs_for=0.4)
     result, started = Analysis._await_trace(child, log, MARKER, 1, 20.0, BEAT, poll=0.05)
     assert started is None and not child.interrupted and not result.timed_out
+
+
+def test_a_cancellation_ends_the_wait_and_gives_the_result(tmp_path, monkeypatch):
+    log = tmp_path / "trace.log"
+    log.write_bytes(START)
+    beat = SimpleNamespace(cancelled=threading.Event())
+    child = Drakvuf()
+    threading.Timer(0.3, beat.cancelled.set).start()
+    result, started = Analysis._await_trace(child, log, MARKER, 60, 90.0, beat, poll=0.05)
+    assert child.interrupted and result.ok and started is not None
+
+    # One that does not end when asked has the grace, not the rest of its budget
+    monkeypatch.setattr(timing, "CANCEL_GRACE", 0.2)
+    deaf = Drakvuf(runs_for=5.0)
+    deaf.interrupt = lambda: None
+    began = time.monotonic()
+    result, _ = Analysis._await_trace(deaf, log, MARKER, 60, 90.0, beat, poll=0.05)
+    assert result.timed_out and time.monotonic() - began < 3
+    deaf.stop()
 
 
 def _created(by, image, command):

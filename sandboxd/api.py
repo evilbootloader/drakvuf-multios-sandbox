@@ -471,15 +471,20 @@ class WorkerAPI:
                              expires_in=t["expires_in"])
                 for name, t in body.items()}
 
-    def complete(self, job_id: str, manifest: dict, score: dict | None = None) -> None:
+    def complete(self, job_id: str, manifest: dict, score: dict | None = None,
+                 state: str = "completed") -> None:
         """Terminal. **This one call is what makes publication atomic** -- the
         artifacts are already in the store, but nothing serves them as finished
         until this row commits. `score` rides along for the jobs row (0014):
         left out when there is none, which a platform from before the field
-        would also accept."""
+        would also accept. `state` is `cancelled` for a run that was ended on
+        request and has results; a platform from before the field ignores it
+        and records `completed`, with the manifest's notes saying what it was."""
         body = {"manifest": manifest}
         if score is not None:
             body["score"] = score
+        if state != "completed":
+            body["state"] = state
         self._post(f"/api/v1/worker/jobs/{job_id}/complete", json=body)
 
     # -- the object store ---------------------------------------------------

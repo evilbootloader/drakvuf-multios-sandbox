@@ -10,6 +10,7 @@ DRAKVUF is a real process, so that ending it is the real thing.
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -62,7 +63,8 @@ class Platform(T.FakeApi):
 
 
 def dom0(process="drakvuf", seconds=TRACE, argv=("sleep",)):
-    """A fake Dom0 on which `process` ("drakvuf" or the postprocessing child) is real and takes `seconds`."""
+    """A fake Dom0 on which `process` ("drakvuf" or the postprocessing child) is real and takes `seconds`. What it prints
+    goes where the caller sends it: DRAKVUF's is the trace."""
     fake = T.runner_ready()
     # Not the plugins, whose first import alone takes longer than this lease
     fake.script((sys.executable, "-m", "sandboxd.postprocessing"))
@@ -73,7 +75,8 @@ def dom0(process="drakvuf", seconds=TRACE, argv=("sleep",)):
         if not ours:
             return plain(argv, **kw)
         plain(argv, **{**kw, "started": None, "check": False})
-        result = proc.run([*command, str(seconds)], timeout=kw["timeout"], started=kw.get("started"))
+        result = proc.run([*command, str(seconds)], timeout=kw["timeout"], started=kw.get("started"),
+                          stdout_path=kw.get("stdout_path"), stderr_path=kw.get("stderr_path"))
         fake.took = result.duration
         return result
     fake.run = run
@@ -102,16 +105,102 @@ def test_a_cancelled_linux_trace_ends_soon_and_its_job_as_cancelled(tmp_path):
     api, runner = Platform(), dom0()
     outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
     assert outcome.state == "cancelled" and outcome.cleanup_status == "clean"
-    assert T.states_of(api) == ["preparing", "executing", "cleaning", "cancelled"]
+    assert T.states_of(api) == ["preparing", "executing", "collecting", "cleaning", "cancelled"]
     assert runner.took < TRACE / 2
     assert runner.ran(("xl", "destroy", "ubuntu_sandbox-3-clone"))
 
 
-def test_a_drakvuf_that_does_not_end_when_asked_is_killed(tmp_path):
+# --- what it had recorded by then is its result (2026-12-28) --------------------------------------------------------
+
+RECORD = '{"Plugin":"filetracer","PID":1688,"EventUID":"0x%d","Method":"openat"}'
+
+
+def writes(last=""):
+    """A DRAKVUF that prints one record, and does `last` once it is asked to end."""
+    return ("sh", "-c", f"finish() {{ {last or ':'}; }}; printf '%s\\n' '{RECORD % 1}'; "
+                        "trap 'kill $!; finish; exit 0' INT; sleep $0 & wait")
+
+
+def traced(tmp_path, monkeypatch, api, runner):
+    """The run, and the trace its postprocessing was given."""
+    seen = {}
+
+    def look(_runner, job_dir, *_args, work_dir, started, **_kw):
+        seen["trace"] = (job_dir / S.TRACE_LOG).read_text().splitlines()
+        seen["clone_gone"] = runner.ran(("xl", "destroy", "ubuntu_sandbox-3-clone"))
+        told = work_dir / "incomplete.json"
+        seen["cut"] = json.loads(told.read_text()) if told.is_file() else []
+        (job_dir / S.TRACE_LOG).rename(job_dir / "trace.log.gz")
+        time.sleep(1.0)                 # some beats, each with the cancellation in it
+        assert started is None, "a beat would end the postprocessing of a run whose results are wanted"
+    monkeypatch.setattr(S, "postprocess_in_child", look)
+    return analysis(tmp_path, api, runner).run(T.FakeLease(), 3), seen
+
+
+def test_a_cancelled_trace_is_analysed_and_uploaded(tmp_path, monkeypatch):
+    api, runner = Platform(), dom0(argv=writes())
+    outcome, seen = traced(tmp_path, monkeypatch, api, runner)
+    assert seen["trace"] == [RECORD % 1] and seen["clone_gone"]
+    assert outcome.state == "cancelled" and api.job_state == "cancelled"
+    manifest, = api.completed
+    assert "trace.log.gz" in api.uploaded and "trace.log.gz" in {a["name"] for a in manifest["artifacts"]}
+    # The report and the manifest both say that it was cut, and by whom
+    assert [c["what"] for c in seen["cut"]] == ["the trace"] and "on request" in seen["cut"][0]["why"]
+    assert "not complete: the trace (it was ended on request after " in manifest["notes"]
+    assert "drakvuf exited" not in manifest["notes"]
+    # The store has it all: like a completed run's, the directory is not kept on Dom0
+    assert not (tmp_path / "results" / T.FakeLease().job_id).exists()
+
+
+def test_drakvuf_may_finish_what_it_writes(tmp_path, monkeypatch):
+    """Longer than the beat that used to kill it: its plugins stop, and the last records are printed, after the request."""
+    api, runner = Platform(), dom0(argv=writes(last=f"sleep 0.6; printf '%s\\n' '{RECORD % 2}'"))
+    _, seen = traced(tmp_path, monkeypatch, api, runner)
+    assert seen["trace"] == [RECORD % 1, RECORD % 2]
+
+
+def test_the_real_postprocessing_makes_a_report_of_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "LEASE", 60.0)       # the plugins' import alone takes longer
+    api, runner = Platform(), dom0(argv=writes())
+    runner.responses = [r for r in runner.responses if "sandboxd.postprocessing" not in r["prefix"]]
+    outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
+    assert outcome.state == "cancelled" and {"trace.log.gz", "cape_results.json"} <= set(api.uploaded)
+
+
+def test_a_cancellation_before_the_sample_ran_has_nothing_to_keep(tmp_path):
+    api, runner = Platform(cancel_in="preparing"), dom0()
+    quick = runner.run
+
+    def slow(argv, **kw):
+        if Path(argv[0]).name == "injector":
+            time.sleep(0.3)
+        return quick(argv, **kw)
+    runner.run = slow
+    outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
+    assert outcome.state == "cancelled" and outcome.manifest is None and runner.took is None
+    assert T.states_of(api) == ["preparing", "cleaning", "cancelled"] and not api.completed and not api.uploaded
+
+
+def test_a_request_the_trace_outran_does_not_cost_the_results(tmp_path):
+    """Asked for in the trace's last seconds, told by no beat before it ended: not one asked for during collection,
+    which ends that (below)."""
+    class Late(Platform):
+        def report_state(self, job_id, state, **extra):
+            if state == "collecting":
+                self.cancelled_at = time.monotonic()
+            super().report_state(job_id, state, **extra)
+    api, runner = Late(cancel_in=None), dom0(seconds=0.3)
+    outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
+    assert outcome.state == "cancelled" and api.completed and api.uploaded
+
+
+def test_a_drakvuf_that_does_not_end_when_asked_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr(S.timing, "CANCEL_GRACE", 0.3)
     api = Platform()
     runner = dom0(argv=("sh", "-c", "trap '' INT; sleep $0"))
     outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
-    assert outcome.state == "cancelled" and runner.took < TRACE / 2
+    assert outcome.state == "cancelled" and 0.3 <= runner.took < TRACE / 2
+    assert "drakvuf exited -9" in outcome.manifest["notes"]
 
 
 def test_the_lease_is_kept_for_as_long_as_the_clone_is_there(tmp_path):
@@ -130,8 +219,15 @@ def test_the_lease_is_kept_for_as_long_as_the_clone_is_there(tmp_path):
 
 
 def test_a_cancellation_during_postprocessing_ends_it(tmp_path):
-    """Its budget is half an hour, and nobody waits for the report."""
-    api, runner = Platform(cancel_in="collecting"), dom0("postprocessing")
+    """Its budget is half an hour. The clone is gone by then, so what is asked for is an end to this."""
+    api, runner = Platform(cancel_in=None), dom0("postprocessing")
+    quick = runner.run
+
+    def asked_during_it(argv, **kw):
+        if "sandboxd.postprocessing" in argv:
+            api.cancelled_at = time.monotonic()
+        return quick(argv, **kw)
+    runner.run = asked_during_it
     outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
     assert outcome.state == "cancelled" and runner.took < TRACE / 2
     assert T.states_of(api)[-2:] == ["cleaning", "cancelled"]

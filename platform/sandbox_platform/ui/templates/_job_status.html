@@ -32,6 +32,22 @@
   <dd>
     <span class="state" data-state="{{ job.state.value }}">{{ job.state.value }}</span>
     {% if job.attempt and job.attempt > 1 %}<span class="mono">attempt {{ job.attempt }}</span>{% endif %}
+    {#
+      Terminate: while a VM exists (`console_states`), for the job's owner --
+      the route answers anyone else 404. The host hears of it at its next
+      heartbeat, so the job goes on for some seconds and the page says so:
+      from the row on a fresh render, from job.js on the click, which must
+      not re-render this region while the console in it is open. The dialog is
+      in job.html, where a state change does not take it away.
+    #}
+    {% if job.state.value in console_states and job.owner != 'REDACTED' %}
+      {% if not job.cancel_requested %}
+      <button type="button" data-terminate
+        data-warning="Terminate this job? Its virtual machine is stopped, and what was recorded so far is kept.">Terminate…</button>
+      {% endif %}
+      <span class="note" data-terminating{% if not job.cancel_requested %} hidden{% endif %}>Terminating — the analysis host is stopping the virtual machine…</span>
+      <span class="mono" data-terminate-error></span>
+    {% endif %}
   </dd>
   </div>
   <div><dt>Target</dt><dd><span class="chip">{{ job.target_os.value }}</span></dd></div>
@@ -122,6 +138,20 @@
      session to rediscover. #}
   Failed at <span class="mono">{{ job.failure_stage or '?' }}</span> —
   <span class="mono">{{ job.failure_reason }}</span>
+</p>
+{% endif %}
+
+{# Only a job a host had taken: one cancelled in the queue says it all with
+   its state. #}
+{% if job.state.value == 'cancelled' and job.attempt %}
+<p class="note">
+  {% if job.manifest %}
+    <strong>This job was terminated.</strong> Its report and files cover what
+    the sample did until then.
+  {% else %}
+    <strong>This job was terminated, and has no results.</strong> Its sample
+    had not started yet, or its results were still being collected.
+  {% endif %}
 </p>
 {% endif %}
 

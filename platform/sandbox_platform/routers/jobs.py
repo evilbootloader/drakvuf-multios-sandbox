@@ -1451,7 +1451,10 @@ def cancel_job(job_id: Annotated[UUID, Path()],
     Before a clone exists this is one UPDATE and terminal -- the operation
     DRAFT-040 recorded as unexpressible under the old watcher, where a queued
     job was a file in a directory with no id to name it by. While running it is a
-    request the worker collects on its next heartbeat.
+    request the worker collects on its next heartbeat. Asked for while the
+    sample runs, it stops the VM and the job ends as `cancelled` with the
+    results it had by then; before that there are none, and during collection
+    it ends that with nothing uploaded.
 
     **The scope is checked here rather than pushed into `dal.cancel`.** That
     keeps the data-access layer free of any notion of `owner`, which is what

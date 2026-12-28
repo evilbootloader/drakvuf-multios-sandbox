@@ -1158,7 +1158,9 @@ main path
 exits
   admitted           → rejected                 admission failed; no clone made
   queued             → cancelled                cancelled before a clone existed
-  cloning…executing  → cleaning → cancelled     cancelled while a clone was running
+  cloning, preparing → cleaning → cancelled     cancelled before the sample ran
+  executing          → collecting → cleaning → cancelled   cancelled while it ran; what it did is kept
+  collecting         → cleaning → cancelled     cancelled after the trace; nothing is uploaded
   cloning…collecting → cleaning → failed        carries failure_stage + failure_reason
   any non-terminal   → cleaning → interrupted   owning process died; recovery sweep
 ```
@@ -1286,6 +1288,19 @@ has no defect to report and must not be presented as an error.
   the running child, which collapses the current phase. Cancellation
   reuses that path rather than inventing one.
 - `cleaning` and the terminal states are not cancellable.
+- **A run cancelled while its sample ran keeps what it recorded**
+  (2026-12-28; until then nothing of it was uploaded, whatever the table
+  below said). DRAKVUF is asked to finish, as at the end of its time, and
+  killed after `timing.CANCEL_GRACE` (30 s); the clone is destroyed; and the
+  trace, the capture, the screenshots and the dumps go through
+  postprocessing and the upload like any run's. The job ends as `cancelled`
+  with its manifest, and its report says that the trace was ended on
+  request, after how many of its seconds. Of a job with two runs
+  (`second_pass`) the first one is the result when the second is cut: it is
+  whole. A cancellation asked for before the sample ran, or during
+  `collecting`, ends with no results. `sandboxd/stages.py`, `Analysis.run`.
+- The job page has a **Terminate** button for it, for the job's owner, while
+  the job has a VM (`enums.CONSOLE_STATES`).
 - `cancel_requested_at` and `cancelled_by` are recorded; a cancellation is
   a decision someone made, and the record should say who and when.
 
