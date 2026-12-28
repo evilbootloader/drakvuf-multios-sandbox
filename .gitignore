@@ -20,6 +20,7 @@ state/firmware/
 state/*.cfg
 # The display card's firmware, and what a sample made of it (runbook 19 §2)
 state/*.rom
+state/*.flash
 # Written whole by scripts/windows-gpu-template.sh, with that identity in it
 misc/xen-vms/windows_gpu_sandbox.cfg
 

@@ -123,16 +123,18 @@ a few `DMAR:[DMA Write] ... Present bit in context entry is clear`: the card's
 last writes, refused, until the reset.
 
 **The card's firmware.** The reset clears the card's state and not its flash. A
-sample with a driver of its own could rewrite the video BIOS, which outlives the
-clone and which the host's firmware runs at the next boot, before Xen. So
-`sandboxd` compares it with a copy kept in `state/` (runbook 19 §2) after every
-reset: when it starts, before a clone gets the card, and after that clone is gone
-(`passthrough._check_firmware`). When it differs, cannot be read, or has no copy:
+sample with a driver of its own could rewrite it. That outlives the clone, and
+the host's firmware runs a part of it, the video BIOS, at the next boot, before
+Xen. So `sandboxd` compares it with copies kept in `state/` (runbook 19 §2) after
+every reset: when it starts, before a clone gets the card, and after that clone
+is gone (`passthrough._check_firmware`). Two readings: the option ROM as the
+host's firmware gets it, of any card, and of an NVIDIA card the whole flash
+through its registers. When one differs, cannot be read, or has no copy:
 
 - no clone gets the card again, and the platform stops offering it, until
   `sandboxd` is restarted and finds it right. Other analyses go on;
 - the job that had the card says so in its notes, and what was read is kept
-  beside the copy, as `….changed-<sha256>.rom`.
+  beside the copy, as `….changed-<sha256>.rom` or `.flash`.
 
 After the reset and not before, because a guest can make the card show something
 else: with bit 0 of NVIDIA's config register 0x50 set, the ROM window shows video
@@ -148,9 +150,17 @@ boot. That needs CSM, so CSM stays off.
 - A card that does not come back from a clone (`did not come back` in the log)
   was not compared. Do not reboot to get it back: shut down and take it out, or
   restart `sandboxd`, which tries the reset again and compares.
-- What is compared is what the card presents as its option ROM, 138240 bytes of
-  this one: what the host's firmware runs. The rest of the flash is not read, and
-  a card rewritten to show the original would pass.
+- It is the card that is asked what it contains. Firmware made to show the
+  original at the comparison and something else at a boot would pass. Only a
+  programmer on the chip does not ask the card (`restore-gpu-firmware.md`).
+- Of a card that is not NVIDIA's, only the option ROM is compared.
+
+**The whole flash can be compared because nothing writes it in ordinary use.**
+Measured on Dom0 on 2026-12-28: its 262144 bytes were read after each of nine
+analyses that listed the adapters, queried the driver (`nvidia-smi -q`), ran
+`dxdiag`, changed the display mode and drew an animation with the card's clock at
+1341 MHz instead of the 135 of an idle one. Not one byte changed. A driver that
+updates the card's firmware would be reported as a change, which it is.
 
 ## 7. Measured, Dom0, 2026-12-23
 
@@ -160,4 +170,4 @@ boot. That needs CSM, so CSM stays off.
 | Clone's first instruction to the driver running the card | 2 s in the known slot, 47 s in another |
 | Reset | through the port above the card (`reset_subordinate`). It has no reset of its own: libxl's attempt fails with `Inappropriate ioctl for device`, which it prints on a successful attach too |
 | DRAKVUF with the card in the guest | traces as without it |
-| Reset and comparison of the firmware, 2026-12-28 | 0.2 s, of which the ROM's read 0.07 s |
+| Reset and comparison of the firmware, 2026-12-28 | 0.3 s: the option ROM's read 0.07 s, the flash's 0.11 s |

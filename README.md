@@ -128,7 +128,7 @@ cp misc/xen-vms/windows_sandbox.cfg state/    # git tracks a plain version of th
 # Optional: a real display card for the Windows analyses that ask for it. GPU_PCI in Makefile.local;
 # docs/runbooks/19-gpu-passthrough.md has the whole procedure
 make gpu_host                          # Dom0 leaves the card alone. Reboot if it did not already
-                                       # Then copy its firmware to state/ (runbook 19 §2): without that sandboxd does not offer the card
+                                       # Then scripts/gpu-firmware.py save (runbook 19 §2): without its copies sandboxd does not offer the card
 make setup_hooks_windows_gpu           # guest DOWN first. A second template from the same golden image. Same 20 minutes, then by hand:
 xl save windows_analysis_gpu_sandbox state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg
 cp misc/xen-vms/windows_gpu_sandbox.cfg state/

@@ -7,6 +7,7 @@ port above a device has `reset_subordinate`.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import threading
 import time
@@ -30,7 +31,8 @@ CARD, AUDIO = "0000:01:00.0", "0000:01:00.1"
 SETTING = "01:00.0@4,01:00.1@5"
 CLONE, ORIGIN = "windows_sandbox-1-clone", "windows_sandbox"
 FIRMWARE, REWRITTEN = b"\x55\xaa the vendor's", b"\x55\xaa a sample's"
-KEPT = "0000-01-00.0.rom"
+KEPT, KEPT_FLASH = "0000-01-00.0.rom", "0000-01-00.0.flash"
+CARDS_OWN = b" and the card's own part"
 
 
 def config_space(*, msi: bool) -> bytes:
@@ -51,27 +53,30 @@ def sysfs(tmp_path):
     for bdf in (CARD, AUDIO):
         (port / bdf).mkdir(parents=True)
         (port / bdf / "config").write_bytes(config_space(msi=False))
+        (port / bdf / "vendor").write_text("0x10de\n")
         (bus / bdf).symlink_to(port / bdf)
     (port / "0000:00:01.0:pcie001").mkdir()     # a port service, not a device
     (port / "reset_subordinate").write_text("")
     (port / CARD / "rom").touch()               # the audio function has none
     return SimpleNamespace(bus=bus, port=port, reset=port / "reset_subordinate",
-                           flash=FIRMWARE)
+                           flash=FIRMWARE, own=CARDS_OWN)
 
 
 @pytest.fixture
 def device(sysfs, tmp_path, monkeypatch):
-    """The card, with the copy of its firmware that runbook 19 §2 makes. Until
-    it is reset it shows the original, whatever is in its flash."""
-    def read(_device):
-        shown = sysfs.flash if sysfs.reset.read_text() == "1" else FIRMWARE
-        if isinstance(shown, OSError):
-            raise shown
-        return shown
+    """The card, with the copies of its firmware that runbook 19 §2 makes. Until
+    it is reset it shows the originals, whatever is in its flash."""
+    def shown():
+        rom, own = (sysfs.flash, sysfs.own) if sysfs.reset.read_text() == "1" else (FIRMWARE, CARDS_OWN)
+        if isinstance(rom, OSError):
+            raise rom
+        return rom, own
 
-    monkeypatch.setattr(P, "_read_rom", read)
+    monkeypatch.setattr(P, "read_rom", lambda _device: shown()[0])
+    monkeypatch.setattr(P, "read_flash", lambda _device, size: b"".join(shown())[:size])
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / KEPT).write_bytes(FIRMWARE)
+    (tmp_path / "state" / KEPT_FLASH).write_bytes(FIRMWARE + CARDS_OWN)
     return P.Passthrough(P.parse(SETTING), firmware=tmp_path / "state", sysfs=sysfs.bus)
 
 
@@ -172,12 +177,29 @@ def test_a_card_whose_firmware_changed_is_given_to_no_clone(device, sysfs, tmp_p
     assert (tmp_path / "state" / KEPT).read_bytes() == FIRMWARE
 
 
-@pytest.mark.parametrize("why", ["no copy", "cannot be read"])
+def test_a_change_outside_what_the_host_would_boot_is_noticed_too(device, sysfs, tmp_path):
+    sysfs.own = REWRITTEN + CARDS_OWN[len(REWRITTEN):]
+    with pytest.raises(P.FirmwareError, match="flash of .* CHANGED"):
+        device.give_back(assignable(FakeRunner(), CARD, AUDIO))
+    saved, = (tmp_path / "state").glob("*.changed-*")
+    assert saved.suffix == ".flash" and saved.read_bytes() == FIRMWARE + sysfs.own
+
+
+def test_only_nvidias_cards_are_asked_for_their_whole_flash(device, sysfs, tmp_path):
+    """Another maker's registers mean something else at that address."""
+    (sysfs.port / CARD / "vendor").write_text("0x1002\n")
+    (tmp_path / "state" / KEPT_FLASH).unlink()
+    device.attach(assignable(FakeRunner(), CARD, AUDIO), 42)
+    assert device.withdrawn is None
+
+
+@pytest.mark.parametrize("why,gone", [
+    ("no copy of the option ROM", KEPT), ("no copy of the flash", KEPT_FLASH), ("cannot be read", None)])
 def test_a_firmware_that_cannot_be_compared_is_refused_like_a_changed_one(
-        device, sysfs, tmp_path, why):
+        device, sysfs, tmp_path, why, gone):
     """A guest can make its ROM unreadable, so that is no reason to go on."""
-    if why == "no copy":
-        (tmp_path / "state" / KEPT).unlink()
+    if gone:
+        (tmp_path / "state" / gone).unlink()
     else:
         sysfs.flash = OSError(5, "Input/output error")
     with pytest.raises(P.FirmwareError, match=why):
@@ -191,7 +213,7 @@ def test_the_changed_firmware_is_refused_when_there_is_no_room_to_keep_it(
         raise OSError(28, "No space left on device")
 
     sysfs.flash = REWRITTEN
-    monkeypatch.setattr(P.Passthrough, "_reset", lambda self: sysfs.reset.write_text("1"))
+    monkeypatch.setattr(P.Passthrough, "reset", lambda self: sysfs.reset.write_text("1"))
     monkeypatch.setattr(Path, "write_bytes", full)
     with pytest.raises(P.FirmwareError, match="CHANGED"):
         device.give_back(assignable(FakeRunner(), CARD, AUDIO))
@@ -201,7 +223,7 @@ def test_the_rom_is_shown_only_while_it_is_read(tmp_path):
     lines = ["0x0 0x0 0x0"] * 6 + ["0x53000000 0x5307ffff 0x46200"]
     (tmp_path / "resource").write_text("\n".join(lines))
     (tmp_path / "rom").touch()
-    assert P._read_rom(tmp_path) == b"1", "sysfs shows the ROM after a 1 is written"
+    assert P.read_rom(tmp_path) == b"1", "sysfs shows the ROM after a 1 is written"
     assert (tmp_path / "rom").read_text() == "0"
 
 
@@ -212,7 +234,103 @@ def test_the_copy_in_dom0s_memory_is_not_taken_for_the_cards(tmp_path):
     (tmp_path / "resource").write_text("\n".join(lines))
     (tmp_path / "rom").touch()
     with pytest.raises(OSError, match="CSM"):
-        P._read_rom(tmp_path)
+        P.read_rom(tmp_path)
+
+
+@pytest.fixture
+def registers(tmp_path):
+    """A card's first memory region with a flash of 8 KiB in it, twice, and
+    what a card answers past it."""
+    chip = bytes(i * 7 % 251 for i in range(8192))
+    with open(tmp_path / "resource0", "wb") as f:
+        f.truncate(16 << 20)
+        f.seek(0x300000)
+        f.write(chip * 2 + bytes.fromhex("0011dfba") * ((0x100000 - 2 * len(chip)) // 4))
+    config = bytearray(256)
+    config[0x04] = 0x02
+    (tmp_path / "config").write_bytes(config)
+    return SimpleNamespace(path=tmp_path, chip=chip, config=config)
+
+
+def test_the_flash_is_read_from_the_cards_registers(registers):
+    assert P.read_flash(registers.path, 8192) == registers.chip
+
+
+@pytest.mark.parametrize("size", [0, 100, 0x101000])
+def test_no_other_register_is_read_for_a_copy_of_another_size(registers, size):
+    """Reading some registers of a card does something to it. 0 would be all."""
+    with pytest.raises(OSError, match="not the size of a flash"):
+        P.read_flash(registers.path, size)
+
+
+@pytest.mark.parametrize("at,value,why", [(0x04, 0x00, "turned off"), (0x50, 0x01, "video memory")])
+def test_a_card_that_does_not_show_its_flash_is_not_compared(registers, at, value, why):
+    registers.config[at] = value
+    (registers.path / "config").write_bytes(registers.config)
+    with pytest.raises(OSError, match=why):
+        P.read_flash(registers.path, 8192)
+
+
+# --- the copies (scripts/gpu-firmware.py) ------------------------------------
+
+def script():
+    spec = importlib.util.spec_from_file_location("gpu_firmware", ROOT / "scripts" / "gpu-firmware.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def nvidia_flash(rom_at: int = 0x800, size: int = 0x4000) -> bytes:
+    """A flash as the chip has it: the header, whose table's second word is
+    where the option ROM is, and the option ROM."""
+    chip = bytearray(i * 7 % 251 for i in range(size))
+    chip[:8] = b"NVGI" + (0x80 << 16 | 1 << 8).to_bytes(4, "little")
+    chip[0x84:0x88] = rom_at.to_bytes(4, "little")
+    chip[0x800:0x800 + len(FIRMWARE)] = FIRMWARE
+    return bytes(chip)
+
+
+def test_one_chip_is_taken_out_of_the_window(registers):
+    assert script().one_chip(P.read_flash(registers.path, P.FLASH_WINDOW)) == registers.chip
+
+
+def test_the_chips_order_starts_with_its_header():
+    chip = nvidia_flash()
+    assert script().chip_order(chip[0x800:] + chip[:0x800]) == chip
+
+
+@pytest.mark.parametrize("shown,why", [
+    (FIRMWARE * 100, "no NVGI header"),
+    (nvidia_flash(rom_at=0x900)[0x800:] + nvidia_flash(rom_at=0x900)[:0x800], "not this order"),
+])
+def test_an_order_that_is_not_understood_is_not_guessed(shown, why):
+    """It would be written to a chip."""
+    with pytest.raises(ValueError, match=why):
+        script().chip_order(shown)
+
+
+def test_the_copies_are_what_sandboxd_then_compares_with(
+        tmp_path, sysfs, registers, monkeypatch, capsys):
+    card = sysfs.port / CARD
+    for name in ("config", "resource0"):
+        (card / name).write_bytes((registers.path / name).read_bytes())
+    monkeypatch.setattr(P, "read_rom", lambda _device: registers.chip[:512])
+    monkeypatch.setattr(P, "SYSFS", sysfs.bus)
+    module = script()
+    monkeypatch.setattr(module, "Runner", lambda: assignable(FakeRunner(), CARD, AUDIO))
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    module.save("01:00.0", kept)
+
+    assert (kept / KEPT_FLASH).read_bytes() == registers.chip
+    module.check("01:00.0", kept)
+    with pytest.raises(ValueError, match="already there"):
+        module.save("01:00.0", kept)
+    (kept / KEPT_FLASH).write_bytes(registers.chip[:-1] + b"?")
+    with pytest.raises(P.FirmwareError, match="flash of .* CHANGED"):
+        module.check("01:00.0", kept)
+    with pytest.raises(ValueError, match="to compare with"):
+        module.check("01:00.1", kept)
 
 
 # --- the clone ---------------------------------------------------------------

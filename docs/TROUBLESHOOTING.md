@@ -1878,8 +1878,9 @@ domain holding it, or `xl pci-assignable-list` without it, says why.
 ### The display card's firmware changed
 
 **Symptom.** The submit form no longer offers the graphics card. `sandboxd` logs
-`the firmware of 0000:01:00.0 CHANGED`, or `cannot be read`, or `no copy of the
-firmware`, and a job that had the card may say the same in its notes.
+`the option ROM of 0000:01:00.0 CHANGED` or `the flash of …`, or `cannot be
+read`, or `no copy of …`, and a job that had the card may say the same in its
+notes.
 
 **`no copy`.** None was made: runbook 19 §2. The check is from 2026-12-28, so a
 host set up before that has none in `state/` until it is put there.
@@ -1891,11 +1892,15 @@ sample.
 
 - **Do not reboot Dom0 with the card in it.** The host's firmware runs that ROM
   before Xen, and Secure Boot is off. Shut down, take the card out, then start.
-- Keep `state/0000-01-00.0.changed-<sha256>.rom`: it is what the sample wrote.
-- The copy in `state/` is what the card presents and **not an image of its whole
-  flash**. Do not flash it back. Restoring the card needs the vendor's full image
-  and another machine; not tried here.
-- After an update of your own, or with another card, make the copy again.
+- Keep `state/0000-01-00.0.changed-<sha256>.rom` or `.flash`: it is what the
+  sample wrote.
+- Write the original back with the card out of the PC: `restore-gpu-firmware.md`
+  (not executed yet). Not from Dom0, where the rewritten card would take part in
+  its own repair, and not the copy in `state/` as it is: the chip has another
+  order.
+- If Dom0 has booted with the card since, treat Dom0 as compromised.
+- After an update of your own, or with another card, move the copies away and
+  make them again.
 
 **`cannot be read`.** Treated the same, because a sample can cause it. If the
 message names CSM, the board's firmware setup has it on: turn it off. Otherwise

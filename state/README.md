@@ -48,10 +48,11 @@ Not tracked, like everything else here: it carries the identity.
 
 ## The display card's firmware
 
-`state/<PCI address>.rom`, `0000-01-00.0.rom` here, is what `sandboxd` compares
-the card's firmware with around every analysis that has it
-(`docs/runbooks/19-gpu-passthrough.md` §2). Without it the card is not offered.
-`….changed-<sha256>.rom` beside it is what was found when they differed
+`state/<PCI address>.rom` and `.flash`, `0000-01-00.0.…` here, are what
+`sandboxd` compares the card's option ROM and whole flash with around every
+analysis that has it. `scripts/gpu-firmware.py save` makes them
+(`docs/runbooks/19-gpu-passthrough.md` §2); without them the card is not offered.
+`….changed-<sha256>.…` beside them is what was found when they differed
 (`docs/TROUBLESHOOTING.md`, "The display card's firmware changed").
 
 ## Producing one

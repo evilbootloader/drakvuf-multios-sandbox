@@ -65,21 +65,31 @@ xen-pciback.hide=(01:00.0)(01:00.1)
 
 ## 2. Keep a copy of the card's firmware
 
-A guest that has the card could rewrite its video BIOS. `sandboxd` compares it
-with this copy around every analysis that has the card, and **does not offer the
-card without one** (`gpu-passthrough.md` §6). Make it before the first analysis:
-what is copied here is what counts as right. No VM may have the card.
+A guest that has the card could rewrite its flash, the video BIOS included.
+`sandboxd` compares it with these copies around every analysis that has the card,
+and **does not offer the card without them** (`gpu-passthrough.md` §6). Make them
+before the first analysis: what is copied here is what counts as right. No VM
+may have the card, and `sandboxd` is stopped.
 
 ```bash
-cd /sys/bus/pci/devices/0000:01:00.0
-echo 1 > rom; cat rom > /root/vbios-$(date +%F).rom; echo 0 > rom
-sha256sum /root/vbios-*.rom
-cp /root/vbios-$(date +%F).rom /root/drakvuf-multios-sandbox/state/0000-01-00.0.rom
+python3 scripts/gpu-firmware.py save 01:00.0
+python3 scripts/gpu-firmware.py chip-order state/0000-01-00.0.flash /root/gpu-flash-chip-order.bin
 ```
 
-The name in `state/` is the card's PCI address with `-` for `:`. A host that has
-a copy from before the check existed (2026-12-28) needs the last line only, with
-that copy's date. **Candidate**: the last line has run in a scratch tree only (§7).
+**Put the second file somewhere that is not Dom0.** It is the image for an
+external programmer, the way back when the card has been rewritten
+(`restore-gpu-firmware.md`). **Candidate** in this checkout; EVIDENCE 7 has the
+first line in a scratch tree. A host with a `vbios-<date>.rom` from before the
+script existed can tell whether the card still is what it was then:
+`cmp /root/vbios-2026-12-23.rom state/0000-01-00.0.rom`.
+
+**Before a reboot of Dom0**, and after a VM started by hand had the card:
+
+```bash
+python3 scripts/gpu-firmware.py check 01:00.0     # exit status 1: do not reboot
+```
+
+The evidence is of the first copy, made by hand of the option ROM alone:
 
 ```
 EVIDENCE 2                                                        2026-12-23
@@ -214,14 +224,14 @@ Then, as the acceptance test:
 
 On Dom0, 2026-12-28, after the board's firmware went to F18b, through `sandboxd`'s
 own code in a scratch tree, with a script in the platform's place. **Not
-installed yet**: that comes with the next pull, the `cp` of §2 and a restart of
+installed yet**: that comes with the next pull, the copies of §2 and a restart of
 `sandboxd`.
 
 **The card's flash was not written.** A rewrite was simulated by changing the
 copy while a clone had the card, so this shows that a difference is noticed and
 what follows, not that a sample can make one.
 
-The first three lines are the ROM window with NVIDIA's register 0x50 set as a
+First with the option ROM alone. Its first three lines are the ROM window with NVIDIA's register 0x50 set as a
 guest could set it, and after the reset (`gpu-passthrough.md` §6).
 
 ```
@@ -241,6 +251,64 @@ JOB the next one that asks: failed / passthrough / cleanup clean / 9s / 0 artifa
 FLASH still the original: True
 ```
 
+Then with the whole flash, the difference put outside the option ROM:
+
+```
+EVIDENCE 7b                                                       2026-12-28
+STARTUP right: offered=True free=True in 0.32s
+STARTUP missing: offered=False free=False in 0.20s
+STARTUP other: offered=False free=False in 0.32s
+JOB card, firmware unchanged: completed / None / cleanup clean / 59s / 26 artifacts
+AFTER withdrawn: None free: True
+JOB card, firmware different afterwards: completed / None / cleanup clean / 60s / 26 artifacts
+    notes: display card: the flash of 0000:01:00.0 CHANGED: sha256 cf52247b92b2e1c5393e536208b1e3add661bcdf78ec0429c4d6471d94d8285b, not that of /root/gpu-fw/tree/state/0000-01-00.0.flash. Do not reboot Dom0 with the card in it (docs/TROUBLESHOOTING.md, "The display card's firmware changed")
+AFTER free: False registered: [{'total_slots': 2, 'gpu': False}] saved: [('0000-01-00.0.changed-cf52247b92b2.flash', True)]
+JOB the next one that asks: failed / passthrough / cleanup clean / 8s / 0 artifacts
+FLASH still the original: True
+```
+
+The copies, and `check` with the right copy and with one byte of it changed:
+
+```
+EVIDENCE 7c                                                       2026-12-28
+$ python3 scripts/gpu-firmware.py save 01:00.0
+af497848da5996000ec5c9a52521b3317761d76809708a376713da32422f81d2  /root/gpu-fw/tree/state/0000-01-00.0.rom  138240 bytes
+cf52247b92b2e1c5393e536208b1e3add661bcdf78ec0429c4d6471d94d8285b  /root/gpu-fw/tree/state/0000-01-00.0.flash  262144 bytes
+exit 0
+$ python3 scripts/gpu-firmware.py check 01:00.0
+0000:01:00.0: the firmware is the one kept in /root/gpu-fw/tree/state
+exit 0
+$ python3 scripts/gpu-firmware.py chip-order state/0000-01-00.0.flash /root/gpu-fw/chip.bin
+87f49c38285732540c91382c894e95ab41a26b73a88e6e9df137067c464f63a8  /root/gpu-fw/chip.bin  262144 bytes
+exit 0
+same as the image of 10:56
+(one byte of the copy changed, the last)
+$ python3 scripts/gpu-firmware.py check 01:00.0
+gpu-firmware: the flash of 0000:01:00.0 CHANGED: sha256 cf52247b92b2e1c5393e536208b1e3add661bcdf78ec0429c4d6471d94d8285b, not that of /root/gpu-fw/tree/state/0000-01-00.0.flash. Do not reboot Dom0 with the card in it (docs/TROUBLESHOOTING.md, "The display card's firmware changed")
+exit 1
+0000-01-00.0.changed-cf52247b92b2.flash
+0000-01-00.0.flash
+0000-01-00.0.rom
+```
+
+The whole flash after each of nine analyses that used the card. In the `render`
+ones Windows drew an animation: the driver gave P0 and 1278 to 1341 MHz, and P8
+and 135 MHz in the `idle` one.
+
+```
+EVIDENCE 7d                                                       2026-12-28
+BEFORE same=True cf52247b92b2 memory on True, redirect 0, 0.11s
+AFTER adapters: job completed/None/clean 84s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER nvidia-smi: job completed/None/clean 81s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER dxdiag: job completed/None/clean 84s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER render: job completed/None/clean 81s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER displays: job completed/None/clean 79s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER idle: job completed/None/clean 81s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER render-1: job completed/None/clean 81s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER render-2: job completed/None/clean 81s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+AFTER render-3: job completed/None/clean 83s | flash same=True differ=0 [] memory on True, redirect 0, 0.11s
+```
+
 ---
 
 ## 8. Taking it out again
@@ -249,7 +317,7 @@ FLASH still the original: True
 # No analysis may be running
 sed -i '/^SANDBOXD_PASSTHROUGH_WINDOWS=/d; /^SANDBOXD_INJECTION_PID_WINDOWS_GPU/d' /etc/sandboxd/sandboxd.env
 lvremove /dev/vg-root/windows_gpu_sandbox
-rm state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg state/0000-01-00.0.rom
+rm state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg state/0000-01-00.0.*
 ```
 
 and restart `sandboxd`. The form stops offering the card at its next

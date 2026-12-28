@@ -21,19 +21,22 @@ with IOMMU faults.
 
 **The firmware is compared after every reset**, so before a clone gets the
 device and after it is gone. A guest that has the card can rewrite its flash,
-the reset does not undo that, and the host's firmware runs it at the next boot.
-It is noticed, not prevented. After the reset, because a guest can also make
-the card show something else than its flash (`_check_firmware`).
+the reset does not undo that, and the host's firmware runs part of it at the
+next boot. It is noticed, not prevented. After the reset, because a guest can
+also make the card show something else than its flash (`_check_firmware`).
 """
 
 from __future__ import annotations
 
+import array
 import hashlib
 import logging
+import mmap
 import re
 import struct
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -51,12 +54,20 @@ _FUNCTION = re.compile(
     r"(?P<bus>[0-9a-fA-F]{2}):(?P<dev>[0-9a-fA-F]{2})\.(?P<fn>[0-7])"
     r"@(?P<slot>[0-9]{1,2})")
 
-_STATUS, _CAPABILITIES = 0x06, 0x34
+_COMMAND, _STATUS, _CAPABILITIES = 0x04, 0x06, 0x34
+_MEMORY_ON = 0x2
 _CAP_MSI, _CAP_MSIX = 0x05, 0x11
 
 # The ROM's line in sysfs' `resource`, and the flag of it (linux/ioport.h,
 # IORESOURCE_ROM_SHADOW) that says `rom` reads a copy in Dom0's memory.
 _ROM_LINE, _ROM_SHADOW = 6, 0x2
+
+# NVIDIA's cards show their whole flash in their first memory region (nouveau,
+# nvkm/subdev/bios/shadowrom.c), and video memory there instead while bit 0 of
+# this config register is set.
+NVIDIA = "0x10de"
+_FLASH_AT, FLASH_WINDOW = 0x300000, 0x100000
+_FLASH_REDIRECT = 0x50
 
 
 class PassthroughError(RuntimeError):
@@ -157,7 +168,7 @@ class Passthrough:
         """Reset the device and give it to a paused domain."""
         if problem := self.problem(runner):
             raise PassthroughError(problem)
-        self._reset()
+        self.reset()
         self._check_firmware()
         for function in self.functions:
             result = runner.run(argv_attach(domid, function), timeout=CMD_TIMEOUT,
@@ -188,46 +199,54 @@ class Passthrough:
             if time.monotonic() >= deadline:
                 raise PassthroughError(problem)
             time.sleep(0.5)
-        self._reset()
+        self.reset()
         self._check_firmware()
 
     # -- the firmware --------------------------------------------------------
 
     def _check_firmware(self) -> None:
-        """Compare each function's option ROM with the copy kept of it.
+        """Compare each function's firmware with the copies kept of it.
 
         **Only right after a reset.** NVIDIA's cards can show video memory in
-        place of the flash (config register 0x50, bit 0), where a guest can put
-        the original. The reset turns that off (Dom0 2026-12-28).
+        place of the flash (`_FLASH_REDIRECT`), where a guest can put the
+        original. The reset turns that off (Dom0 2026-12-28).
 
-        What is read is what the host's firmware would run: the images the
-        card presents, not the whole flash. A copy that is missing or a ROM
-        that cannot be read is refused like a changed one: a guest can bring
-        about the second, and neither says that nothing changed."""
+        The option ROM is what the host's firmware would run. The rest of the
+        flash is the card's own, and only NVIDIA's cards are known here to show
+        it."""
         for function in self.functions:
             device = self._sysfs / function.bdf
-            kept = self._firmware / f"{function.bdf.replace(':', '-')}.rom"
-            if not (device / "rom").exists() and not kept.exists():
+            rom, flash = copies(self._firmware, function.bdf)
+            if not (device / "rom").exists() and not rom.exists():
                 continue        # the card's HDMI audio has none
+            self._compare(f"option ROM of {function.bdf}", rom, lambda size: read_rom(device))
+            if (device / "vendor").read_text().strip() == NVIDIA:
+                self._compare(f"flash of {function.bdf}", flash,
+                              lambda size: read_flash(device, size))
+
+    def _compare(self, what: str, kept: Path, read: Callable[[int], bytes]) -> None:
+        """A copy that is missing or a firmware that cannot be read is refused
+        like a changed one: a guest can bring about the second, and neither
+        says that nothing changed."""
+        try:
+            known = kept.read_bytes()
+        except OSError as exc:
+            self._withdraw(f"no copy of the {what} to compare it with: {exc} "
+                           f"(docs/runbooks/19-gpu-passthrough.md §2)")
+        try:
+            found = read(len(known))
+        except OSError as exc:
+            self._withdraw(f"the {what} cannot be read: {exc}")
+        if found != known:
+            digest = hashlib.sha256(found).hexdigest()
+            changed = kept.with_suffix(f".changed-{digest[:12]}{kept.suffix}")
             try:
-                known = kept.read_bytes()
+                changed.write_bytes(found)
             except OSError as exc:
-                self._withdraw(f"no copy of the firmware of {function.bdf} to compare it "
-                               f"with: {exc} (docs/runbooks/19-gpu-passthrough.md §2)")
-            try:
-                found = _read_rom(device)
-            except OSError as exc:
-                self._withdraw(f"the firmware of {function.bdf} cannot be read: {exc}")
-            if found != known:
-                digest = hashlib.sha256(found).hexdigest()
-                changed = kept.with_suffix(f".changed-{digest[:12]}.rom")
-                try:
-                    changed.write_bytes(found)
-                except OSError as exc:
-                    log.warning("the changed firmware is not kept: %s", exc)
-                self._withdraw(f"the firmware of {function.bdf} CHANGED: sha256 {digest}, "
-                               f"not that of {kept}. Do not reboot Dom0 with the card in it "
-                               f"(docs/TROUBLESHOOTING.md, \"The display card's firmware changed\")")
+                log.warning("the changed firmware is not kept: %s", exc)
+            self._withdraw(f"the {what} CHANGED: sha256 {digest}, not that of {kept}. "
+                           f"Do not reboot Dom0 with the card in it "
+                           f"(docs/TROUBLESHOOTING.md, \"The display card's firmware changed\")")
 
     def _withdraw(self, reason: str) -> NoReturn:
         self.withdrawn = reason
@@ -250,14 +269,20 @@ class Passthrough:
         return sorted(p.name for p in self._port().glob("*:*:*.*")
                       if (p / "config").exists())
 
-    def _reset(self) -> None:
+    def reset(self) -> None:
         try:
             self._reset_file().write_text("1")
         except OSError as exc:
             raise PassthroughError(f"reset of {self._port().name}: {exc}") from exc
 
 
-def _read_rom(device: Path) -> bytes:
+def copies(directory: Path, bdf: str) -> tuple[Path, Path]:
+    """Where the copies of a function's option ROM and flash are kept."""
+    name = bdf.replace(":", "-")
+    return directory / f"{name}.rom", directory / f"{name}.flash"
+
+
+def read_rom(device: Path) -> bytes:
     """A function's option ROM, which sysfs shows between writing 1 and 0."""
     flags = (device / "resource").read_text().splitlines()[_ROM_LINE].split()[2]
     if int(flags, 16) & _ROM_SHADOW:
@@ -269,6 +294,22 @@ def _read_rom(device: Path) -> bytes:
         return rom.read_bytes()
     finally:
         rom.write_text("0")
+
+
+def read_flash(device: Path, size: int) -> bytes:
+    """The first `size` bytes an NVIDIA card shows of its flash. Reads only,
+    of 32 bits each, as its registers want."""
+    if size % 4096 or not 0 < size <= FLASH_WINDOW:
+        raise OSError(f"{size} bytes is not the size of a flash")   # past it are other registers
+    config = (device / "config").read_bytes()
+    if not config[_COMMAND] & _MEMORY_ON:
+        raise OSError("the card's memory is turned off")
+    if config[_FLASH_REDIRECT] & 1:
+        raise OSError("the card shows video memory in place of it")
+    with (open(device / "resource0", "rb", buffering=0) as registers,
+          mmap.mmap(registers.fileno(), size, access=mmap.ACCESS_READ, offset=_FLASH_AT) as window,
+          memoryview(window) as raw, raw.cast("I") as words):
+        return array.array("I", words).tobytes()
 
 
 def _interrupts_on(config: bytes) -> bool:
