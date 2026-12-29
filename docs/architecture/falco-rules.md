@@ -26,7 +26,7 @@ language is evaluated directly, and every field says where it comes from.
 | `sysret.log` | syscalls | each call's result, paired by thread and syscall number. **Correct only from drakvuf `44b6a19`**; before it every Linux result was `0x0` |
 | `filetracer.log` | filetracer | a second reading of the path under the same `EventUID`, which wins |
 | `libmon.log` | libmon | library calls: the `libmon` rule source, and -- when sysret is off -- the result of a syscall a libc wrapper made |
-| `unixsocketmon.log` | unixsocketmon | both ends of a socket for its connect and sends (drakvuf `e58c13a`). An address of family 0 is read as the kernel takes it for that socket; one the plugin has no text for is said with its number, `RemoteFamily` or `LocalFamily` |
+| `unixsocketmon.log` | unixsocketmon | both ends of a socket for its connect and sends (drakvuf `e58c13a`). An address of family 0 is read as the kernel takes it for that socket; one the plugin has no text for is said with its number, `RemoteFamily` or `LocalFamily`. `Connected` is 1 where the remote end is the peer the socket is connected to, 0 where a message named another |
 | `inject.log` | -- | the sample's process: the scope is it and its descendants |
 
 Records are read, filtered to the sample's processes (`scope: sample`, the
