@@ -5,11 +5,16 @@ name under `\\Device\\Harddisk` for raw disk access.
 """
 from __future__ import annotations
 
+import random
+import time
+
 import pytest
 
 from sandboxd.tests.windows_records import (  # noqa: F401  (fresh_loader is a fixture)
     SAMPLE, TEMP, USER, VOLUME, Trace, argument, events, fresh_loader, matched, summary,
 )
+
+from sandboxd.postprocessing.plugins.cape_plugin.winpaths import _SHORT, FileNames, Volumes
 
 RAW_WRITE = {"direct_hdd_access", "physical_drive_access"}
 RAW = RAW_WRITE | {"read_file_raw_disk_access"}
@@ -100,3 +105,41 @@ def test_a_rename_is_named_by_drive_at_both_ends(tmp_path):
 def test_the_samples_own_image_is_named_by_drive_when_read(tmp_path):
     trace = Trace(direct=True).read(VOLUME + SAMPLE)
     assert summary(trace.run(tmp_path, signatures=False))["read_files"] == ["C:" + SAMPLE]
+
+
+# -- short names --------------------------------------------------------------------------------------------------------
+
+def by_the_whole_folder(names: FileNames, text: str) -> str:
+    """What `expand` gives, said plainly: a short name is looked up with all that is written before it since the last colon."""
+    out, last = "", 0
+    for m in _SHORT.finditer(text):
+        out += text[last:m.start()]
+        out += "\\" + (names._long(out[out.rfind(":") + 1:].lower(), m.group(1).lower()) or m.group(1))
+        last = m.end()
+    return out + text[last:]
+
+
+def test_short_names_are_what_they_were_wherever_they_are():
+    names = FileNames(Volumes(["\\Device\\HarddiskVolume2\\Windows\\explorer.exe", "C:\\Users\\Long User Name\\a.exe"]))
+    parts = ["Progra~1", "PROGRA~2", "progra~3", "Users", "LONGUS~1", "AppData", "Roaming", "Local", "MICROS~1", "Microsoft", "Windows",
+             "STARTM~1", "a~1", "x.exe", "a b", "ProgramData", "C:", "D:\\Users", "a:b", "\"", "~"]
+    chosen = random.Random(20261229)
+    texts = ["\\".join(chosen.choices(parts, k=chosen.randint(1, 14))) for _ in range(20_000)]
+    texts += ["C:\\" + t for t in texts[:5000]]
+    changed = 0
+    for text in texts:
+        assert names.expand(text) == by_the_whole_folder(names, text), text
+        changed += names.expand(text) != text
+    assert changed > 1000
+    assert names.by_drive("\\??\\C:\\Users\\LONGUS~1\\AppData\\Roaming\\MICROS~1\\Windows\\STARTM~1\\x.lnk") == \
+        "C:\\Users\\Long User Name\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\x.lnk"
+
+
+@pytest.mark.parametrize("name", ["a~1", "micros~1", "progra~1"])
+def test_a_path_of_short_names_only_costs_what_its_length_does(name):
+    """As long as DRAKVUF prints one. Until 2026-12-29 0.5 to 1.2 s, and 0.07 s for the longest path Windows takes, several
+    times for each call; since then 6 to 11 ms."""
+    path = "C:\\" + "\\".join([name] * ((128 << 10) // (len(name) + 1)))
+    began = time.thread_time()
+    FileNames().expand(path)
+    assert time.thread_time() - began < 0.2

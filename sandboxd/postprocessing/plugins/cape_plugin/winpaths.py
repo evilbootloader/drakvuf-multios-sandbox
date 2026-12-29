@@ -42,6 +42,8 @@ _LONG = (
     (re.compile(r"\\programdata|\\users\\[^\\]+\\appdata\\(?:local|roaming)"), {"micros~1": "Microsoft"}),
     (re.compile(r"(?:\\programdata|\\users\\[^\\]+\\appdata\\roaming)\\microsoft\\windows"), {"startm~1": "Start Menu"}),
 )
+# Backslashes in the deepest of them, `\\users\\x\\appdata\\roaming\\microsoft\\windows`
+_DEEPEST = 6
 
 
 class Volumes:
@@ -156,12 +158,24 @@ class FileNames:
         """`text`, a path or a command line, with the short names that are known as the long ones."""
         if "~" not in text:
             return text
-        out, last = "", 0
+        out, last = [], 0
+        folder = ""         # what is written since the last colon, None once no folder of _LONG is as deep
         for m in _SHORT.finditer(text):
-            out += text[last:m.start()]
-            out += "\\" + (self._long(out[out.rfind(":") + 1:].lower(), m.group(1).lower()) or m.group(1))
+            between = text[last:m.start()]
+            colon = between.rfind(":")
+            if colon >= 0:
+                folder = between[colon + 1:]
+            elif folder is not None:
+                folder += between
+            # A path of 32,000 characters is 8,000 short names, and each was looked up with all of what is before it
+            if folder is not None and folder.count("\\") > _DEEPEST:
+                folder = None
+            name = (self._long(folder.lower(), m.group(1).lower()) if folder is not None else None) or m.group(1)
+            if folder is not None:
+                folder += "\\" + name
+            out += between, "\\", name
             last = m.end()
-        return out + text[last:]
+        return "".join(out) + text[last:]
 
     def _long(self, folder: str, short: str) -> Optional[str]:
         for pattern, names in _LONG:
