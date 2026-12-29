@@ -21,19 +21,29 @@ from a byte array is in `dumps/` (memdump's `AssemblyNative::LoadImage` hook
 writes the array). Every managed PE found in either is read the same way, and
 a method named from one of them says which file.
 
+The files are the sample's to choose, so one whose tables cannot be read and
+what there is no time for cost the names in them and nothing else: `gaps` says so.
+
 Not named: dynamic methods (Reflection.Emit), which have no metadata, and the
 methods of an assembly that reached memory by a path nothing dumped.
 """
 from __future__ import annotations
 
+import logging
 import re
+import time
 from pathlib import Path
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 JIT_API = "CILJit::compileMethod"
 #: Other assemblies read per job, and the largest one read
 MAX_ASSEMBLIES = 64
 MAX_ASSEMBLY_BYTES = 64 << 20
+#: Seconds to read all of them, the sample first and then the smallest. 60,000
+#: methods take 15 (2026-12-29); the report is written after this
+MAX_SECONDS = 120
 #: IL bytes the hook prints of each method (printers.cpp, CorinfoMethodInfoPrinter)
 PREFIX_BYTES = 32
 MAX_METHODS = 20_000
@@ -42,7 +52,8 @@ _INFO = re.compile(r"il=0x([0-9a-fA-F]+),size=(\d+),code=\"?([0-9a-fA-F]*)")
 
 def method_bodies(path: Path) -> dict:
     """(IL size, hex of its first bytes) -> [Namespace.Type::Method] for a
-    managed PE; {} for anything else."""
+    managed PE; {} for anything else. Raises whatever a managed one with
+    tables that do not fit together makes the walk over them raise."""
     try:
         import dnfile
         pe = dnfile.dnPE(str(path))
@@ -108,17 +119,33 @@ class Timeline:
         self._bodies: Optional[dict] = None
         self.methods: list = []
         self.dropped = 0
+        #: Assemblies whose tables could not be read, and those there was no time for
+        self.unread = self.late = 0
 
     def _read_bodies(self) -> dict:
         """(size, prefix) -> [(method, file it is from, None for the sample)]"""
+        # Here: the package brings capa and the signatures' loader with it
+        from .plugins.cape_plugin.deadline import TimeUp, Watch
+
         bodies: dict = {}
         sources = [(self._sample, None)] if self._sample is not None else []
         sources += [(path, path.name) for path in assemblies(self._directories)]
-        for path, origin in sources:
-            for key, names in method_bodies(path).items():
-                known = {name for name, _ in bodies.get(key, ())}
-                # the same assembly dumped twice names a method once
-                bodies.setdefault(key, []).extend((n, origin) for n in names if n not in known)
+        with Watch() as watch:
+            watch.end = time.monotonic() + MAX_SECONDS
+            for at, (path, origin) in enumerate(sources):
+                try:
+                    found = watch.run(MAX_SECONDS, method_bodies, path)
+                except TimeUp:
+                    self.late = len(sources) - at
+                    break
+                except Exception as e:  # noqa: BLE001 - whatever a hostile table makes the parser raise
+                    log.warning("the methods of %s could not be read: %s: %s", path.name, type(e).__name__, e)
+                    self.unread += 1
+                    continue
+                for key, names in found.items():
+                    known = {name for name, _ in bodies.get(key, ())}
+                    # the same assembly dumped twice names a method once
+                    bodies.setdefault(key, []).extend((n, origin) for n in names if n not in known)
         return bodies
 
     def add(self, pid, row: dict) -> None:
@@ -145,6 +172,21 @@ class Timeline:
             "assembly": found[0][1] if len(found) == 1 else None,
             "native": arguments.get("NativeEntry"), "native_size": arguments.get("NativeSize"),
         })
+
+    def gaps(self) -> list:
+        """[(what, why, limit, count)] for `incomplete`."""
+        what = "the names of the .NET methods the sample ran"
+        out = []
+        if self.unread:
+            out.append((what, "the tables of a program it is, wrote or loaded could not be read: its methods are listed "
+                        "without a name", None, self.unread))
+        if self.late:
+            out.append((what, "reading the programs it wrote or loaded was ended for its time (seconds): the methods of "
+                        "the others are listed without a name", MAX_SECONDS, self.late))
+        if self.dropped:
+            out.append(("the .NET methods the sample ran", "there are more than are listed: the first are", MAX_METHODS,
+                        self.dropped))
+        return out
 
     def result(self) -> Optional[dict]:
         if not self.methods:

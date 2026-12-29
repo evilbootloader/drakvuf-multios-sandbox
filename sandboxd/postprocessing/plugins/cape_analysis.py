@@ -266,8 +266,11 @@ class _CallsLog:
         self.directory = directory
         self.offset = 0
         self.processes: dict = {}
-        # clrjit.Timeline, when the caller wants the sample's compiled methods
+        # clrjit.Timeline, when the caller wants the sample's compiled methods,
+        # and what it raised: it reads files the sample made, and is no part
+        # of the calls
         self.jit = None
+        self.jit_error: Optional[Exception] = None
 
     def add(self, proc: dict, calls) -> int:
         """Write a process's calls; their count. A call's position is CAPE's
@@ -288,7 +291,11 @@ class _CallsLog:
         for call in calls:
             row = _call_row(call)
             if self.jit is not None:
-                self.jit.add(proc.get("process_id"), row)
+                try:
+                    self.jit.add(proc.get("process_id"), row)
+                except Exception as e:  # noqa: BLE001 - costs the JIT timeline, never the report
+                    log.exception("the .NET methods could not be read")
+                    self.jit, self.jit_error = None, e
             batch.append(orjson.dumps(row, default=_json_default))
             batch_categories[row["category"]] += 1
             categories[row["category"]] += 1
@@ -338,9 +345,15 @@ def write_results(path: Path, results: dict, sample: Optional[set] = None, jit=N
     finally:
         if calls_log is not None:
             calls_log.close()
-    doc = {**results, "behavior": {**behavior, "processes": processes}}
     # The sample's managed methods in the order the runtime compiled them
-    compiled = jit.result() if jit is not None else None
+    compiled = None
+    if calls_log is not None and calls_log.jit_error is not None:
+        incomplete.module_failed(results, "dotnet_jit", calls_log.jit_error)
+    elif jit is not None:
+        compiled = jit.result()
+        for gap in jit.gaps():
+            incomplete.note(results, *gap)
+    doc = {**results, "behavior": {**behavior, "processes": processes}}
     if compiled:
         doc["dotnet_jit"] = compiled
     path.write_bytes(orjson.dumps(shortened(doc), default=_json_default,
