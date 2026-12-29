@@ -446,8 +446,9 @@ mkdir -p /var/lib/fakenet/root
 listener accepts any credentials and grants the resulting account store,
 delete, rename and mkdir on whatever `FTProot` names; upstream's default
 resolves to its own installed package. Nothing in `/var/lib/fakenet/root` is
-evidence — what a sample uploaded is in the pcap — so it can be emptied at any
-time, and should be between unrelated runs.
+evidence — what a sample uploaded is in the pcap. Since 2026-12-29 it stays empty:
+change 8 of the patch keeps no upload, and the unit empties the directory at its
+start and has it read-only.
 
 ### 6b — patch it, because `DivertTraffic: No` is untested upstream
 
@@ -477,6 +478,8 @@ grep -c "fn_addr = '0.0.0.0'"     "$SP/fakenet/fakenet.py"                    # 
 grep -c "self.__diverter is None" "$SP/fakenet/diverters/diverterbase.py"     # 3
 grep -c "Inadmissible SNI"        "$SP/fakenet/listeners/ssl_utils/__init__.py"   # 1
 grep -c "NoActiveMode, "         "$SP/fakenet/listeners/FTPListener.py"      # 2
+grep -c "NoActiveMode, OwnAccounts, \|(NothingKept):" \
+    "$SP/fakenet/listeners/FTPListener.py"                                    # 3
 ```
 
 Any zero means that change is missing. Do this after every `pip install`,
@@ -487,12 +490,13 @@ at startup with `UnboundLocalError: fn_addr`, or — once that one line is fixed
 — starts, binds every port, logs nothing alarming and answers nothing. A
 `simulated` run against it produces a report indistinguishable from a sample
 whose infrastructure was down, which is the exact failure this issue exists to
-prevent. The patch header explains all seven changes.
+prevent. The patch header explains every change.
 
-**The last two greps are the ones whose absence you will not notice.** Changes
-1–3 and 5 fail loudly; changes 6 and 7 fail in the sample's favour. A venv missing
-6 serves TLS perfectly while letting a servername become a path on this host, and
-one missing 7 connects to a port of this host's loopback that a sample names.
+**The last three greps are the ones whose absence you will not notice.** Changes
+1–3 and 5 fail loudly; changes 6 to 8 fail in the sample's favour. A venv missing
+6 serves TLS perfectly while letting a servername become a path on this host, one
+missing 7 connects to a port of this host's loopback that a sample names, and one
+missing 8 refuses a login because an earlier job used that name.
 
 ```text
 root@dom0:~/drakvuf-multios-sandbox# patch -p1 --forward -d "$(/opt/fakenet-ng/bin/python -c 'import fakenet, os; \
@@ -503,7 +507,7 @@ patching file fakenet/fakenet.py
 patching file fakenet/listeners/ProxyListener.py
 ```
 
-> **This output is from 2026-09-02 and predates changes 6 and 7**, which is why
+> **This output is from 2026-09-02 and predates changes 6 to 8**, which is why
 > it lists three files rather than five. It is kept as the dated evidence that the
 > apply step works; a run today also prints a `patching file` line for
 > `fakenet/listeners/ssl_utils/__init__.py` and `fakenet/listeners/FTPListener.py`.

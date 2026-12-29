@@ -69,8 +69,11 @@ StateDirectory=fakenet
 # FTPListener and TFTPListener refuse to start if their root is missing, and
 # `abs_config_path` returning None takes the process with it. Created here so
 # the unit is self-sufficient rather than depending on a runbook step having
-# been run in the right order.
-ExecStartPre=/usr/bin/install -d -m 0755 /var/lib/fakenet/root
+# been run in the right order. Emptied as well: FakeNet serves the clones of
+# every job from it, and until 2026-12-29 what a sample stored there stayed.
+# `+` because the directory is read-only for the unit itself, see below.
+ExecStartPre=+/usr/bin/install -d -m 0755 /var/lib/fakenet/root
+ExecStartPre=+/usr/bin/find /var/lib/fakenet/root -mindepth 1 -delete
 
 # ------------------------------------------------------ filesystem confinement
 #
@@ -80,7 +83,8 @@ ExecStartPre=/usr/bin/install -d -m 0755 /var/lib/fakenet/root
 #   * the SNI callback mints a certificate per servername and names the file
 #     after it -- `create_cert()` joins the servername from the clone's own
 #     ClientHello straight into a path under Cert_Dir;
-#   * TFTPListener names an upload after the requested filename.
+#   * TFTPListener names an upload after the requested filename (no upload
+#     reaches it in v3.5: automation/fakenet.ini, at TFTPRoot).
 #
 # Change 6 of `automation/fakenet-divert-no.patch` fixes the first at source,
 # and TFTPListener's own `urllib.parse.quote()` handles the second. This block
@@ -99,15 +103,21 @@ ExecStartPre=/usr/bin/install -d -m 0755 /var/lib/fakenet/root
 # looks for it, and the `-` prefix keeps the unit startable if the directory is
 # not there yet.
 #
+# The root of the FTP and TFTP listeners is read-only again inside of that: a
+# name in it is enough for one job's sample to leave the next one's a message.
+# Change 8 of the patch has the FTP listener keep no upload and no directory;
+# this is what stops the commands it does not know about (STOU, SITE CHMOD).
+#
 # Verified safe for THIS configuration, by reading v3.5 with the shipped ini:
-# Cert_Dir, FTProot and TFTPRoot are all under /var/lib/fakenet; `Webroot` is
-# served read-only; HTTP POST dumps land in WorkingDirectory, which is the
-# state directory; and `_add_root_ca()` is a no-op off Windows, so nothing
+# Cert_Dir is under /var/lib/fakenet; `Webroot` is served read-only; HTTP POST
+# dumps are off and would land in WorkingDirectory, which is the state
+# directory; and `_add_root_ca()` is a no-op off Windows, so nothing
 # touches a trust store. Re-check this list before enabling a listener that
 # writes somewhere new -- the symptom of getting it wrong is EROFS in the
 # journal, which is loud, but it is still an analysis that did not run.
 ProtectSystem=strict
 ReadWritePaths=-/var/lib/fakenet
+ReadOnlyPaths=-/var/lib/fakenet/root
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
@@ -136,7 +146,7 @@ StandardOutput=journal
 StandardError=journal
 
 # KNOWN GAP (DRAFT-057): runs as root, because the listener set binds 21, 25,
-# 69, 80 and 110 -- all privileged -- and writes the FTP and TFTP roots.
+# 69, 80 and 110 -- all privileged.
 #
 # A dedicated user with AmbientCapabilities=CAP_NET_BIND_SERVICE is still the
 # better posture and is still not done: it is unverified, and this

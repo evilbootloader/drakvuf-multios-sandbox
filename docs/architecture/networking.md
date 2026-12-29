@@ -673,6 +673,14 @@ the path when the rule is added, so the rule would match nothing after the unit'
 next restart, without a word. A user of its own for FakeNet, the known gap at the
 end of `automation/fakenet.service`, is what makes such a rule possible.
 
+**One FakeNet serves every clone, so it keeps nothing of a job** (2026-12-29). Its
+FTP server had one root and one table of accounts for all: a directory or an empty
+file that a sample made could be listed by the next one, and a user name that one
+job had used was refused to the next with another password. Change 8 of the patch
+gives each session its own accounts, accepts uploads and directories and keeps
+none, and the unit has the root read-only and empties it when it starts. Restarting
+FakeNet after a job, as `tor`'s processes are, is no way out: other jobs use it.
+
 **HTTPS is refused by the sample, and that is disclosed rather than fixed.**
 The proxy terminates TLS with a certificate minted from an ephemeral CA, so a
 client that validates — most samples — answers with

@@ -2,7 +2,7 @@ Make FakeNet-NG v3.5 survive `DivertTraffic: No`, and stop a sample choosing a
 filename on Dom0.  DRAFT-057 Phase 3.
 
 Pinned to upstream tag v3.5, read 2026-09-01; change 6 read 2026-09-04,
-change 7 on 2026-12-29.
+changes 7 and 8 on 2026-12-29.
 `make sandboxd` applies it on Dom0, to a freshly reinstalled FakeNet, and
 checks each change landed.  By hand: `docs/runbooks/13-verify-egress-modes.md`,
 step 6.
@@ -16,13 +16,14 @@ analysis VLAN at once, including the clones submitted as `offline`.  Per-job
 egress selection is the whole of DRAFT-057 and it cannot survive a process that
 redirects everything.  The ini's header carries the long version.
 
-Seven changes, across nine hunks.  Changes 1-3 are that unrun path.  Changes 4
+Eight changes, across ten hunks.  Changes 1-3 are that unrun path.  Changes 4
 and 5 are independent of it and of each other, and are here because they land
 in the same file: 4 is about log noise rather than correctness, and 5 is a
 plain upstream bug that makes HTTPS through the proxy impossible.  Changes 6
-and 7 are independent of all of them and are the SECURITY fixes: without 6 a
+to 8 are independent of all of them and are the SECURITY fixes: without 6 a
 sample names a file on the hypervisor, without 7 it names a port on the
-hypervisor's loopback.  They are described last, under their own headings.
+hypervisor's loopback, without 8 it leaves something for the next sample.  They
+are described last, under their own headings.
 
 Upstream does not appear to run the `DivertTraffic: No` path.  With diversion
 disabled, `Fakenet.start()` leaves `self.diverter` at `None` (fakenet.py:49,
@@ -171,6 +172,26 @@ other address.  A sample sees no difference from before: PORT with its real
 address got that same 501, and passive mode, which is what works through the
 proxy, is untouched.
 
+CHANGE 8: ONE JOB'S SAMPLE LEFT FILES AND ACCOUNTS FOR THE NEXT ONE'S
+====================================================================
+
+One FakeNet serves every clone, for weeks, and its FTP server has one root and
+one table of accounts.  What a sample made in the root stayed there: a directory
+(MKD) or an empty file (STOR) whose name another job's sample reads with STAT, over
+the control connection, and MKD has no limit, so it could also use up the
+inodes of Dom0's root file system.  The content of an upload never got there: the
+data connection of the passive mode goes to the proxy like every other
+connection, and the active mode is refused (change 7).  An account was made of the
+first name and password that came, so the next job that used that name with
+another password was told `530 Authentication failed`.
+
+Now each session has accounts of its own, MKD answers 257 and makes nothing,
+and what is stored goes to /dev/null.  Upstream does the same for DELE and RMD:
+it answers that it worked and removes nothing.  Not kept either: a session no
+longer finds the directory it made, and CWD into it stays where it was, with the
+250 it had before.  The other ways to change the root (STOU, SITE CHMOD, MFMT)
+end at the unit, for which the root is read-only.
+
 WHAT IT COSTS
 =============
 
@@ -215,16 +236,19 @@ mode above is silent:
     grep -c "Inadmissible SNI" \
         "$SP/fakenet/listeners/ssl_utils/__init__.py"                          # 1
     grep -c "NoActiveMode, " "$SP/fakenet/listeners/FTPListener.py"           # 2
+    grep -c "NoActiveMode, OwnAccounts, \|(NothingKept):" \
+        "$SP/fakenet/listeners/FTPListener.py"                                 # 3
 
 Any zero means that change is missing.  Do the same after any `pip install`,
 upgrade or reinstall, and re-check this patch against upstream before moving
 off v3.5 -- change (3) is in a class upstream added recently and is the most
-likely of the seven to be fixed or restructured there.
+likely of the eight to be fixed or restructured there.
 
-**The last two greps are the ones not to skip.**  The other three fail loudly:
+**The last three greps are the ones not to skip.**  The other three fail loudly:
 an unpatched FakeNet dies at startup, or answers nothing, or drops HTTPS.
-Changes 6 and 7 fail silently and in the sample's favour -- everything works,
-and a servername is a path again, or a PORT a connection.
+Changes 6 to 8 fail silently and in the sample's favour -- everything works,
+and a servername is a path again, or a PORT a connection, or a job reads what
+the last one left.
 
 **`ssl_utils/__init__.py` is CRLF upstream**, alone among the five, so change
 6's hunk carries CRLF and this file has mixed line endings on purpose.  Do not
@@ -296,7 +320,7 @@ diff -u -r a/fakenet/fakenet.py b/fakenet/fakenet.py
 diff -u -r a/fakenet/listeners/FTPListener.py b/fakenet/listeners/FTPListener.py
 --- a/fakenet/listeners/FTPListener.py
 +++ b/fakenet/listeners/FTPListener.py
-@@ -150,7 +150,27 @@
+@@ -150,7 +150,37 @@
      'ws_ftp-7.7': '{servername} X2 WS_FTP Server 7.7(0)',
  }
  
@@ -321,18 +345,50 @@ diff -u -r a/fakenet/listeners/FTPListener.py b/fakenet/listeners/FTPListener.py
 +    # call it, PORT and EPRT fail here instead of connecting.
 +    active_dtp = None
 +
-+class FakeFTPHandler(NoActiveMode, FTPHandler, object):
++class OwnAccounts(object):
++
++    # ftp_PASS below makes an account of whatever name and password come
++    # first, and the table of them was one for all connections: a name that one
++    # sample had used was refused to every later one with another password.
++
++    def on_connect(self):
++        self.authorizer = DummyAuthorizer()
++        super(OwnAccounts, self).on_connect()
++
++class FakeFTPHandler(NoActiveMode, OwnAccounts, FTPHandler, object):
  
      def ftp_PASS(self, line):
  
-@@ -165,7 +185,7 @@
+@@ -165,7 +195,7 @@
  
          return super(FakeFTPHandler, self).ftp_PASS(line)
  
 -class TLS_FakeFTPHandler(TLS_FTPHandler, object):
-+class TLS_FakeFTPHandler(NoActiveMode, TLS_FTPHandler, object):
++class TLS_FakeFTPHandler(NoActiveMode, OwnAccounts, TLS_FTPHandler, object):
  
      def ftp_PASS(self, line):
+ 
+@@ -180,7 +210,20 @@
+ 
+         return super(TLS_FakeFTPHandler, self).ftp_PASS(line)
+ 
+-class FakeFS(AbstractedFS):
++class NothingKept(AbstractedFS):
++
++    # The root is one directory for the samples of all jobs, and a name in it
++    # is enough to leave a message for the next one. So nothing is made in it.
++    # The client is told that it worked, as FakeFS does for remove() and
++    # rmdir(), whose chdir() stays where it is when there is no such directory.
++
++    def mkdir(self, path):
++        pass
++
++    def open(self, filename, mode):
++        return super(NothingKept, self).open(filename if mode == 'rb' else os.devnull, mode)
++
++class FakeFS(NothingKept):
+ 
+     def open(self, filename, mode):
  
 diff -u -r a/fakenet/listeners/ProxyListener.py b/fakenet/listeners/ProxyListener.py
 --- a/fakenet/listeners/ProxyListener.py
@@ -478,4 +534,3 @@ diff -u -r a/fakenet/listeners/ssl_utils/__init__.py b/fakenet/listeners/ssl_uti
          if servername is None:
              servername = self.CN
          newctx = ssl.SSLContext(ssl.PROTOCOL_TLS)
-Only in b/fakenet/listeners: __pycache__
