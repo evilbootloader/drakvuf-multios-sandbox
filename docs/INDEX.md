@@ -585,13 +585,13 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/sample-scope.md:237` — [4.1 `network` is the sample's](architecture/sample-scope.md#41-network-is-the-samples)
     - `docs/architecture/sample-scope.md:314` — [4.2 Injection into an excluded process is followed](architecture/sample-scope.md#42-injection-into-an-excluded-process-is-followed)
   - `docs/architecture/sample-scope.md:538` — [5. The analysis clock](architecture/sample-scope.md#5-the-analysis-clock)
-  - `docs/architecture/sample-scope.md:601` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
-  - `docs/architecture/sample-scope.md:626` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
-    - `docs/architecture/sample-scope.md:632` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
-    - `docs/architecture/sample-scope.md:685` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
-    - `docs/architecture/sample-scope.md:776` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
-  - `docs/architecture/sample-scope.md:820` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
-  - `docs/architecture/sample-scope.md:860` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
+  - `docs/architecture/sample-scope.md:605` — [6. What is still running at the end is dumped](architecture/sample-scope.md#6-what-is-still-running-at-the-end-is-dumped)
+  - `docs/architecture/sample-scope.md:630` — [7. Defects fixed without a specific confirmation](architecture/sample-scope.md#7-defects-fixed-without-a-specific-confirmation)
+    - `docs/architecture/sample-scope.md:636` — [7.1 The DRAKVUF fork](architecture/sample-scope.md#71-the-drakvuf-fork)
+    - `docs/architecture/sample-scope.md:689` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
+    - `docs/architecture/sample-scope.md:780` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
+  - `docs/architecture/sample-scope.md:824` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
+  - `docs/architecture/sample-scope.md:864` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
 
 ## `docs/architecture/screenshots.md`
 
@@ -866,11 +866,11 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/checklists/windows.md:84` — [Concurrency constraint — read before running a Windows analysis](checklists/windows.md#concurrency-constraint--read-before-running-a-windows-analysis)
     - `docs/checklists/windows.md:114` — [The launch delay, and the one place a filename reaches a guest shell](checklists/windows.md#the-launch-delay-and-the-one-place-a-filename-reaches-a-guest-shell)
     - `docs/checklists/windows.md:174` — [To confirm on Dom0: the sample-scope work](checklists/windows.md#to-confirm-on-dom0-the-sample-scope-work)
-    - `docs/checklists/windows.md:328` — [Inherited contract (issue #6, 2026-08-10)](checklists/windows.md#inherited-contract-issue-6-2026-08-10)
-    - `docs/checklists/windows.md:371` — [Status legend](checklists/windows.md#status-legend)
-- `docs/checklists/windows.md:380` — [Phase 0 — Planning spike (M5)](checklists/windows.md#phase-0--planning-spike-m5)
-  - `docs/checklists/windows.md:405` — [§0.1 — Profile toolchain](checklists/windows.md#01--profile-toolchain)
-  - `docs/checklists/windows.md:472` — [§0.2 — Windows 11 install constraints on Xen](checklists/windows.md#02--windows-11-install-constraints-on-xen)
+    - `docs/checklists/windows.md:330` — [Inherited contract (issue #6, 2026-08-10)](checklists/windows.md#inherited-contract-issue-6-2026-08-10)
+    - `docs/checklists/windows.md:373` — [Status legend](checklists/windows.md#status-legend)
+- `docs/checklists/windows.md:382` — [Phase 0 — Planning spike (M5)](checklists/windows.md#phase-0--planning-spike-m5)
+  - `docs/checklists/windows.md:407` — [§0.1 — Profile toolchain](checklists/windows.md#01--profile-toolchain)
+  - `docs/checklists/windows.md:474` — [§0.2 — Windows 11 install constraints on Xen](checklists/windows.md#02--windows-11-install-constraints-on-xen)
 
 ## `docs/drakvuf-on-xen-nested-within-proxmox.md`
 
