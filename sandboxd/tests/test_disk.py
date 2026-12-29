@@ -88,7 +88,8 @@ def analyse(tmp_path, monkeypatch, grows: str, limits: dict) -> tuple:
     cfg.config_dir.mkdir(parents=True, exist_ok=True)
     if hasattr(S, "disk"):
         cfg.disk = S.disk.Limits(**{"free": 0, **limits})
-    outcome = S.Analysis(TS.FakeApi(), runner, cfg).run(TS.FakeLease(), 3)
+    # The writer is done in under two seconds, and that is a whole trace here
+    outcome = S.Analysis(TS.FakeApi(), runner, cfg).run(TS.FakeLease(timeout=1), 3)
     assert outcome.state == "completed"
     return seen[S.TRACE_LOG], seen[S.CAPTURE], seen["cut"], outcome.manifest.get("notes") or ""
 

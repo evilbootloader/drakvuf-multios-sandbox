@@ -271,6 +271,11 @@ class RunWatch:
         """DRAKVUF has started."""
         self._trace = child
 
+    @property
+    def ended_the_trace(self) -> bool:
+        """It was asked to end, which `stop()` will say."""
+        return self._asked_at is not None
+
     def stop(self) -> list[dict]:
         self._over.set()
         self._thread.join()

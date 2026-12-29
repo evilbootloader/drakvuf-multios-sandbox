@@ -126,7 +126,8 @@ def test_a_trace_that_ended_at_the_limit_says_so(engine, tmp_path, says):
 def test_a_crash_of_another_kind_is_not_called_that(engine, tmp_path, monkeypatch):
     monkeypatch.setenv("ENGINE_DOES", "crash")
     outcome, told = job(tmp_path)
-    assert told == [] and "drakvuf exited -6" in outcome.manifest["notes"] and "memory" not in outcome.manifest["notes"]
+    assert [t["why"].split(")")[0] for t in told] == ["DRAKVUF crashed (signal 6"]
+    assert "drakvuf exited -6" in outcome.manifest["notes"] and "memory" not in outcome.manifest["notes"]
 
 
 def test_the_limit_comes_from_the_environment(tmp_path, monkeypatch):

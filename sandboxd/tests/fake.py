@@ -142,7 +142,7 @@ class FakeRunner:
                 rule["times"] -= 1
             return Completed(argv=argv_t, returncode=rule["rc"],
                              stdout=rule["stdout"], stderr=rule["stderr"],
-                             duration=0.0, timed_out=rule["timed_out"])
+                             duration=0.0 if rule["rc"] else self._takes(argv_t), timed_out=rule["timed_out"])
         for prefix, fn in self.hooks:
             if argv_t[:len(prefix)] == prefix:
                 return fn(argv_t)
@@ -165,7 +165,12 @@ class FakeRunner:
                              duration=0.0)
 
         return Completed(argv=argv_t, returncode=0, stdout="", stderr="",
-                         duration=0.0)
+                         duration=self._takes(argv_t))
+
+    @staticmethod
+    def _takes(argv_t) -> float:
+        """A trace that ends well took its `-t`: one that did not is reported."""
+        return float(argv_t[argv_t.index("-t") + 1]) if argv_t[0] == "drakvuf" and "-t" in argv_t else 0.0
 
     # -- assertions ----------------------------------------------------------
 

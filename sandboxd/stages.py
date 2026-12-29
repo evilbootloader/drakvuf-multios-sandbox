@@ -1677,15 +1677,28 @@ class Analysis:
             # its start was not seen.
             stopped = beat.cancelled.is_set()
             traced = result.duration - (started or 0)
-            if stopped and traced < job.options.timeout:    # else it was at its end anyway
-                self._incomplete.append({
-                    "what": "the trace", "limit": None, "count": None,
-                    "why": f"it was ended on request after {traced:.0f} of {job.options.timeout} s"})
+            limit = None
             if not result.ok and self._cfg.engine_max_mib and _ran_out_of_memory(job.result_dir / TRACE_STDERR):
+                limit = self._cfg.engine_max_mib << 20
+                cut = (f"DRAKVUF ended {result.duration:.0f} s after its start, out of the memory one may have "
+                       "on this host. What the sample did after that is not recorded")
+            elif stopped and traced < job.options.timeout:    # else it was at its end anyway
+                cut = f"it was ended on request after {traced:.0f} of {job.options.timeout} s"
+            elif size_watch.ended_the_trace:
+                cut = None      # which says so itself, below
+            else:
+                cut = _cut_short(result, traced, job.options.timeout)
+            if cut:
+                self._incomplete.append({"what": "the trace", "why": cut, "limit": limit, "count": None})
+            caveat = guests.launch_caveat(job)
+            if caveat and job.kind is not SampleKind.APK:
+                self._incomplete.append({"what": "the sample's first seconds", "why": caveat, "limit": None, "count": None})
+                caveat = None
+            elif not (cut or stopped or size_watch.ended_the_trace or self._saw_start(job, marker, started)):
                 self._incomplete.append({
-                    "what": "the trace", "limit": self._cfg.engine_max_mib << 20, "count": None,
-                    "why": f"DRAKVUF ended {result.duration:.0f} s after its start, out of the memory one may have "
-                           "on this host. What the sample did after that is not recorded"})
+                    "what": "the sample's start", "limit": None, "count": None,
+                    "why": "the trace has no record of it. The sample began before the plugins were in place, or it "
+                           "did not run"})
             if self._screens is not None:
                 self._screens.mark("trace_end")
             # NOT `check=True`, and the choice is deliberate rather than an
@@ -1719,7 +1732,7 @@ class Analysis:
                     + f"; see {TRACE_STDERR}"
                 )
             # A launch that is not what the job asked for, said on the job.
-            if caveat := guests.launch_caveat(job):
+            if caveat:
                 notes.append(caveat)
             if (self._device is not None and self._screens is not None
                     and _NO_VGA.search(self._cfg.domain_config(job.target_os).read_text())):
@@ -1732,6 +1745,18 @@ class Analysis:
                 self._incomplete += stage_watcher.incomplete()
             self._incomplete += size_watch.stop()
             tcpdump.stop()
+
+    @staticmethod
+    def _saw_start(job: Job, marker, started: float | None) -> bool:
+        """Whether the trace has the record of the sample starting, or need not
+        have one. Read here where nothing followed it during the trace: to the
+        record, which is in the first seconds of it, or to its end."""
+        record = guests.sample_start_record(job)
+        if started is not None or record is None:
+            return True
+        return marker is None and any(
+            all(part in line for part in record) and guests.starts_sample(job, line)
+            for line in stagehooks.TraceTail(job.result_dir / TRACE_LOG, record[-1]).lines())
 
     def _start_console(self, job: Job, beat: Heartbeat):
         """Dial out, if a console was asked for. Never fails the analysis.
@@ -2288,6 +2313,40 @@ def _ran_out_of_memory(stderr: Path) -> bool:
             return _NO_MEMORY.search(fh.read(4096)) is not None
     except OSError:
         return False
+
+
+#: Of DRAKVUF's exit statuses (drakvuf/src/exitcodes.h): the sample was never
+#: started; the plugins were not done in the time they have after the trace;
+#: the guest crashed; it was shut down or restarted.
+_NOT_STARTED, _NOT_STOPPED, _CRASHED, _POWERED_OFF = (2, 3, 4), 7, 10, 11
+
+
+def _cut_short(result, traced: float, timeout: int) -> str | None:
+    """Why the trace is not all of what was asked for, for the report, or None
+    when it is. The guest going down is a result and not a failure: samples do
+    that, and what they did before it is there."""
+    status = result.returncode
+    when = (f"after {traced:.0f} of {timeout} s" if traced < timeout
+            else f"{result.duration:.0f} s after DRAKVUF's start")
+    after = "What the sample did after that is not recorded"
+    if result.timed_out:
+        return "DRAKVUF did not end in the time it has for that and was killed: what it had not written yet is missing"
+    if status == 0:
+        return None if traced >= timeout else f"DRAKVUF ended it {when} and gave no reason. {after}"
+    if status in _NOT_STARTED:
+        return "the sample was not started: DRAKVUF's launch of it did not work"
+    if status == _NOT_STOPPED:
+        return ("it ran its time, and the plugins were not done with their work in the time they have after it: "
+                "the last files and memory dumps may be missing")
+    if status == _POWERED_OFF:
+        return (f"the analysis machine was shut down or restarted {when}, and the trace ends there. "
+                "A sample can do that itself; what it did until then is recorded")
+    if status == _CRASHED:
+        return (f"the analysis machine crashed {when}, and the trace ends there. "
+                "A sample can bring that about; what it did until then is recorded")
+    if status < 0:
+        return f"DRAKVUF crashed (signal {-status}) {when}. {after}"
+    return f"DRAKVUF ended it {when} with an error (exit {status}). {after}"
 
 
 def _digest(path: Path, goes_on) -> str | None:

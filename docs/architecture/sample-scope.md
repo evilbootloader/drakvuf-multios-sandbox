@@ -567,7 +567,7 @@ it"; on Windows the trade had become most of the window.
    plugin does when it is stopped — §6's dumps among it — never happens.
 4. **A sample never seen runs to the ceiling**, and the job's notes say
    `the sample was not seen to start: traced for <timeout+90>s from DRAKVUF's
-   start`.
+   start`. The report's `incomplete` list has `the sample's start` for it.
 
 Properties worth knowing before reading a trace's length:
 

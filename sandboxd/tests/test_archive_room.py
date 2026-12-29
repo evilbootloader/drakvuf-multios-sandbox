@@ -70,7 +70,7 @@ def job(tmp_path, monkeypatch, directory: str, sizes: list, frames: int = 0):
         for name, content in files.items():
             (job_dir / name).parent.mkdir(exist_ok=True)
             (job_dir / name).write_bytes(content)
-        return Completed(argv=tuple(argv), returncode=0, stderr="", duration=0.0, timed_out=False,
+        return Completed(argv=tuple(argv), returncode=0, stderr="", duration=120.0, timed_out=False,
                          stdout="".join(json.dumps(r) + "\n" for r in records))
 
     runner = stages.runner_ready()

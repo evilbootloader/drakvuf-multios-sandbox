@@ -67,7 +67,7 @@ import zipfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Iterator
+from typing import Callable, Iterator
 from . import config
 
 from .postprocessing.paths import DUMPS_DIR, EXTRACTED_DIR, IPT_DIR, PROCDUMPS_DIR
@@ -484,10 +484,36 @@ LAUNCH_DELAY = 5
 # that has not started by then is traced for what is left of `-t`, as before.
 LAUNCH_SLACK = 90
 
-# The record that says the sample started, per OS: (plugin, method) of the
-# procmon line that names its file (`sample_start_marker`). An OS without a
-# row keeps the clock DRAKVUF's own.
-_SAMPLE_START = {TargetOs.WINDOWS: ("procmon", "NtCreateUserProcess")}
+# The wait's own arguments: how the clock tells the launch's PING.EXE from what
+# a launch command starts after it (`sample_start_marker`).
+_WINDOWS_WAIT = f"-n {LAUNCH_DELAY} 127.0.0.1"
+_UBUNTU_WAIT = f"/usr/bin/sleep {LAUNCH_DELAY}"
+
+
+@dataclass(frozen=True)
+class _StartRecord:
+    """The record of a guest that says a program started."""
+
+    plugin: str
+    method: str
+    image: str                          # the field with the program's file
+    wait: str                           # in the command lines of the launch's own wait
+    spelled: Callable[[str], str]       # one spelling for a path, however it is written
+
+
+# The record that says the sample started, per OS (`starts_sample`). The
+# analysis clock starts with it where the launch has a slack
+# (`sample_start_marker`); without one the clock is DRAKVUF's own, and the
+# record is looked for once the trace is over (`sample_start_record`).
+_SAMPLE_START = {
+    # A command line is escaped once more than JSON does, and an image path may
+    # have a device for its drive
+    TargetOs.WINDOWS: _StartRecord(
+        "procmon", "NtCreateUserProcess", "ImagePathName", _WINDOWS_WAIT,
+        lambda text: re.sub(r"\b[a-z]:(?=\\)", "", re.sub(r"\\+", r"\\", text).casefold())),
+    TargetOs.UBUNTU: _StartRecord(
+        "procmon", "do_execveat_common", "FileName", _UBUNTU_WAIT, str),
+}
 
 
 class DropLocation(str, Enum):
@@ -606,10 +632,6 @@ class GuestPaths:
 _WINDOWS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
                              re.IGNORECASE)
 
-# The wait's own arguments: how the clock tells the launch's PING.EXE from what
-# a launch command starts after it (`sample_start_marker`).
-_WINDOWS_WAIT = f"-n {LAUNCH_DELAY} 127.0.0.1"
-
 _UBUNTU_HOME = f"/home/{config.ANALYSIS_USERNAME}"
 _WINDOWS_HOME = f"C:\\Users\\{config.ANALYSIS_USERNAME}"
 
@@ -661,7 +683,7 @@ PATHS = {
                                     DropLocation.HOME: _UBUNTU_HOME,
                                     DropLocation.TEMP: "/tmp",
                                 },
-                                delay=f"/usr/bin/sleep {LAUNCH_DELAY}",
+                                delay=_UBUNTU_WAIT,
                                 mkdir="/usr/bin/mkdir",
                                 run_as=(RunAs.ADMIN, RunAs.USER),
                                 become_user=_SETPRIV,
@@ -1606,23 +1628,38 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
     starts the clock too: the sample was run. A name JSON would escape is not
     looked for -- the trace then runs to `-t`."""
     record = _SAMPLE_START.get(job.target_os)
-    name = PurePosixPath(job.guest_sample.replace("\\", "/")).name
     if not job.options.launch_slack or record is None:
         return None
-    plugin, method = record
     if job.command:
         # Whatever the launch's shell starts first: the command need not name
         # the sample. `NOT_THE_START` leaves the wait out.
-        return (f'"Plugin":"{plugin}"'.encode(), f'\\\\cmd.exe","Method":"{method}"'.encode())
+        return (f'"Plugin":"{record.plugin}"'.encode(), f'\\\\cmd.exe","Method":"{record.method}"'.encode())
+    return _start_marker(job, record)
+
+
+def _start_marker(job, record: _StartRecord) -> tuple[bytes, ...] | None:
+    name = PurePosixPath(job.guest_sample.replace("\\", "/")).name
     if not name or json.dumps(name) != f'"{name}"':
         return None
-    return f'"Plugin":"{plugin}"'.encode(), f'"Method":"{method}"'.encode()
+    return f'"Plugin":"{record.plugin}"'.encode(), f'"Method":"{record.method}"'.encode()
+
+
+def sample_start_record(job) -> tuple[bytes, ...] | None:
+    """What a record of the sample's start holds, for a job whose trace must
+    have one (`starts_sample` says which it is). None for one whose may not: no
+    procmon among its plugins, an APK, which no exec starts, a launch command,
+    which need not name the sample, or a name that JSON would escape."""
+    record = _SAMPLE_START.get(job.target_os)
+    if (record is None or record.plugin not in job.options.plugins or job.command
+            or job.kind is SampleKind.APK):
+        return None
+    return _start_marker(job, record)
 
 
 def starts_sample(job, line: bytes) -> bool:
-    """Whether a `sample_start_marker` record is the sample's own start: its
-    file is the image, or an argument on the command line (a script's host,
-    the explorer.exe a launch hands it to).
+    """Whether a record of a program's start is that of the sample's: its file
+    is the image, or an argument on the command line (a script's host, the
+    explorer.exe a launch hands it to).
 
     The whole path, not the name. Whoever made the sample chose its name, and
     `d.exe` is in the `cmd.exe` of the record of the launch's own wait: the
@@ -1634,15 +1671,11 @@ def starts_sample(job, line: bytes) -> bool:
     if not isinstance(record, dict):
         return False
 
-    def plain(text) -> str:     # DRAKVUF escapes a command line once more than JSON does
-        return re.sub(r"\\+", r"\\", text).casefold() if isinstance(text, str) else ""
-
-    command = plain(record.get("CommandLine"))
-    # Without its drive, which an image path may give as a device
-    path = plain(re.sub(r"^[A-Za-z]:", "", job.guest_sample))
-    return _WINDOWS_WAIT not in command and any(
-        re.search(re.escape(path) + r"""(?![^\s"'\\])""", text)
-        for text in (plain(record.get("ImagePathName")), command))
+    start = _SAMPLE_START[job.target_os]
+    image, command = (start.spelled(text) if isinstance(text := record.get(key), str) else ""
+                      for key in (start.image, "CommandLine"))
+    path = re.compile(re.escape(start.spelled(job.guest_sample)) + r"""(?![^\s"'\\])""")
+    return start.wait not in command and any(path.search(text) for text in (image, command))
 
 
 #: In the records of what the launch's shell starts for itself: its wait, and
@@ -1860,10 +1893,11 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
 
 
 def launch_caveat(job: Job) -> str | None:
-    """A sentence for the job's notes when the launch is not what was asked.
+    """A sentence for the job when the launch is not what was asked.
 
     Said on the job rather than left to be noticed: both cases change what the
-    trace contains, and neither fails anything.
+    trace contains, and neither fails anything. A lost launch delay is in the
+    report's `incomplete` list as well (`stages._trace`).
     """
     if job.kind is SampleKind.APK:
         if job.arguments or job.command:

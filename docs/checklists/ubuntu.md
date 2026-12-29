@@ -190,7 +190,9 @@ Three things the same run surfaced that are **not** fixed:
   2. The sample's own `execve` appears in `trace.log`
      (`do_execveat_common`, `FileName` = `/home/carlos/Desktop/<name>`). It
      could not appear before this change, so its presence is the acceptance
-     criterion, and its absence means the delay is shorter than arming.
+     criterion, and its absence means the delay is shorter than arming. A
+     report whose trace lacks it says `the sample's start: the trace has no
+     record of it` (2026-12-29).
   3. Whether 5s is the right number. The span from the run's first event to
      that `execve` is the arming cost measured on the real plugin set; raise
      `LAUNCH_DELAY` if it exceeds the delay, and do not patch a per-guest row.

@@ -12,7 +12,7 @@ import json
 import struct
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -493,6 +493,7 @@ def test_a_job_ended_on_request_has_one_whole_or_cut_run_and_says_which(tmp_path
         if Path(argv[0]).name == "drakvuf" and state["clones"] == in_run:
             api.cancel_after = 0
             time.sleep(0.2)
+            return replace(plain(argv, **kw), duration=0.2)
         return plain(argv, **kw)
     r.run = run
     cfg = stages.config(tmp_path)

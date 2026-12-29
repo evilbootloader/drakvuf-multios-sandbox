@@ -1964,7 +1964,8 @@ the saved state; the last row, the same crash of the same process, says that
 (`verify-launch-command-and-zip.md`, "Guests that died").
 
 **What to do.** Run the job again. KNOWN GAP: `sandboxd` does not do that by
-itself, and reports the job as `completed` with the two notes in the title.
+itself, and reports the job as `completed`. Its report says since 2026-12-29
+that it is not complete: `the trace: the sample was not started`.
 
 # The platform, TLS and the tunnel
 

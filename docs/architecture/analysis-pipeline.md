@@ -289,7 +289,16 @@ is measurable from the trace itself now and only now — the sample's own
 `execve` is an event in `trace.log` (`do_execveat_common`, `FileName` = the
 staged path), which it could not be while the exec happened before the
 syscalls plugin existed. The span from the run's first event to that one is
-the arming cost on the real plugin set.
+the arming cost on the real plugin set. An Ubuntu trace without that record,
+of a job with `procmon`, says so in its report (`stages._saw_start`,
+2026-12-29): `the sample's start: the trace has no record of it`.
+
+**A trace that ends before its time says why in the report's `incomplete`
+list** (`stages._cut_short`, 2026-12-29), not only in the manifest's notes: any
+exit status of DRAKVUF but 0, and a 0 that came too early. A guest that was
+shut down, restarted or crashed is worded as what happened and not as a
+failure, because samples do that. A limit of `disk.RunWatch`, the engine's
+memory limit and a cancellation have sentences of their own.
 
 **The launch's own processes are not the sample** (2026-11-12, same status).
 On Windows the injected `cmd.exe`, its `conhost.exe` and the `ping` are marked
@@ -345,8 +354,10 @@ The rules, and why each holds:
 5. **On Windows the text follows the file name**, which is what
    `ShellExecuteEx` itself does. Text containing any of `"%&<>|^!` goes as
    `lpParameters` to a direct launch that no shell parses. It arrives
-   byte-exact but without `LAUNCH_DELAY`, and `guests.launch_caveat` writes
-   that on the job's notes. A `.ps1` follows the same rule, through
+   byte-exact but without `LAUNCH_DELAY`, and `guests.launch_caveat` says so in
+   the job's notes and the report's `incomplete` list. A file name with one of
+   those characters is launched in the same way. KNOWN GAP: what such a sample
+   does before the plugins are in place is not recorded. A `.ps1` follows the same rule, through
    `powershell.exe -File "<path>"` (see the launch-delay table).
 6. **An APK ignores a command line**, since `am start -n` takes none, and the
    job's notes say so.
