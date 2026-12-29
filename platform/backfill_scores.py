@@ -49,7 +49,7 @@ def backfill(conn, dry_run: bool = False, limit: int | None = None) -> Counter:
         if _expired(created_at):
             outcome["expired"] += 1
             continue
-        report = cape.for_job(job_id, manifest, key_prefix).report
+        report = cape.for_job(job_id, manifest, key_prefix, who=None).report
         if report is None or report.malscore is None:
             outcome["no score in a report"] += 1
             continue

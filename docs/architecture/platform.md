@@ -694,9 +694,15 @@ in. Three limits:
 
 Until then publishing meant "readable by every account", so whatever is public
 when this is deployed becomes readable by everybody who reaches the site. All
-visitors together count as one tenant for the event streams; nothing else limits
-how often one asks, and the reports they open are read through the same few
-places as everybody's (`loading.py`).
+visitors together count as one tenant for the event streams, and as one caller
+where reports are read.
+
+**A report or an index is read once and kept, two reads at a time over all
+callers and one of a caller** (`loading.shelf`). Twelve more requests wait up to
+10 s, six of one caller, and past that the page says that the server is busy.
+Until 2026-12-29 the shelf did not know who asked: fourteen requests of one
+visitor were both reads and every place to wait, and no account could open a
+report that was not kept already.
 
 **A page or a search of the calls and the timeline is not kept, so it has a
 limit of its own** (audit finding of 2026-12, `loading.members`): four at a time,
@@ -706,7 +712,7 @@ together they leave two places for the accounts. A search goes through 256
 members of the log a request at most, one at a time and none behind the match,
 in either direction. Until then a search upwards parsed
 everything it had read before it looked at the first row, and nothing limited
-how many did. The places that read whole reports still do not know who asks.
+how many did.
 
 One boundary the same migration moved: **`jobs.owner` is NOT NULL**, so there
 is no longer an ownerless shared pool. The `owner IS NULL` arm of

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Hashable
 from dataclasses import dataclass
 from urllib.parse import quote
 from uuid import UUID
@@ -159,11 +160,11 @@ def _fetch(key: str) -> tuple[LoadedIndex, int | None]:
     return parse_index(raw), len(raw) * 5
 
 
-def _load(key: str, sha256: str) -> LoadedIndex:
+def _load(key: str, sha256: str, who: Hashable | None) -> LoadedIndex:
     """One parsed index per (object, digest) -- the `report._load` shape: a
     retried attempt writes a different digest, so an entry never goes stale."""
     try:
-        return loading.shelf.get((key, sha256), lambda: _fetch(key))
+        return loading.shelf.get((key, sha256), lambda: _fetch(key), who)
     except loading.Busy as exc:
         return LoadedIndex(error=str(exc))
 
@@ -215,8 +216,8 @@ def _label(seconds: float) -> str:
 
 
 def for_job(job_id: UUID, manifest: object, key_prefix: str,
-            artifacts: dict[str, str], expired: bool = False) -> Strip:
-    """The filmstrip of one run.
+            artifacts: dict[str, str], expired: bool = False, *, who: Hashable | None) -> Strip:
+    """The filmstrip of one run, for `who` as `auth.counted_as` says it.
 
     `artifacts` is `JobDetail.artifacts` -- name to wrapped download link --
     which is already empty past retention and for a manifest that did not
@@ -232,7 +233,7 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str,
                   if a.name == INDEX_NAME), None)
     if entry is not None:
         key = objects.result_prefix(job_id, key_prefix) + INDEX_NAME
-        loaded = _load(key, entry.sha256) if entry.sha256 else _fetch(key)[0]
+        loaded = _load(key, entry.sha256, who) if entry.sha256 else _fetch(key)[0]
     index = loaded.index
 
     interval = index.interval if index else None

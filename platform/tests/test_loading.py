@@ -101,6 +101,47 @@ def test_a_busy_timeline_index_is_not_reported_as_an_old_run(client, job, monkey
     assert client.get(f"/ui/jobs/{job}/timeline").status_code == 503
 
 
+# --- who asks ----------------------------------------------------------------------------------------------------
+
+def test_visitors_together_leave_an_account_its_place(client, conn, put_object, monkeypatch):
+    """Finding of 2026-12: fourteen requests of one visitor were both reads and every place to wait."""
+    from conftest import owner_id
+    from fastapi import Header
+    from sandbox_platform import auth, loading
+    from sandbox_platform.app import app
+    account = "reader@example.test"
+
+    def named(x_test_as: str | None = Header(None)) -> str | None:
+        return x_test_as
+    app.dependency_overrides[auth.access_identity] = named      # nobody without the header
+    shared = [_job(conn, put_object) for _ in range(loading.PARALLEL + loading.WAITING)]
+    conn.execute("UPDATE jobs SET visibility = 'public'")
+    private = _job(conn, put_object)
+    conn.execute("UPDATE jobs SET owner = %s WHERE id = %s", (owner_id(conn, account), private))
+
+    gate, real, held = threading.Event(), objects.chunks, []
+
+    def chunks(key, *args):
+        if any(str(job) in key for job in shared):
+            held.append(key)
+            assert gate.wait(30)
+        return real(key, *args)
+    monkeypatch.setattr(objects, "chunks", chunks)
+    threads, pages = together(*[lambda job=job: tab(client, job) for job in shared])
+    time.sleep(1.5)
+    try:
+        mine = client.get(f"/ui/jobs/{private}/tabs?tab=summary", headers={"X-Test-As": account})
+        assert mine.status_code == 200 and "busy" not in mine.text and "invoice.exe" in mine.text
+        assert len(held) == 1       # one of the two reads is all that visitors have
+    finally:
+        gate.set()
+        for t in threads:
+            t.join(20)
+    assert {p.status_code for p in pages} == {200}
+    # Those that found no place were told so, and the others got the report
+    assert 1 <= sum("busy reading other reports" in p.text for p in pages) < len(pages)
+
+
 # --- the shelf itself --------------------------------------------------------------------------------------------
 
 def shelf(**kw):

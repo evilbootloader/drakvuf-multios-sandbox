@@ -506,12 +506,13 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
     # whichever tab is drawing, and for the tab bar's counts. With it the
     # timeline file: its row count is on the tab bar (its index is one small
     # read, cached), and its first window is drawn when it is the tab.
-    loaded, timeline_file = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired), None
+    who = auth.counted_as(identity)
+    loaded, timeline_file = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired, who=who), None
     timeline_error = None
     if loaded.report is not None:
         try:
             timeline_file = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired,
-                                                   who=auth.counted_as(identity))
+                                                   who=who)
             if isinstance(timeline_file, str):
                 timeline_file, timeline_error = None, timeline_file
         except loading.Busy as exc:
@@ -531,7 +532,7 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
     if active == "screenshots":
         strip = screenshot_store.for_job(job.id, job.manifest, key_prefix,
                                          job.artifacts,
-                                         expired=job.artifacts_expired)
+                                         expired=job.artifacts_expired, who=who)
 
     timeline = {}
     if active == "timeline" and loaded.report is not None:
@@ -679,7 +680,8 @@ def _report_for(job_id: UUID, identity):
     with connection() as conn:
         job = _detail(conn, job_id, identity)
         key_prefix = _key_prefix(conn, job_id)
-    loaded = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+    loaded = cape.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired,
+                          who=auth.counted_as(identity))
     if loaded.again:
         raise HTTPException(503, loaded.error, headers={"Retry-After": "5"})
     if loaded.report is None:

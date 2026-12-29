@@ -238,8 +238,8 @@ def _fetch(key: str) -> tuple[Index | str, int | None]:
         return f"{INDEX_NAME} could not be read from the store", None
 
 
-def _load(key: str, sha256: str) -> Index | str:
-    return loading.shelf.get((key, sha256), lambda: _fetch(key))
+def _load(key: str, sha256: str, who: Hashable | None) -> Index | str:
+    return loading.shelf.get((key, sha256), lambda: _fetch(key), who)
 
 
 def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False, *,
@@ -251,7 +251,7 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
     if entry is None or not entry.sha256 or LOG_NAME not in names:
         return Available()
     prefix = objects.result_prefix(job_id, key_prefix)
-    index = _load(prefix + INDEX_NAME, entry.sha256)
+    index = _load(prefix + INDEX_NAME, entry.sha256, who)
     return Available(error=index) if isinstance(index, str) else Available(index, prefix + LOG_NAME, who=who)
 
 

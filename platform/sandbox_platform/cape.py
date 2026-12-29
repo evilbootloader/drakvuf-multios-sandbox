@@ -34,6 +34,7 @@ import json
 import logging
 import re
 from collections import deque
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Annotated, Any
@@ -1768,18 +1769,20 @@ def _fetch(key: str) -> tuple[Loaded, int | None]:
     return loaded, len(raw) * WEIGHT if loaded.report else 1024
 
 
-def _load(key: str, sha256: str) -> Loaded:
+def _load(key: str, sha256: str, who: Hashable | None) -> Loaded:
     """One parsed report per (object, digest): a retried run's new report at
     the same key is a new entry, and an entry never goes stale."""
     try:
-        return loading.shelf.get((key, sha256), lambda: _fetch(key))
+        return loading.shelf.get((key, sha256), lambda: _fetch(key), who)
     except loading.Busy as exc:
         return Loaded(error=str(exc), again=True)
 
 
-def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Loaded:
+def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False, *,
+            who: Hashable | None) -> Loaded:
     """The report of one run, from what its manifest says it uploaded:
-    absent without a `cape_results.json` with a digest, or past retention."""
+    absent without a `cape_results.json` with a digest, or past retention.
+    `who` reads it, as `auth.counted_as` says it."""
     if expired:
         return Loaded()
     parsed = manifest_schema.parse(manifest)
@@ -1788,5 +1791,5 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
         return Loaded()
     if entry.size_bytes is not None and entry.size_bytes > MAX_RESULTS_BYTES:
         return _too_large(entry.size_bytes)
-    return _load(objects.result_prefix(job_id, key_prefix) + RESULTS_NAME, entry.sha256)
+    return _load(objects.result_prefix(job_id, key_prefix) + RESULTS_NAME, entry.sha256, who)
 
