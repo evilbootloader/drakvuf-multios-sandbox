@@ -344,6 +344,24 @@ def test_a_run_is_ended_before_the_pool_is_full(tmp_path, monkeypatch):
     assert trace < 60 and "volumes of the analysis machines" in cut[0]["why"] and "not complete: the trace" in notes
 
 
+def test_a_run_asked_to_end_for_the_pool_is_killed_when_it_goes_on_filling_it(tmp_path, monkeypatch):
+    """DRAKVUF has up to two minutes to finish, and the sample writes to its volume all that time."""
+    monkeypatch.setattr(S.disk, "SUM_EVERY", 0.0)
+    left = [49 << 30]
+    watch = S.disk.RunWatch(tmp_path, S.disk.Limits(free=0), tmp_path / "trace.log", tmp_path / "none", None, lambda: left[0])
+    watch._over.set()
+    watch._thread.join()
+    child = Child()
+    watch.trace(child)
+    for _ in range(3):
+        watch._look()
+    assert (child.asked, child.killed) == (1, 0), "it has its time while there is room"
+    left[0] = 24 << 30
+    watch._look()
+    assert (child.asked, child.killed) == (1, 1)
+    assert [c["why"] for c in watch.stop()] == ["it was ended: the volumes of the analysis machines were nearly full"]
+
+
 def test_the_limits_come_from_the_environment(tmp_path):
     limits = D.Settings.from_env({**ENV, "SANDBOXD_TRACE_MAX_MIB": "5", "SANDBOXD_KEPT_MAX_DAYS": "7"}).disk
     assert limits.trace == 5 * MIB and limits.kept_days == 7 and limits.capture == D.config.CAPTURE_MAX_MIB * MIB

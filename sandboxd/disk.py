@@ -265,16 +265,18 @@ class RunWatch:
             return
         size = size_of(self._trace_log)
         left = free(self._dir) - self._others()
-        if self._asked_at is not None:
-            # Asked, and it goes on: not for as long as it likes
-            if (size - self._asked_at > max(self._limits.trace // 4, 64 << 20)
-                    or self._limits.run_free and left < self._limits.run_free // 2 + size):
-                log.error("the trace in %s goes on after it was asked to end: killed", self._dir)
-                trace.stop(grace=0)
-            return
         if time.monotonic() >= self._sum_due:
             self._pool_left = self._pool() if self._limits.pool else None
             self._sum, self._sum_due = used(self._dir), time.monotonic() + SUM_EVERY
+        if self._asked_at is not None:
+            # Asked, and it goes on: not for as long as it likes. The sample
+            # runs, and writes to its volume, until DRAKVUF has ended.
+            if (size - self._asked_at > max(self._limits.trace // 4, 64 << 20)
+                    or self._limits.run_free and left < self._limits.run_free // 2 + size
+                    or self._pool_left is not None and self._pool_left < self._limits.pool // 4):
+                log.error("the trace in %s goes on after it was asked to end: killed", self._dir)
+                trace.stop(grace=0)
+            return
         if 0 < self._limits.trace < size:
             why, limit = "it was ended at its size limit", self._limits.trace
         elif 0 < self._limits.job < self._sum:

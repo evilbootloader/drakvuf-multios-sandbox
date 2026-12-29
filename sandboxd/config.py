@@ -257,10 +257,11 @@ JOB_MAX_MIB = 24 * 1024
 MIN_FREE_MIB = 24 * 1024
 
 #: MiB free in the thin pool of VG_NAME without which no job is claimed; a run is
-#: ended at half of it. A clone is a snapshot of a 1 TiB volume and nothing else
-#: bounds what its sample writes: 2 GiB in 25 s (2026-12-24). The platform's
-#: volumes are in the same pool, and a full pool gives them I/O errors that stay
-#: after there is room again. The pool had 1,240 GiB free of 1,417 that day.
+#: ended at half of it, and at a quarter no longer waited for. A clone is a
+#: snapshot of a 1 TiB volume and nothing else bounds what its sample writes:
+#: 2 GiB in 25 s (2026-12-24). The platform's volumes are in the same pool, and
+#: a full pool gives them I/O errors that stay after there is room again. The
+#: pool had 1,240 GiB free of 1,417 that day.
 MIN_FREE_POOL_MIB = 100 * 1024
 
 #: What stays on Dom0 of runs that were not uploaded whole, and of every run
