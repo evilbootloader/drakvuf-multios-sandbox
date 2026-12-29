@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 import zlib
 from datetime import datetime
@@ -374,6 +375,83 @@ def test_the_form_lists_a_7z_as_the_host_does(tmp_path):
     assert got[1] == ["Wrong password, or this 7z is damaged.", "wrong"]
     assert "cut short" in got[2][0] and "not a 7z" in got[3][0]
     assert len(got[4]) == len(SEVENZIP_FILES)           # only the content is encrypted
+
+
+def zip_of(entries, before_end=b"", comment=b"") -> bytes:
+    """A stored ZIP of (name, extra, comment, content), written as bytes; `before_end` stands before its end record."""
+    body = directory = b""
+    for raw, extra, note, data in entries:
+        head = struct.pack("<5H3L2H", 20, 0, 0, 0, 33, zlib.crc32(data), len(data), len(data), len(raw), len(extra))
+        directory += b"PK\1\2" + struct.pack("<H", 20) + head + struct.pack("<3H2L", len(note), 0, 0, 0, len(body)) + raw + extra + note
+        body += b"PK\3\4" + head + raw + extra + data
+    return body + directory + before_end + b"PK\5\6" + struct.pack("<4H2LH", 0, 0, len(entries), len(entries),
+                                                                     len(directory) + len(before_end), len(body), len(comment)) + comment
+
+
+def unicode_name(name: bytes, of: bytes) -> bytes:
+    body = b"\1" + struct.pack("<L", zlib.crc32(of)) + name
+    return struct.pack("<2H", 0x7075, len(body)) + body
+
+
+def test_an_archive_with_two_lists_of_files_is_refused_here_and_in_the_form(tmp_path):
+    """Its author has one list shown to the submitter and another used here: a harmless file ran under the chosen name."""
+    decoy, malware = b"MZ decoy", b"MZ malware"
+    both = tmp_path / "x.zip"
+    both.write_bytes(sevenzip(tmp_path, "standard").read_bytes() + zip_of([(b"app/run.exe", b"", b"", malware)]))
+    two = tmp_path / "two names.zip"
+    two.write_bytes(zip_of([
+        (b"a", unicode_name(b"run.exe", b"a") + unicode_name(b"x.dat", b"a"), b"", malware),
+        (b"b", unicode_name(b"y.dat", b"b") + unicode_name(b"run.exe", b"b"), b"", decoy)]))
+    # The list the form reads ends in a comment that holds another one, with the ZIP64 records that lead to it
+    inner = b"PK\1\2" + struct.pack("<H", 20) + struct.pack("<5H3L2H", 20, 0, 0, 0, 33, zlib.crc32(decoy), 8, 8, 7, 0) \
+        + struct.pack("<3H2L", 0, 0, 0, 0, 0) + b"run.exe"
+    zip64 = b"PK\6\6" + struct.pack("<Q2H2L4Q", 44, 45, 45, 0, 0, 1, 1, len(inner), 0) + b"PK\6\7" + struct.pack("<LQL", 0, 0, 1)
+    hidden = tmp_path / "zip64.zip"
+    raw = zip_of([(b"run.exe", b"", inner + zip64, malware)])
+    hidden.write_bytes(b"PK\3\4" + struct.pack("<5H3L2H", 20, 0, 0, 0, 33, zlib.crc32(decoy), 8, 8, 7, 0) + b"run.exe" + decoy + raw)
+
+    for archive, member, says in ((both, "app/run.exe", "a 7z with a ZIP behind it"), (two, "run.exe", "two names"),
+                                  (hidden, "run.exe", "two lists of its files")):
+        with pytest.raises(U.Refused, match=says):
+            run(tmp_path, archive, member)
+    listed = in_node(tmp_path, "zip.js", "sandboxZip.list", [[both], [two], [hidden]])
+    assert "This is a 7z" in listed[0][0] and "two names" in listed[1][0] and "ZIP64" in listed[2][0]
+    # The form picks the reader by what this says, and not by the name
+    ordinary = make(tmp_path / "a.zip", [("run.exe", EXE)])
+    assert in_node(tmp_path, "sevenzip.js", "sandboxSevenZip.begins", [[both], [ordinary]]) == [True, False]
+
+
+def test_ordinary_archives_that_look_a_little_like_two_are_read(tmp_path):
+    zip64 = tmp_path / "zip64.zip"          # both records, as Python writes them past 65,535 files, with equal numbers
+    raw = zip_of([(b"run.exe", b"", b"", EXE)])
+    at = raw.rindex(b"PK\5\6")
+    size, offset = struct.unpack_from("<2L", raw, at + 12)
+    records = b"PK\6\6" + struct.pack("<Q2H2L4Q", 44, 45, 45, 0, 0, 1, 1, size, offset) + b"PK\6\7" + struct.pack("<LQL", 0, at, 1)
+    for end in (raw[at:], raw[at:at + 12] + b"\xff" * 8 + raw[at + 20:]):
+        zip64.write_bytes(raw[:at] + records + end)
+        assert run(tmp_path, zip64, "run.exe")[1] == EXE
+    # A ZIP stored in a 7z has its end record near the 7z's end, and not at it
+    seven = sevenzip(tmp_path, "standard")
+    seven.write_bytes(seven.read_bytes() + zip_of([(b"x", b"", b"", b"x")]) + bytes(40))
+    assert run(tmp_path, seven, "app/run.exe")[1] == _CODE
+
+
+def test_a_list_made_to_take_long_does_not_hold_the_form(tmp_path):
+    """A pass over the whole name, or over all files, for every few bytes: the page stood still for minutes."""
+    name = b"n" * 65_000
+    wrong = struct.pack("<2H", 0x7075, 6) + b"\1" + bytes(4) + b"x"
+    slow = tmp_path / "slow.zip"
+    slow.write_bytes(zip_of([(name, wrong * 6_500, b"", b"")] * 30))
+    header = b"\x01\x05" + b"\x93\x88" + b"\x0e\x82\x71" + bytes(625) + b"\x0f\x00" * 4_000_000 + b"\x00\x00"
+    slow7z = tmp_path / "slow.7z"
+    start = struct.pack("<QQL", 0, len(header), zlib.crc32(header))
+    slow7z.write_bytes(b"7z\xbc\xaf\x27\x1c\0\4" + struct.pack("<L", zlib.crc32(start)) + start + header)
+    before = time.monotonic()
+    assert len(in_node(tmp_path, "zip.js", "sandboxZip.list", [[slow]])[0]) == 30
+    assert "damaged" in in_node(tmp_path, "sevenzip.js", "sandboxSevenZip.list", [[slow7z]])[0][0]
+    assert time.monotonic() - before < 20
+    with pytest.raises(U.Refused, match="one property twice"):
+        run(tmp_path, slow7z, "x")
 
 
 def test_the_form_lists_the_names_the_host_looks_for(tmp_path):

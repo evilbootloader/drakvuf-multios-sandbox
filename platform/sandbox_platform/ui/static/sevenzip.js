@@ -161,9 +161,15 @@ var sandboxSevenZip = (function () {
     }
 
     function listed(c, contents) {
-        var n = c.count(), names = null, folders = [], empty = [], emptyFile = [], kind;
+        var n = c.count(), names = null, folders = [], empty = [], emptyFile = [], kind, seen = {};
         while ((kind = c.number()) !== 0) {
             var body = new Cursor(c.take(c.number()));
+            /* Each is there once. Two bytes ask for a pass over all files, so a
+             * list of 32 MiB could ask for sixteen million of them. */
+            if (kind >= 14 && kind <= 21) {
+                if (seen[kind]) { throw problem(DAMAGED); }
+                seen[kind] = true;
+            }
             if (kind === 14) {
                 empty = body.bits(n);
             } else if (kind === 15) {
@@ -368,6 +374,13 @@ var sandboxSevenZip = (function () {
         return list;
     }
 
+    /* Whether `file` begins as a 7z. The analysis host goes by this and not by
+     * the name, and a file can be a 7z in front and a ZIP at its end. */
+    async function begins(file) {
+        var head = new Uint8Array(await file.slice(0, 6).arrayBuffer());
+        return [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C].every(function (b, i) { return head[i] === b; });
+    }
+
     /* [{name, size, encrypted}], as sandboxZip.list. An error's `password` is
      * "needed" or "wrong" when the list is encrypted. */
     async function list(file, password) {
@@ -376,7 +389,7 @@ var sandboxSevenZip = (function () {
             return new Uint8Array(await file.slice(at, at + size).arrayBuffer());
         }
         var head = new Cursor(await bytes(0, Math.min(32, file.size)));
-        if (file.size < 32 || [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C].some(function (b, i) { return head.bytes[i] !== b; })) {
+        if (file.size < 32 || !await begins(file)) {
             throw problem("This is not a 7z, or it is cut short.");
         }
         head.at = 12;
@@ -404,5 +417,5 @@ var sandboxSevenZip = (function () {
         return files;
     }
 
-    return { list: list };
+    return { list: list, begins: begins };
 }());

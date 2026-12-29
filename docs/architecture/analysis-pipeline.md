@@ -397,7 +397,11 @@ A row has a launch command or a command line, never both.
    the browser (`ui/static/zip.js`, `sevenzip.js`). A ZIP's are never encrypted. A
    7z's can be: the form then asks for the password first and lists them when it
    fits. The host looks the chosen name up by the same rule, and one test holds
-   both to it.
+   both to it. Whoever made the archive must not have one file listed in the form
+   and another run under its name, so what the two could read differently is
+   refused by both (2026-12-29): a 7z with a ZIP behind it, a ZIP with two names
+   for one file, and a ZIP whose ZIP64 record leads to another list. The form goes
+   by the first bytes too, not by the file's name, and lists no ZIP64 archive.
 5. **On Dom0 a child unpacks it** (`sandboxd/unpack.py`): in Python, with 512 MiB
    of memory, before a clone exists. The first bytes say which format it is. Only
    the chosen file becomes a file there, under its own last name. The others go

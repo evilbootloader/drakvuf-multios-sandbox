@@ -540,6 +540,15 @@ def test_a_7z_is_offered_like_a_zip(strict_page, server):
     assert strict_page.fired == [], strict_page.fired
 
 
+def test_the_first_bytes_choose_the_reader_and_not_the_name(strict_page, server):
+    """As the analysis host does. With a ZIP behind the 7z, the form listed the ZIP's files and the host ran the 7z's."""
+    _pick(strict_page, server, "sample.zip", _sevenzip("standard") + _zip())
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 6")
+    assert "img" not in strict_page.locator("#archive-files").inner_text()
+    _pick(strict_page, server, "sample.7z", _zip())
+    strict_page.wait_for_function("document.querySelectorAll('#archive-files option').length === 4")
+
+
 def test_a_7z_that_hides_its_names_lists_them_once_the_password_fits(strict_page, server):
     _pick(strict_page, server, "sample.7z", _sevenzip("hidden names"))
     note, files = strict_page.locator("#archive-note"), strict_page.locator("#archive-files option")

@@ -109,8 +109,9 @@
         encrypted = false;
         if (kind) {
             try {
-                /* Named here, so that a page without them can still send any other file */
-                var reader = kind[1].toLowerCase() === "zip" ? sandboxZip : sandboxSevenZip;
+                /* Named here, so that a page without them can still send any other file.
+                 * By its first bytes, as the analysis host does, and not by its name */
+                var reader = await sandboxSevenZip.begins(file) ? sandboxSevenZip : sandboxZip;
                 files = await reader.list(file, password.value);
             } catch (err) {
                 locked = Boolean(err.password);

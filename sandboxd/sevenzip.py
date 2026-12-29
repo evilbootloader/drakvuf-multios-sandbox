@@ -266,9 +266,14 @@ def _streams(c: _Cursor) -> _Streams:
 def _files(c: _Cursor, streams: _Streams) -> list[File]:
     n = c.count()
     names, attributes, times = [""] * n, [0] * n, [None] * n
-    empty, empty_file = [False] * n, []
+    empty, empty_file, seen = [False] * n, [], set()
     while (kind := c.number()) != 0:
         body = _Cursor(c.take(c.number()), c._max)
+        # Each is there once. Only the padding (0x19) and what is unknown here repeat.
+        if 0x0E <= kind <= 0x15:
+            if kind in seen:
+                raise Damaged("its list of files has one property twice")
+            seen.add(kind)
         if kind == 0x0E:
             empty = body.bits(n)
         elif kind == 0x0F:

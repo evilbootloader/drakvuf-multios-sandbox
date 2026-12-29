@@ -84,11 +84,13 @@ def member_name(info: zipfile.ZipInfo) -> str:
     its name.
     """
     raw = info.orig_filename.encode("utf-8" if info.flag_bits & 0x800 else "cp437")
-    name = info.orig_filename
-    for tag, body in _extra(info.extra):
-        if tag == 0x7075 and len(body) > 5 and body[0] == 1 and struct.unpack_from("<L", body, 1)[0] == zlib.crc32(raw):
-            name = body[5:].decode("utf-8", "replace")
-    return name.replace("\\", "/")
+    crc = zlib.crc32(raw)
+    names = [body[5:].decode("utf-8", "replace") for tag, body in _extra(info.extra)
+             if tag == 0x7075 and len(body) > 5 and body[0] == 1 and struct.unpack_from("<L", body, 1)[0] == crc]
+    if len(names) > 1:
+        # Nothing that packs writes two, and whoever lists the ZIP may go by the other
+        raise Refused("the ZIP has two names for one of its files")
+    return (names[0] if names else info.orig_filename).replace("\\", "/")
 
 
 def _extra(data: bytes) -> Iterator[tuple[int, bytes]]:
@@ -270,7 +272,35 @@ class _SevenZip:
 def opened(path: Path, password: str, max_files: int = MAX_FILES) -> _Zip | _SevenZip:
     with open(path, "rb") as fh:
         sevenzip = is_sevenzip(fh)
+        _one_reading(fh, sevenzip)
     return (_SevenZip if sevenzip else _Zip)(path, password, max_files)
+
+
+def _one_reading(fh: BinaryIO, sevenzip: bool) -> None:
+    """Refuse an archive that another program lists differently.
+
+    The submitter chose a file from a list somebody else's program made, and
+    only its name arrives here. An archive with two lists has a harmless file
+    under that name in the one used here, and the report says it was started.
+    Two ways to have two lists: a 7z with a ZIP behind it, which every ZIP
+    program opens from its end; and a ZIP whose ZIP64 record names another list
+    than the ordinary one. What packs writes neither: a ZIP stored inside a 7z
+    is not at its end, and an ordinary record beside a ZIP64 one has the same
+    number or all ones.
+    """
+    length = fh.seek(0, io.SEEK_END)
+    fh.seek(max(0, length - 22 - 0xFFFF - 76))
+    tail = fh.read()
+    at = tail.rfind(b"PK\5\6")
+    if at < 0 or at + 22 > len(tail):
+        return
+    size, _, comment = struct.unpack_from("<2LH", tail, at + 12)
+    if sevenzip:
+        if at + 22 + comment == len(tail):
+            raise Refused("the file is a 7z with a ZIP behind it, and which of the two was meant is not known")
+    elif at >= 76 and tail[at - 76:at - 72] == b"PK\6\6" and tail[at - 20:at - 16] == b"PK\6\7":
+        if size not in (0xFFFFFFFF, struct.unpack_from("<Q", tail, at - 36)[0]):
+            raise Refused("the ZIP has two lists of its files, which are not the same")
 
 
 def plan(archive: _Zip | _SevenZip, member: tuple[str, ...], windows: bool,
