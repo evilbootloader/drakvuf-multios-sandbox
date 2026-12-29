@@ -36,7 +36,7 @@ from .cape_plugin import incomplete
 from .cape_plugin.filetype import package
 from .cape_plugin.modules import FileInfo, Scans
 from .cape_plugin.service_transfers import hosts_of
-from .cape_plugin.shorten import shortened
+from .cape_plugin import shorten
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
 from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT
@@ -340,8 +340,17 @@ def write_results(path: Path, results: dict, sample: Optional[set] = None, jit=N
     doc = {**results, "behavior": {**behavior, "processes": processes}}
     if compiled:
         doc["dotnet_jit"] = compiled
-    path.write_bytes(orjson.dumps(shortened(doc), default=_json_default,
-                                  option=orjson.OPT_NON_STR_KEYS | orjson.OPT_INDENT_2))
+    path.write_bytes(_report_bytes(shorten.shortened(doc)))
+
+
+def _report_bytes(doc: dict) -> bytes:
+    """`doc` as JSON the platform reads: its largest lists cut where it is too
+    large (shorten.fitted), and without the indentation where that is."""
+    def dumps(value, option=0) -> bytes:
+        return orjson.dumps(value, default=_json_default, option=orjson.OPT_NON_STR_KEYS | option)
+    doc = shorten.fitted(doc, dumps)
+    out = dumps(doc, orjson.OPT_INDENT_2)
+    return out if len(out) <= shorten.MAX_BYTES else dumps(doc)
 
 
 def _timeline(analysis_dir: Path, results: dict, split) -> None:
@@ -365,7 +374,7 @@ def _timeline(analysis_dir: Path, results: dict, split) -> None:
             doc = orjson.loads(path.read_bytes())
             incomplete.note(doc, *said)
             again = path.with_name(CAPE_RESULTS + ".tmp")
-            again.write_bytes(orjson.dumps(doc, option=orjson.OPT_INDENT_2))
+            again.write_bytes(_report_bytes(doc))
             again.replace(path)
         except Exception:  # noqa: BLE001 - no room for a second copy: the first one stays
             log.exception("the report does not say that its timeline is missing")
