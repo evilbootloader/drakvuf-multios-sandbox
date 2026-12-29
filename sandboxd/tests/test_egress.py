@@ -923,12 +923,14 @@ def test_fakenet_patch_is_shipped_and_pinned():
     for target in ("fakenet/fakenet.py",
                    "fakenet/listeners/ProxyListener.py",
                    "fakenet/diverters/diverterbase.py",
+                   "fakenet/listeners/FTPListener.py",
                    "fakenet/listeners/ssl_utils/__init__.py"):
         assert f"+++ b/{target}" in text, f"patch no longer touches {target}"
 
 
 def test_the_patch_still_carries_the_sni_guard():
-    """Change 6, which is the only one that fails in the sample's favour.
+    """Change 6, which fails in the sample's favour, as only change 7 does
+    (test_fakenet_ftp.py).
 
     Lose changes 1-3 and FakeNet dies at startup or answers nothing; lose 5 and
     HTTPS breaks. Lose this one and everything works, while a servername from

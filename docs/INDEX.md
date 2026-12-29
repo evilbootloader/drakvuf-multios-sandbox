@@ -501,7 +501,7 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/networking.md:350` — [The answer: it probes, it is refused, and it does not care](architecture/networking.md#the-answer-it-probes-it-is-refused-and-it-does-not-care)
   - `docs/architecture/networking.md:391` — [Proposed containment design (not yet implemented)](architecture/networking.md#proposed-containment-design-not-yet-implemented)
     - `docs/architecture/networking.md:401` — [Partly built, 2026-08-31 — DRAFT-057 Phase 1](architecture/networking.md#partly-built-2026-08-31--draft-057-phase-1)
-  - `docs/architecture/networking.md:664` — [TLS visibility — confirmed gap, not solved](architecture/networking.md#tls-visibility--confirmed-gap-not-solved)
+  - `docs/architecture/networking.md:677` — [TLS visibility — confirmed gap, not solved](architecture/networking.md#tls-visibility--confirmed-gap-not-solved)
 
 ## `docs/architecture/platform.md`
 
@@ -1433,17 +1433,17 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/runbooks/13-verify-egress-modes.md:408` — [Step 6 — install FakeNet-NG and offer `simulated`](runbooks/13-verify-egress-modes.md#step-6--install-fakenet-ng-and-offer-simulated)
     - `docs/runbooks/13-verify-egress-modes.md:413` — [6a — install](runbooks/13-verify-egress-modes.md#6a--install)
     - `docs/runbooks/13-verify-egress-modes.md:452` — [6b — patch it, because `DivertTraffic: No` is untested upstream](runbooks/13-verify-egress-modes.md#6b--patch-it-because-diverttraffic-no-is-untested-upstream)
-    - `docs/runbooks/13-verify-egress-modes.md:511` — [6c — start it and confirm it bound what it claims](runbooks/13-verify-egress-modes.md#6c--start-it-and-confirm-it-bound-what-it-claims)
-    - `docs/runbooks/13-verify-egress-modes.md:699` — [6d — offer the mode](runbooks/13-verify-egress-modes.md#6d--offer-the-mode)
-  - `docs/runbooks/13-verify-egress-modes.md:733` — [Step 7 — a sample gets a fake Internet, and nothing leaves](runbooks/13-verify-egress-modes.md#step-7--a-sample-gets-a-fake-internet-and-nothing-leaves)
-    - `docs/runbooks/13-verify-egress-modes.md:753` — [7a — HTTPS is refused, and the report must say so](runbooks/13-verify-egress-modes.md#7a--https-is-refused-and-the-report-must-say-so)
-    - `docs/runbooks/13-verify-egress-modes.md:814` — [7b — nothing left](runbooks/13-verify-egress-modes.md#7b--nothing-left)
-  - `docs/runbooks/13-verify-egress-modes.md:837` — [Step 8 — the Ubuntu regression. This gates the merge.](runbooks/13-verify-egress-modes.md#step-8--the-ubuntu-regression-this-gates-the-merge)
-  - `docs/runbooks/13-verify-egress-modes.md:871` — [Step 8a — the `direct` grant does not outlive step 8](runbooks/13-verify-egress-modes.md#step-8a--the-direct-grant-does-not-outlive-step-8)
-  - `docs/runbooks/13-verify-egress-modes.md:921` — [Step 9 — modes do not leak between runs](runbooks/13-verify-egress-modes.md#step-9--modes-do-not-leak-between-runs)
-  - `docs/runbooks/13-verify-egress-modes.md:989` — [Step 10 — the fallback is honest](runbooks/13-verify-egress-modes.md#step-10--the-fallback-is-honest)
-  - `docs/runbooks/13-verify-egress-modes.md:1029` — [What this discharged, and what it did not](runbooks/13-verify-egress-modes.md#what-this-discharged-and-what-it-did-not)
-    - `docs/runbooks/13-verify-egress-modes.md:1040` — [Findings worth carrying forward](runbooks/13-verify-egress-modes.md#findings-worth-carrying-forward)
+    - `docs/runbooks/13-verify-egress-modes.md:514` — [6c — start it and confirm it bound what it claims](runbooks/13-verify-egress-modes.md#6c--start-it-and-confirm-it-bound-what-it-claims)
+    - `docs/runbooks/13-verify-egress-modes.md:702` — [6d — offer the mode](runbooks/13-verify-egress-modes.md#6d--offer-the-mode)
+  - `docs/runbooks/13-verify-egress-modes.md:736` — [Step 7 — a sample gets a fake Internet, and nothing leaves](runbooks/13-verify-egress-modes.md#step-7--a-sample-gets-a-fake-internet-and-nothing-leaves)
+    - `docs/runbooks/13-verify-egress-modes.md:756` — [7a — HTTPS is refused, and the report must say so](runbooks/13-verify-egress-modes.md#7a--https-is-refused-and-the-report-must-say-so)
+    - `docs/runbooks/13-verify-egress-modes.md:817` — [7b — nothing left](runbooks/13-verify-egress-modes.md#7b--nothing-left)
+  - `docs/runbooks/13-verify-egress-modes.md:840` — [Step 8 — the Ubuntu regression. This gates the merge.](runbooks/13-verify-egress-modes.md#step-8--the-ubuntu-regression-this-gates-the-merge)
+  - `docs/runbooks/13-verify-egress-modes.md:874` — [Step 8a — the `direct` grant does not outlive step 8](runbooks/13-verify-egress-modes.md#step-8a--the-direct-grant-does-not-outlive-step-8)
+  - `docs/runbooks/13-verify-egress-modes.md:924` — [Step 9 — modes do not leak between runs](runbooks/13-verify-egress-modes.md#step-9--modes-do-not-leak-between-runs)
+  - `docs/runbooks/13-verify-egress-modes.md:992` — [Step 10 — the fallback is honest](runbooks/13-verify-egress-modes.md#step-10--the-fallback-is-honest)
+  - `docs/runbooks/13-verify-egress-modes.md:1032` — [What this discharged, and what it did not](runbooks/13-verify-egress-modes.md#what-this-discharged-and-what-it-did-not)
+    - `docs/runbooks/13-verify-egress-modes.md:1043` — [Findings worth carrying forward](runbooks/13-verify-egress-modes.md#findings-worth-carrying-forward)
 
 ## `docs/runbooks/14-verify-routed-egress.md`
 

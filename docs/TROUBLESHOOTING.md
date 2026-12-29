@@ -3564,13 +3564,13 @@ patch -p1 --forward -d "$SP" < automation/fakenet-divert-no.patch
 ```
 
 Then verify by content rather than by the patch's own output, since that output
-is what misled in the first place — the three `grep -c` checks are in the patch
+is what misled in the first place — the `grep -c` checks are in the patch
 header and in runbook 13 step 6b.
 
 ### `Hunk #1 FAILED at 137 (different line endings)` on `ssl_utils/__init__.py`
 
-**Symptom.** `fakenet-divert-no.patch` applies to three files and fails the
-fourth, change 6 — the SNI fix:
+**Symptom.** `fakenet-divert-no.patch` applies to every other file and fails
+one, change 6 — the SNI fix:
 
 ```
 patching file fakenet/listeners/ssl_utils/__init__.py
@@ -3583,7 +3583,7 @@ in the development container, after the patch's header text was edited.
 **Cause.** Upstream's `ssl_utils/__init__.py` has CRLF line endings, so that
 hunk's 45 lines end in `\r\n` in the patch. An editor that normalises line
 endings when it saves rewrites them as `\n`, anywhere in the file — editing only
-the header was enough. The other three files are LF, so their hunks still apply
+the header was enough. The other files are LF, so their hunks still apply
 and the run looks almost right.
 
 **Fix.** Restore the file from git and make the change byte for byte, or with
@@ -3593,7 +3593,7 @@ an editor set to keep line endings. Check before committing:
 grep -c $'\r' automation/fakenet-divert-no.patch    # 45
 ```
 
-`make sandboxd` fails on the fourth `grep -c` if this slips through, which is
+`make sandboxd` fails on that file's `grep -c` if this slips through, which is
 why those counts are hard checks there rather than output to read.
 
 ### `OSError: [Errno 9] Bad file descriptor` from FakeNet's proxy, on HTTPS only

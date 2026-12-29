@@ -468,7 +468,7 @@ SP="$(/opt/fakenet-ng/bin/python -c 'import fakenet, os; \
 patch -p1 --forward -d "$SP" < automation/fakenet-divert-no.patch
 ```
 
-Expect **four** files patched and no rejects. **Then verify, because the
+Expect **five** files patched and no rejects. **Then verify, because the
 failure above is silent:**
 
 ```sh
@@ -476,6 +476,7 @@ grep -c "conn.setblocking(0)"     "$SP/fakenet/listeners/ProxyListener.py"    # 
 grep -c "fn_addr = '0.0.0.0'"     "$SP/fakenet/fakenet.py"                    # 2
 grep -c "self.__diverter is None" "$SP/fakenet/diverters/diverterbase.py"     # 3
 grep -c "Inadmissible SNI"        "$SP/fakenet/listeners/ssl_utils/__init__.py"   # 1
+grep -c "NoActiveMode, "         "$SP/fakenet/listeners/FTPListener.py"      # 2
 ```
 
 Any zero means that change is missing. Do this after every `pip install`,
@@ -486,11 +487,12 @@ at startup with `UnboundLocalError: fn_addr`, or — once that one line is fixed
 — starts, binds every port, logs nothing alarming and answers nothing. A
 `simulated` run against it produces a report indistinguishable from a sample
 whose infrastructure was down, which is the exact failure this issue exists to
-prevent. The patch header explains all six changes.
+prevent. The patch header explains all seven changes.
 
-**The fourth grep is the one whose absence you will not notice.** Changes 1–3
-and 5 fail loudly; change 6 fails in the sample's favour, and a venv missing it
-serves TLS perfectly while letting a servername become a path on this host.
+**The last two greps are the ones whose absence you will not notice.** Changes
+1–3 and 5 fail loudly; changes 6 and 7 fail in the sample's favour. A venv missing
+6 serves TLS perfectly while letting a servername become a path on this host, and
+one missing 7 connects to a port of this host's loopback that a sample names.
 
 ```text
 root@dom0:~/drakvuf-multios-sandbox# patch -p1 --forward -d "$(/opt/fakenet-ng/bin/python -c 'import fakenet, os; \
@@ -501,11 +503,12 @@ patching file fakenet/fakenet.py
 patching file fakenet/listeners/ProxyListener.py
 ```
 
-> **This output is from 2026-09-02 and predates change 6**, which is why it
-> lists three files rather than four. It is kept as the dated evidence that the
-> apply step works; a run today prints a fourth `patching file` line for
-> `fakenet/listeners/ssl_utils/__init__.py`. **A run today that still prints
-> three has not picked up the security fix** — reinstall and re-apply, per the
+> **This output is from 2026-09-02 and predates changes 6 and 7**, which is why
+> it lists three files rather than five. It is kept as the dated evidence that the
+> apply step works; a run today also prints a `patching file` line for
+> `fakenet/listeners/ssl_utils/__init__.py` and `fakenet/listeners/FTPListener.py`.
+> **A run today that prints fewer has not picked up a security fix** — reinstall
+> and re-apply, per the
 > warning above about `patch --forward` skipping a whole file.
 
 ### 6c — start it and confirm it bound what it claims

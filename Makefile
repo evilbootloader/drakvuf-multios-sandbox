@@ -597,6 +597,7 @@ sandboxd:
 	test "$$(grep -c "Inadmissible SNI" "$$SP/fakenet/listeners/ssl_utils/__init__.py")" -eq 1; \
 	test "$$(grep -c "if diverter is not None else None" "$$SP/fakenet/listeners/ProxyListener.py")" -eq 1; \
 	test "$$(grep -c "except ssl.SSLError" "$$SP/fakenet/listeners/ProxyListener.py")" -eq 1; \
+	test "$$(grep -c "NoActiveMode, " "$$SP/fakenet/listeners/FTPListener.py")" -eq 2; \
 	install -m 0644 $(REPO_ROOT)/automation/fakenet.service /etc/systemd/system/; \
 	install -m 0644 $(REPO_ROOT)/automation/drakvuf-egress.target /etc/systemd/system/; \
 	systemctl daemon-reload; \

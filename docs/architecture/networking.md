@@ -626,6 +626,19 @@ because the proxy listener hands each connection to its protocol listener over
 `127.0.0.1`. The DNS listener is the one that matters most: unguarded it is an
 open resolver on the house LAN.
 
+**No listener connects to an address a sample names** (2026-12-29). FTP's active
+mode did: PORT gives an address and a port, the server connects, and pyftpdlib's
+check that it is the client's own allowed `127.0.0.1` and nothing else, because
+behind the proxy that is every client's. On that address QEMU serves the consoles
+of the running clones, without a password. Change 7 of the patch refuses PORT and
+EPRT with the answer any other address got before.
+
+No firewall rule stands behind the patch. FakeNet and sandboxd's own relay both
+connect to those ports as root, and iptables' match on a unit's cgroup resolves
+the path when the rule is added, so the rule would match nothing after the unit's
+next restart, without a word. A user of its own for FakeNet, the known gap at the
+end of `automation/fakenet.service`, is what makes such a rule possible.
+
 **HTTPS is refused by the sample, and that is disclosed rather than fixed.**
 The proxy terminates TLS with a certificate minted from an ephemeral CA, so a
 client that validates — most samples — answers with
