@@ -93,7 +93,8 @@ def set_password(monkeypatch, email, *more):
 
 
 def reset(client, conn, owner, password=NEW):
-    code = telegram.mint_code(conn, owner, "password_reset")
+    linked = conn.execute("SELECT telegram_user_id FROM identities WHERE id = %s", (owner,)).fetchone()[0]
+    code = telegram.mint_code(conn, owner, "password_reset", linked)
     r = _post(client, "reset/confirm", {"code": code, "password": password})
     assert r.status_code == 204, r.text
 
@@ -192,7 +193,10 @@ def test_the_paths_that_take_these_locks_never_wait_for_each_other(client, conn,
 
     def reset_it():
         with psycopg.connect(DSN, autocommit=True) as c:
-            reset(client, c, owner, PASSWORD)
+            try:
+                reset(client, c, owner, PASSWORD)
+            except AssertionError as exc:       # the operator linked another account after the code was made
+                assert "that code is not valid" in str(exc)
 
     def codes():
         _post(client, "totp/enrol", {"password": PASSWORD}, cookies=cookie())

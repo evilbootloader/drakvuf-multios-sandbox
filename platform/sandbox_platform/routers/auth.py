@@ -724,7 +724,7 @@ def request_reset(payload: ResetRequest, request: Request,
 
             if row is not None:
                 chat_id = row["telegram_user_id"]
-                code = telegram.mint_code(conn, str(row["id"]), "password_reset")
+                code = telegram.mint_code(conn, str(row["id"]), "password_reset", chat_id)
 
     if throttled:
         raise throttle.RateLimited("too many attempts")

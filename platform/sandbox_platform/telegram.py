@@ -91,8 +91,12 @@ def send_message(chat_id: int, text: str) -> None:
         log.exception("could not deliver a Telegram message to %s", chat_id)
 
 
-def mint_code(conn, owner: str, purpose: str) -> str:
+def mint_code(conn, owner: str, purpose: str, telegram_user_id: int | None = None) -> str:
     """A single-use code for `owner`, stored as a hash.
+
+    `telegram_user_id` is the account the caller is about to send it to, from
+    the same read as the owner. Without it the code is good only for an
+    identity that has no Telegram account.
 
     Hashed for the reason a refresh token is: the value is a bearer credential
     for the few minutes it lives, so a database disclosure would otherwise hand
@@ -108,10 +112,10 @@ def mint_code(conn, owner: str, purpose: str) -> str:
     code = secrets.token_urlsafe(16)
     conn.execute(
         """
-        INSERT INTO verification_tokens (token_hash, owner, purpose, expires_at)
-        VALUES (%s, %s, %s, now() + make_interval(mins => %s))
+        INSERT INTO verification_tokens (token_hash, owner, purpose, expires_at, telegram_user_id)
+        VALUES (%s, %s, %s, now() + make_interval(mins => %s), %s)
         """,
-        (hash_refresh_token(code), owner, purpose, _CODE_TTL_MINUTES),
+        (hash_refresh_token(code), owner, purpose, _CODE_TTL_MINUTES, telegram_user_id),
     )
     return code
 
@@ -127,6 +131,15 @@ def redeem_code(conn, code: str, purpose: str) -> str | None:
 
     `purpose` is matched as well as the hash, so a code minted to link a
     Telegram account cannot be redeemed as a password reset.
+
+    **Two things that happen after a code was made spend it too**: the account
+    it was sent to is no longer the linked one, and the password was changed.
+    Otherwise an older code, seen in somebody's chat, undid the reset that was
+    to put them out, and one asked for while the operator removed a stranger's
+    Telegram account gave the stranger the next password. Asked in a statement
+    of its own, once the credentials row is locked: whoever changes either has
+    that row first (the order of locks in `sessions.py`), so what is read here
+    stays true to the end of the caller's transaction.
     """
     from .credentials import hash_refresh_token
 
@@ -144,7 +157,22 @@ def redeem_code(conn, code: str, purpose: str) -> str | None:
             (hash_refresh_token(code), purpose),
         )
         row = cur.fetchone()
-    return str(row[0]) if row else None
+        if row is None:
+            return None
+        cur.execute("SELECT 1 FROM tenant_credentials WHERE owner = %s FOR UPDATE", row)
+        cur.execute(
+            """
+            SELECT 1
+              FROM verification_tokens v
+              JOIN identities i ON i.id = v.owner
+              LEFT JOIN tenant_credentials c ON c.owner = v.owner
+             WHERE v.token_hash = %s
+               AND v.telegram_user_id IS NOT DISTINCT FROM i.telegram_user_id
+               AND (c.password_changed_at IS NULL OR c.password_changed_at < v.created_at)
+            """,
+            (hash_refresh_token(code),),
+        )
+        return str(row[0]) if cur.fetchone() else None
 
 
 def handle_start(conn, telegram_user_id: int) -> str | None:
@@ -178,7 +206,7 @@ def handle_start(conn, telegram_user_id: int) -> str | None:
         )
         owner, used = cur.fetchone()
 
-    return None if used else mint_code(conn, str(owner), "telegram_linking")
+    return None if used else mint_code(conn, str(owner), "telegram_linking", telegram_user_id)
 
 
 def handle_update(conn, update: dict) -> None:

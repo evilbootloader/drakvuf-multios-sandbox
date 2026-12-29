@@ -773,6 +773,11 @@ right password are counted for 30 days, and after `MAX_WRONG_CODES` (50) only a
 recovery code or a new password signs in. Each is a warning in the log with the
 account's id: the owner mistyped, or somebody else has the password.
 
+**A reset code is good for the Telegram account it was sent to and for the
+password it was asked under.** It stops working when the link changes and when
+the password does, so an older code cannot undo a reset, nor a stranger's the
+operator's `--unlink-telegram`.
+
 One case leaves access tokens to their hour: a refresh token presented twice
 ends its own chain and not the owner's other sessions, and which access tokens
 belong to that chain is not recorded.

@@ -126,8 +126,10 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
                  f"\n  --unlink-telegram    to link none"
                  f"\n  --keep-telegram      if {linked} is the owner's")
 
-    # A code that account was already sent would do the same. First of all
-    # writes, in the order the reset route takes these rows.
+    # A code that account was already sent would do the same, and so would one
+    # it is being sent now, which this cannot see: `telegram.redeem_code`
+    # refuses that one. First of all writes, in the order the reset route takes
+    # these rows.
     cur.execute("UPDATE verification_tokens SET used_at = now()"
                 " WHERE owner = %s AND used_at IS NULL", (owner,))
 
