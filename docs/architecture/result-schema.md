@@ -289,12 +289,14 @@ say it is in the archive.
 
 **DRAKVUF bounds the copies in `extracted/` itself, by size and not by the
 blocks they take** (`fileextractor/private.h`): 128 MiB for a file and 4 GiB
-for a trace, on Windows also 1 GiB of what files span without holding it. A
-sample can set a file's end to terabytes for nothing, and every reader after
-that, the engine's own hash first, reads them. A Windows file over the first
-limit is cut there and its sidecar says `Incomplete`; one over the others is
-left out or not extended. Each is a `fileextractor_fail` record in the trace,
-and the report's `incomplete` counts them (`engine_limits` below).
+for a trace, and 1 GiB of what files span without holding it. A sample can set
+a file's end to terabytes for nothing, and every reader after that, the
+engine's own hash first, reads them. A Windows file over the first limit is cut
+there and its sidecar says `Incomplete`; one over the others is left out or not
+extended. Each is a `fileextractor_fail` record in the trace, and the report's
+`incomplete` counts them (`engine_limits` below). On Linux a write past a limit
+is left out and the next one inside it is not; the first two limits are said in
+the `Reason` of a `fileextractor` record.
 
 **On Windows a copy is made at the first `NtWriteFile` and gets each later one's
 data** (`fileextractor/win.cpp`). A file that is written to in another way, through
