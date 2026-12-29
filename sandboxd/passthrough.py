@@ -17,7 +17,8 @@ went on without it would look like one that had it.
 and the GTX 970 has no per-function reset (`Inappropriate ioctl for device`,
 Dom0 2026-12-23), so without this the next sample gets the card as the last one
 left it, and a card still doing DMA after its domain is gone floods Xen's log
-with IOMMU faults.
+with IOMMU faults. KNOWN GAP: nothing clears the card's memory, and whether the
+reset does is not known (gpu-passthrough.md §6).
 
 **The firmware is compared after every reset**, so before a clone gets the
 device and after it is gone. A guest that has the card can rewrite its flash,

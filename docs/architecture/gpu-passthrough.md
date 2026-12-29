@@ -164,6 +164,15 @@ not done yet.
 - Of a card with two BIOS chips, only the one in use is read. Not known yet
   whether this card has a second (`restore-gpu-firmware.md` §3).
 
+**KNOWN GAP: the card's memory is not cleared between two clones.** The reset
+goes through the port and nothing overwrites the video memory, so a program in
+the next clone that has the card may be able to read what the last one left
+there: pictures of its desktop, buffers of its programs. Not measured, neither
+that the contents outlive the reset and the driver's start nor that they do not.
+Nothing on Dom0 can clear it: after a reset the memory answers only to a driver
+that has set the card up. It would take a small trusted domain that gets the card
+between two jobs and writes all of it.
+
 **The whole flash can be compared because nothing writes it in ordinary use.**
 Measured on Dom0 on 2026-12-28: its 262144 bytes were read after each of nine
 analyses that listed the adapters, queried the driver (`nvidia-smi -q`), ran
