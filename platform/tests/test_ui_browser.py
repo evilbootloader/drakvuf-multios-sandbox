@@ -1165,6 +1165,42 @@ def test_a_long_list_loads_as_it_is_scrolled_and_a_buffer_when_its_row_opens(str
     assert page.fired == []
 
 
+def test_static_loads_symbols_as_they_are_scrolled_and_a_dlls_functions_when_it_opens(strict_page, server, seed):
+    import re
+
+    import cape_fixture as F
+    job_id = seed("x.exe", target_os="windows")
+    doc = F.document()
+    doc["target"]["file"]["elf"]["symbol_tables"] = [
+        {"value": "0x0", "type": "FUNC", "bind": "GLOBAL", "ndx_name": f"import{i:03}", "table": ".dynsym", "section": "UND"} for i in range(70)]
+    doc["target"]["file"]["pe"]["imports"]["KERNEL32"]["imports"] = [{"address": hex(i), "name": f"Function{i:03}"} for i in range(450)]
+    doc["target"]["file"]["pe"]["versioninfo"] = [{"name": f"Name{i:02}", "value": "v"} for i in range(30)]
+    _seed_report(job_id, doc)
+    page = strict_page
+    page.goto(f"{server}/ui/jobs/{job_id}?tab=static")
+    window = page.locator(".window", has=page.locator("td", has_text="import000"))
+    for loaded in (40, 60, 70):
+        window.locator("tr.more-row").scroll_into_view_if_needed()
+        window.locator("td", has_text=f"import{loaded - 1:03}").wait_for(state="attached")
+        assert window.locator("tbody tr:not(.more-row)").count() == loaded
+    assert window.locator("tr.more-row").count() == 0
+
+    page.locator("tr.xr", has_text="KERNEL32.dll").locator(".xbtn").click()
+    functions = page.locator("ul.cols-list li:not(.more-row)")
+    for loaded in (200, 400, 450):
+        page.locator("ul.cols-list li", has_text=f"Function{loaded - 1:03}").wait_for()
+        assert functions.count() == loaded
+        if loaded < 450:
+            page.locator("ul.cols-list li.more-row a").click()
+    assert page.locator("ul.cols-list li.more-row").count() == 0
+
+    names = page.locator("dl.kv dt", has_text=re.compile(r"^Name\d\d$"))
+    assert names.count() == 20
+    page.locator("dd.more-row a").click()
+    page.locator("dl.kv dt", has_text="Name29").wait_for()
+    assert names.count() == 30 and page.fired == []
+
+
 def test_timeline_view_stays_where_the_reader_scrolls(strict_page, server, seed):
     """A row number or a search brings its row to the top of the window once;
     after that the view is the reader's (operator, 2026-11-15). Rows loading

@@ -7,7 +7,7 @@
   one whose archive was full, as far as the job had room (`unpacked`).
   Either way it is a file the sample made: live content.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, unpacked, nothing, no_report, second_run with context %}
+{% from "tabs/_macros.html" import head, nothing, no_report, second_run, rows with context %}
 {{ second_run() }}
 {% if not report %}{{ no_report() }}{% else %}
 <section class="section">
@@ -19,37 +19,7 @@
 <table class="grid">
   <thead><tr><th class="fill">Guest path</th><th>Process</th><th class="num">Size</th><th>Type</th><th>YARA</th><th></th></tr></thead>
   <tbody>
-  {% for d in report.dropped %}
-  {% set id = 'drop-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}">
-    <td class="filename">{{ d.guest_path or d.display_name }}</td>
-    <td>{{ proc(pid=d.pid) }}{% if d.pids | length > 1 %} <span class="dim nowrap">and {{ d.pids | length - 1 }} more</span>{% endif %}</td>
-    <td class="num mono nowrap">{{ d.size | size }}</td>
-    <td class="small">{{ d.type }}</td>
-    <td>{{ hits(d.hits) }}{{ unscanned(d) }}</td>
-    <td>{{ toggle(id, '▾') }}</td>
-  </tr>
-  {% call xrow(id, 6, d.display_name) %}
-  {% set link = job.artifacts.get(d.archive_name) %}
-  <dl class="kv">
-    {% if d.archive_name %}<dt>File</dt>
-    <dd><span class="mono">{{ d.archive_name }}</span>
-      {%- if d.unpacked %}{{ unpacked(d.archive_name, 'extracted.zip') }}
-      {%- elif link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
-      {%- elif 'extracted.zip' in job.artifacts %} <span class="dim">in extracted.zip</span>{% endif %}</dd>{% endif %}
-    {% if d.all_guest_paths | length > 1 %}<dt>Written as</dt><dd>{% for g in d.all_guest_paths %}<div class="filename">{{ g }}</div>{% endfor %}</dd>{% endif %}
-    {#- Two processes that write the same bytes are one entry #}
-    {% if d.pids | length > 1 %}<dt>Written by</dt><dd>{% for p in d.pids[:50] %}{{ proc(pid=p) }}{% if not loop.last %} · {% endif %}{% endfor %}{% if d.pids | length > 50 %} <span class="dim">and {{ d.pids | length - 50 }} more, in cape_results.json</span>{% endif %}</dd>{% endif %}
-    {{ unscanned_row(d) }}
-    <dt>SHA-256</dt><dd class="mono hash">{{ d.sha256 }}</dd>
-    <dt>SHA-1</dt><dd class="mono hash">{{ d.sha1 }}</dd>
-    <dt>MD5</dt><dd class="mono hash">{{ d.md5 }}</dd>
-    {% if d.crc32 %}<dt>CRC32</dt><dd class="mono">{{ d.crc32 }}</dd>{% endif %}
-    {% if d.reason %}<dt>Kept because</dt><dd>{{ d.reason }}</dd>{% endif %}
-    {% for h in d.hits %}<dt>YARA</dt><dd><span class="mono">{{ h.name }}</span> <span class="dim">{{ h.namespace }}</span> <span class="mono small dim">{{ h.strings | join(' ') }}</span></dd>{% endfor %}
-  </dl>
-  {% endcall %}
-  {% endfor %}
+  {{ rows('dropped') }}
   </tbody>
 </table>
 </div>

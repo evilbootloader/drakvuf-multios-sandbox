@@ -14,7 +14,7 @@
   resolve, the connect, the send -- in order (tabs/_timeline_matches.html),
   each linking to its place in the Timeline tab.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, chips, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, nothing, no_report, rows, rest with context %}
 
 <section class="section">
 {% if 'capture.pcap' in job.artifacts or 'wireshark_key_file.txt' in job.artifacts %}
@@ -30,38 +30,14 @@
 {% if not report %}{{ no_report() }}{% else %}
 {% set nm = report.network_map %}
 
-{% macro matches_url(q) -%}/ui/jobs/{{ job.id }}/timeline/matches?q={{ q | urlencode }}{%- endmacro %}
-
-{% macro pinfo_cells(item) -%}
-<td>{% for p in item.pinfo %}{{ proc(pid=p.process_id) }}{% endfor %}</td>
-<td>{% set evs = [] %}{% for p in item.pinfo %}{% for e in p.events %}{% if e not in evs %}{% set _ = evs.append(e) %}{% endif %}{% endfor %}{% endfor %}{{ chips(evs, 'netev') }}</td>
-{%- endmacro %}
-
 <section class="section">
 {{ head('Endpoints', nm.endpoint_map | length, 'Remote addresses the sample connected to, sent to or received from.') }}
 {% if nm.endpoint_map %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Address</th><th>Service</th><th>Process</th><th class="fill">Seen as</th><th></th></tr></thead>
   <tbody>
-  {% for e in nm.endpoint_map %}
-  {% set id = 'ep-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}">
-    <td class="mono nowrap">{{ e.ip_port }}</td>
-    <td class="dim nowrap">{{ port_name(e.port) }}</td>
-    {{ pinfo_cells(e) }}
-    <td>{{ toggle(id, '▾') }}</td>
-  </tr>
-  {% call xrow(id, 5, e.ip_port) %}
-  <table class="grid compact">
-    <thead><tr><th>Process</th><th>Events</th><th class="fill">Sources</th></tr></thead>
-    <tbody>
-    {% for p in e.pinfo %}<tr><td>{{ proc(pid=p.process_id) }}</td><td>{{ chips(p.events, 'netev') }}</td><td>{{ chips(p.sources) }}</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  {% if e.ip %}<div class="tl-lazy" hx-get="{{ matches_url(e.ip) }}" hx-trigger="intersect once" hx-swap="outerHTML">Loading its timeline…</div>{% endif %}
-  {% endcall %}
-  {% endfor %}
+  {{ rows('endpoints') }}
   </tbody>
 </table>
 </div>
@@ -71,10 +47,10 @@
 {% if nm.listeners %}
 <section class="section">
 {{ head('Listening', nm.listeners | length, 'Addresses the sample bound or listened on: a server, a backdoor.') }}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Address</th><th>Process</th><th class="fill">Seen as</th></tr></thead>
-  <tbody>{% for e in nm.listeners %}<tr><td class="mono nowrap">{{ e.ip_port }}</td>{{ pinfo_cells(e) }}</tr>{% endfor %}</tbody>
+  <tbody>{{ rows('listeners') }}</tbody>
 </table>
 </div>
 </section>
@@ -83,20 +59,11 @@
 <section class="section">
 {{ head('DNS', nm.dns_intents | length, 'Names the sample asked a resolver for, and the answers it got.') }}
 {% if nm.dns_intents %}
-{% set answers = {} %}{% for a in nm.dns_answers %}{% set _ = answers.update({a.domain: a.answers}) %}{% endfor %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Name</th><th class="fill">Answers</th><th>Process</th><th>Through</th><th></th></tr></thead>
   <tbody>
-  {% for d in nm.dns_intents %}
-  {% set id = 'dns-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}"><td class="mono break">{{ d.domain }}</td>
-      <td class="mono break">{{ answers.get(d.domain, []) | join(', ') }}</td>
-      <td>{% for i in d.intents %}{{ proc(pid=i.process.process_id) }}{% endfor %}</td>
-      <td>{% set apis = [] %}{% for i in d.intents %}{% if i.api not in apis %}{% set _ = apis.append(i.api) %}{% endif %}{% endfor %}{{ chips(apis) }}</td>
-      <td class="nowrap">{{ toggle(id, 'timeline ▾', matches_url(d.domain)) }}</td></tr>
-  {{ xrow(id, 5, d.domain ~ ' in the timeline') }}
-  {% endfor %}
+  {{ rows('names') }}
   </tbody>
 </table>
 </div>
@@ -106,21 +73,11 @@
 <section class="section">
 {{ head('HTTP', nm.http_requests | length, 'Requests the sample made, from the library calls and the bytes it sent.') }}
 {% if nm.http_requests %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Method</th><th class="fill">URL</th><th>Process</th><th>User agent</th><th>From</th><th></th></tr></thead>
   <tbody>
-  {% for r in nm.http_requests %}
-  {% set id = 'http-' ~ loop.index0 %}
-  {#- By host: the timeline's rows carry the host (a resolve, a Host:
-      header) far more often than the whole URL #}
-  {% set needle = r.host or r.url %}
-  <tr class="xr" data-x="{{ id }}"><td class="mono"><b>{{ r.method or '' }}</b></td><td class="mono break">{{ r.url or r.host }}</td>
-      <td>{{ proc(pid=r.process_id) }}</td><td class="mono small break dim">{{ r.user_agent or '' }}</td>
-      <td class="nowrap"><span class="chip">{{ r.api or r.source }}</span></td>
-      <td class="nowrap">{% if needle %}{{ toggle(id, 'timeline ▾', matches_url(needle)) }}{% endif %}</td></tr>
-  {% if needle %}{{ xrow(id, 6, (r.url or r.host) ~ ' in the timeline') }}{% endif %}
-  {% endfor %}
+  {{ rows('requests') }}
   </tbody>
 </table>
 </div>
@@ -131,8 +88,8 @@
 <section class="section">
 {{ head('Hosts and user agents') }}
 <dl class="kv">
-  {% if nm.http_host_map %}<dt>Hosts</dt><dd>{% for h in nm.http_host_map %}<span class="mono">{{ h.host }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
-  {% if nm.user_agents %}<dt>User agents</dt><dd>{% for u in nm.user_agents %}<div class="mono break">{{ u.user_agent }}</div>{% endfor %}</dd>{% endif %}
+  {% if nm.http_host_map %}<dt>Hosts</dt><dd>{% for h in nm.http_host_map[:100] %}<span class="mono">{{ h.host | short }}</span>{% if not loop.last %} · {% endif %}{% endfor %}{{ rest(nm.http_host_map | length - 100) }}</dd>{% endif %}
+  {% if nm.user_agents %}<dt>User agents</dt><dd>{% for u in nm.user_agents[:100] %}<div class="mono break">{{ u.user_agent | short(1000) }}</div>{% endfor %}{{ rest(nm.user_agents | length - 100) }}</dd>{% endif %}
 </dl>
 </section>
 {% endif %}
@@ -140,42 +97,27 @@
 {% if nm.unix_sockets %}
 <section class="section">
 {{ head('Unix sockets', nm.unix_sockets | length) }}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th class="fill">Path</th><th>Process</th><th>Seen as</th></tr></thead>
-  <tbody>{% for u in nm.unix_sockets %}<tr><td class="mono break">{{ u.path or '(unnamed)' }}</td>{{ pinfo_cells(u) }}</tr>{% endfor %}</tbody>
+  <tbody>{{ rows('unix_sockets') }}</tbody>
 </table>
 </div>
 </section>
 {% endif %}
 
 {% set net = report.network %}
-{% set mine = (('TCP', net.tcp | rejectattr('process_id', 'none') | list), ('UDP', net.udp | rejectattr('process_id', 'none') | list)) %}
+{% set mine = net.tcp | rejectattr('process_id', 'none') | list | length + net.udp | rejectattr('process_id', 'none') | list | length %}
 {% set others = report.unattributed %}
-{% if mine[0][1] or mine[1][1] or others.rows or others.names or others.spread %}
+{% if mine or others.rows or others.names or others.spread %}
 <section class="section">
-{{ head('In the capture', (mine[0][1] | length) + (mine[1][1] | length) + others.total, 'The sample\'s flows as the capture and the kernel saw them, then what no process is credited with: the guest\'s own, or the sample\'s where the monitor missed it.') }}
-{% if mine[0][1] or mine[1][1] or others.rows %}
-<div class="table-wrap">
+{{ head('In the capture', mine + others.total, 'The sample\'s flows as the capture and the kernel saw them, then what no process is credited with: the guest\'s own, or the sample\'s where the monitor missed it.') }}
+{% if mine or others.rows %}
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Proto</th><th>From</th><th class="fill">To</th><th>Process</th><th>Source</th><th></th></tr></thead>
   <tbody>
-  {% for proto, flows in mine %}{% set outer = loop.index0 %}{% for f in flows %}
-  {% set id = 'flow-' ~ outer ~ '-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}"><td class="mono">{{ proto }}</td><td class="mono nowrap dim">{{ f.src }}:{{ f.sport }}</td>
-      <td class="mono">{{ f.dst }}:{{ f.dport }} <span class="dim">{{ port_name(f.dport) }}</span></td>
-      <td>{{ proc(pid=f.process_id) }}{% if f.service %} <span class="dim">through {{ f.service }}</span>{% endif %}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
-      <td class="nowrap">{% if f.dst %}{{ toggle(id, 'timeline ▾', matches_url(f.dst)) }}{% endif %}</td></tr>
-  {% if f.dst %}{{ xrow(id, 6, f.dst ~ ' in the timeline') }}{% endif %}
-  {% endfor %}{% endfor %}
-  {% for r in others.rows %}
-  {% set id = 'wire-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}"><td class="mono">{{ r.proto }}</td><td class="mono nowrap dim">{{ r.src }}</td>
-      <td class="mono break">{{ r.to }} <span class="dim">{{ port_name(r.port) }}</span>{% if r.count > 1 and r.port is not none %} <span class="dim nowrap">× {{ '{:,}'.format(r.count) }}</span>{% endif %}</td>
-      <td>{{ proc() }}</td><td><span class="chip">pcap</span></td>
-      <td class="nowrap">{% if r.needle %}{{ toggle(id, 'timeline ▾', matches_url(r.needle)) }}{% endif %}</td></tr>
-  {% if r.needle %}{{ xrow(id, 6, r.needle ~ ' in the timeline') }}{% endif %}
-  {% endfor %}
+  {{ rows('flows') }}
   </tbody>
 </table>
 </div>
@@ -189,30 +131,11 @@
 {% if report.services %}
 <section class="section">
 {{ head('Connections by Windows services', report.services_total, 'Made by Windows\' own services while the sample ran. A program can have a service download or connect for it, and the trace does not always show who asked: these can be the guest\'s own or the sample\'s.') }}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Service</th><th class="fill">To</th><th>Host</th><th>Times</th><th></th></tr></thead>
   <tbody>
-  {% for s in report.services %}
-  {% set id = 'svc-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}"><td class="nowrap">{{ s.service or 'not known' }} <span class="dim">(PID {{ s.process_id if s.process_id is not none else '?' }})</span>
-        {%- if s.note %} <span class="chip" data-kind="followed">may be the sample's</span>{% endif %}</td>
-      <td class="mono break">{{ s.dst }}:{{ s.dport if s.dport is not none else '?' }} <span class="dim">{{ port_name(s.dport) }}</span></td>
-      <td class="mono break">{{ s.host }}</td><td class="mono">{{ '{:,}'.format(s.count) if s.count is not none else '' }}</td>
-      <td>{{ toggle(id) }}</td></tr>
-  {% call xrow(id, 5, s.service or 'a service') %}
-  <dl class="kv">
-    {% if s.note %}<dt>Whose it is</dt><dd>{% if s.service == 'BITS' %}Not known. The sample used BITS, Windows' download service, and nothing in the trace says which program this download was for.{% else %}{{ s.note }}{% endif %}</dd>{% endif %}
-    {% if s.requested_by %}<dt>Asked for by</dt><dd>{{ s.requested_by.process_name or 'a process' }} <span class="dim">(PID {{ s.requested_by.process_id if s.requested_by.process_id is not none else '?' }})</span>, which is not the sample's{% if s.requested_by.url %}<div class="mono break">{{ s.requested_by.url }}</div>{% endif %}</dd>{% endif %}
-    {% if s.requests %}<dt>Requests</dt><dd>{% for r in s.requests %}<div class="mono break"><b>{{ r.method }}</b> {{ r.uri }}</div>{% endfor %}
-      {%- if s.requests_more %}<div class="dim">and {{ '{:,}'.format(s.requests_more) }} more, in cape_results.json</div>{% endif %}</dd>
-    {% else %}<dt>Requests</dt><dd class="dim">none could be read: the connection is encrypted, or is not HTTP</dd>{% endif %}
-    {% if s.user_agent %}<dt>User agent</dt><dd class="mono break">{{ s.user_agent }}</dd>{% endif %}
-    {% if report.t(s.time) is not none %}<dt>First seen</dt><dd class="mono">{{ report.t(s.time) | secs }}</dd>{% endif %}
-    <dt>Protocol</dt><dd class="mono">{{ s.protocol | upper }}</dd>
-  </dl>
-  {% endcall %}
-  {% endfor %}
+  {{ rows('services') }}
   </tbody>
 </table>
 </div>
@@ -221,9 +144,9 @@
 {% endif %}
 
 {% if nm.filtered %}
-<p class="sub">Left out as the guest's own or as noise: {% for k, n in nm.filtered | dictsort %}{{ k }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}.</p>
+<p class="sub">Left out as the guest's own or as noise: {% for k, n in (nm.filtered | dictsort)[:few] %}{{ k }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}.</p>
 {#- By name, because the sample chooses them: a C2 among them must be seen #}
-{% for k, names in nm.filtered_names | dictsort if names %}
+{% for k, names in (nm.filtered_names | dictsort)[:few] if names %}
 <p class="sub small">{{ k }}: {% for n in names[:200] %}<span class="mono break">{{ n }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
   {%- set more = nm.filtered_unnamed.get(k, 0) %}{% if more %} · and {{ '{:,}'.format(more) }} more{% endif %}</p>
 {% endfor %}

@@ -120,6 +120,27 @@ def test_long_names_cost_by_their_length(tmp_path, walked):
     assert sh.read_image(path).cut and walked[0] < 100
 
 
+def test_the_names_of_one_file_are_bounded_together_and_the_report_says_so(tmp_path, monkeypatch):
+    """5,000 symbols of 4,096 characters each were 20 MB of a report of which the platform reads 64 MiB."""
+    room = 100_000
+    monkeypatch.setattr(static, "MAX_ELF_NAME_CHARS", room, raising=False)
+    names = b"\0" + b"".join(b"%04d" % i + b"A" * 3000 + b"\0" for i in range(400))
+
+    def info(name, count, results):
+        table = symbols([1 + 3005 * i for i in range(count)])
+        return static.elf_info(elf(tmp_path / name, [
+            symtab(0, len(table), link=3), lambda at: section(9, 3, 0, at + len(table), len(names))], tail=table + names), results)
+    results: dict = {}
+    got = info("many", 400, results)
+    kept = [s["ndx_name"] for s in got["symbol_tables"]]
+    assert sum(map(len, kept)) <= room and got["symbols_total"] == 400
+    assert kept == [f"{i:04}" + "A" * 3000 for i in range(len(kept))] and len(kept) > 30, "whole, and the first of them"
+    assert [(e["what"], e["limit"]) for e in results["incomplete"]] == [
+        ("names of symbols, sections and notes in the sample's ELF", room)]
+    results = {}
+    assert len(info("few", 20, results)["symbol_tables"]) == 20 and results == {}
+
+
 def test_what_is_hashed_is_bounded_over_all_sections(tmp_path, monkeypatch):
     read = [0]
     real = Section.data

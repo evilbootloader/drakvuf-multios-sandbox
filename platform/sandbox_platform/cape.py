@@ -33,6 +33,7 @@ import ipaddress
 import json
 import logging
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Annotated, Any
@@ -76,6 +77,11 @@ MAX_UNATTRIBUTED = 100
 
 #: Words the report's header has room for
 MAX_TAGS = 12
+
+#: Processes the Behaviour tab draws, twice each, and levels of them. A template
+#: calls itself for a process's children, so a chain of a few hundred was a 500.
+MAX_DRAWN = 500
+MAX_DRAWN_DEPTH = 50
 
 #: ATT&CK's enterprise tactics, in the matrix's order
 TACTICS = ("Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
@@ -656,6 +662,11 @@ class Pe(_Lenient):
                 seen.add((item.name, item.value))
                 out.append(item)
         return out
+
+    @property
+    def dlls(self) -> list[tuple[str, ImportedDll]]:
+        """What it imports, by DLL in name order: (name, DLL)."""
+        return sorted(self.imports.items(), key=lambda item: item[0].lower())
 
 
 class ElfSection(_Lenient):
@@ -1340,6 +1351,20 @@ class Report:
         return roots
 
     @cached_property
+    def drawn(self) -> list[Node]:
+        """`tree` as far as the Behaviour tab draws it: a level at a time, so
+        that the children of one process cannot push out its siblings."""
+        out: list[Node] = []
+        left, queue = MAX_DRAWN, deque((out, node, 1) for node in self.tree)
+        while queue and left:
+            siblings, node, depth = queue.popleft()
+            siblings.append(Node(node.process))
+            left -= 1
+            if depth < MAX_DRAWN_DEPTH:
+                queue.extend((siblings[-1].children, child, depth + 1) for child in node.children)
+        return out
+
+    @cached_property
     def followed_seqids(self) -> set[int]:
         """The processes the sample took over (control transfers), each the
         instance alive at the transfer -- marked in the tree."""
@@ -1351,7 +1376,7 @@ class Report:
         return out
 
     def diagram(self) -> Diagram:
-        return layout(self.tree, self.roots, len(self.processes))
+        return layout(self.drawn, self.roots, len(self.processes))
 
     @cached_property
     def root_process(self) -> Process | None:

@@ -11,7 +11,7 @@
   (tabs/_timeline_block.html, static/timeline.js). Then the anomalies
   DRAKVUF's detection plugins raised.
 #}
-{% from "tabs/_macros.html" import head, proc, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, nothing, no_report, rows with context %}
 {% if not report %}{{ no_report() }}{% else %}
 <section class="section">
 {% if tl_file %}
@@ -36,12 +36,7 @@
 <table class="grid">
   <thead><tr><th>Category</th><th>What</th><th>Process</th><th class="fill">Detail</th></tr></thead>
   <tbody>
-  {% for a in report.anomalies %}
-  <tr><td class="nowrap"><span class="chip" data-kind="anomaly-{{ a.category }}">{{ a.category }}</span></td>
-      <td class="mono nowrap">{{ a.funcname }}</td>
-      <td>{% if a.name == 'kernel' %}<span class="proc dim">kernel</span>{% else %}{{ proc(pid=a.pid) }}{% endif %}</td>
-      <td class="break">{{ a.message }}</td></tr>
-  {% endfor %}
+  {{ rows('anomalies') }}
   </tbody>
 </table>
 </div>

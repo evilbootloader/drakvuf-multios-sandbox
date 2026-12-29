@@ -19,12 +19,17 @@
 {% macro proc(pid=none, seqid=none) -%}
   {%- set p = report.by_seqid.get(seqid) if seqid is not none else report.process_for(pid) -%}
   {%- if p -%}
-    <a class="proc" href="/ui/jobs/{{ job.id }}?tab=behaviour#proc-{{ p.seqid }}" title="{{ p.process_name }}">{{ p.basename }} <span class="pid">{{ p.process_id }}</span></a>
+    <a class="proc" href="/ui/jobs/{{ job.id }}?tab=behaviour#proc-{{ p.seqid }}" title="{{ p.process_name | short }}">{{ p.basename | short(80) }} <span class="pid">{{ p.process_id }}</span></a>
   {%- elif pid is not none -%}
     <span class="proc dim" title="not one of the sample's processes">pid {{ pid }}</span>
   {%- else -%}
     <span class="proc dim">unattributed</span>
   {%- endif -%}
+{%- endmacro %}
+
+{#- The processes of an entry that has several. -#}
+{% macro procs(pids) -%}
+{% for pid in pids[:few] %}{{ proc(pid=pid) }}{% endfor %}{{ rest(pids | length - few) }}
 {%- endmacro %}
 
 {#- A section's title row: the heading and its count. What the section is
@@ -62,7 +67,7 @@
     where the line itself opens nothing. -#}
 {% macro tree_line(p, href='') -%}
 {%- set m = report.process_marks.get(p.process_id, {}) -%}
-{% if href %}<a class="pname" href="{{ href }}" title="{{ p.process_name }}">{{ p.basename }}</a>{% else %}<span class="pname" title="{{ p.process_name }}">{{ p.basename }}</span>{% endif %}
+{% if href %}<a class="pname" href="{{ href }}" title="{{ p.process_name | short }}">{{ p.basename | short(80) }}</a>{% else %}<span class="pname" title="{{ p.process_name | short }}">{{ p.basename | short(80) }}</span>{% endif %}
 <span class="pid">{{ p.process_id }}</span>
 {%- if p.seqid in report.roots %} <span class="chip" data-kind="sample">sample</span>{% endif %}
 {%- if p.seqid in report.followed_seqids %} <span class="chip" data-kind="followed">taken over</span>{% endif %}
@@ -74,7 +79,7 @@
 {%- if m.dropped %} <span class="chip" title="files it wrote that were kept">dropped {{ m.dropped }}</span>{% endif %}
 {%- if p.claimed_path is not none %} <span class="chip" data-kind="limit" title="{{ p.claimed_path }}">started {% if p.claimed_name %}as <span class="filename">{{ p.claimed_name }}</span>{% else %}without a name{% endif %}</span>{% endif %}
 {%- if p.command_line_doubt %} <span class="chip" data-kind="limit">{{ p.command_line_doubt }}</span>{% endif %}
-{%- if p.command_line %} <code class="cmd" title="{{ p.command_line }}">{{ p.command_line }}</code>{% endif %}
+{%- if p.command_line %} <code class="cmd" title="{{ p.command_line | short }}">{{ p.command_line | short }}</code>{% endif %}
 {%- if p.exit_code_str %} <span class="exit{% if p.exited_with_error %} error{% endif %}" title="0x{{ '%08x' | format(p.exit_code) }}">{{ p.exit_code_str }}</span>
 {%- elif p.ended %} <span class="exit">exited</span>{% endif %}
 <span class="calls-n" title="calls recorded">{{ '{:,}'.format(p.call_count) }} calls</span>
@@ -123,12 +128,12 @@
 {%- endmacro %}
 
 {% macro chips(items, kind='') -%}
-{%- for i in items %}<span class="chip"{% if kind %} data-kind="{{ kind }}"{% endif %}>{{ i }}</span>{% endfor -%}
+{%- for i in items[:few] %}<span class="chip"{% if kind %} data-kind="{{ kind }}"{% endif %}>{{ i | short(80) }}</span>{% endfor %}{{ rest(items | length - few) }}
 {%- endmacro %}
 
 {#- YARA hits as rule names, the namespace on hover. -#}
 {% macro hits(list) -%}
-{%- for h in list %}<span class="chip" data-kind="yara" title="{{ h.namespace }}">{{ h.name }}</span>{% endfor -%}
+{%- for h in list[:few] %}<span class="chip" data-kind="yara" title="{{ h.namespace | short(80) }}">{{ h.name | short(80) }}</span>{% endfor %}{{ rest(list | length - few) }}
 {%- endmacro %}
 
 {#- An entry YARA did not look at: beside `hits`, whose silence would read as
@@ -150,6 +155,11 @@
 {%- else %} <span class="chip" data-kind="unscanned">not uploaded</span> <span class="dim">{{ archive }} was full, and the job had no room for it on its own</span>{% endif -%}
 {%- endmacro %}
 
+{#- The entropy of a section or a file, as a bar of 8 bits. -#}
+{% macro entropy(text) -%}
+{% set e = text | float(0) %}<span class="entropy"><i style="width: {{ (e / 8 * 100) | round(0) }}%"{% if e > 7.2 %} data-high="1"{% endif %}></i></span>
+{%- endmacro %}
+
 {#- A buffer as offset, hex and text. -#}
 {% macro hexview(text) -%}
 <pre class="hex">{% for off, hx, tx in text | hexdump %}<span class="off">{{ off }}</span>  {{ '%-47s' | format(hx) }}  <span class="txt">{{ tx }}</span>
@@ -158,9 +168,9 @@
 
 {#- The first page of one of the report's lists (`_TABLES` in ui/__init__.py),
     for a <tbody> in a `.window`: the next ones load as it is scrolled. `of` is
-    whose list it is. -#}
-{% macro rows(name, of=none) -%}
-{% with page=page_of(report, name, of), name=name, of=of %}{% include "tabs/_rows.html" %}{% endwith %}
+    whose list it is; `first`, how many to stop at. -#}
+{% macro rows(name, of=none, first=none) -%}
+{% with page=page_of(report, name, of), name=name, of=of, first=first %}{% include "tabs/_rows.html" %}{% endwith %}
 {%- endmacro %}
 
 {#- "Show more": a row that replaces itself with the next rows. Not in a

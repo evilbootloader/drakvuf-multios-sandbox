@@ -33,13 +33,15 @@ def report(**network) -> cape.Report:
 
 
 def section(client, conn, put_object, **network) -> tuple[str, list[str]]:
-    """The markup of "In the capture" and its rows' texts."""
+    """The markup of "In the capture" and its rows' texts, those that load as it is scrolled too."""
     job = _job(conn, put_object, objects={"cape_results.json": json.dumps(document(**network)).encode()})
     page = client.get(f"/ui/jobs/{job}/tabs?tab=network").text
     found = re.search(r"<h2>In the capture\b.*?</section>", page, re.S)
-    markup = found.group(0) if found else ""
+    markup = table = found.group(0) if found else ""
+    while more := re.search(r'hx-get="([^"]+/list/flows[^"]+)"', table):
+        table = table[:more.start()] + client.get(html.unescape(more.group(1))).text
     return markup, [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", r)).split())
-                    for r in re.findall(r'<tr class="xr"[^>]*>(.*?)</tr>', markup, re.S)]
+                    for r in re.findall(r'<tr class="xr"[^>]*>(.*?)</tr>', table, re.S)]
 
 
 def test_a_flow_nobody_is_credited_with_is_a_row(client, conn, put_object):

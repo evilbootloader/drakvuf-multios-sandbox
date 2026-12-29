@@ -2,14 +2,277 @@
   One page of one of the report's lists: its rows, then the row that fetches
   the next page in its own place. A tab draws the first page (`rows` in
   _macros.html), /list/<name> the others; ui/__init__.py has the lists
-  (`_TABLES`) and says how much a page is.
+  (`_TABLES`) and says how much a page is. `first`: that many of them and no
+  way to more, for a tab that shows the start of another's.
 
   `n` is an entry's place in the whole list, not on its page: the pages are on
-  the tab together, and a panel's id must be one on it.
+  the tab together, and a panel's id must be one on it. A list within an entry
+  has its first `few` and says how many more there are.
 #}
-{% from "tabs/_macros.html" import toggle, xrow, more with context %}
-{% for x in page.rows %}{% set n = page.offset + loop.index0 %}
-{% if name == 'buffers' %}
+{% from "tabs/_macros.html" import proc, procs, toggle, xrow, more, rest, sev, chips, hits, unscanned, unscanned_row, unpacked, entropy with context %}
+
+{% macro matches_url(q) -%}/ui/jobs/{{ job.id }}/timeline/matches?q={{ q[:200] | urlencode }}{%- endmacro %}
+{% macro seen_as(item) -%}
+<td>{{ procs(item.pinfo | map(attribute='process_id') | list) }}</td>
+<td>{% set events = [] %}{% for p in item.pinfo %}{% for e in p.events[:few] if e not in events and events | length < few %}{% set _ = events.append(e) %}{% endfor %}{% endfor %}{{ chips(events, 'netev') }}</td>
+{%- endmacro %}
+
+{% set first = first | default(none) %}
+{#- A DLL's functions are fetched into its panel, the first of them with the list they are in #}
+{% if name == 'dll' and not page.offset %}<ul class="cols-list mono">{% endif %}
+{% for x in page.rows[:first] %}{% set n = page.offset + loop.index0 %}
+
+{#- Static #}
+{% if name == 'pe_sections' %}
+<tr><td class="mono">{{ x.name }}</td><td class="mono">{{ x.virtual_address }}</td>
+    <td class="num mono">{{ x.virtual_size }}</td><td class="num mono">{{ x.size_of_data }}</td>
+    <td class="mono nowrap">{{ entropy(x.entropy) }} {{ x.entropy }}</td>
+    <td class="mono small dim break">{{ x.characteristics }}</td></tr>
+{% elif name == 'dlls' %}
+{% set key, dll = x %}{% set id = 'imp-' ~ n %}
+<tr class="xr" data-x="{{ id }}"><td class="mono">{{ dll.dll or key }}</td><td class="num">{{ '{:,}'.format(dll.imports | length) }}</td><td>{{ toggle(id, '▾', '/ui/jobs/' ~ job.id ~ '/list/dll?of=' ~ n) }}</td></tr>
+{{ xrow(id, 3, dll.dll) }}
+{% elif name == 'dll' %}
+<li>{{ x.name }} <span class="dim">{{ x.address }}</span></li>
+{% elif name == 'pe_exports' %}
+<tr><td class="mono">{{ x.ordinal }}</td><td class="mono">{{ x.address }}</td><td class="mono">{{ x.name }}</td></tr>
+{% elif name == 'versioninfo' %}
+<dt>{{ x.name }}</dt><dd>{{ x.value }}</dd>
+{% elif name == 'elf_sections' %}
+<tr><td class="mono">{{ x.name }}</td><td class="mono small">{{ x.type }}</td><td class="mono">{{ x.addr }}</td>
+    <td class="num mono">{{ x.size | size }}</td><td class="mono dim">{{ x.offset }}</td><td class="mono">{{ x.flags }}</td>
+    <td class="mono nowrap">{% if x.entropy %}{{ entropy(x.entropy) }} {{ x.entropy }}{% endif %}</td></tr>
+{% elif name == 'elf_segments' %}
+<tr{% if 'W' in x.flags and 'E' in x.flags %} data-alert="1"{% endif %}><td class="mono">{{ x.type }}</td><td class="mono">{{ x.addr }}</td><td class="num mono">{{ x.size | size }}</td>
+    <td class="num mono">{{ x.filesz | size }}</td><td class="mono dim">{{ x.offset }}</td><td class="mono">{{ x.flags }}</td></tr>
+{% elif name == 'elf_imports' %}
+<tr><td class="mono">{{ x.ndx_name }}</td><td class="mono small">{{ x.type }}</td><td class="mono small">{{ x.bind }}</td><td class="mono small dim">{{ x.table }}</td></tr>
+{% elif name == 'elf_exports' %}
+<tr><td class="mono dim">{{ x.value }}</td><td class="mono">{{ x.ndx_name }}</td><td class="mono small">{{ x.type }}</td><td class="mono small">{{ x.bind }}</td><td class="mono small dim">{{ x.table }}</td></tr>
+{% elif name == 'elf_notes' %}
+<tr><td class="mono">{{ x.owner }}</td><td class="mono small">{{ x.type }}</td><td><pre class="value">{{ x.note | printable(false) }}</pre></td></tr>
+{% elif name == 'written' %}
+<tr><td><span class="chip">{{ x.kind }}</span></td><td class="mono break">{{ x.value | printable }}</td></tr>
+{% elif name == 'members' %}
+<tr><td class="mono break">{{ x.name }}</td><td class="num mono">{{ x.size | size }}</td><td class="num mono dim">{{ x.compressed | size }}</td>
+  <td class="mono small dim nowrap">{{ x.date }}</td><td>{% if x.encrypted %}<span class="chip" data-kind="key">encrypted</span>{% endif %}</td></tr>
+{% elif name == 'strings' %}
+<tr><td class="mono break">{{ x | printable }}</td></tr>
+
+{#- Dropped #}
+{% elif name == 'dropped' %}
+{% set id = 'drop-' ~ n %}
+<tr class="xr" data-x="{{ id }}">
+  <td class="filename">{{ x.guest_path or x.display_name }}</td>
+  <td>{{ proc(pid=x.pid) }}{% if x.pids | length > 1 %} <span class="dim nowrap">and {{ '{:,}'.format(x.pids | length - 1) }} more</span>{% endif %}</td>
+  <td class="num mono nowrap">{{ x.size | size }}</td>
+  <td class="small">{{ x.type }}</td>
+  <td>{{ hits(x.hits) }}{{ unscanned(x) }}</td>
+  <td>{{ toggle(id, '▾') }}</td>
+</tr>
+{% call xrow(id, 6, x.display_name) %}
+{% set link = job.artifacts.get(x.archive_name) %}
+<dl class="kv">
+  {% if x.archive_name %}<dt>File</dt>
+  <dd><span class="mono">{{ x.archive_name }}</span>
+    {%- if x.unpacked %}{{ unpacked(x.archive_name, 'extracted.zip') }}
+    {%- elif link %} <a class="button danger" href="{{ link }}" rel="noopener nofollow">download</a>
+    {%- elif 'extracted.zip' in job.artifacts %} <span class="dim">in extracted.zip</span>{% endif %}</dd>{% endif %}
+  {% if x.all_guest_paths | length > 1 %}<dt>Written as</dt><dd>{% for g in x.all_guest_paths[:few] %}<div class="filename">{{ g }}</div>{% endfor %}{{ rest(x.all_guest_paths | length - few) }}</dd>{% endif %}
+  {#- Two processes that write the same bytes are one entry #}
+  {% if x.pids | length > 1 %}<dt>Written by</dt><dd>{% for p in x.pids[:few] %}{{ proc(pid=p) }}{% if not loop.last %} · {% endif %}{% endfor %}{{ rest(x.pids | length - few) }}</dd>{% endif %}
+  {{ unscanned_row(x) }}
+  <dt>SHA-256</dt><dd class="mono hash">{{ x.sha256 }}</dd>
+  <dt>SHA-1</dt><dd class="mono hash">{{ x.sha1 }}</dd>
+  <dt>MD5</dt><dd class="mono hash">{{ x.md5 }}</dd>
+  {% if x.crc32 %}<dt>CRC32</dt><dd class="mono">{{ x.crc32 }}</dd>{% endif %}
+  {% if x.reason %}<dt>Kept because</dt><dd>{{ x.reason }}</dd>{% endif %}
+  {% for h in x.hits[:few] %}<dt>YARA</dt><dd><span class="mono">{{ h.name }}</span> <span class="dim">{{ h.namespace }}</span> <span class="mono small dim">{{ h.strings[:few] | join(' ') }}{{ rest(h.strings | length - few) }}</span></dd>{% endfor %}
+</dl>
+{% endcall %}
+
+{#- Memory #}
+{% elif name == 'procdump' %}
+{% set id = 'pd-' ~ n %}
+<tr class="xr" data-x="{{ id }}">
+  <td>{{ proc(pid=x.pid) }}</td>
+  <td>{% if x.target_pid is not none and x.target_pid != x.pid %}{{ proc(pid=x.target_pid) }}{% endif %}</td>
+  <td class="num mono nowrap">{{ (x.dump_size or x.size) | size }}</td>
+  <td class="mono small">{{ x.status or '' }}{% if x.compression and x.compression != 'none' %} · {{ x.compression }}{% endif %}</td>
+  <td>{{ hits(x.hits) }}{{ unscanned(x) }}</td>
+  <td>{{ toggle(id, '▾') }}</td>
+</tr>
+{% call xrow(id, 6, x.display_name) %}
+<dl class="kv">
+  {{ unscanned_row(x) }}
+  <dt>File</dt><dd class="mono">{{ x.display_name }}</dd>
+  <dt>SHA-256</dt><dd class="mono hash">{{ x.sha256 }}</dd>
+  <dt>Type</dt><dd class="small">{{ x.type }}</dd>
+</dl>
+{% endcall %}
+{% elif name == 'regions' %}
+{% set m, r = x %}{% set id = 'mr-' ~ n %}
+{% if r %}
+<tr class="xr" data-x="{{ id }}">
+  <td>{{ proc(pid=m.pid) }}</td>
+  <td class="mono nowrap">{{ r.start }}</td>
+  <td class="num mono nowrap">{{ r.size | size }}</td>
+  <td>{{ r.reason or '' }}{% if r.method %} <span class="dim mono small">{{ r.method }}</span>{% endif %}{{ unscanned(r) }}</td>
+  <td>{% if r.target_pid is not none and r.target_pid != m.pid %}{{ proc(pid=r.target_pid) }}{% endif %}</td>
+  <td>{{ toggle(id, '▾') }}</td>
+</tr>
+{% call xrow(id, 6, r.start) %}
+<dl class="kv">
+  {{ unscanned_row(r) }}
+  <dt>Range</dt><dd class="mono">{{ r.start }} – {{ r.end }}</dd>
+  <dt>SHA-256</dt><dd class="mono hash">{{ r.sha256 }}</dd>
+  <dt>Type</dt><dd class="small">{{ r.type }}</dd>
+  <dt>File</dt><dd><span class="mono">{{ r.stored_name }}</span>{% if r.unpacked %}{{ unpacked('dumps/' ~ r.stored_name, 'dumps.zip') }}{% endif %}</dd>
+</dl>
+{% endcall %}
+{% else %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}{{ unscanned(m) }}{% if m.scan_error %} <span class="dim">{{ m.scan_error }}</span>{% endif %}</td></tr>{% endif %}
+
+{#- Network #}
+{% elif name == 'endpoints' %}
+{% set id = 'ep-' ~ n %}
+<tr class="xr" data-x="{{ id }}">
+  <td class="mono nowrap">{{ x.ip_port }}</td>
+  <td class="dim nowrap">{{ port_name(x.port) }}</td>
+  {{ seen_as(x) }}
+  <td>{{ toggle(id, '▾') }}</td>
+</tr>
+{% call xrow(id, 5, x.ip_port) %}
+<table class="grid compact">
+  <thead><tr><th>Process</th><th>Events</th><th class="fill">Sources</th></tr></thead>
+  <tbody>
+  {% for p in x.pinfo[:few] %}<tr><td>{{ proc(pid=p.process_id) }}</td><td>{{ chips(p.events, 'netev') }}</td><td>{{ chips(p.sources) }}</td></tr>{% endfor %}
+  {% if x.pinfo | length > few %}<tr><td colspan="3">{{ rest(x.pinfo | length - few) }}</td></tr>{% endif %}
+  </tbody>
+</table>
+{% if x.ip %}<div class="tl-lazy" hx-get="{{ matches_url(x.ip) }}" hx-trigger="intersect once" hx-swap="outerHTML">Loading its timeline…</div>{% endif %}
+{% endcall %}
+{% elif name == 'listeners' %}
+<tr><td class="mono nowrap">{{ x.ip_port }}</td>{{ seen_as(x) }}</tr>
+{% elif name == 'names' %}
+{% set d, answers = x %}{% set id = 'dns-' ~ n %}
+<tr class="xr" data-x="{{ id }}"><td class="mono break">{{ d.domain }}</td>
+    <td class="mono break">{{ answers[:few] | join(', ') }}{{ rest(answers | length - few) }}</td>
+    <td>{{ procs(d.intents | map(attribute='process.process_id') | list) }}</td>
+    <td>{{ chips(d.intents | map(attribute='api') | unique(true) | list) }}</td>
+    <td class="nowrap">{{ toggle(id, 'timeline ▾', matches_url(d.domain)) }}</td></tr>
+{{ xrow(id, 5, (d.domain | short) ~ ' in the timeline') }}
+{% elif name == 'requests' %}
+{% set id = 'http-' ~ n %}
+{#- By host: the timeline's rows carry the host (a resolve, a Host:
+    header) far more often than the whole URL #}
+{% set needle = x.host or x.url %}
+<tr class="xr" data-x="{{ id }}"><td class="mono"><b>{{ x.method or '' }}</b></td><td class="mono break">{{ x.url or x.host }}</td>
+    <td>{{ proc(pid=x.process_id) }}</td><td class="mono small break dim">{{ x.user_agent or '' }}</td>
+    <td class="nowrap"><span class="chip">{{ x.api or x.source }}</span></td>
+    <td class="nowrap">{% if needle %}{{ toggle(id, 'timeline ▾', matches_url(needle)) }}{% endif %}</td></tr>
+{% if needle %}{{ xrow(id, 6, (x.url or x.host) | short ~ ' in the timeline') }}{% endif %}
+{% elif name == 'unix_sockets' %}
+<tr><td class="mono break">{{ x.path or '(unnamed)' }}</td>{{ seen_as(x) }}</tr>
+{% elif name == 'flows' %}
+{% set proto, f = x %}{% set id = 'flow-' ~ n %}
+{% if proto %}
+<tr class="xr" data-x="{{ id }}"><td class="mono">{{ proto }}</td><td class="mono nowrap dim">{{ f.src }}:{{ f.sport }}</td>
+    <td class="mono">{{ f.dst }}:{{ f.dport }} <span class="dim">{{ port_name(f.dport) }}</span></td>
+    <td>{{ proc(pid=f.process_id) }}{% if f.service %} <span class="dim">through {{ f.service }}</span>{% endif %}</td><td><span class="chip">{{ f.source or 'pcap' }}</span></td>
+    <td class="nowrap">{% if f.dst %}{{ toggle(id, 'timeline ▾', matches_url(f.dst)) }}{% endif %}</td></tr>
+{% if f.dst %}{{ xrow(id, 6, (f.dst | short) ~ ' in the timeline') }}{% endif %}
+{% else %}
+<tr class="xr" data-x="{{ id }}"><td class="mono">{{ f.proto }}</td><td class="mono nowrap dim">{{ f.src }}</td>
+    <td class="mono break">{{ f.to }} <span class="dim">{{ port_name(f.port) }}</span>{% if f.count > 1 and f.port is not none %} <span class="dim nowrap">× {{ '{:,}'.format(f.count) }}</span>{% endif %}</td>
+    <td>{{ proc() }}</td><td><span class="chip">pcap</span></td>
+    <td class="nowrap">{% if f.needle %}{{ toggle(id, 'timeline ▾', matches_url(f.needle)) }}{% endif %}</td></tr>
+{% if f.needle %}{{ xrow(id, 6, (f.needle | short) ~ ' in the timeline') }}{% endif %}
+{% endif %}
+{% elif name == 'services' %}
+{% set id = 'svc-' ~ n %}
+<tr class="xr" data-x="{{ id }}"><td class="nowrap">{{ x.service or 'not known' }} <span class="dim">(PID {{ x.process_id if x.process_id is not none else '?' }})</span>
+      {%- if x.note %} <span class="chip" data-kind="followed">may be the sample's</span>{% endif %}</td>
+    <td class="mono break">{{ x.dst }}:{{ x.dport if x.dport is not none else '?' }} <span class="dim">{{ port_name(x.dport) }}</span></td>
+    <td class="mono break">{{ x.host }}</td><td class="mono">{{ '{:,}'.format(x.count) if x.count is not none else '' }}</td>
+    <td>{{ toggle(id) }}</td></tr>
+{% call xrow(id, 5, x.service or 'a service') %}
+<dl class="kv">
+  {% if x.note %}<dt>Whose it is</dt><dd>{% if x.service == 'BITS' %}Not known. The sample used BITS, Windows' download service, and nothing in the trace says which program this download was for.{% else %}{{ x.note }}{% endif %}</dd>{% endif %}
+  {% if x.requested_by %}<dt>Asked for by</dt><dd>{{ x.requested_by.process_name or 'a process' }} <span class="dim">(PID {{ x.requested_by.process_id if x.requested_by.process_id is not none else '?' }})</span>, which is not the sample's{% if x.requested_by.url %}<div class="mono break">{{ x.requested_by.url }}</div>{% endif %}</dd>{% endif %}
+  {% if x.requests %}<dt>Requests</dt><dd>{% for r in x.requests %}<div class="mono break"><b>{{ r.method }}</b> {{ r.uri }}</div>{% endfor %}
+    {%- if x.requests_more %}<div class="dim">and {{ '{:,}'.format(x.requests_more) }} more, in cape_results.json</div>{% endif %}</dd>
+  {% else %}<dt>Requests</dt><dd class="dim">none could be read: the connection is encrypted, or is not HTTP</dd>{% endif %}
+  {% if x.user_agent %}<dt>User agent</dt><dd class="mono break">{{ x.user_agent }}</dd>{% endif %}
+  {% if report.t(x.time) is not none %}<dt>First seen</dt><dd class="mono">{{ report.t(x.time) | secs }}</dd>{% endif %}
+  <dt>Protocol</dt><dd class="mono">{{ x.protocol | upper }}</dd>
+</dl>
+{% endcall %}
+
+{#- Behaviour, Timeline #}
+{% elif name == 'followed' %}
+<tr><td class="mono nowrap">{{ report.t(x.time) | secs }}</td><td>{{ proc(pid=x.pid) }}</td>
+    <td>{{ proc(pid=x.target_pid) }}</td><td class="mono">{{ x.how }}</td></tr>
+{% elif name == 'anomalies' %}
+<tr><td class="nowrap"><span class="chip" data-kind="anomaly-{{ x.category }}">{{ x.category }}</span></td>
+    <td class="mono nowrap">{{ x.funcname }}</td>
+    <td>{% if x.name == 'kernel' %}<span class="proc dim">kernel</span>{% else %}{{ proc(pid=x.pid) }}{% endif %}</td>
+    <td class="break">{{ x.message }}</td></tr>
+
+{#- Signatures: `n` is what /signature/<index> takes #}
+{% elif name == 'signatures' %}
+{% set id = 'sig-' ~ n %}
+<tr class="xr" data-x="{{ id }}" data-level="{{ x.level }}">
+  <td>{{ sev(x) }}</td>
+  <td>{% if x.description %}<div class="sig-desc">{{ x.description }}</div>{% endif %}<span class="sig-name">{{ x.name }}</span>
+    {%- if x.families %} {{ chips(x.families, 'family') }}{% endif %}</td>
+  <td>{{ chips(x.categories) }}</td>
+  <td>{% for t in x.ttps[:few] %}{% if t | attack_url %}<a class="chip" data-kind="attck" href="{{ t | attack_url }}" target="_blank" rel="noopener noreferrer">{{ t }}</a>{% else %}<span class="chip" data-kind="attck">{{ t }}</span>{% endif %}{% endfor %}{{ rest(x.ttps | length - few) }}</td>
+  <td class="num">{% if x.data %}{{ toggle(id, x.data | length ~ ' ▾', '/ui/jobs/' ~ job.id ~ '/signature/' ~ n) }}{% else %}<span class="dim">–</span>{% endif %}</td>
+</tr>
+{% if x.data %}{{ xrow(id, 5, 'what ' ~ (x.name | short) ~ ' matched') }}{% endif %}
+{% elif name == 'marks' %}
+{#- What signature `of` matched. A call opens in place under its own line. #}
+{% if x.kind == 'call' %}
+{% set id = 'sig-' ~ of ~ '-call-' ~ n %}
+<tr class="xr" data-x="{{ id }}">
+  <td class="nowrap"><span class="chip">call</span></td>
+  <td class="fill">{{ proc(pid=x.pid) }} <span class="mono dim">#{{ x.cid }}</span></td>
+  <td>{{ toggle(id, 'open ▾', '/ui/jobs/' ~ job.id ~ '/call?pid=' ~ x.pid ~ '&cid=' ~ x.cid) }}</td>
+</tr>
+{{ xrow(id, 3, 'call ' ~ x.cid) }}
+{% elif x.kind == 'process' %}
+<tr><td class="nowrap"><span class="chip">process</span></td><td colspan="2">{{ proc(pid=x.pid) if x.pid is not none else x.value }}</td></tr>
+{% else %}
+<tr><td class="nowrap">{% if x.label %}<span class="chip">{{ x.label }}</span>{% endif %}</td>
+    <td colspan="2" class="mono break">{{ x.value | printable }}</td></tr>
+{% endif %}
+{% elif name == 'techniques' %}
+<tr>
+  <td class="nowrap">{{ x.tactic or '–' }}</td>
+  <td class="mono nowrap">{% if x.id | attack_url %}<a class="chip" data-kind="attck" href="{{ x.id | attack_url }}" target="_blank" rel="noopener noreferrer">{{ x.id }}</a>{% else %}<span class="chip" data-kind="attck">{{ x.id }}</span>{% endif %}</td>
+  <td>{{ x.name or '' }}</td>
+  <td>{% if x.capa %}<span class="chip">capa</span>{% endif %}{{ chips(x.signatures, 'sig') }}</td>
+</tr>
+{% elif name == 'behaviors' %}
+<tr><td class="nowrap">{{ x[0] }}</td><td>{{ x[1] }}</td><td class="mono">{{ x[2] }}</td></tr>
+{% elif name == 'capabilities' %}
+<tr><td class="mono nowrap">{{ x[0] }}</td>
+    <td><ul class="plain">{% for r in x[1][:100] %}<li>{{ r }}</li>{% endfor %}{% if x[1] | length > 100 %}<li>{{ rest(x[1] | length - 100) }}</li>{% endif %}</ul></td></tr>
+{% elif name == 'falco' %}
+<tr>
+  <td><span class="chip" data-kind="priority" data-priority="{{ x.priority | lower }}">{{ x.priority }}</span></td>
+  <td>{{ x.rule }}<div>{% for t in x.tags[:few] if t[:1] == 'T' and t[1:2].isdigit() %}<span class="chip" data-kind="attck">{{ t }}</span>{% endfor %}</div></td>
+  <td>{{ proc(pid=x.pid) }}</td>
+  <td class="num">{{ x.count }}</td>
+  <td class="mono break small">{{ x.output }}</td>
+</tr>
+{% elif name == 'yara' %}
+{% set where, file, h = x %}
+<tr><td class="mono">{{ h.name }}</td><td class="mono dim">{{ h.namespace }}</td><td class="nowrap">{{ where }}</td>
+    <td class="filename">{{ file }}</td><td class="mono small dim">{{ h.strings[:few] | join(' ') }}{{ rest(h.strings | length - few) }}</td></tr>
+
+{#- Summary #}
+{% elif name == 'buffers' %}
 {#- `of` a process, or everybody's in a report from before the per-process lists #}
 {% set index, b = x %}{% set id = 'buf-' ~ (of if of is not none else 'all') ~ '-' ~ n %}
 <tr class="xr" data-x="{{ id }}">
@@ -29,7 +292,8 @@
 <tr{% if name == 'write_keys' and is_autostart(x) %} data-alert="1"{% endif %}><td class="mono break">{{ x }}{% if name.endswith('keys') and is_autostart(x) %} <span class="chip" data-kind="autostart">autostart</span>{% endif %}</td></tr>
 {% endif %}
 {% endfor %}
-{% if page.next is not none %}
+{% if page.next is not none and first is none %}
 {{ more('/ui/jobs/' ~ job.id ~ '/list/' ~ name ~ '?offset=' ~ page.next ~ ('&' ~ page.table.key ~ '=' ~ of if of is not none else ''),
         page.table.columns, page.total - page.next, page.table.tag) }}
 {% endif %}
+{% if name == 'dll' and not page.offset %}</ul>{% endif %}

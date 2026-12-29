@@ -101,7 +101,9 @@ def test_every_text_and_every_list_has_an_end(page):
     markup = page("tabs?tab=behaviour", claimed=long)[1] + page("process/11", claimed=long)[1]
     assert "a" * 301 not in markup and ">" + "a" * 59 + "…<" in markup
     text, markup = page("tabs?tab=network", services=[{**UPDATE, "dst": f"198.51.100.{n % 250}", "sport": n} for n in range(3000)] + [entry])
-    assert not re.search("(h|u|p){301}", markup) and markup.count('data-x="svc-') == 2 * 200
+    assert not re.search("(h|u|p){301}", markup) and markup.count('data-x="svc-') == 2 * 20      # a page of them
+    last = page("list/services?offset=180", services=[{**UPDATE, "dst": f"198.51.100.{n % 250}", "sport": n} for n in range(3000)] + [entry])[1]
+    assert 'data-x="svc-199"' in last and "Show more" not in last
     assert "and 480 more, in cape_results.json" in text and "2,801 more are in cape_results.json, under network.services." in text
     assert "BITS (PID 730) may be the sample's" in text, "a flood of others does not push it out"
     assert len(markup) < 600_000

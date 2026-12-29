@@ -8,7 +8,7 @@
   Its events are not drawn here: the Timeline tab has them, filtered to this
   process, and the panel links there (operator, 2026-11-14).
 #}
-{% from "tabs/_macros.html" import proc, chips, nothing with context %}
+{% from "tabs/_macros.html" import proc, rest, nothing with context %}
 <div class="pp">
 <div class="pp-head">
   <h3><span class="pname">{{ process.basename }}</span> <span class="pid">{{ process.process_id }}</span></h3>
@@ -50,10 +50,12 @@
       <span class="dim mono">0x{{ '%08x' | format(process.exit_code) }}</span>{% endif %}
     {%- if process.killed_by is not none %} · killed by {{ proc(pid=process.killed_by) }}{% endif %}
   </dd>
-  {% if process.threads %}<dt>Threads</dt><dd class="mono">{{ process.threads | join(' ') }}</dd>{% endif %}
-  {% for k, v in process.environ | dictsort if k != 'CommandLine' %}
-  <dt>{{ k }}</dt><dd class="mono break">{{ v }}</dd>
+  {% if process.threads %}<dt>Threads</dt><dd class="mono">{{ process.threads[:200] | join(' ') | short(4000) }}{{ rest(process.threads | length - 200) }}</dd>{% endif %}
+  {% set environ = process.environ | dictsort | rejectattr(0, 'equalto', 'CommandLine') | list %}
+  {% for k, v in environ[:50] %}
+  <dt>{{ k }}</dt><dd class="mono break">{{ v | short(1000) }}</dd>
   {% endfor %}
+  {% if environ | length > 50 %}<dt></dt><dd>{{ rest(environ | length - 50) }}</dd>{% endif %}
 </dl>
 
 <h4>Its own activity</h4>
@@ -61,12 +63,12 @@
 {% set timeline = '/ui/jobs/' ~ job.id ~ '?tab=timeline&seqid=' ~ seqid %}
 {% if a.signatures or a.events or a.endpoints or a.listeners or a.dns or a.http or a.encrypted %}
 <dl class="kv activity">
-  {% if a.signatures %}<dt>Signatures</dt><dd>{% for s in a.signatures %}<span class="sev" data-level="{{ s.level }}">{{ s.name }}</span>{% endfor %}</dd>{% endif %}
-  {% if a.endpoints %}<dt>Endpoints</dt><dd>{% for e in a.endpoints %}<span class="mono">{{ e.ip_port }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
-  {% if a.listeners %}<dt>Listening</dt><dd>{% for e in a.listeners %}<span class="mono">{{ e.ip_port }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
-  {% if a.dns %}<dt>DNS</dt><dd>{% for d in a.dns %}<span class="mono break">{{ d }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
-  {% if a.http %}<dt>HTTP</dt><dd>{% for r in a.http %}<div class="mono break"><b>{{ r.method }}</b> {{ r.url }}</div>{% endfor %}</dd>{% endif %}
-  {% if a.encrypted %}<dt>Crypto</dt><dd>{{ a.encrypted | length }} buffer{{ 's' if a.encrypted | length != 1 }} through {{ a.encrypted | map(attribute='api_call') | unique | join(', ') }}</dd>{% endif %}
+  {% if a.signatures %}<dt>Signatures</dt><dd>{% for s in a.signatures[:100] %}<span class="sev" data-level="{{ s.level }}">{{ s.name | short(80) }}</span>{% endfor %}{{ rest(a.signatures | length - 100) }}</dd>{% endif %}
+  {% if a.endpoints %}<dt>Endpoints</dt><dd>{% for e in a.endpoints[:100] %}<span class="mono">{{ e.ip_port | short(80) }}</span>{% if not loop.last %} · {% endif %}{% endfor %}{{ rest(a.endpoints | length - 100) }}</dd>{% endif %}
+  {% if a.listeners %}<dt>Listening</dt><dd>{% for e in a.listeners[:100] %}<span class="mono">{{ e.ip_port | short(80) }}</span>{% if not loop.last %} · {% endif %}{% endfor %}{{ rest(a.listeners | length - 100) }}</dd>{% endif %}
+  {% if a.dns %}<dt>DNS</dt><dd>{% for d in a.dns[:100] %}<span class="mono break">{{ d | short }}</span>{% if not loop.last %} · {% endif %}{% endfor %}{{ rest(a.dns | length - 100) }}</dd>{% endif %}
+  {% if a.http %}<dt>HTTP</dt><dd>{% for r in a.http[:100] %}<div class="mono break"><b>{{ r.method | short(80) }}</b> {{ r.url | short(1000) }}</div>{% endfor %}{{ rest(a.http | length - 100) }}</dd>{% endif %}
+  {% if a.encrypted %}<dt>Crypto</dt><dd>{{ a.encrypted | length }} buffer{{ 's' if a.encrypted | length != 1 }} through {{ (a.encrypted | map(attribute='api_call') | unique | list)[:few] | join(', ') | short(1000) }}</dd>{% endif %}
   <dt>Timeline</dt>
   <dd><a href="{{ timeline }}">Its events, in order, on the Timeline ↗</a></dd>
 </dl>

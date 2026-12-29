@@ -30,14 +30,14 @@
 {{ head('Findings', report.signatures | length,
         'Each line is a behaviour CAPE\'s signatures recognise, the most severe first; open one to see the calls and values it matched. The score comes from them: ' ~ how ~ ' From 7 it reads Malicious, from 4 Suspicious. Nothing matched is 0, which is not proof that a file is harmless.') }}
 {% if report.signatures %}
-{% with signatures=report.signatures[:8] %}{% include "tabs/_signature_rows.html" %}{% endwith %}
+{% with signatures_first=8 %}{% include "tabs/_signature_rows.html" %}{% endwith %}
 {% if report.signatures | length > 8 %}<p class="section-more">{{ goto('signatures', 'All ' ~ report.signatures | length ~ ' signatures') }}</p>{% endif %}
 {% else %}{{ nothing('No signature matched the sample\'s behaviour. An observation about this trace, not a verdict.') }}{% endif %}
 </section>
 
 {% macro more(slug, n) -%}{% if n > 0 %}<span class="more-link">{{ goto(slug, '+' ~ '{:,}'.format(n) ~ ' more') }}</span>{% endif %}{%- endmacro %}
 {% macro lines(items, slug, n=4) -%}
-{% for i in items[:n] %}<span class="item line mono break">{{ i | printable }}</span>{% endfor %}{{ more(slug, items | length - n) }}
+{% for i in items[:n] %}<span class="item line mono break">{{ i | short(500) | printable }}</span>{% endfor %}{{ more(slug, items | length - n) }}
 {%- endmacro %}
 {% set nm = report.network_map %}
 {% set taken = report.trace_split.followed %}
@@ -48,21 +48,21 @@
 {% if taken or starts or nm.endpoint_map or nm.dns_intents or nm.http_requests or nm.listeners or report.dropped or ran or report.anomalies %}
 <dl class="kv touched">
   {% if taken %}<dt>Took over</dt>
-  <dd>{% for t in taken[:4] %}<span class="item line">{{ proc(pid=t.target_pid) }} from {{ proc(pid=t.pid) }} <span class="dim">at {{ report.t(t.time) | secs }}, {{ t.how }}</span></span>{% endfor %}{{ more('behaviour', taken | length - 4) }}</dd>{% endif %}
+  <dd>{% for t in taken[:4] %}<span class="item line">{{ proc(pid=t.target_pid) }} from {{ proc(pid=t.pid) }} <span class="dim">at {{ report.t(t.time) | secs }}, {{ t.how | short }}</span></span>{% endfor %}{{ more('behaviour', taken | length - 4) }}</dd>{% endif %}
   {% if starts %}<dt>Set to start again</dt><dd>{{ lines(starts, 'summary') }}</dd>{% endif %}
   {% if nm.dns_intents %}<dt>Looked up</dt>
-  <dd>{% for d in nm.dns_intents[:6] %}<span class="item mono break">{{ d.domain }}</span>{% endfor %}{{ more('network', nm.dns_intents | length - 6) }}</dd>{% endif %}
+  <dd>{% for d in nm.dns_intents[:6] %}<span class="item mono break">{{ d.domain | short }}</span>{% endfor %}{{ more('network', nm.dns_intents | length - 6) }}</dd>{% endif %}
   {% if nm.endpoint_map %}<dt>Connected to</dt>
-  <dd>{% for e in nm.endpoint_map[:6] %}<span class="item"><span class="mono">{{ e.ip_port }}</span>{% if port_name(e.port) %} <span class="dim">{{ port_name(e.port) }}</span>{% endif %}</span>{% endfor %}{{ more('network', nm.endpoint_map | length - 6) }}</dd>{% endif %}
+  <dd>{% for e in nm.endpoint_map[:6] %}<span class="item"><span class="mono">{{ e.ip_port | short }}</span>{% if port_name(e.port) %} <span class="dim">{{ port_name(e.port) }}</span>{% endif %}</span>{% endfor %}{{ more('network', nm.endpoint_map | length - 6) }}</dd>{% endif %}
   {% if nm.http_requests %}<dt>Requested</dt>
-  <dd>{% for r in nm.http_requests[:3] %}<span class="item line mono break">{{ r.method or '' }} {{ (r.url or r.host or '') | printable }}</span>{% endfor %}{{ more('network', nm.http_requests | length - 3) }}</dd>{% endif %}
+  <dd>{% for r in nm.http_requests[:3] %}<span class="item line mono break">{{ (r.method or '') | short }} {{ (r.url or r.host or '') | short(500) | printable }}</span>{% endfor %}{{ more('network', nm.http_requests | length - 3) }}</dd>{% endif %}
   {% if nm.listeners %}<dt>Listens on</dt>
-  <dd>{% for e in nm.listeners[:6] %}<span class="item mono">{{ e.ip_port }}</span>{% endfor %}{{ more('network', nm.listeners | length - 6) }}</dd>{% endif %}
+  <dd>{% for e in nm.listeners[:6] %}<span class="item mono">{{ e.ip_port | short }}</span>{% endfor %}{{ more('network', nm.listeners | length - 6) }}</dd>{% endif %}
   {% if report.dropped %}<dt>Dropped</dt>
-  <dd>{% for d in report.dropped[:4] %}<span class="item line"><span class="mono break">{{ (d.guest_path or d.display_name) | printable }}</span> <span class="dim">{{ d.size | size }}</span> {{ hits(d.hits) }}</span>{% endfor %}{{ more('dropped', report.dropped | length - 4) }}</dd>{% endif %}
+  <dd>{% for d in report.dropped[:4] %}<span class="item line"><span class="mono break">{{ (d.guest_path or d.display_name) | short(500) | printable }}</span> <span class="dim">{{ d.size | size }}</span> {{ hits(d.hits) }}</span>{% endfor %}{{ more('dropped', report.dropped | length - 4) }}</dd>{% endif %}
   {% if ran %}<dt>Ran</dt><dd>{{ lines(ran, 'summary') }}</dd>{% endif %}
   {% if report.anomalies %}<dt>Probed or tampered</dt>
-  <dd>{% for a in report.anomalies[:3] %}<span class="item line">{{ a.message or a.funcname }} <span class="dim">{{ a.category }}</span></span>{% endfor %}{{ more('timeline', report.anomalies | length - 3) }}</dd>{% endif %}
+  <dd>{% for a in report.anomalies[:3] %}<span class="item line">{{ (a.message or a.funcname) | short(500) }} <span class="dim">{{ a.category | short }}</span></span>{% endfor %}{{ more('timeline', report.anomalies | length - 3) }}</dd>{% endif %}
 </dl>
 {% else %}{{ nothing('No injection, persistence, connection, dropped file or command of the sample was recorded.') }}{% endif %}
 </section>
@@ -74,7 +74,7 @@
   {% for tactic, techniques in report.tactics %}
   <div>
     <h3>{{ tactic or 'Named by a signature' }}</h3>
-    {% for t in techniques %}{{ attck(t.id, t.name) }}{% endfor %}
+    {% for t in techniques[:30] %}{{ attck(t.id, t.name | short) }}{% endfor %}{{ more('signatures', techniques | length - 30) }}
   </div>
   {% endfor %}
 </div>
@@ -199,7 +199,7 @@
 <summary><h2>Trace statistics</h2> <span class="dim">{{ '{:,}'.format(ts.records.values() | sum) }} records</span></summary>
 <dl class="kv">
   <dt>Records</dt>
-  <dd>{% for plugin, n in ts.records | dictsort(by='value', reverse=true) %}<span class="kind">{{ plugin }}<b>{{ '{:,}'.format(n) }}</b></span> {% endfor %}</dd>
+  <dd>{% for plugin, n in (ts.records | dictsort(by='value', reverse=true))[:100] %}<span class="kind">{{ plugin }}<b>{{ '{:,}'.format(n) }}</b></span> {% endfor %}</dd>
   <dt>Processes</dt>
   <dd>{{ ts.sample_processes }} of the sample's{% if ts.processes > ts.sample_processes %} <span class="dim">({{ ts.processes }} split; the others are not shown)</span>{% endif %}</dd>
   <dt>Syscalls</dt>

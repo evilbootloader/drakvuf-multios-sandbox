@@ -6,7 +6,7 @@
   file of any format, its entropy, the indicators among its strings, an
   archive's members, a text file's opening, and the strings themselves.
 #}
-{% from "tabs/_macros.html" import head, toggle, xrow, hits, unscanned_row, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, hits, unscanned_row, nothing, no_report, rows, rest, entropy with context %}
 {% if not report %}{{ no_report() }}{% else %}
 {% set f = report.target.file %}
 {% set pe = f.pe %}
@@ -38,13 +38,7 @@
 <table class="grid">
   <thead><tr><th>Name</th><th>Virtual address</th><th class="num">Virtual size</th><th class="num">Raw size</th><th>Entropy</th><th class="fill">Characteristics</th></tr></thead>
   <tbody>
-  {% for s in pe.sections %}
-  {% set e = s.entropy | float(0) %}
-  <tr><td class="mono">{{ s.name }}</td><td class="mono">{{ s.virtual_address }}</td>
-      <td class="num mono">{{ s.virtual_size }}</td><td class="num mono">{{ s.size_of_data }}</td>
-      <td class="mono nowrap"><span class="entropy"><i style="width: {{ (e / 8 * 100) | round(0) }}%"{% if e > 7.2 %} data-high="1"{% endif %}></i></span> {{ s.entropy }}</td>
-      <td class="mono small dim break">{{ s.characteristics }}</td></tr>
-  {% endfor %}
+  {{ rows('pe_sections') }}
   </tbody>
 </table>
 </div>
@@ -58,13 +52,7 @@
 <table class="grid">
   <thead><tr><th class="fill">DLL</th><th class="num">Functions</th><th></th></tr></thead>
   <tbody>
-  {% for key, dll in pe.imports | dictsort %}
-  {% set id = 'imp-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}"><td class="mono">{{ dll.dll or key }}</td><td class="num">{{ dll.imports | length }}</td><td>{{ toggle(id, '▾') }}</td></tr>
-  {% call xrow(id, 3, dll.dll) %}
-  <ul class="cols-list mono">{% for i in dll.imports %}<li>{{ i.name }} <span class="dim">{{ i.address }}</span></li>{% endfor %}</ul>
-  {% endcall %}
-  {% endfor %}
+  {{ rows('dlls') }}
   </tbody>
 </table>
 </div>
@@ -77,7 +65,7 @@
 <div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Ordinal</th><th>Address</th><th class="fill">Name</th></tr></thead>
-  <tbody>{% for x in pe.exports %}<tr><td class="mono">{{ x.ordinal }}</td><td class="mono">{{ x.address }}</td><td class="mono">{{ x.name }}</td></tr>{% endfor %}</tbody>
+  <tbody>{{ rows('pe_exports') }}</tbody>
 </table>
 </div>
 </section>
@@ -86,7 +74,7 @@
 {% if pe.versioninfo %}
 <section class="section">
 {{ head('Version information', pe.versioninfo | length) }}
-<dl class="kv">{% for v in pe.versioninfo %}<dt>{{ v.name }}</dt><dd>{{ v.value }}</dd>{% endfor %}</dl>
+<dl class="kv">{{ rows('versioninfo') }}</dl>
 </section>
 {% endif %}
 {% endif %}
@@ -108,7 +96,7 @@
   {% if elf.soname %}<dt>SONAME</dt><dd class="mono">{{ elf.soname }}</dd>{% endif %}
   {% if elf.rpath %}<dt>RPATH</dt><dd class="mono break">{{ elf.rpath }}</dd>{% endif %}
   {% if elf.runpath %}<dt>RUNPATH</dt><dd class="mono break">{{ elf.runpath }}</dd>{% endif %}
-  {% if elf.needed %}<dt>Libraries</dt><dd>{% for lib in elf.needed %}<span class="chip">{{ lib }}</span>{% endfor %}</dd>{% endif %}
+  {% if elf.needed %}<dt>Libraries</dt><dd>{% for lib in elf.needed[:100] %}<span class="chip">{{ lib | short }}</span>{% endfor %}{{ rest(elf.needed | length - 100) }}</dd>{% endif %}
   {% if f.hits %}<dt>YARA</dt><dd>{{ hits(f.hits) }}</dd>{% endif %}
   {{ unscanned_row(f) }}
 </dl>
@@ -121,12 +109,7 @@
 <table class="grid">
   <thead><tr><th>Name</th><th>Type</th><th>Address</th><th class="num">Size</th><th>Offset</th><th>Flags</th><th class="fill">Entropy</th></tr></thead>
   <tbody>
-  {% for s in elf.section_headers %}
-  {% set e = s.entropy | float(0) %}
-  <tr><td class="mono">{{ s.name }}</td><td class="mono small">{{ s.type }}</td><td class="mono">{{ s.addr }}</td>
-      <td class="num mono">{{ s.size | size }}</td><td class="mono dim">{{ s.offset }}</td><td class="mono">{{ s.flags }}</td>
-      <td class="mono nowrap">{% if s.entropy %}<span class="entropy"><i style="width: {{ (e / 8 * 100) | round(0) }}%"{% if e > 7.2 %} data-high="1"{% endif %}></i></span> {{ s.entropy }}{% endif %}</td></tr>
-  {% endfor %}
+  {{ rows('elf_sections') }}
   </tbody>
 </table>
 </div>
@@ -140,10 +123,7 @@
 <table class="grid">
   <thead><tr><th>Type</th><th>Address</th><th class="num">In memory</th><th class="num">In file</th><th>Offset</th><th class="fill">Flags</th></tr></thead>
   <tbody>
-  {% for g in elf.program_headers %}
-  <tr{% if 'W' in g.flags and 'E' in g.flags %} data-alert="1"{% endif %}><td class="mono">{{ g.type }}</td><td class="mono">{{ g.addr }}</td><td class="num mono">{{ g.size | size }}</td>
-      <td class="num mono">{{ g.filesz | size }}</td><td class="mono dim">{{ g.offset }}</td><td class="mono">{{ g.flags }}</td></tr>
-  {% endfor %}
+  {{ rows('elf_segments') }}
   </tbody>
 </table>
 </div>
@@ -156,7 +136,7 @@
 {{ head('Imported symbols', imports | length, 'Functions and data it takes from its libraries: what it can do without carrying the code.') }}
 {% if imports %}
 <div class="table-wrap window"><table class="grid compact"><thead><tr><th class="fill">Name</th><th>Type</th><th>Bind</th><th>Table</th></tr></thead><tbody>
-{% for s in imports %}<tr><td class="mono">{{ s.ndx_name }}</td><td class="mono small">{{ s.type }}</td><td class="mono small">{{ s.bind }}</td><td class="mono small dim">{{ s.table }}</td></tr>{% endfor %}
+{{ rows('elf_imports') }}
 </tbody></table></div>
 {% else %}{{ nothing('No imported symbol: statically linked, or its imports are resolved at run time.') }}{% endif %}
 </section>
@@ -165,7 +145,7 @@
 <section class="section">
 {{ head('Defined symbols', exports | length, 'Global functions and data it defines.') }}
 <div class="table-wrap window"><table class="grid compact"><thead><tr><th>Value</th><th class="fill">Name</th><th>Type</th><th>Bind</th><th>Table</th></tr></thead><tbody>
-{% for s in exports %}<tr><td class="mono dim">{{ s.value }}</td><td class="mono">{{ s.ndx_name }}</td><td class="mono small">{{ s.type }}</td><td class="mono small">{{ s.bind }}</td><td class="mono small dim">{{ s.table }}</td></tr>{% endfor %}
+{{ rows('elf_exports') }}
 </tbody></table></div>
 </section>
 {% endif %}
@@ -175,7 +155,7 @@
 <section class="section">
 {{ head('Notes', elf.notes | length) }}
 <div class="table-wrap window"><table class="grid compact"><thead><tr><th>Owner</th><th>Type</th><th class="fill">Note</th></tr></thead><tbody>
-{% for n in elf.notes %}<tr><td class="mono">{{ n.owner }}</td><td class="mono small">{{ n.type }}</td><td><pre class="value">{{ n.note | printable(false) }}</pre></td></tr>{% endfor %}
+{{ rows('elf_notes') }}
 </tbody></table></div>
 </section>
 {% endif %}
@@ -185,9 +165,8 @@
 {% if st %}
 <section class="section">
 {{ head('File') }}
-{% set e = st.entropy | float(0) %}
 <dl class="kv">
-  <dt>Entropy</dt><dd class="mono"><span class="entropy"><i style="width: {{ (e / 8 * 100) | round(0) }}%"{% if e > 7.2 %} data-high="1"{% endif %}></i></span> {{ st.entropy }} <span class="dim">of 8{% if e > 7.2 %} · compressed or encrypted{% endif %}</span></dd>
+  <dt>Entropy</dt><dd class="mono">{{ entropy(st.entropy) }} {{ st.entropy }} <span class="dim">of 8{% if st.entropy | float(0) > 7.2 %} · compressed or encrypted{% endif %}</span></dd>
   <dt>Strings</dt><dd>{{ '{:,}'.format(st.strings_total) }} printable runs of 6 or more characters, ASCII and UTF-16</dd>
 </dl>
 </section>
@@ -196,7 +175,7 @@
 {{ head('Indicators in its strings', st.iocs | length, 'URLs, addresses, paths, registry keys and mail addresses written into the file. Hints, not detections: a URL may be a certificate\'s or a library\'s.') }}
 {% if st.iocs %}
 <div class="table-wrap window"><table class="grid compact"><thead><tr><th>Kind</th><th class="fill">Value</th></tr></thead><tbody>
-{% for i in st.iocs %}<tr><td><span class="chip">{{ i.kind }}</span></td><td class="mono break">{{ i.value | printable }}</td></tr>{% endfor %}
+{{ rows('written') }}
 </tbody></table></div>
 {% else %}{{ nothing('None found.') }}{% endif %}
 </section>
@@ -206,8 +185,7 @@
 <section class="section">
 {{ head(a.kind ~ ' members', a.count, 'From the archive\'s directory: nothing in it was unpacked.' ~ (' ' ~ a.encrypted ~ ' of them encrypted.' if a.encrypted else '')) }}
 <div class="table-wrap window"><table class="grid compact"><thead><tr><th class="fill">Name</th><th class="num">Size</th><th class="num">Packed</th><th>Date</th><th></th></tr></thead><tbody>
-{% for m in a.entries %}<tr><td class="mono break">{{ m.name }}</td><td class="num mono">{{ m.size | size }}</td><td class="num mono dim">{{ m.compressed | size }}</td>
-  <td class="mono small dim nowrap">{{ m.date }}</td><td>{% if m.encrypted %}<span class="chip" data-kind="key">encrypted</span>{% endif %}</td></tr>{% endfor %}
+{{ rows('members') }}
 </tbody></table></div>
 {% if a.count > a.entries | length %}<p class="sub">The first {{ '{:,}'.format(a.entries | length) }} of {{ '{:,}'.format(a.count) }} are listed.</p>{% endif %}
 </section>
@@ -224,7 +202,7 @@
 <section class="section">
 {{ head('Strings', st.strings_total, ('The first ' ~ '{:,}'.format(st.strings | length) ~ ', in file order.') if st.strings_total > st.strings | length else 'In file order.') }}
 <div class="table-wrap window"><table class="grid list"><tbody>
-{% for x in st.strings %}<tr><td class="mono break">{{ x | printable }}</td></tr>{% endfor %}
+{{ rows('strings') }}
 </tbody></table></div>
 </section>
 {% endif %}

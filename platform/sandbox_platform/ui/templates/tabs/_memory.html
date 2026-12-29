@@ -3,7 +3,7 @@
   the regions memdump took and why. The sample's processes only; the dumps
   themselves are in the job's artifacts.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, hits, unscanned, unscanned_row, unpacked, nothing, no_report, second_run with context %}
+{% from "tabs/_macros.html" import head, nothing, no_report, second_run, rows with context %}
 {{ second_run() }}
 {% if not report %}{{ no_report() }}{% else %}
 {% set dumps_zip = job.artifacts.get('dumps.zip') %}
@@ -17,25 +17,7 @@
 <table class="grid">
   <thead><tr><th>Process</th><th>Of</th><th class="num">Size</th><th>Status</th><th class="fill">YARA</th><th></th></tr></thead>
   <tbody>
-  {% for d in report.procdump %}
-  {% set id = 'pd-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}">
-    <td>{{ proc(pid=d.pid) }}</td>
-    <td>{% if d.target_pid is not none and d.target_pid != d.pid %}{{ proc(pid=d.target_pid) }}{% endif %}</td>
-    <td class="num mono nowrap">{{ (d.dump_size or d.size) | size }}</td>
-    <td class="mono small">{{ d.status or '' }}{% if d.compression and d.compression != 'none' %} · {{ d.compression }}{% endif %}</td>
-    <td>{{ hits(d.hits) }}{{ unscanned(d) }}</td>
-    <td>{{ toggle(id, '▾') }}</td>
-  </tr>
-  {% call xrow(id, 6, d.display_name) %}
-  <dl class="kv">
-    {{ unscanned_row(d) }}
-    <dt>File</dt><dd class="mono">{{ d.display_name }}</dd>
-    <dt>SHA-256</dt><dd class="mono hash">{{ d.sha256 }}</dd>
-    <dt>Type</dt><dd class="small">{{ d.type }}</dd>
-  </dl>
-  {% endcall %}
-  {% endfor %}
+  {{ rows('procdump') }}
   </tbody>
 </table>
 </div>
@@ -50,29 +32,7 @@
 <table class="grid">
   <thead><tr><th>Process</th><th>Address</th><th class="num">Size</th><th class="fill">Why</th><th>Into</th><th></th></tr></thead>
   <tbody>
-  {% for m in report.procmemory %}{% set mi = loop.index0 %}
-  {% for r in m.address_space %}
-  {% set id = 'mr-' ~ mi ~ '-' ~ loop.index0 %}
-  <tr class="xr" data-x="{{ id }}">
-    <td>{{ proc(pid=m.pid) }}</td>
-    <td class="mono nowrap">{{ r.start }}</td>
-    <td class="num mono nowrap">{{ r.size | size }}</td>
-    <td>{{ r.reason or '' }}{% if r.method %} <span class="dim mono small">{{ r.method }}</span>{% endif %}{{ unscanned(r) }}</td>
-    <td>{% if r.target_pid is not none and r.target_pid != m.pid %}{{ proc(pid=r.target_pid) }}{% endif %}</td>
-    <td>{{ toggle(id, '▾') }}</td>
-  </tr>
-  {% call xrow(id, 6, r.start) %}
-  <dl class="kv">
-    {{ unscanned_row(r) }}
-    <dt>Range</dt><dd class="mono">{{ r.start }} – {{ r.end }}</dd>
-    <dt>SHA-256</dt><dd class="mono hash">{{ r.sha256 }}</dd>
-    <dt>Type</dt><dd class="small">{{ r.type }}</dd>
-    <dt>File</dt><dd><span class="mono">{{ r.stored_name }}</span>{% if r.unpacked %}{{ unpacked('dumps/' ~ r.stored_name, 'dumps.zip') }}{% endif %}</dd>
-  </dl>
-  {% endcall %}
-  {% endfor %}
-  {% if m.yara or m.scan_error %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}{{ unscanned(m) }}{% if m.scan_error %} <span class="dim">{{ m.scan_error }}</span>{% endif %}</td></tr>{% endif %}
-  {% endfor %}
+  {{ rows('regions') }}
   </tbody>
 </table>
 </div>

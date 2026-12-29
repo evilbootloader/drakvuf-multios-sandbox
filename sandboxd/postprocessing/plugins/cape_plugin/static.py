@@ -91,6 +91,10 @@ MAX_ARCHIVE_DIRECTORY = 64 << 20
 MAX_TEXT_CHARS = 16000
 # A name in a header: a mangled C++ symbol is hundreds, seldom thousands
 MAX_NAME_CHARS = 4096
+# And all of one ELF's together, the symbols' and the notes' above all. By the
+# limits above alone they were 40 MB, and a report over 64 MiB is one the
+# platform does not show at all. 5,000 symbols of C++ are half a megabyte.
+MAX_ELF_NAME_CHARS = 4 << 20
 _CHUNK = 1 << 20
 
 
@@ -208,6 +212,7 @@ class _Budget:
         self.steps = MAX_ELF_STEPS
         self.until = time.process_time() + MAX_ELF_SECONDS
         self.bytes = MAX_ELF_BYTES
+        self.names = MAX_ELF_NAME_CHARS
         self.tables: set = set()
 
     def step(self, *texts) -> bool:
@@ -230,9 +235,15 @@ class _Budget:
         self.tables.add(table)
         return new
 
-
-def _name(text: str | None) -> str | None:
-    return text if text is None or len(text) <= MAX_NAME_CHARS else text[:MAX_NAME_CHARS] + "…[cut]"
+    def name(self, text: str | None) -> str | None:
+        """A name as the report has it: its first MAX_NAME_CHARS, and nothing
+        of it once all of them have come to MAX_ELF_NAME_CHARS."""
+        if text is None:
+            return None
+        if self.names >= 0:
+            self.names -= min(len(text), MAX_NAME_CHARS)
+        kept = text[:MAX_NAME_CHARS] if self.names >= 0 else ""
+        return kept if kept == text else kept + "…[cut]"
 
 
 def elf_info(path: Path, results: dict | None = None) -> dict:
@@ -290,7 +301,7 @@ def _elf(elf, results: dict) -> dict:
         if not budget.step(s.name):
             break
         if i < MAX_SECTIONS:
-            entry = {"name": _name(s.name), "type": elfdesc.describe_sh_type(s["sh_type"]),
+            entry = {"name": budget.name(s.name), "type": elfdesc.describe_sh_type(s["sh_type"]),
                      "addr": addr(s["sh_addr"]), "size": s["sh_size"],
                      "offset": f"0x{s['sh_offset']:x}", "flags": elfdesc.describe_sh_flags(s["sh_flags"])}
             if s["sh_type"] != "SHT_NOBITS" and s["sh_size"]:
@@ -310,12 +321,14 @@ def _elf(elf, results: dict) -> dict:
                 if not sym.name:
                     continue
                 symbols_total += 1
-                if len(symbols) < MAX_SYMBOLS:
-                    symbols.append({"value": addr(sym["st_value"]),
-                                    "type": elfdesc.describe_symbol_type(sym["st_info"]["type"]),
-                                    "bind": elfdesc.describe_symbol_bind(sym["st_info"]["bind"]),
-                                    "ndx_name": _name(sym.name), "table": _name(s.name),
-                                    "section": elfdesc.describe_symbol_shndx(sym["st_shndx"]).strip()})
+                if len(symbols) < MAX_SYMBOLS and budget.names >= 0:
+                    symbol = {"value": addr(sym["st_value"]),
+                              "type": elfdesc.describe_symbol_type(sym["st_info"]["type"]),
+                              "bind": elfdesc.describe_symbol_bind(sym["st_info"]["bind"]),
+                              "ndx_name": budget.name(sym.name), "table": budget.name(s.name),
+                              "section": elfdesc.describe_symbol_shndx(sym["st_shndx"]).strip()}
+                    if budget.names >= 0:
+                        symbols.append(symbol)
         elif isinstance(s, DynamicSection):
             has_dynamic = True
             for tag in s.iter_tags() if budget.once(s) else ():
@@ -324,15 +337,15 @@ def _elf(elf, results: dict) -> dict:
                     break
                 value = None
                 if kind == "DT_NEEDED":
-                    value = _name(tag.needed)
+                    value = budget.name(tag.needed)
                     if len(needed) < MAX_SECTIONS:
                         needed.append(value)
                 elif kind == "DT_SONAME":
-                    value = soname = _name(tag.soname)
+                    value = soname = budget.name(tag.soname)
                 elif kind == "DT_RPATH":
-                    value = rpath = _name(tag.rpath)
+                    value = rpath = budget.name(tag.rpath)
                 elif kind == "DT_RUNPATH":
-                    value = runpath = _name(tag.runpath)
+                    value = runpath = budget.name(tag.runpath)
                 if not budget.step(value):
                     break
                 if len(tags) < MAX_SECTIONS:
@@ -346,17 +359,17 @@ def _elf(elf, results: dict) -> dict:
                 # Owner too: libc's stapsdt probe notes reuse type 3
                 if (one["n_type"] == "NT_GNU_BUILD_ID" and one["n_name"] == "GNU"
                         and isinstance(one["n_desc"], str)):
-                    build_id = _name(one["n_desc"])
-                notes.append({"owner": _name(one["n_name"]), "name": _name(one["n_name"]),
+                    build_id = budget.name(one["n_desc"])
+                notes.append({"owner": budget.name(one["n_name"]), "name": budget.name(one["n_name"]),
                               "size": one["n_descsz"], "type": str(one["n_type"]),
-                              "note": _name(text.strip())})
+                              "note": budget.name(text.strip())})
 
     segments, interpreter = [], None
     for i, seg in enumerate(elf.iter_segments()):
         # The kernel takes the first interpreter, too
         first = seg["p_type"] == "PT_INTERP" and interpreter is None
         if first:
-            interpreter = _name(seg.get_interp_name())
+            interpreter = budget.name(seg.get_interp_name())
         if not budget.step(interpreter if first else None):
             break
         if i < MAX_SECTIONS:
@@ -367,6 +380,9 @@ def _elf(elf, results: dict) -> dict:
     if budget.steps < 0:
         note(results, "headers, symbols and notes of the sample's ELF",
              f"there is more of them than is read in {MAX_ELF_STEPS} steps or {MAX_ELF_SECONDS} s", MAX_ELF_STEPS)
+    if budget.names < 0:
+        note(results, "names of symbols, sections and notes in the sample's ELF",
+             "they are longer together than what is kept of them (characters)", MAX_ELF_NAME_CHARS)
     if budget.bytes < 0:
         note(results, "entropy of the sections of the sample's ELF",
              "they are larger together than what is read", MAX_ELF_BYTES)

@@ -5,21 +5,18 @@
   calls, parsed. Several can be open at once; a panel sits between its node
   and the node's children and hides neither.
 #}
-{% from "tabs/_macros.html" import head, proc, toggle, xrow, nothing, no_report, tree_line with context %}
+{% from "tabs/_macros.html" import head, toggle, xrow, nothing, no_report, tree_line, rows with context %}
 {% if not report %}{{ no_report() }}{% else %}
 
 {% if report.trace_split.followed %}
 <section class="section">
 {{ head('Taken over', report.trace_split.followed | length,
         'Processes a sample process made run its code: a remote thread, a context set and resumed, a ptrace register write. Each is the sample\'s from then on.') }}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>At</th><th>By</th><th>Into</th><th class="fill">How</th></tr></thead>
   <tbody>
-  {% for t in report.trace_split.followed %}
-  <tr><td class="mono nowrap">{{ report.t(t.time) | secs }}</td><td>{{ proc(pid=t.pid) }}</td>
-      <td>{{ proc(pid=t.target_pid) }}</td><td class="mono">{{ t.how }}</td></tr>
-  {% endfor %}
+  {{ rows('followed') }}
   </tbody>
 </table>
 </div>
@@ -40,7 +37,7 @@
   <a href="#proc-{{ b.process.seqid }}">
     <g class="pnode"{% if b.root %} data-root="1"{% endif %}{% if b.process.seqid in report.followed_seqids %} data-followed="1"{% endif %}{% if b.process.ended %} data-exited="1"{% endif %}
        transform="translate({{ b.x }} {{ b.y }})">
-      <title>{{ b.process.process_name }} (PID {{ b.process.process_id }}){% if b.process.command_line %}: {{ b.process.command_line }}{% endif %}</title>
+      <title>{{ b.process.process_name | short }} (PID {{ b.process.process_id }}){% if b.process.command_line %}: {{ b.process.command_line | short }}{% endif %}</title>
       <rect width="{{ d.node_w }}" height="{{ d.node_h }}" rx="3"/>
       <text x="6" y="15">{{ b.label }}</text>
       <text class="pid" x="{{ d.node_w - 6 }}" y="15" text-anchor="end">{{ b.process.process_id }}</text>
@@ -52,7 +49,7 @@
 {% endif %}
 
 <ul class="ptree">
-{%- for node in report.tree recursive %}
+{%- for node in report.drawn recursive %}
   {%- set p = node.process %}
   {%- set id = 'proc-' ~ p.seqid %}
   <li id="{{ id }}"{% if p.seqid in report.roots %} data-root="1"{% endif %}{% if p.seqid in report.followed_seqids %} data-followed="1"{% endif %}{% if p.ended %} data-exited="1"{% endif %}>
@@ -65,6 +62,7 @@
   </li>
 {%- endfor %}
 </ul>
+{% if d.total > d.shown %}<p class="sub">{{ '{:,}'.format(d.total - d.shown) }} more processes are not drawn, the ones furthest down the tree. The Timeline has what they did.</p>{% endif %}
 {% else %}
 {{ nothing('No process of the sample is in the trace: the injection left no record, or no plugin saw the process.') }}
 {% endif %}

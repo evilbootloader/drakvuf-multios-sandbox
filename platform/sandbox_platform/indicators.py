@@ -16,6 +16,7 @@ block list with 10.x in it is worse than none.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import re
 from dataclasses import dataclass
@@ -24,13 +25,19 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .cape import Report
 
-#: Entries of one group on the page. The sample chooses how many there are.
+#: Entries of one group on the page, and what they may come to there as HTML:
+#: each value is in its row four times, as text and for the buttons that copy.
+#: The sample chooses how many there are and how long. Not a page at a time as
+#: the other lists are, since "copy all" takes what is on the tab.
 MAX_GROUP = 500
+MAX_GROUP_CHARS = 200_000
+MAX_NOTE = 300
 
 _LAB = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
     "::1/128", "fc00::/7", "fe80::/10"))
 _URL = re.compile(r"\A([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)\Z", re.I | re.S)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")       # `\x00` on the page
 _SCHEMES = {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}
 
 
@@ -101,9 +108,15 @@ class _Found:
         found = list(self._by.values())
         if not found:
             return None
-        items = tuple(Ioc(value, " · ".join(list(notes)[:6]), tuple(who)[:6], network and in_lab(value), network)
-                      for value, notes, who in found[:MAX_GROUP])
-        return Group(slug, title, items, len(found) - len(items), observed)
+        items, room = [], MAX_GROUP_CHARS
+        for value, notes, who in found[:MAX_GROUP]:
+            room -= 4 * (len(html.escape(value)) + 3 * len(_CONTROL.findall(value)))
+            if room < 0 and items:
+                break
+            note = " · ".join(list(notes)[:6])
+            items.append(Ioc(value, note if len(note) <= MAX_NOTE else note[:MAX_NOTE - 1] + "…", tuple(who)[:6],
+                             network and in_lab(value), network))
+        return Group(slug, title, tuple(items), len(found) - len(items), observed)
 
 
 def collect(report: Report) -> list[Group]:

@@ -35,7 +35,7 @@
   <td class="nowrap">{% if r.seqid is none and r.pid is none and r.plugin == 'rootkitmon' %}<span class="proc dim">kernel</span>{% else %}{{ proc(pid=r.pid, seqid=r.seqid) }}{% endif %}</td>
   <td><span class="chip" data-kind="src">{{ r.plugin or 'other' }}</span></td>
   <td class="nowrap"><span class="tl-name">{{ r.name }}</span>{% if r.category %} <span class="dim small">{{ r.category }}</span>{% endif %}</td>
-  <td class="mono tl-text" title="{{ r.text | printable }}">{{ r.text | printable }}</td>
+  <td class="mono tl-text" title="{{ r.text | short(1024) | printable }}">{{ r.text | short(1024) | printable }}</td>
   <td class="nowrap">
     {%- if r.status is false %}<span class="fail" title="failed">✗</span> {% endif %}
     {%- if opens %}{{ toggle(id, '▾', '/ui/jobs/' ~ job.id ~ '/call?seqid=' ~ r.seqid ~ '&cid=' ~ r.cid) }}{% elif inline and r.data %}{{ toggle(id, '▾') }}{% endif %}</td>
@@ -43,7 +43,7 @@
 {% if opens %}{{ xrow(id, 7, r.name) }}
 {% elif inline and r.data %}{% call xrow(id, 7, r.name ~ ' ' ~ r.category) %}
 <dl class="kv">
-  {% for k, v in r.data | dictsort %}<dt>{{ k }}</dt><dd class="mono break">{{ v | printable(false) }}</dd>{% endfor %}
+  {% for k, v in (r.data | dictsort)[:few] %}<dt>{{ k }}</dt><dd class="mono break">{{ v | short(1024) | printable(false) }}</dd>{% endfor %}
   <dt>process</dt><dd>{{ proc(pid=r.pid, seqid=r.seqid) }}</dd>
 </dl>
 {% endcall %}{% endif %}

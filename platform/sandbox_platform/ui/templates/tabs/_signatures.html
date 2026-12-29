@@ -5,14 +5,14 @@
   Falco ran over the sample's processes; YARA over its own bytes and every
   file and dump of it.
 #}
-{% from "tabs/_macros.html" import head, proc, chips, hits, nothing, no_report with context %}
+{% from "tabs/_macros.html" import head, nothing, no_report, rows with context %}
 {% if not report %}{{ no_report() }}{% else %}
 
 <section class="section">
 {{ head('Signatures', report.signatures | length,
         'Known bad behaviours, recognised by CAPE\'s community rules in what the sample did. Severity is each rule\'s own, and the score is computed from them. Open one to see the calls and values it matched.') }}
 {% if report.signatures %}
-{% with signatures=report.signatures %}{% include "tabs/_signature_rows.html" %}{% endwith %}
+{% with signatures_first=none %}{% include "tabs/_signature_rows.html" %}{% endwith %}
 {% else %}
 {{ nothing('No signature matched the sample\'s behaviour. An observation about this trace, not a verdict.') }}
 {% endif %}
@@ -21,18 +21,11 @@
 <section class="section">
 {{ head('ATT&CK', report.techniques | length, 'MITRE\'s catalogue of what attackers do. From capa\'s rules over the behaviour, and from the signatures that carry a technique.') }}
 {% if report.techniques %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Tactic</th><th>Technique</th><th class="fill">Name</th><th>Seen by</th></tr></thead>
   <tbody>
-  {% for tactic, techniques in report.tactics %}{% for t in techniques %}
-  <tr>
-    <td class="nowrap">{{ t.tactic or '–' }}</td>
-    <td class="mono nowrap">{% if t.id | attack_url %}<a class="chip" data-kind="attck" href="{{ t.id | attack_url }}" target="_blank" rel="noopener noreferrer">{{ t.id }}</a>{% else %}<span class="chip" data-kind="attck">{{ t.id }}</span>{% endif %}</td>
-    <td>{{ t.name or '' }}</td>
-    <td>{% if t.capa %}<span class="chip">capa</span>{% endif %}{{ chips(t.signatures, 'sig') }}</td>
-  </tr>
-  {% endfor %}{% endfor %}
+  {{ rows('techniques') }}
   </tbody>
 </table>
 </div>
@@ -42,13 +35,11 @@
 {% if report.behaviors %}
 <section class="section">
 {{ head('Malware Behavior Catalog', report.behaviors | length, 'MBC, a companion of ATT&CK written for malware: what the code does rather than what the attacker wants.') }}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Objective</th><th class="fill">Behaviour</th><th>Id</th></tr></thead>
   <tbody>
-  {% for objective, behaviour, id in report.behaviors %}
-  <tr><td class="nowrap">{{ objective }}</td><td>{{ behaviour }}</td><td class="mono">{{ id }}</td></tr>
-  {% endfor %}
+  {{ rows('behaviors') }}
   </tbody>
 </table>
 </div>
@@ -59,14 +50,11 @@
 {% set caps = report.capa.CAPABILITY %}
 {{ head('Capabilities', caps.values() | map('length') | sum, 'capa\'s rules matched over the sample\'s calls, by namespace.') }}
 {% if caps %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Namespace</th><th class="fill">Capability</th></tr></thead>
   <tbody>
-  {% for namespace, rules in caps | dictsort %}
-  <tr><td class="mono nowrap">{{ namespace }}</td>
-      <td><ul class="plain">{% for r in rules %}<li>{{ r }}</li>{% endfor %}</ul></td></tr>
-  {% endfor %}
+  {{ rows('capabilities') }}
   </tbody>
 </table>
 </div>
@@ -77,19 +65,11 @@
 <section class="section">
 {{ head('Falco', report.falco.alerts | length, 'Falco\'s rules over the trace of the sample\'s processes, once per rule and process.') }}
 {% if report.falco.alerts %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Priority</th><th>Rule</th><th>Process</th><th class="num">Times</th><th class="fill">Output</th></tr></thead>
   <tbody>
-  {% for a in report.falco.alerts %}
-  <tr>
-    <td><span class="chip" data-kind="priority" data-priority="{{ a.priority | lower }}">{{ a.priority }}</span></td>
-    <td>{{ a.rule }}<div>{% for t in a.tags if t[:1] == 'T' and t[1:2].isdigit() %}<span class="chip" data-kind="attck">{{ t }}</span>{% endfor %}</div></td>
-    <td>{{ proc(pid=a.pid) }}</td>
-    <td class="num">{{ a.count }}</td>
-    <td class="mono break small">{{ a.output }}</td>
-  </tr>
-  {% endfor %}
+  {{ rows('falco') }}
   </tbody>
 </table>
 </div>
@@ -106,14 +86,11 @@
 <section class="section">
 {{ head('YARA', report.yara_hits | length, 'Rules matched on the sample, the files it dropped, and its dumps.') }}
 {% if report.yara_hits %}
-<div class="table-wrap">
+<div class="table-wrap window">
 <table class="grid">
   <thead><tr><th>Rule</th><th>Namespace</th><th>On</th><th class="fill">File</th><th>Strings</th></tr></thead>
   <tbody>
-  {% for where, name, h in report.yara_hits %}
-  <tr><td class="mono">{{ h.name }}</td><td class="mono dim">{{ h.namespace }}</td><td class="nowrap">{{ where }}</td>
-      <td class="filename">{{ name }}</td><td class="mono small dim">{{ h.strings | join(' ') }}</td></tr>
-  {% endfor %}
+  {{ rows('yara') }}
   </tbody>
 </table>
 </div>

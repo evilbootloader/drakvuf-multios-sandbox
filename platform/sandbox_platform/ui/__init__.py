@@ -774,9 +774,8 @@ def signature_view(request: Request,
     job, _, report = _report_for(job_id, identity)
     if index >= len(report.signatures):
         raise HTTPException(404, "no such signature")
-    signature = report.signatures[index]
     return _render(request, "tabs/_signature_data.html", job=job, report=report,
-                   signature=signature, index=index, marks=report.signature_marks(signature))
+                   signature=report.signatures[index], index=index)
 
 
 # --- the timeline ---------------------------------------------------------------------
@@ -901,6 +900,8 @@ def timeline_matches(request: Request,
 #: of a hostile file's header 80. An entry longer than this is alone on its
 #: page, whole: nothing of it is cut.
 PAGE_CHARS = 32 * 1024
+#: Of a list within an entry or a line, as an entry's processes or its tags
+FEW = 20
 
 
 def _drawn(value) -> int:
@@ -926,7 +927,7 @@ class _Table:
     the URL names as `key`; a LookupError where the report has no such one."""
     entries: Callable[[cape.Report, int | None], list]
     columns: int = 1
-    key: str = "of"
+    key: str | None = None
     size: int = LIST_PAGE
     chars: int = PAGE_CHARS
     drawn: Callable = _drawn
@@ -976,9 +977,74 @@ def _summary_list(name: str) -> Callable:
     return entries
 
 
+def _of_file(part: str, name: str) -> Callable:
+    """A list of the sample's own file: out of its PE or ELF headers, or of
+    what any file has (`static`)."""
+    return lambda report, _=None: getattr(getattr(report.target.file, part), name, None) or []
+
+
+def _answers(report: cape.Report, _=None) -> list:
+    answers = {a.domain: a.answers for a in report.network_map.dns_answers}
+    return [(d, answers.get(d.domain, [])) for d in report.network_map.dns_intents]
+
+
+def _flows(report: cape.Report, _=None) -> list:
+    """The sample's in the capture, then what no process is credited with."""
+    net = report.network
+    mine = [(proto, f) for proto, flows in (("TCP", net.tcp), ("UDP", net.udp)) for f in flows if f.process_id is not None]
+    return mine + [(None, row) for row in report.unattributed.rows]
+
+
+def _signature_marks(report: cape.Report, of: int) -> list:
+    return report.signature_marks(report.signatures[of])
+
+
 _TABLES: dict[str, _Table] = {
     **{name: _Table(_summary_list(name), key="seqid") for name in cape.SUMMARY_KEYS},
-    "buffers": _Table(cape.Report.buffers, 6, "seqid",
+    # Static
+    "pe_sections": _Table(_of_file("pe", "sections"), 6),
+    "dlls": _Table(_of_file("pe", "dlls"), 3, drawn=lambda entry: _drawn(entry[0])),
+    "dll": _Table(lambda report, of: _of_file("pe", "dlls")(report)[of][1].imports, key="of", size=200, tag="li"),
+    "pe_exports": _Table(_of_file("pe", "exports"), 3),
+    "versioninfo": _Table(_of_file("pe", "versioninfo"), tag="dd"),
+    "elf_sections": _Table(_of_file("elf", "section_headers"), 7),
+    "elf_segments": _Table(_of_file("elf", "program_headers"), 6),
+    "elf_imports": _Table(_of_file("elf", "imports"), 4),
+    "elf_exports": _Table(_of_file("elf", "exports"), 5),
+    "elf_notes": _Table(_of_file("elf", "notes"), 3),
+    "written": _Table(_of_file("static", "iocs"), 2),
+    "members": _Table(lambda report, _: report.target.file.static.archive.entries
+                      if report.target.file.static and report.target.file.static.archive else [], 5),
+    "strings": _Table(_of_file("static", "strings")),
+    # Dropped, Memory
+    "dropped": _Table(lambda report, _: report.dropped, 6),
+    "procdump": _Table(lambda report, _: report.procdump, 6),
+    # A process's regions, then a row for what YARA found in all of them
+    "regions": _Table(lambda report, _: [(m, r) for m in report.procmemory for r in (
+        *m.address_space, *([None] if m.yara or m.scan_error else []))], 6,
+        drawn=lambda entry: _drawn(entry[1] or entry[0].yara)),
+    # Network
+    "endpoints": _Table(lambda report, _: report.network_map.endpoint_map, 5),
+    "listeners": _Table(lambda report, _: report.network_map.listeners, 3),
+    "names": _Table(_answers, 5),
+    "requests": _Table(lambda report, _: report.network_map.http_requests, 6),
+    "unix_sockets": _Table(lambda report, _: report.network_map.unix_sockets, 3),
+    "flows": _Table(_flows, 6),
+    "services": _Table(lambda report, _: report.services, 5),
+    # Behaviour, Timeline
+    "followed": _Table(lambda report, _: report.trace_split.followed, 4),
+    "anomalies": _Table(lambda report, _: report.anomalies, 4),
+    # Signatures
+    "signatures": _Table(lambda report, _: report.signatures, 5, drawn=lambda s: _drawn(
+        [s.name, s.description, s.families[:FEW], s.categories[:FEW], s.ttps[:FEW]])),
+    "marks": _Table(_signature_marks, 3, key="of"),
+    "techniques": _Table(lambda report, _: [t for _, found in report.tactics for t in found], 4),
+    "behaviors": _Table(lambda report, _: report.behaviors, 3),
+    "capabilities": _Table(lambda report, _: sorted(report.capa.CAPABILITY.items(), key=lambda kv: kv[0].lower()), 2),
+    "falco": _Table(lambda report, _: report.falco.alerts, 5),
+    "yara": _Table(lambda report, _: report.yara_hits, 5),
+    # Summary
+    "buffers": _Table(cape.Report.buffers, 6, key="seqid",
                       drawn=lambda entry: _drawn([entry[1].api_call, entry[1].algorithm, entry[1].buffer[:80]])),
     # Each with the first page of every list it has
     "touched": _Table(_touched, size=25, chars=4 * PAGE_CHARS, tag="div",
@@ -997,9 +1063,10 @@ def list_view(request: Request,
     """The next page of one of a report's lists: a process's (`seqid`), or one
     within another entry (`of`, that entry's number)."""
     job, _, report = _report_for(job_id, identity)
-    if name not in _TABLES:
+    table = _TABLES.get(name)
+    if table is None or table.key == "of" and of is None:
         raise HTTPException(404, "no such list")
-    of = seqid if _TABLES[name].key == "seqid" else of
+    of = {"seqid": seqid, "of": of}.get(table.key)
     try:
         page = _page_of(report, name, of, offset)
     except LookupError:
@@ -1032,6 +1099,13 @@ def _hexdump(text: str, width: int = 16, limit: int = 4096) -> list[tuple[str, s
         out.append((f"{i:04x}", " ".join(f"{b:02x}" for b in chunk),
                     "".join(chr(b) if 0x20 <= b < 0x7F else "·" for b in chunk)))
     return out
+
+
+def _short(text, limit: int = 300) -> str:
+    """A text in a line that says whose something is, or points to it. The
+    process's panel, the tab it leads to or cape_results.json has all of it."""
+    text = "" if text is None else str(text)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def _size(n) -> str:
@@ -1080,12 +1154,14 @@ def _printable(text, oneline: bool = True) -> str:
 
 templates.env.filters["printable"] = _printable
 templates.env.filters["hexdump"] = _hexdump
+templates.env.filters["short"] = _short
 templates.env.filters["size"] = _size
 templates.env.filters["secs"] = _secs
 templates.env.filters["attack_url"] = _attack_url
 templates.env.globals["is_autostart"] = cape.is_autostart
 templates.env.tests["is_autostart"] = cape.is_autostart
 templates.env.globals["page_of"] = _page_of
+templates.env.globals["few"] = FEW
 templates.env.globals["summary_kinds"] = SUMMARY_KINDS
 templates.env.globals["port_name"] = lambda port: PORT_NAMES.get(port, "")
 

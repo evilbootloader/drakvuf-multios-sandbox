@@ -232,14 +232,20 @@ each process's own summary lists, which the Summary tab shows one process at
 a time (since 2026-11-12); `trace_split.sample` and `roots`;
 `info.started_ts`. §4.1a lists the keys added on 2026-11-12.
 
-**No list of it is drawn whole** (audit finding of 2026-12): the sample chooses
-how long each is. Summary has the first page of every list, the encrypted buffers
-and the processes among them, and `/ui/jobs/{id}/list/{name}` the next ones, as
-they are scrolled to. A page is 20 entries, or fewer that come to 32 KiB of HTML;
-an entry longer than that is alone on its page and whole (`_TABLES` in
-`platform/sandbox_platform/ui/__init__.py`). The bytes of a buffer come with a
-click on its row (`/buffer/{n}`). Until then each of them was in the page as a hex
-dump, 20 KiB and more for one of 4 KiB.
+**No list of it is drawn whole** (audit findings of 2026-12): the sample chooses
+how long each is. A tab has the first page of every list, and
+`/ui/jobs/{id}/list/{name}` the next ones, as they are scrolled to. A page is 20
+entries, or fewer that come to 32 KiB of HTML; an entry longer than that is alone
+on its page and whole (`_TABLES` in `platform/sandbox_platform/ui/__init__.py`).
+A list within an entry shows its first 20 and says how many more there are. The
+bytes of an encrypted buffer come with a click on its row (`/buffer/{n}`), and a
+DLL's functions with one on the DLL's. Two are not paged: Behaviour draws at most
+500 processes, 50 levels deep (`cape.MAX_DRAWN`), and says how many it does not;
+IOCs has at most 500 of a kind and 200,000 characters of HTML
+(`indicators.MAX_GROUP`), because its button copies what is on the tab. `platform/tests/test_report_size.py` holds
+every answer made from a report under 1 MiB, and IOCs under 3, with every field of
+the report filled. Until then 5,000 long symbols were 21 MB of a page, and 2,000
+encrypted buffers 60.
 
 **The calls are beside it, not in it.** `calls.jsonl.gz` holds the sample's
 calls as CAPE parsed them, one gzip member per 200 calls of one process, and
@@ -381,6 +387,7 @@ read against this table.
 | `dropped[].reason` on Windows (2026-12-24) | set when the copy is **not the file's last content**: writes the sample made while it was taken are missing (the sidecar's `Incomplete`); also a line in `incomplete` | the copy is whole |
 | `procdump[].scanned_size` | bytes scanned: the inflated dump without its zero pages (`zero_size`), which a process can map by the gigabyte for nothing. `scan_truncated` when more than 1 GiB was not zero (or 16 GiB in all); the dump is then in `incomplete` too | the dump was not compressed, or could not be inflated |
 | any list or mapping of more than 20,000 entries | cut there (`cape_plugin/shorten.py`; the platform reads no more of one): the first 8,000, the last 8,000 and the 4,000 between them least like the others (by folder, parent key, far end). Each cut list has a line in `incomplete`, with how many are missing as `count`. The signatures ran over the whole lists, and `timeline.jsonl.gz` has every event | the list is shorter |
+| `target.file.elf` (2026-12) | the names in it (symbols, sections, libraries, notes) come to 4 Mi characters together at most (`static.MAX_ELF_NAME_CHARS`), each to 4,096; `symbol_tables` ends where they are used up, `symbols_total` counts on, and `incomplete` says so | they were shorter |
 | `target.file.type`, `info.package` | **the sample's own type**, from libmagic where python-magic is installed and from `cape_plugin/filetype.py` where it is not (Dom0). Until 2026-11-12 an empty type fell back to the guest's, so a script was a 64-bit executable. `info.guest_type` still carries the guest's, which is what capa reads | — |
 | `network.tcp`, `.udp`, `.dns`, `.http`, `.hosts`, `.tls`, `.icmp` (2026-12-24) | the whole capture's, up to 50,000 of each (256 answers of one name). A full list keeps its first half, a quarter for the first entry of each far end not in it yet, and the latest. `icmp` has one entry per sender, receiver and type with its `count`, 1,000 of them and as many again of echo replies and unreachables, which `network_icmp` does not read; ICMPv6 has ICMPv4's numbers there (`type`) and its own in `icmpv6_type`. `pcap_sha256` is the file's whatever was read of it | `incomplete` names the list that was cut (`cape_plugin/pcap.py`) |
 | `incomplete[]` (2026-12-24) | `{what, why, limit, count}`: something a limit cut, stopped or left unscanned -- `what` is not whole, `why`, the `limit` reached and how many (`count`) are missing where that is known; `null` where not. Written by `cape_plugin/incomplete.py`; what the daemon cut during the run arrives through `incomplete.json` beside the staged sample and is in the manifest's `notes` too | nothing was cut that the code knows of |

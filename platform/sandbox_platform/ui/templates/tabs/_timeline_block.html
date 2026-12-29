@@ -18,7 +18,7 @@
   <label><span>Process</span>
     <select name="seqid">
       <option value="">all ({{ '{:,}'.format(tl.count) }})</option>
-      {% for p in report.processes if p.seqid is not none %}<option value="{{ p.seqid }}"{% if tl_seqid == p.seqid %} selected{% endif %}>{{ p.basename }} ({{ p.process_id }}) · {{ '{:,}'.format(tl.processes.get(p.seqid, 0)) }}</option>{% endfor %}
+      {% for p in (report.processes | rejectattr('seqid', 'none') | list)[:1000] %}<option value="{{ p.seqid }}"{% if tl_seqid == p.seqid %} selected{% endif %}>{{ p.basename | short(80) }} ({{ p.process_id }}) · {{ '{:,}'.format(tl.processes.get(p.seqid, 0)) }}</option>{% endfor %}{% if report.processes | length > 1000 %}<option disabled>{{ '{:,}'.format(report.processes | length - 1000) }} more, not listed</option>{% endif %}
     </select></label>
   <input type="hidden" name="q" value="{{ tl_q }}">
   <noscript><button type="submit">Apply</button></noscript>
