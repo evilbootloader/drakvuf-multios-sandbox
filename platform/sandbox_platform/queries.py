@@ -95,59 +95,6 @@ RETURNING id, target_os, sha256, submitted_filename, required_mib,
 """
 
 # --------------------------------------------------------------------------
-# REFUSE STALE -- what admission found, asked again of the jobs that wait.
-#
-# Before every CLAIM, and in the sweep for when no host asks. A job can wait
-# for hours, and until 2026-12-29 what had changed since was not looked at:
-# sixty one-second traces were admitted on one hour and all of them ran, up to
-# half an hour each; and a job for a display card that was withdrawn waited for
-# good, its time reserved. Each is refused with the reason admission gives.
-#
-# `no_balance`: what the owner has really used -- charged, and by the runs under
-# way so far -- has reached the balance. Not what those runs MAY take, which is
-# admission's question: time they do not use comes back.
-# `no_gpu`: no host has a card for analyses. One in use is a reason to wait.
-# `no_capacity`: hosts run this guest and none is large enough any more. Such a
-# job is the head for good, and nobody's job behind it would run.
-#
-# The condition stands in the locking SELECT, so only the refused rows are
-# locked and CLAIM's own SKIP LOCKED passes over no other. A charge that lands
-# between the two statements lets one job through.
-# --------------------------------------------------------------------------
-REFUSE_STALE = """
-WITH used AS (
-    SELECT owner, sum(extract(epoch FROM now() - started_at)) AS seconds
-      FROM jobs
-     WHERE lease_expires_at IS NOT NULL
-       AND charged_seconds IS NULL
-       AND state IN ('cloning', 'preparing', 'executing', 'collecting', 'cleaning')
-     GROUP BY owner
-), stale AS (
-    SELECT j.id, why.reason
-      FROM jobs j
-      LEFT JOIN tenants t ON t.owner = j.owner
-      LEFT JOIN used u ON u.owner = j.owner
-     CROSS JOIN LATERAL (SELECT CASE
-         WHEN coalesce(t.balance_seconds, 0) - coalesce(u.seconds, 0) <= 0 THEN 'no_balance'
-         WHEN j.use_gpu AND NOT EXISTS (SELECT 1 FROM workers WHERE gpu) THEN 'no_gpu'
-         WHEN EXISTS (SELECT 1 FROM worker_pipelines WHERE os = j.target_os)
-          AND NOT EXISTS (SELECT 1 FROM worker_pipelines JOIN workers w USING (worker_id)
-                           WHERE os = j.target_os AND j.required_mib <= w.total_mib) THEN 'no_capacity'
-         END AS reason) why
-     WHERE j.state = 'queued'
-       AND why.reason IS NOT NULL
-       FOR UPDATE OF j SKIP LOCKED
-)
-UPDATE jobs
-   SET state          = 'rejected',
-       failure_stage  = 'queued',
-       failure_reason = stale.reason
-  FROM stale
- WHERE jobs.id = stale.id
-RETURNING jobs.id, stale.reason
-"""
-
-# --------------------------------------------------------------------------
 # RESERVATION REPORT -- why CLAIM returned nothing.
 #
 # Zero rows from CLAIM is ambiguous: the queue may be empty, or the head may
@@ -268,22 +215,96 @@ RETURNING id
 """
 
 # --------------------------------------------------------------------------
-# UNRUN BYTES -- what one tenant has in the store without having run it.
+# STORED BYTES -- what one tenant has in the store, and how much of it is
+# samples without a completed run.
 #
-# started_at is the "a clone existed" test (0008). A second run stores nothing
-# of its own (sample_key, 0016). size_bytes is the declared size until
-# admission and the stored one after, which admission requires to be equal, so
-# neither a reservation nor an upload can be larger than what is counted. NULL
-# once `expire_uploads` has emptied it. Two days over the retention window:
-# the store's lifecycle scan is daily.
+# Only a completed run takes a sample out of the first number. Until
+# 2026-12-29 the claim did, and a job that failed in its first seconds -- an
+# archive without the named file -- left a gigabyte that nothing counted, for
+# the price of those seconds.
+#
+# Inside the retention window, because the objects stay that long whatever
+# became of the job; two days over it, the store's lifecycle scan is daily. A
+# second run stores no sample of its own (sample_key, 0016). size_bytes is the
+# declared size until admission and the stored one after, which admission
+# requires to be equal, so neither a reservation nor an upload can be larger
+# than what is counted; NULL once `expire_uploads` has emptied it.
+# results_bytes is what the job had upload tickets for (0004).
 # --------------------------------------------------------------------------
-UNRUN_BYTES = """
-SELECT coalesce(sum(size_bytes), 0)::bigint
+_KEPT = "(%(days)s = 0 OR created_at > now() - make_interval(days => %(days)s + 2))"
+_SAMPLE_BYTES = "CASE WHEN sample_key IS NULL THEN coalesce(size_bytes, 0) ELSE 0 END"
+
+STORED_BYTES = f"""
+SELECT coalesce(sum({_SAMPLE_BYTES}) FILTER (WHERE state <> 'completed'), 0)::bigint AS unrun,
+       coalesce(sum({_SAMPLE_BYTES} + results_bytes), 0)::bigint AS stored
   FROM jobs
  WHERE owner = %(owner)s
-   AND started_at IS NULL
-   AND sample_key IS NULL
-   AND (%(days)s = 0 OR created_at > now() - make_interval(days => %(days)s + 2))
+   AND {_KEPT}
+"""
+
+# --------------------------------------------------------------------------
+# REFUSE STALE -- what admission found, asked again of the jobs that wait.
+#
+# Before every CLAIM above, and in the sweep for when no host asks. A job can wait
+# for hours, and until 2026-12-29 what had changed since was not looked at:
+# sixty one-second traces were admitted on one hour and all of them ran, up to
+# half an hour each; and a job for a display card that was withdrawn waited for
+# good, its time reserved. Each is refused with the reason admission gives.
+#
+# `no_balance`: what the owner has really used -- charged, and by the runs under
+# way so far -- has reached the balance. Not what those runs MAY take, which is
+# admission's question: time they do not use comes back.
+# `no_gpu`: no host has a card for analyses. One in use is a reason to wait.
+# `no_capacity`: hosts run this guest and none is large enough any more. Such a
+# job is the head for good, and nobody's job behind it would run.
+# `no_storage`: the results of the owner's earlier jobs have gone over what one
+# tenant may keep in the store (`max_stored_bytes_per_tenant`); submission only
+# saw the samples of those that waited.
+#
+# The condition stands in the locking SELECT, so only the refused rows are
+# locked and CLAIM's own SKIP LOCKED passes over no other. A charge that lands
+# between the two statements lets one job through.
+# --------------------------------------------------------------------------
+REFUSE_STALE = f"""
+WITH stored AS (
+    SELECT owner, sum({_SAMPLE_BYTES} + results_bytes) AS bytes
+      FROM jobs
+     WHERE %(max_stored)s > 0
+       AND owner IN (SELECT owner FROM jobs WHERE state = 'queued')
+       AND {_KEPT}
+     GROUP BY owner
+), used AS (
+    SELECT owner, sum(extract(epoch FROM now() - started_at)) AS seconds
+      FROM jobs
+     WHERE lease_expires_at IS NOT NULL
+       AND charged_seconds IS NULL
+       AND state IN ('cloning', 'preparing', 'executing', 'collecting', 'cleaning')
+     GROUP BY owner
+), stale AS (
+    SELECT j.id, why.reason
+      FROM jobs j
+      LEFT JOIN tenants t ON t.owner = j.owner
+      LEFT JOIN used u ON u.owner = j.owner
+      LEFT JOIN stored s ON s.owner = j.owner
+     CROSS JOIN LATERAL (SELECT CASE
+         WHEN t.balance_seconds - coalesce(u.seconds, 0) <= 0 THEN 'no_balance'
+         WHEN j.use_gpu AND NOT EXISTS (SELECT 1 FROM workers WHERE gpu) THEN 'no_gpu'
+         WHEN EXISTS (SELECT 1 FROM worker_pipelines WHERE os = j.target_os)
+          AND NOT EXISTS (SELECT 1 FROM worker_pipelines JOIN workers w USING (worker_id)
+                           WHERE os = j.target_os AND j.required_mib <= w.total_mib) THEN 'no_capacity'
+         WHEN s.bytes > %(max_stored)s THEN 'no_storage'
+         END AS reason) why
+     WHERE j.state = 'queued'
+       AND why.reason IS NOT NULL
+       FOR UPDATE OF j SKIP LOCKED
+)
+UPDATE jobs
+   SET state          = 'rejected',
+       failure_stage  = 'queued',
+       failure_reason = stale.reason
+  FROM stale
+ WHERE jobs.id = stale.id
+RETURNING jobs.id, stale.reason
 """
 
 # --------------------------------------------------------------------------

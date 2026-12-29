@@ -171,6 +171,7 @@
   <br>{{ {
     'no_balance': 'It did not run: the analysis time of its account was used up by earlier jobs while it waited.',
     'no_gpu': 'It did not run: the analysis host withdrew its graphics card while it waited. Submit it again without one.',
+    'no_storage': 'It did not run: the samples and results of its account reached the storage limit while it waited.',
     'no_capacity': 'It did not run: no analysis host is large enough for it any more.',
   }.get(job.failure_reason, '') }}
   {% endif %}

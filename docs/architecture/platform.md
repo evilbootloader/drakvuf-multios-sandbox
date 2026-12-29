@@ -680,8 +680,15 @@ and are recorded because the shape of each answer matters:
   write gated on it would pass control to everyone the last write admitted.
 - **The quota exists** — 2026-09-07, migration 0008. A prepaid balance in
   `tenants`, drawn down when a job reaches a terminal state having had a
-  clone. It bounds analysis time, not storage: many small fast-failing jobs
-  still write artifacts, which is the residual DRAFT-041 watches.
+  clone. It bounds analysis time and not storage, which has limits of its own
+  (`queries.STORED_BYTES`, `routers/jobs.py::_room_for_sample`): a tenant has at
+  most `MAX_UNRUN_SAMPLE_BYTES` (20 GiB) of samples without a completed run, and
+  `MAX_STORED_BYTES_PER_TENANT` (300 GiB of the bucket's 400) of samples and
+  results in all, both inside the retention window and in declared sizes. Past
+  either a submission is a 429, and past the second what is still queued is
+  refused with `no_storage`. Until 2026-12-29 a sample stopped counting when a
+  host claimed its job, so runs that failed in seconds filled the store for
+  almost nothing, and results had a limit for a job and none for a tenant.
   A submission, and "Run again", is refused (402) when the balance does not
   cover more than the owner's unfinished jobs, each counted at the trace it
   asked for plus `RUN_OVERHEAD_SECONDS` (60), twice for a second pass

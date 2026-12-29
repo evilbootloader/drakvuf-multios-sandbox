@@ -152,6 +152,8 @@ class RejectReason(StrEnum):
     # than was reserved for them, and nothing is left (queries.REFUSE_STALE).
     # At submission the same is a 402.
     NO_BALANCE = "no_balance"
+    # The same for what they left in the store. At submission a 429.
+    NO_STORAGE = "no_storage"
 
 class Visibility(StrEnum):
     """Who may read a finished analysis besides its owner. Authority: 0007.

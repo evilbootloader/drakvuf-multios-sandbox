@@ -165,7 +165,8 @@ def claim(
 def refuse_stale(conn: psycopg.Connection) -> list[tuple[UUID, str]]:
     """Refuse queued jobs that admission would not take any more, with the
     reason. See queries.REFUSE_STALE."""
-    refused = conn.execute(queries.REFUSE_STALE).fetchall()
+    refused = conn.execute(queries.REFUSE_STALE, {
+        "days": settings.retention_days, "max_stored": settings.max_stored_bytes_per_tenant}).fetchall()
     for job_id, reason in refused:
         log.info("job %s was refused while it waited: %s", job_id, reason)
     return refused

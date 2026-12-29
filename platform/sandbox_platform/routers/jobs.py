@@ -603,23 +603,30 @@ def _time_for_run(conn, owner: str) -> None:
 
 
 def _room_for_sample(conn, owner: str, size: int) -> None:
-    """Refuse a sample when this tenant already has too much stored unrun.
+    """Refuse a sample when this tenant already has too much stored: in
+    samples without a completed run, or in all. A second run has a `size` of 0.
 
     Takes the tenant's row lock, held to the end of the caller's transaction,
     so that requests arriving together are counted one after the other.
     """
-    limit = settings.max_unrun_sample_bytes
-    if not limit:
-        return
     conn.execute("SELECT 1 FROM tenants WHERE owner = %s FOR UPDATE", (owner,))
-    held = conn.execute(queries.UNRUN_BYTES,
-                        {"owner": owner, "days": settings.retention_days}).fetchone()[0]
-    if held + size > limit:
+    unrun, stored = conn.execute(queries.STORED_BYTES,
+                                 {"owner": owner, "days": settings.retention_days}).fetchone()
+    limit = settings.max_unrun_sample_bytes
+    if limit and unrun + size > limit:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            f"samples of this account that have not run already take {held / 2**20:.0f} of"
-            f" {limit / 2**20:.0f} MiB of storage; wait for queued jobs to run. Cancelled and"
+            f"samples of this account that have not run to completion already take {unrun / 2**20:.0f} of"
+            f" {limit / 2**20:.0f} MiB of storage; wait for queued jobs to run. Failed, cancelled and"
             " refused ones count until the store expires them",
+        )
+    limit = settings.max_stored_bytes_per_tenant
+    if limit and stored + size > limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"samples and results of this account already take {stored / 2**30:.1f} of"
+            f" {limit / 2**30:.0f} GiB of storage"
+            + (f"; the store expires them after {settings.retention_days} days" if settings.retention_days else ""),
         )
 
 
@@ -1660,7 +1667,8 @@ def second_run(job_id: Annotated[UUID, Path()],
 
     409 for a job that did not complete or left no lines (there is nothing a
     second run would add), 410 when retention has taken the sample or the
-    lines, 402 with no balance left (`_time_for_run`). Admission then runs as for an upload,
+    lines, 402 with no balance left (`_time_for_run`), 429 with no storage left
+    (`_room_for_sample`). Admission then runs as for an upload,
     so the new job may come back `rejected` (no capacity, no such exit any
     more) with the reason on it. It reads the sample as an upload's does, so it
     has the same limits (`mark_uploaded`): a 429 or 503 made no job, and the
@@ -1711,6 +1719,7 @@ def _run_again(job_id: UUID, first: dict, owner: str, req: SecondRunRequest | No
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     with connection() as conn:
         _time_for_run(conn, owner)
+        _room_for_sample(conn, owner, 0)
         conn.execute(
             """
             INSERT INTO jobs (id, target_os, submitted_filename, size_bytes,

@@ -271,17 +271,29 @@ class Settings:
     max_admissions: int = _int("MAX_ADMISSIONS", 6)
     max_admissions_per_tenant: int = _int("MAX_ADMISSIONS_PER_TENANT", 2)
 
-    # What one tenant may have reserved or stored in samples that never ran,
-    # together (finding 29 of 2026-12-24). A run is paid for in analysis
-    # seconds; a sample that never runs costs its owner nothing, and the store
-    # is one bucket for everybody: one account could fill it, after which no
-    # sample and no result of anybody's was accepted. Declared sizes, like
-    # `max_job_result_bytes` below and for the same reason.
+    # What one tenant may have reserved or stored in samples without a
+    # completed run, together (finding 29 of 2026-12-24). A completed run is
+    # paid for in analysis seconds; a sample that never runs, or whose run fails
+    # at once, costs its owner next to nothing, and the store is one bucket for
+    # everybody: one account could fill it, after which no sample and no result
+    # of anybody's was accepted. Declared sizes, like `max_job_result_bytes`
+    # below and for the same reason.
     #
     # 20 GiB is twenty samples of the largest size waiting at once, and 5 % of
     # the Makefile's 400 GiB quota. 0 disables it.
     max_unrun_sample_bytes: int = _int(
         "MAX_UNRUN_SAMPLE_BYTES", 20 * 1024 * 1024 * 1024
+    )
+
+    # What one tenant may have in the store in all, samples and results, inside
+    # RETENTION_DAYS (`queries.STORED_BYTES`). Past it nothing new is taken and
+    # what is still queued is refused; what runs is finished, so an account can
+    # go over by MAX_JOB_RESULT_BYTES for each of its running jobs. 300 GiB is
+    # three quarters of the Makefile's 400 GiB quota: chosen so that no account
+    # can fill the store alone, not from what accounts use, which was not
+    # measured. 0 disables it.
+    max_stored_bytes_per_tenant: int = _int(
+        "MAX_STORED_BYTES_PER_TENANT", 300 * 1024 * 1024 * 1024
     )
 
     # What a run is charged for beside its trace, in seconds, as an estimate:
