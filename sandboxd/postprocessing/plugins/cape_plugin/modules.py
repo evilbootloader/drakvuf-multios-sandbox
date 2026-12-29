@@ -520,9 +520,11 @@ class ProcDump(_Module):
                 "compression": meta.get("Compression"),
                 "status": meta.get("Status"),
             })
-            if meta.get("Truncated"):
+            if meta.get("Truncated") or meta.get("Status") == "Truncated":
                 note(self.results, f"process dump {data.name} of {entry['process_name']} (PID {pid})",
-                     "memory past the limit for one mapping (256 MiB) or one dump (2 GiB) is not in it")
+                     # procdump2 says which limit or failure it was; one older than 2026-12-29 only that there was one
+                     str(meta.get("Reason") or "")[:300]
+                     or "memory past the limit for one mapping (256 MiB) or one dump (2 GiB) is not in it")
             if entry.get("scan_truncated"):
                 note(self.results, f"process dump {data.name} of {entry['process_name']} (PID {pid})",
                      "only its first part was scanned with YARA; zero pages are not counted",

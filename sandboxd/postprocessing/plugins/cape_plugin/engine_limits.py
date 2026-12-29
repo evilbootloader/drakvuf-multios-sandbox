@@ -201,7 +201,8 @@ class EngineLimits(_Module):
         """PID -> why there is no dump, of the sample's processes without a whole one."""
         dumped = set()
         for entry in self.results.get("procdump") or ():
-            if entry.get("status") in (None, "Success"):
+            # A Truncated one is there and was scanned; ProcDump says what it lacks
+            if entry.get("status") in (None, "Success", "Truncated"):
                 dumped.add(entry["pid"])
             elif entry["pid"] in self.own:
                 undumped.setdefault(entry["pid"], "the trace ended before it was finished")

@@ -137,6 +137,17 @@ def test_a_process_whose_dump_was_not_finished_or_not_begun(tmp_path):
     assert "before it was finished" in entry["why"] and "before its turn" in entry["why"]
 
 
+def test_a_dump_that_lacks_something_is_no_missing_dump(tmp_path):
+    (tmp_path / "procdumps").mkdir()
+    (tmp_path / "procdumps" / "procdump.0").write_bytes(b"x" * 10)
+    (tmp_path / "procdumps" / "procdump.0.metadata").write_text(json.dumps(
+        {"DataFileName": "procdump.0", "PID": 130, "ProcessName": "s", "TargetPID": 130, "TargetName": "s.exe", "Compression": "none",
+         "DumpSize": "0xa", "Status": "Truncated", "Truncated": True, "Reason": "the size limit of one dump was reached"}))
+    done = rec("procdump", 0x90, 130, TargetPID=130, TargetName="s.exe", DumpReason="FinishAnalysis", DumpSize=10, Status="Truncated")
+    [entry] = windows(tmp_path, done)["incomplete"]
+    assert entry["what"].startswith("process dump procdump.0 of") and entry["why"] == "the size limit of one dump was reached"
+
+
 def test_flooding_the_records_does_not_flood_the_report(tmp_path):
     records = [failed(0x100 + n, f"\\Users\\u\\{n}.exe", message=f"ZwCreateSection failed with status {n:#x}{'abcdefgh'[n % 8]}{n % 97}")
                for n in range(12_000)]
