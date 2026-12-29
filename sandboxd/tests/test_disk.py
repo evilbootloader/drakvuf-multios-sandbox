@@ -235,6 +235,49 @@ def test_no_job_is_claimed_without_room_for_one(tmp_path, monkeypatch, caplog):
     assert len(asked) == 2
 
 
+def _full_disk(tmp_path, monkeypatch, elsewhere: int, **env):
+    """A disk of 40 MiB on which a job needs 20, with 5 MiB in each of three kept results: a daemon and what is free."""
+    root = tmp_path / "results"
+    for n, days in ((1, 3), (2, 9), (3, 1)):
+        keep(root, n, days, mib=5)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(
+        40 * MIB, 0, 40 * MIB - elsewhere * MIB - S.disk.used(root)))
+    return a_daemon(tmp_path, SANDBOXD_MIN_FREE_MIB="20", **env), root
+
+
+def test_kept_results_do_not_stop_the_queue(tmp_path, monkeypatch, caplog):
+    """They are within their total, no job runs whose end would look at them, and none could begin."""
+    d, root = _full_disk(tmp_path, monkeypatch, elsewhere=9)
+    d._results.hold(job_id(7))
+    assert not d._results.room() and len(list(root.iterdir())) == 3, "a job runs, and its end makes room"
+    d._results.release(job_id(7))
+    assert d._results.room()
+    assert sorted(p.name for p in root.iterdir()) == [job_id(1), job_id(3)], "the oldest, and no more than it takes"
+    assert "no room for the next job" in caplog.text
+
+
+def test_kept_results_stay_when_they_would_not_be_enough_or_were_asked_for(tmp_path, monkeypatch, caplog):
+    d, root = _full_disk(tmp_path / "a", monkeypatch, elsewhere=30)
+    assert not d._results.room() and len(list(root.iterdir())) == 3
+    d, root = _full_disk(tmp_path / "b", monkeypatch, elsewhere=9, SANDBOXD_KEEP_RESULTS="1")
+    assert not d._results.room() and len(list(root.iterdir())) == 3
+    said = [r.getMessage() for r in caplog.records if "no job is taken" in r.message]
+    assert len(said) == 2 and "not enough" in said[0] and "SANDBOXD_KEEP_RESULTS is set" in said[1]
+
+
+def test_a_host_that_runs_no_job_still_removes_what_is_too_old(tmp_path, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(S.disk.time, "monotonic", lambda: now[0])
+    d = a_daemon(tmp_path)
+    table = d.start()
+    old = keep(tmp_path / "results", 1, 31)
+    d._claim_once(table)
+    assert old.exists()
+    now[0] += 3601
+    d._claim_once(table)
+    assert not old.exists()
+
+
 def sized(path: Path, gib: float) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as fh:

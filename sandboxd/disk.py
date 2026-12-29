@@ -34,6 +34,9 @@ POOL_TIMEOUT = 20.0
 POOL_METADATA_MAX = 90.0
 #: Seconds between two log lines saying that no job is taken for want of room
 SAY_EVERY = 600.0
+#: Seconds between two looks for kept results that are too old, on a host that
+#: runs no job, whose end is the other time they are looked for
+RECLAIM_EVERY = 3600.0
 
 
 @dataclass(frozen=True)
@@ -112,10 +115,15 @@ def size_of(path: Path) -> int:
 class Results:
     """The results directories of this host. One per daemon."""
 
-    def __init__(self, root: Path, limits: Limits, pool=lambda: None) -> None:
+    def __init__(self, root: Path, limits: Limits, pool=lambda: None, *, asked_for: bool = False) -> None:
+        """`asked_for`: the kept results are there because the operator set
+        SANDBOXD_KEEP_RESULTS. They go by the total and the age, which are
+        the operator's as well, and not for the room of the next job."""
         self._root = root
         self._pool = pool
         self._limits = limits
+        self._asked_for = asked_for
+        self._reclaim_due = 0.0
         # Held while a directory is removed, so that no job begins in it
         self._lock = threading.Lock()
         self._held: set[str] = set()
@@ -141,13 +149,25 @@ class Results:
         return sum(size_of(self._root / job_id / TRACE_LOG) for job_id in jobs)
 
     def room(self) -> bool:
-        """Whether there is room for one more job."""
+        """Whether there is room for one more job.
+
+        The oldest kept results go for it when no job runs, whose end would
+        make some, and when they are enough: the queue would stand still until
+        an operator came."""
+        if time.monotonic() >= self._reclaim_due:
+            self.reclaim()
         left = free(self._root) - self.outstanding()
+        why = ("SANDBOXD_KEEP_RESULTS is set, so no kept result is removed for it" if self._asked_for
+               else "A job that runs has files there too" if self._held
+               else "The kept results are not enough to make it")
+        if left < self._limits.free and not self._asked_for and not self._held:
+            self.reclaim(self._limits.free - left)
+            left = free(self._root)
         if left < self._limits.free:
             return self._no_room(
                 "%d MiB are free under %s beside what the running jobs need, and a job needs %d "
-                "(SANDBOXD_MIN_FREE_MIB). What is there: du -sh %s/*",
-                left >> 20, self._root, self._limits.free >> 20, self._root)
+                "(SANDBOXD_MIN_FREE_MIB). %s. What is there: du -sh %s/*",
+                left >> 20, self._root, self._limits.free >> 20, why, self._root)
         left = self._pool() if self._limits.pool else None
         if left is not None and left < self._limits.pool:
             return self._no_room(
@@ -161,16 +181,20 @@ class Results:
             log.error("no job is taken: " + why, *args)
         return False
 
-    def reclaim(self) -> list[str]:
+    def reclaim(self, short: int = 0) -> list[str]:
         """Remove the kept results that are too old, and then the oldest until
-        the rest are within the total: the names of what went. Never raises."""
+        the rest are within the total: the names of what went. Never raises.
+
+        `short`: bytes the next job is short of. The oldest go for those as
+        well, unless all of them together are not that much."""
+        self._reclaim_due = time.monotonic() + RECLAIM_EVERY
         try:
-            return self._reclaim()
+            return self._reclaim(short)
         except Exception:  # noqa: BLE001 - old results must not end the daemon
             log.exception("the kept results under %s could not be looked through", self._root)
             return []
 
-    def _reclaim(self) -> list[str]:
+    def _reclaim(self, short: int) -> list[str]:
         if not self._root.is_dir():
             return []
         with self._lock:
@@ -186,6 +210,8 @@ class Results:
             if path.name not in held and path.is_dir() and not path.is_symlink():
                 kept.append((path.stat().st_mtime, path.name, used(path)))
         total = sum(size for _, _, size in kept)
+        if short > total:
+            short = 0
         gone = []
         for changed, name, size in sorted(kept):
             days = (time.time() - changed) / 86400
@@ -194,6 +220,8 @@ class Results:
             elif self._limits.kept and total > self._limits.kept:
                 why = (f"the oldest of {total >> 20} MiB kept, over "
                        f"SANDBOXD_KEPT_MAX_MIB={self._limits.kept >> 20}")
+            elif short > 0:
+                why = "the oldest kept, and the disk had no room for the next job (SANDBOXD_MIN_FREE_MIB)"
             else:
                 break
             with self._lock:
@@ -206,6 +234,7 @@ class Results:
                     continue
             log.warning("removed the kept results of job %s (%d MiB): %s", name, size >> 20, why)
             total -= size
+            short -= size
             gone.append(name)
         return gone
 

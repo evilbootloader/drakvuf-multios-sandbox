@@ -266,7 +266,9 @@ MIN_FREE_POOL_MIB = 100 * 1024
 
 #: What stays on Dom0 of runs that were not uploaded whole, and of every run
 #: with KEEP_RESULTS: MiB in all and days, the oldest going first. 30 days is
-#: how long the platform keeps a job. `SANDBOXD_KEPT_MAX_MIB`, `_DAYS`.
+#: how long the platform keeps a job. `SANDBOXD_KEPT_MAX_MIB`, `_DAYS`. Without
+#: KEEP_RESULTS they also go, the oldest first, when MIN_FREE_MIB is not free
+#: for the next job and no job runs.
 KEPT_RESULTS_MAX_MIB = 40 * 1024
 KEPT_RESULTS_MAX_DAYS = 30
 
