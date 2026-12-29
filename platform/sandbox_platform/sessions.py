@@ -115,7 +115,8 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
 
       live            rotate it, return the successor
       already rotated raise `TokenReused` -- the caller revokes the chain
-      anything else   raise `UnknownRefreshToken`
+      anything else   raise `UnknownRefreshToken`, a session that began more
+                      than `SESSION_MAX_DAYS` ago among it
 
     Expiry and revocation are checked here rather than by the caller so a route
     cannot forget one of them.
@@ -129,13 +130,14 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            SELECT id, owner, replaced, revoked_at,
-                   expires_at <= now() AS expired
+            SELECT id, owner, replaced, revoked_at, signed_in_at,
+                   expires_at <= now() AS expired,
+                   signed_in_at <= now() - make_interval(days => %s) AS too_old
               FROM refresh_tokens
              WHERE token_hash = %s
                FOR UPDATE
             """,
-            (token_hash,),
+            (settings.session_max_days, token_hash),
         )
         row = cur.fetchone()
 
@@ -144,6 +146,13 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
         # which of them were ever real.
         if row is None or row["revoked_at"] is not None:
             raise UnknownRefreshToken("no live refresh token for this value")
+
+        # Before the expiry: the copy that lost comes late as often as not, and
+        # answered "expired" it left the other holder's session running.
+        if row["replaced"] is not None:
+            # The successor was already issued, so the honest client is using
+            # it. This presentation is a replay.
+            raise TokenReused(str(row["id"]))
 
         # **Checked against the database's clock, not this process's**, which
         # this comment claimed while the code compared against
@@ -158,13 +167,8 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
         # API host from either honouring a token past its expiry or retiring one
         # early. `maintenance._DEAD_TOKEN_GRACE` absorbs the same skew on the
         # deletion side.
-        if row["expired"]:
+        if row["expired"] or row["too_old"]:
             raise UnknownRefreshToken("refresh token has expired")
-
-        if row["replaced"] is not None:
-            # The successor was already issued, so the honest client is using
-            # it. This presentation is a replay.
-            raise TokenReused(str(row["id"]))
 
         token, token_hash = new_refresh_token()
         expires_at = datetime.now(UTC) + timedelta(
@@ -172,11 +176,11 @@ def rotate_refresh_token(conn, presented: str) -> tuple[str, str]:
         )
         cur.execute(
             """
-            INSERT INTO refresh_tokens (token_hash, owner, expires_at)
-            VALUES (%s, %s, %s)
+            INSERT INTO refresh_tokens (token_hash, owner, expires_at, signed_in_at)
+            VALUES (%s, %s, %s, %s)
             RETURNING id
             """,
-            (token_hash, row["owner"], expires_at),
+            (token_hash, row["owner"], expires_at, row["signed_in_at"]),
         )
         successor = cur.fetchone()["id"]
 

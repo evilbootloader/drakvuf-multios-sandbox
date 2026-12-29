@@ -452,6 +452,12 @@ class Settings:
     access_token_ttl_minutes: int = _int("ACCESS_TOKEN_TTL_MINUTES", 60)
     refresh_token_ttl_days: int = _int("REFRESH_TOKEN_TTL_DAYS", 1)
 
+    # How long after signing in a session can be renewed at all. Each renewal
+    # gives a refresh token its whole lifetime again, so without an end a copied
+    # one was good for ever. No page renews (they ask for a sign-in after the
+    # access token's hour); this is for clients of the API that do.
+    session_max_days: int = _int("SESSION_MAX_DAYS", 30)
+
     # Telegram is the out-of-band channel for both signup verification and
     # password reset (DRAFT-061 decisions 1 and 2), chosen over SMS because it
     # needs no carrier, no per-message cost, and stores a numeric user id

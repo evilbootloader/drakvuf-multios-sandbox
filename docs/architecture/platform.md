@@ -790,6 +790,10 @@ password it was asked under.** It stops working when the link changes and when
 the password does, so an older code cannot undo a reset, nor a stranger's the
 operator's `--unlink-telegram`.
 
+**A session can be renewed for 30 days** (`SESSION_MAX_DAYS`), counted from the
+sign-in and not from the last renewal. No page renews one: a browser is asked to
+sign in again after the hour of its access token.
+
 One case leaves access tokens to their hour: a refresh token presented twice
 ends its own chain and not the owner's other sessions, and which access tokens
 belong to that chain is not recorded.

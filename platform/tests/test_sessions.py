@@ -137,6 +137,27 @@ def test_an_expired_token_is_refused(conn, owner):
         sessions.rotate_refresh_token(conn, token)
 
 
+def test_a_session_cannot_be_renewed_for_ever(conn, owner):
+    """Each renewal gave a copied token its whole lifetime again (audit of 2026-12-28)."""
+    first = sessions.issue_refresh_token(conn, owner)
+    conn.execute("UPDATE refresh_tokens SET signed_in_at = now() - make_interval(days => %s) + interval '1 hour'"
+                 " WHERE token_hash = %s", (sessions.settings.session_max_days, credentials.hash_refresh_token(first)))
+    second, _ = sessions.rotate_refresh_token(conn, first)      # within the limit, and it counts from the sign-in
+    conn.execute("UPDATE refresh_tokens SET signed_in_at = signed_in_at - interval '2 hours'")
+    with pytest.raises(sessions.UnknownRefreshToken):
+        sessions.rotate_refresh_token(conn, second)
+
+
+def test_a_replay_is_one_however_late_it_comes(conn, owner):
+    """The owner's copy, presented the next morning: "expired" left the thief's successor alive."""
+    first = sessions.issue_refresh_token(conn, owner)
+    sessions.rotate_refresh_token(conn, first)
+    conn.execute("UPDATE refresh_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = %s",
+                 (credentials.hash_refresh_token(first),))
+    with pytest.raises(sessions.TokenReused):
+        sessions.rotate_refresh_token(conn, first)
+
+
 # --- revocation -------------------------------------------------------------
 
 
