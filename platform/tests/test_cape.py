@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import cape_fixture as F
 import pytest
@@ -45,6 +46,18 @@ def test_under_scope_all_the_summary_is_rebuilt_from_the_samples_activity():
     assert "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\upd" in r.summary["write_keys"]
     assert F.SAMPLE[11][4] in r.summary["executed_commands"]
     assert "C:\\Windows\\Prefetch\\GUEST-ONLY.pf" not in r.summary["write_files"]
+
+
+def test_the_rebuilt_summary_costs_what_there_is_and_not_its_square():
+    """Three processes with 15,000 files each were a billion comparisons, in one of the two places that read reports."""
+    lists = {str(seqid): {"read_files": [f"C:\\{seqid}\\{i}" for i in range(15_000)] + ["C:\\both"]} for seqid in sorted(F.SAMPLE)[:3]}
+    doc = F.document(scope_all=True)        # the guest's processes are in it, so the lists are rebuilt
+    doc["behavior"]["summary"]["by_process"] = lists
+    text = json.dumps(doc).encode()
+    before = time.process_time()
+    r = cape.parse(text).report
+    assert time.process_time() - before < 5
+    assert r.summary["read_files"] == list(dict.fromkeys(f for own in lists.values() for f in own["read_files"]))
 
 
 def test_the_tree_links_by_seqid_and_marks_the_injected_and_the_taken_over():

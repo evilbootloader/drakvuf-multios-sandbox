@@ -1231,18 +1231,24 @@ class Report:
         return out
 
     def _summary_from_sample(self) -> dict[str, list[str]]:
-        out: dict[str, list[str]] = {k: [] for k in SUMMARY_KEYS}
+        # Dicts for their order and their lookup: the sample chooses how many
+        # there are, over all of its processes, and this is one of few reads
+        # at a time (loading.py)
+        out: dict[str, dict[str, None]] = {k: {} for k in SUMMARY_KEYS}
 
         def add(key, value):
-            if value and value not in out[key]:
-                out[key].append(value)
+            if value:
+                out[key][value] = None
+
+        def lists():
+            return {key: list(values) for key, values in out.items()}
         if self.summary_by_process is not None:
             # The sample's own lists, merged: exact
-            for lists in self.summary_by_process.values():
-                for key, items in lists.items():
+            for own in self.summary_by_process.values():
+                for key, items in own.items():
                     for item in items:
                         add(key, item)
-            return out
+            return lists()
         # A report from before them: what the processes' file activities
         # and the timeline say
         for p in self.processes:
@@ -1260,7 +1266,7 @@ class Report:
                 add("executed_commands", target)
             elif e.object == "service":
                 add("started_services" if e.event == "start" else "created_services", target)
-        return out
+        return lists()
 
     # -- for the templates ----------------------------------------------------------
 
