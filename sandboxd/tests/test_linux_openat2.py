@@ -3,7 +3,7 @@
 filetracer printed the struct's ADDRESS as `flags`, and the report read O_* bits out of it: a write at a page-aligned
 address was no write, a read at another was a truncation. It prints `how_flags` from the struct since 2026-12-24
 (native check: handle_syscall over a fake guest). A record without it, an older engine's too, may have been a write.
-An x86-64 openat2 has filetracer's record alone: the syscall plugin's x64 table ends at 332.
+An x86-64 openat2 has filetracer's record alone in a trace from before 2026-12-29: the syscall plugin's x64 table ended at 332.
 """
 from __future__ import annotations
 

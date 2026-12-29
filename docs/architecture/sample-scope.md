@@ -701,6 +701,13 @@ built privately on Dom0 and run in clones, not installed — runbook 21)
 | Linux: nothing recorded a library being loaded | filetracer prints `mmap` (and i386 `mmap2`) of a file with `PROT_EXEC` |
 | Linux: an exec by a thread that is not its process's first left no procmon record: the return was matched by the number the thread came in with, and it returns under the process's | matched by the process's number; the record carries `CallerTID` |
 
+**What a call's record says, 2026-12-29** (from an audit of our own code;
+driven over a made-up guest in the container, run on no clone yet)
+
+| Defect | Fix |
+|---|---|
+| Linux: a 64-bit system call numbered past `statx` (332) — io_uring, pidfd, `clone3`, the mount API — or in no table at all, or made through the x32 ABI (bit 30 of the number), had no record | every number has one. The names go on to the end of the i386 table; a number in no table is `syscall_<number>` with `arg0` to `arg5`, the six registers as they are; an x32 call has its x86-64 name and `"ABI":"x32"`, `Type` staying `x64` (`x32` there is a 32-bit call). filetracer, fileextractor and memdump look for the x86-64 numbers alone and see no x32 call yet (`plugins/helpers/linux_x32_syscall.h` has the numbers) |
+
 ### 7.2 `cape_plugin`
 
 All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
