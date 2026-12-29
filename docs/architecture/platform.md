@@ -532,6 +532,19 @@ take, is FINDING D-2 in `platform/garage/README.md`;
 `platform/garage/conformance.py` asserts the front's half at the end of every
 `make web_sandbox`, and `platform/tests/test_object_front.py` in CI.
 
+**What one client can hold open is limited in nginx** (2026-12-29), because the
+pages, the store and Dom0's uploads share it, and the store reads an upload
+before it can check a signature: eight uploads at a time for one client and 64
+for everybody behind the front or the tunnel together (`objects.conf`), 256
+requests of any kind for one address (`automation/web-front.conf`), 429 past
+them; and no body larger than the largest thing that is stored. Dom0 comes to
+the store's own port and has 64 uploads of its own, of which it uses one for
+each job it is collecting. What is left: nginx has no limit for how long one
+upload may take, so eight clients that send slowly can keep others from
+uploading, though not from the pages or Dom0 from its work. Raising
+`MAX_SAMPLE_BYTES` or `MAX_ARTIFACT_BYTES` means raising `client_max_body_size`
+in the two files.
+
 Until 2026-10-02 the store was MinIO, whose policy for the service account
 (`platform/minio/api-policy.json`) withheld `s3:ListBucket` and `s3:DeleteObject`
 from the credential itself, and a platform compromise could do neither.

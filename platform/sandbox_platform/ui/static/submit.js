@@ -332,6 +332,8 @@
                 throw new Error(/quota/i.test(why && why[1])
                     ? "The object store is full, so nothing was stored. The " +
                       "operator has to make room; the file is not the problem."
+                    : up.status === 429
+                    ? "Too many uploads from this address are under way. Submit again when one has ended."
                     : "The object store refused the upload (" + up.status + ")" +
                       (why ? ": " + why[1].slice(0, 300) : "."));
             }

@@ -212,6 +212,74 @@ def test_only_the_bucket_goes_to_the_store(front):
     assert front.ask("GET", f"/{S3_BUCKET}x").json() == {"detail": "Not Found"}      # the API's own 404
 
 
+# --- how much of it one address can have -----------------------------------------------------------------------------
+
+@contextmanager
+def held(front, n, source, start, port=None):
+    """`n` connections from `source` that have sent `start`, part of a request, and go on being open."""
+    def one():
+        plain = socket.create_connection(("127.0.0.1", port or front.port), 10, source_address=(source, 0))
+        s = front.api.context.wrap_socket(plain, server_hostname="localhost")
+        s.sendall(start)
+        return s
+    sockets = []
+    try:
+        for _ in range(n):
+            sockets.append(one())
+        time.sleep(0.5)
+        yield sockets
+    finally:
+        for s in sockets:
+            s.close()
+
+
+def answered(s) -> int | None:
+    """The status of the answer that is there already, or None while the request is under way."""
+    s.settimeout(0.3)
+    try:
+        return int(s.recv(1000).split()[1])
+    except TimeoutError:
+        return None
+
+
+UPLOAD = (f"POST /{S3_BUCKET} HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\n"
+          "Content-Length: 100000\r\n\r\n--x\r\n").encode()
+
+
+def test_one_client_holds_a_few_uploads_open_and_nobody_elses_are_refused(front):
+    """A slow body has no end, and the store reads it before it can check a signature: some hundreds were all of nginx."""
+    with held(front, 11, "127.0.0.1", UPLOAD) as mine, held(front, 2, "127.0.0.2", UPLOAD) as others:
+        assert sorted(answered(s) or 0 for s in mine) == [0] * 8 + [429] * 3
+        assert [answered(s) for s in others] == [None] * 2
+        # A name for itself in the header gives nobody more
+        forged = UPLOAD.replace(b"\r\n\r\n", f"\r\n{HEADER}: 198.51.100.7\r\n\r\n".encode(), 1)
+        with held(front, 1, "127.0.0.1", forged) as again:
+            assert answered(again[0]) == 429
+        # Dom0 comes to the store's own port, and has none of these limits in its way
+        with held(front, 12, "127.0.0.3", UPLOAD, port=front.store) as dom0:
+            assert [answered(s) for s in dom0] == [None] * 12
+        assert front.ask("GET", "/ui/submit", follow_redirects=False).status_code < 400
+
+
+def test_one_address_has_a_limit_on_everything_it_holds_open(front):
+    start = b"POST /ui/submit HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\nx"
+    with held(front, 256, "127.0.0.2", start) as mine:
+        assert [s for s in mine[::50] if answered(s)] == []
+        with held(front, 1, "127.0.0.2", start) as more:
+            assert answered(more[0]) == 429
+        assert front.ask("GET", "/ui/submit", follow_redirects=False).status_code < 400
+
+
+@pytest.mark.parametrize("which, setting", [("port", "max_sample_bytes"), ("store", "max_artifact_bytes")])
+def test_a_body_larger_than_anything_that_is_stored_is_refused_and_the_largest_is_not(front, which, setting):
+    from sandbox_platform.config import settings
+    largest = getattr(settings, setting) + 65536        # and the form around it
+    for size, status in ((largest, None), (largest + (2 << 20), 413)):
+        start = UPLOAD.replace(b"Content-Length: 100000", f"Content-Length: {size}".encode())
+        with held(front, 1, "127.0.0.4", start, port=getattr(front, which)) as one:
+            assert answered(one[0]) == status, size
+
+
 # --- who is asking ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("believed", ["192.0.2.1", "127.0.0.1"], ids=["as deployed", "uvicorn believes loopback"])
