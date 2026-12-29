@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -523,6 +524,10 @@ class WorkerAPI:
         Verified while streaming rather than by re-reading the file: one pass,
         and no window in which the verified copy and the executed copy could
         differ.
+
+        **The bytes as they are stored** (`_stored`), which is what admission
+        hashed. It is also what bounds them: the upload policy limits the size
+        of the object, and nothing would limit what a compressed one becomes.
         """
         if not expected_sha256:
             # Fail closed. Admission writes `sha256` in the same UPDATE that
@@ -539,14 +544,11 @@ class WorkerAPI:
         dest.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
         written = 0
-        with self._store.stream("GET", url,
-                                 timeout=timeout or DEFAULT_TIMEOUT) as r:
-            r.raise_for_status()
-            with open(dest, "wb") as fh:
-                for chunk in r.iter_bytes():
-                    fh.write(chunk)
-                    digest.update(chunk)
-                    written += len(chunk)
+        with self._stored(url, timeout) as r, open(dest, "wb") as fh:
+            for chunk in r.iter_raw():
+                fh.write(chunk)
+                digest.update(chunk)
+                written += len(chunk)
 
         got = digest.hexdigest()
         if not hmac.compare_digest(got, expected_sha256.lower()):
@@ -570,15 +572,23 @@ class WorkerAPI:
         Raises on a refusal and on anything longer."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         written = 0
-        with self._store.stream("GET", url, timeout=timeout or DEFAULT_TIMEOUT) as r:
-            r.raise_for_status()
-            with open(dest, "wb") as fh:
-                for chunk in r.iter_bytes():
-                    written += len(chunk)
-                    if written > limit:
-                        raise ProtocolError(f"hints longer than {limit} bytes")
-                    fh.write(chunk)
+        with self._stored(url, timeout) as r, open(dest, "wb") as fh:
+            for chunk in r.iter_raw():
+                written += len(chunk)
+                if written > limit:
+                    raise ProtocolError(f"hints longer than {limit} bytes")
+                fh.write(chunk)
         return written
+
+    @contextmanager
+    def _stored(self, url: str, timeout: float | None):
+        """An object, to be read with `iter_raw`. Whoever uploaded it may have
+        given it a `Content-Encoding`, which the store sends back and
+        `iter_bytes` undoes: a megabyte of gzip is a gigabyte on this disk."""
+        with self._store.stream("GET", url, headers={"Accept-Encoding": "identity"},
+                                timeout=timeout or DEFAULT_TIMEOUT) as r:
+            r.raise_for_status()
+            yield r
 
     def upload_artifact(self, ticket: Ticket, name: str, path: Path) -> None:
         """POST one artifact into the store with its signed policy.

@@ -15,6 +15,7 @@ connection that drops, a 500 that clears).
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import sys
@@ -449,6 +450,25 @@ def test_an_auth_failure_is_not_retried():
 
 # --- the credential boundary ----------------------------------------------
 
+@pytest.mark.parametrize("fetch", ["sample", "hints"])
+def test_an_object_is_written_as_it_is_stored(tmp_path, fetch):
+    """The store sends back the Content-Encoding an uploader gave an object. Undone here, an upload within the platform's
+    limit was a thousand times as much on Dom0's disk before its digest was looked at."""
+    stored = gzip.compress(bytes(64 << 20))
+    asked = []
+
+    def store(request):
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(stored))
+
+    client, dest = api(ok({}), store=store), tmp_path / "got"
+    if fetch == "sample":
+        n = client.fetch_sample("https://minio/s", dest, expected_sha256=hashlib.sha256(stored).hexdigest())
+    else:
+        n = client.fetch_hints("https://minio/s", dest)
+    assert n == len(stored) and dest.read_bytes() == stored and asked == ["identity"]
+
+
 def test_the_worker_token_never_reaches_the_object_store(tmp_path):
     """A presigned URL is already authorised by the signature in its query
     string. Sending the bearer token spends a credential on a request that does
@@ -457,7 +477,7 @@ def test_the_worker_token_never_reaches_the_object_store(tmp_path):
 
     def store(request):
         seen["headers"] = dict(request.headers)
-        return httpx.Response(200, content=b"\x7fELF")
+        return httpx.Response(200, stream=httpx.ByteStream(b"\x7fELF"))
 
     client = api(ok({}), store=store)
     client.fetch_sample("https://minio/samples/x", tmp_path / "s.bin",
@@ -492,7 +512,7 @@ def test_the_sample_is_written_to_a_dom0_path(tmp_path):
     body = b"\x7fELF" + b"\x00" * 100
     dest = tmp_path / "staging" / "job-1" / "sample.bin"
 
-    n = api(ok({}), store=lambda r: httpx.Response(200, content=body)
+    n = api(ok({}), store=lambda r: httpx.Response(200, stream=httpx.ByteStream(body))
             ).fetch_sample("https://minio/x", dest,
                            expected_sha256=hashlib.sha256(body).hexdigest())
 
@@ -512,7 +532,7 @@ def test_a_sample_that_changed_after_admission_is_refused(tmp_path):
     dest = tmp_path / "staging" / "job-1" / "sample.bin"
 
     with pytest.raises(SampleMismatch, match="does not match"):
-        api(ok({}), store=lambda r: httpx.Response(200, content=body)
+        api(ok({}), store=lambda r: httpx.Response(200, stream=httpx.ByteStream(body))
             ).fetch_sample("https://minio/x", dest,
                            expected_sha256="00" * 32)
 
@@ -527,7 +547,7 @@ def test_a_refused_sample_does_not_stay_on_dom0(tmp_path):
     dest = tmp_path / "staging" / "job-1" / "sample.bin"
 
     with pytest.raises(SampleMismatch):
-        api(ok({}), store=lambda r: httpx.Response(200, content=body)
+        api(ok({}), store=lambda r: httpx.Response(200, stream=httpx.ByteStream(body))
             ).fetch_sample("https://minio/x", dest,
                            expected_sha256="00" * 32)
 
@@ -542,7 +562,7 @@ def test_a_lease_with_no_digest_is_refused_rather_than_run(tmp_path):
     dest = tmp_path / "staging" / "job-1" / "sample.bin"
 
     with pytest.raises(SampleMismatch, match="no sha256"):
-        api(ok({}), store=lambda r: httpx.Response(200, content=b"x")
+        api(ok({}), store=lambda r: httpx.Response(200, stream=httpx.ByteStream(b"x"))
             ).fetch_sample("https://minio/x", dest, expected_sha256=None)
 
     assert not dest.exists()
