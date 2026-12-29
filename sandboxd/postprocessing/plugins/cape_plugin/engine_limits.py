@@ -97,7 +97,10 @@ class EngineLimits(_Module):
 
     def run(self):
         self.counts: Dict[Tuple[str, str], list] = {}
-        self.own = self.options.own_processes       # without sandboxd's own launch
+        # Without sandboxd's own launch. And no PID 0: that is a process in the
+        # moment of its creation, before the kernel gave it its PID, with which
+        # it is there as well
+        self.own = {pid: process for pid, process in self.options.own_processes.items() if pid}
         files = {kind: _Names() for kind in WHY}
         calls, other = Counter(), Counter()
         unwatched: Dict[int, str] = {}      # PID -> why

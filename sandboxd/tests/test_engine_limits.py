@@ -137,6 +137,22 @@ def test_a_process_whose_dump_was_not_finished_or_not_begun(tmp_path):
     assert "before it was finished" in entry["why"] and "before its turn" in entry["why"]
 
 
+def test_a_process_in_its_creation_is_not_one_without_a_dump(tmp_path):
+    """Its creator's records in its address space have its name and parent, and PID 0 (Dom0 2026-12-29)."""
+    (tmp_path / "procdumps").mkdir()
+    for n, pid in enumerate((130, 131)):
+        (tmp_path / "procdumps" / f"procdump.{n}").write_bytes(b"x" * 10)
+        (tmp_path / "procdumps" / f"procdump.{n}.metadata").write_text(json.dumps(
+            {"DataFileName": f"procdump.{n}", "PID": pid, "ProcessName": "s", "TargetPID": pid, "TargetName": "s.exe",
+             "Compression": "none", "DumpSize": "0xa", "Status": "Success"}))
+    console = "\\Device\\HarddiskVolume2\\Windows\\System32\\conhost.exe"
+    early = rec("syscall", 0x20, 0, ppid=130, method="NtAllocateVirtualMemory", ProcessName=console)
+    child = created(0x21, 130, 131, "C:\\Windows\\System32\\conhost.exe", "conhost.exe 0x4")
+    done = rec("procdump", 0x90, 130, TargetPID=130, TargetName="s.exe", DumpReason="FinishAnalysis", DumpSize=10, Status="Success")
+    results = windows(tmp_path, early, child, done)
+    assert "incomplete" not in results, results["incomplete"]
+
+
 def test_a_dump_that_lacks_something_is_no_missing_dump(tmp_path):
     (tmp_path / "procdumps").mkdir()
     (tmp_path / "procdumps" / "procdump.0").write_bytes(b"x" * 10)
