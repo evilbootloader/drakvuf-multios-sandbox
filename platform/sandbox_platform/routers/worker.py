@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
@@ -30,6 +30,7 @@ from .. import manifest as manifest_schema
 from .. import objects
 from ..auth import LeasedJob, WorkerAuth, authenticated_worker
 from ..config import settings
+from ..credentials import hash_refresh_token
 from ..db import connection
 from ..enums import TERMINAL_STATES, EgressMode, JobState, MalStatus, TargetOs
 
@@ -389,8 +390,27 @@ def _checked_sample(conn, lease: dal.Lease) -> str | None:
     return None
 
 
+def _credential(authorization: Annotated[str | None, Header()] = None) -> str:
+    """The hash of the token this request came with, which `WorkerAuth` has
+    looked up already."""
+    return hash_refresh_token((authorization or "").partition(" ")[2])
+
+
+def _still_a_credential(conn, worker_id: str, token_hash: str) -> None:
+    """401 when the token was replaced while the request was open.
+
+    Called last in the transaction that gives the lease, which it then undoes.
+    KEY SHARE waits for a rotation that is being written and makes the next one
+    wait, so once `create_worker.py --rotate` has returned the old token gets no
+    job; the host's own reports about itself do not touch that lock.
+    """
+    if conn.execute("SELECT 1 FROM workers WHERE worker_id = %s AND token_hash = %s FOR KEY SHARE",
+                    (worker_id, token_hash)).fetchone() is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid worker credential")
+
+
 @router.post("/claim", response_model=LeaseResponse | ReservedResponse | IdleResponse)
-def claim(req: ClaimRequest, worker_id: WorkerAuth):
+def claim(req: ClaimRequest, worker_id: WorkerAuth, token_hash: Annotated[str, Depends(_credential)]):
     """Take the head of the queue if it fits, otherwise reserve for it.
 
     Long-polling with a server-side budget rather than returning immediately.
@@ -435,6 +455,7 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
             leased = isinstance(last, dal.Lease)
             key = _checked_sample(conn, last) if leased else None
             hints_url = _hints_url(conn, last.second_run_of) if leased else None
+            _still_a_credential(conn, worker_id, token_hash)
 
         if leased and key is None:      # that job has just been failed
             last = dal.Idle()

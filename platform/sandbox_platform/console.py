@@ -210,6 +210,14 @@ class Registry:
     def live(self) -> list[str]:
         return [j for j, s in self._sessions.items() if not s.closed]
 
+    @property
+    def presented(self) -> dict[str, str]:
+        """What the worker's end of each live session authenticated with. The
+        handshake is the only time the route looks at it, and a session lasts
+        as long as its trace (`maintenance.revoked_sessions`)."""
+        return {j: s.worker.headers.get("authorization", "")
+                for j, s in self._sessions.items() if s.worker is not None and not s.closed}
+
 
 # One per process -- which is a CONSTRAINT ON THE DEPLOYMENT, not just a note.
 #

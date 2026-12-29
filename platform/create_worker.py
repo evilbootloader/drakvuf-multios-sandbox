@@ -16,8 +16,12 @@ not to whoever can reach the port.
 database, for the reason every other bearer credential here is hashed: a dump, a
 backup or a read-only injection would otherwise hand over the worker channel.
 Losing it means running this again with `--rotate`, which is also how a
-compromised worker is cut off -- the lookup is per request, so revocation takes
-effect immediately rather than at the next restart.
+compromised worker is cut off -- the lookup is per request, and a claim that is
+waiting looks again before it gives a job, so revocation takes effect
+immediately rather than at the next restart. A console that is open ends at the
+next maintenance pass (30 s). An upload ticket already given stays good for its
+own time (S3_ARTIFACT_UPLOAD_TTL); what is written with one after the job is
+complete is not shown (`objects.recorded`).
 
 Safe to run against the deployment. It writes one row and reads nothing else.
 """

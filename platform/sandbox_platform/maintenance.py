@@ -47,6 +47,7 @@ from typing import NamedTuple
 
 from . import console, jobs, objects, queries, throttle
 from .config import settings
+from .credentials import hash_refresh_token
 from .db import connection
 from .enums import CONSOLE_STATES
 
@@ -258,6 +259,37 @@ def stale_sessions(job_ids: list[str]) -> list[str]:
     return [job_id for job_id in job_ids if job_id not in live]
 
 
+def revoked_sessions(presented: dict[str, str]) -> list[str]:
+    """Which of these jobs have a console whose worker's end came with a token
+    that is not its host's any more: `console.Registry.presented`."""
+    if not presented:
+        return []
+    ids = list(presented)
+    hashes = [hash_refresh_token(presented[i].partition(" ")[2]) for i in ids]
+    with connection() as conn:
+        good = {row[0] for row in conn.execute(
+            "SELECT s.id::text FROM unnest(%s::uuid[], %s::text[]) AS s(id, token_hash)"
+            "  JOIN jobs j ON j.id = s.id"
+            "  JOIN workers w ON w.worker_id = j.lease_owner AND w.token_hash = s.token_hash", (ids, hashes))}
+    return [i for i in ids if i not in good]
+
+
+async def _end_consoles() -> None:
+    """End the sessions nobody may hold any more.
+
+    On the event loop, where the registry's lock and its Events belong -- the
+    request handlers that would otherwise notice are sync functions running in
+    a threadpool, and setting an asyncio.Event from another thread is not safe.
+    """
+    registry = console.registry
+    for job_id in await asyncio.to_thread(stale_sessions, registry.live):
+        log.info("ending the console session for job %s: it is no longer executing", job_id)
+        await registry.end(job_id)
+    for job_id in await asyncio.to_thread(revoked_sessions, registry.presented):
+        log.warning("ending the console session for job %s: its worker's token was replaced", job_id)
+        await registry.end(job_id)
+
+
 async def _loop() -> None:
     while True:
         await asyncio.sleep(settings.maintenance_interval)
@@ -298,16 +330,8 @@ async def _loop() -> None:
         except Exception:
             log.exception("could not expire uploads that were never admitted")
 
-        # Ended here on the event loop, where the registry's lock and its
-        # Events belong -- the request handlers that would otherwise notice are
-        # sync functions running in a threadpool, and setting an asyncio.Event
-        # from another thread is not safe.
         try:
-            live = console.registry.live
-            for job_id in await asyncio.to_thread(stale_sessions, live):
-                log.info("ending the console session for job %s: it is no "
-                         "longer executing", job_id)
-                await console.registry.end(job_id)
+            await _end_consoles()
         except Exception:
             log.exception("could not reap stale console sessions")
 

@@ -582,7 +582,7 @@ Candidate must never appear inside an `EVIDENCE` block.
 | Code, either host | `git checkout <previous-sha>` in the checkout, then restart that host's service |
 | Schema | restore the `pg_dump` taken in §5.4. There are no down-migrations |
 | A DomU environment change | `api.env` is not in git — keep the previous value in the runbook step that changed it |
-| A worker credential | `create_worker.py --rotate`; the old token stops working immediately |
+| A worker credential | `create_worker.py --rotate`; the old token stops working immediately, an open console within 30 s |
 
 ---
 
