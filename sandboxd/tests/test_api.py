@@ -15,10 +15,10 @@ connection that drops, a 500 that clears).
 
 from __future__ import annotations
 
-import re
 import gzip
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 

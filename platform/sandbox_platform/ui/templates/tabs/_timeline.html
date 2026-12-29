@@ -21,7 +21,7 @@
 <p class="note danger">The full timeline of this run is recorded but cannot be shown here: {{ timeline_error }}.
   {% if 'timeline.jsonl.gz' in job.artifacts %}<a href="{{ job.artifacts['timeline.jsonl.gz'] }}" rel="noopener nofollow">Download timeline.jsonl.gz</a>.{% endif %}</p>
 {% else %}
-{{ head('Timeline', tl.count, 'This run predates the full timeline: CAPE\'s events -- files, registry, processes, libraries, services -- in order. Go to a row by its number, or search: the list moves to the next match and marks it.') }}
+{{ head('Timeline', tl.count, 'This run has no full timeline: CAPE\'s events -- files, registry, processes, libraries, services -- in order. Go to a row by its number, or search: the list moves to the next match and marks it.') }}
 {% endif %}
 {% if tl.count %}
 <p class="kinds tl-plugins">{% for name, n in tl.plugins.items() %}<span class="kind">{{ name or 'other' }}<b>{{ '{:,}'.format(n) }}</b></span>{% endfor %}</p>

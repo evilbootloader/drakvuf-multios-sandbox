@@ -91,13 +91,13 @@ def test_past_the_limit_the_answer_is_busy_and_not_that_there_is_no_report(clien
 
 def test_a_busy_timeline_index_is_not_reported_as_an_old_run(client, job, monkeypatch):
     from sandbox_platform import loading, timeline
-    assert "predates the full timeline" not in tab(client, job, "timeline").text
+    assert "has no full timeline" not in tab(client, job, "timeline").text
 
     def busy(*args):
         raise loading.Busy
     monkeypatch.setattr(timeline, "_load", busy)
     page = tab(client, job, "timeline").text
-    assert "busy reading other reports" in page and "predates the full timeline" not in page
+    assert "busy reading other reports" in page and "has no full timeline" not in page
     assert client.get(f"/ui/jobs/{job}/timeline").status_code == 503
 
 

@@ -189,7 +189,7 @@ def test_a_run_without_the_timeline_file_gets_its_events(client, conn, put_objec
     job_id = _job(conn, put_object, objects={"cape_results.json": json.dumps(F.document()).encode(),
                                              "calls_index.json": index, "calls.jsonl.gz": log})
     tab = client.get(f"/ui/jobs/{job_id}/tabs?tab=timeline").text
-    assert "predates the full timeline" in tab and len(_rows(tab)) == 5
+    assert "This run has no full timeline" in tab and len(_rows(tab)) == 5
     found = client.get(f"/ui/jobs/{job_id}/timeline/find?q=CurrentVersion&start=0")
     assert _rows(found.text)[0] == 1 and 'data-target="1"' in found.text
 
@@ -534,7 +534,7 @@ def test_a_timeline_index_too_large_is_not_an_old_run(client, job, monkeypatch):
     monkeypatch.setattr(timeline_store, "MAX_INDEX_BYTES", 100)
     _forget()
     page = client.get(f"/ui/jobs/{job}/tabs?tab=timeline")
-    assert page.status_code == 200 and "predates the full timeline" not in page.text
+    assert page.status_code == 200 and "has no full timeline" not in page.text
     assert "recorded but cannot be shown here: timeline_index.json is over the" in page.text
     assert client.get(f"/ui/jobs/{job}/timeline").status_code == 200        # CAPE's events, below that sentence
 
