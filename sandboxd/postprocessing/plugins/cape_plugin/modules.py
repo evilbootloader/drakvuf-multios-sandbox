@@ -298,6 +298,11 @@ class Dropped(_Module):
     # The sidecar's `Incomplete`: what the sample wrote while the file was
     # copied out was more than DRAKVUF holds back, or the copy ran out of time
     INCOMPLETE = "incomplete copy: writes made while it was taken are missing"
+    # Bytes read of all the files here, as large as they SAY they are. DRAKVUF
+    # copies at most this much of a trace; a file whose end the sample set far
+    # past what it wrote takes no room on the disk, and hashing one of terabytes
+    # was the whole budget of the pass, with no report at the end of it.
+    MAX_BYTES = 4 << 30
 
     def _sources(self, directory: Path) -> Iterator[dict]:
         if self.platform == TargetOs.WINDOWS:
@@ -333,9 +338,15 @@ class Dropped(_Module):
             return []
         info = self._files()
         by_hash: Dict[str, dict] = {}
+        left, unread = self.MAX_BYTES, []
         for src in self._sources(directory):
             if not self._sample_only(src["pid"], src.get("ts"), src["process_path"]):
                 continue
+            size = src["file"].stat().st_size
+            if size > left:
+                unread.append(f"{src['guest_path'] or src['file'].name} ({size} bytes)")
+                continue
+            left -= size
             entry = info.describe(src["file"])
             if src["reason"] == self.INCOMPLETE:
                 note(self.results, f"the dropped file {src['guest_path']}",
@@ -360,6 +371,10 @@ class Dropped(_Module):
                     known["name"].append(name)
             if src["pid"] not in known.get("pids", [known["pid"]]):
                 known.setdefault("pids", [known["pid"]]).append(src["pid"])
+        if unread:
+            note(self.results, f"the dropped files, among them {unread[0]}",
+                 "not hashed, scanned or listed: with them the files are larger than what is read of a job's",
+                 self.MAX_BYTES, len(unread))
         return list(by_hash.values())
 
 

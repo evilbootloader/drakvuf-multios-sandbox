@@ -280,6 +280,17 @@ that, the engine's own hash first, reads them. A Windows file over the first
 limit is cut there and its sidecar says `Incomplete`; one over the others is
 left out or not extended. Each is a `fileextractor_fail` record in the trace.
 
+**A file larger than one artifact may be is not read at all** (2026-12-29,
+`stages.MAX_ARTIFACT_BYTES`, the platform's `max_artifact_bytes`: 4 GiB less 16
+bytes). The sample sets a file's size with one call and pays nothing for it, so
+hashing every file before looking at its size held an analysis slot for hours.
+`notes` counts such files, names up to three with their sizes, and the manifest
+is `truncated`. The rest are hashed one at a time, after their upload ticket and
+inside the budget of the upload. A cancellation that comes during the upload ends
+it there, with no manifest. The report leaves out a dropped file the same way
+once the sizes of a job's dropped files pass 4 GiB together
+(`Dropped.MAX_BYTES`), and `incomplete` says so.
+
 **Reserved means a worker may not use the name for anything else**, so a
 reader can trust that `procmon.log` is procmon's output.
 

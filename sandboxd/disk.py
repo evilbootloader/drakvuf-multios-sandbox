@@ -54,7 +54,11 @@ class Limits:
 
 
 def used(directory: Path) -> int:
-    """Bytes on disk of the files under `directory`; no link is followed."""
+    """Bytes on disk of the files under `directory`; no link is followed.
+
+    Not what they say they hold: a sparse file fills nothing here. It is what
+    READS whole files that has to look at that size, and each does for itself
+    (`stages._collect`, `Dropped` in cape_plugin/modules.py, pack_dirs)."""
     total, left = 0, [directory]
     while left:
         try:

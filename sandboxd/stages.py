@@ -133,6 +133,12 @@ def _must_stay_inside(path: Path, root: Path, what: str) -> None:
 # safe; higher is that bug.
 MAX_ARTIFACTS = 1024
 
+# The platform's `config.max_artifact_bytes`, and it must not exceed it: a larger
+# file gets no upload ticket. The sample chooses how large a file it writes
+# SAYS it is, terabytes for the price of one call, so a file over this is not
+# read either (`_collect`).
+MAX_ARTIFACT_BYTES = 0xFFFFFFF0
+
 # **`ArtifactRequest.artifacts` on the platform is capped at 64 names, and that
 # cap is PER CALL rather than per job** -- routers/worker.py says so and invites
 # a second call. This module used to ask for all of them in one request, so any
@@ -723,7 +729,7 @@ class Analysis:
 
                 if not stopped:
                     self._check(beat)
-                outcome = self._collect(lease, job_dir)
+                outcome = self._collect(lease, job_dir, None if stopped else beat)
                 if stopped:
                     outcome.state = "cancelled"
 
@@ -1761,8 +1767,11 @@ class Analysis:
         if console is not None:
             console.stop()
 
-    def _collect(self, lease, job_dir: Path) -> Outcome:
-        """Upload what the run produced and build its manifest."""
+    def _collect(self, lease, job_dir: Path, beat: Heartbeat | None = None) -> Outcome:
+        """Upload what the run produced and build its manifest.
+
+        `beat`: a cancellation it brings ends this, in the middle of a file as
+        well. None for a run that is collected because it was cancelled."""
         # `ipt/` is left out ONLY when `ipt.zip` exists beside it: that is
         # compress_ipt having packed all of it. When it did not run --
         # postprocessing failed before it, or timed out -- the raw directory
@@ -1815,63 +1824,54 @@ class Analysis:
                         and p.relative_to(job_dir).parts[0] not in skipped
                         and str(p.relative_to(job_dir)) not in left_out),
                        key=order)
-        truncated = len(found) > MAX_ARTIFACTS
-        wanted = found
-        found = found[:MAX_ARTIFACTS]
+        wanted = [(str(p.relative_to(job_dir)), p.stat().st_size) for p in found]
+        too_large = [(name, size) for name, size in wanted if size > MAX_ARTIFACT_BYTES]
+        to_send = [entry for entry in wanted if entry[1] <= MAX_ARTIFACT_BYTES][:MAX_ARTIFACTS]
 
-        entries = []
-        for path in found:
-            rel = str(path.relative_to(job_dir))
-            entries.append({"name": rel, "size_bytes": path.stat().st_size,
-                            "sha256": _digest(path)})
-
+        # Hashing is in this budget, a file at a time and after its ticket:
+        # what the platform has no room for is not read.
         deadline = time.monotonic() + timing.COLLECT_BUDGET
-        if entries:
-            uploaded = []
-            # Tracked separately from `truncated`, which may ALREADY be set by
-            # the MAX_ARTIFACTS cap above -- testing that one here would break
-            # out after the first batch on any run that produced more than
-            # MAX_ARTIFACTS files, uploading 64 of them and calling the rest
-            # truncated.
-            out_of_budget = False
-            # Tickets are minted a batch at a time, immediately before that
-            # batch is sent, rather than all of them up front. Two reasons, and
-            # only the first is about the 64-name cap: minting is also what
-            # CHARGES the job's byte budget, so tickets for artifacts that a
-            # budget overrun means we never send would be charged for nothing.
-            for start in range(0, len(entries), TICKET_BATCH):
-                if out_of_budget:
+
+        def in_time() -> bool:
+            if beat is not None:
+                self._check(beat)
+            return time.monotonic() <= deadline
+
+        # The manifest must describe what was UPLOADED, not what was found:
+        # listing an artifact that never reached the store is a download link
+        # that 404s.
+        entries = []
+        # Tickets are minted a batch at a time, immediately before that
+        # batch is sent, rather than all of them up front. Two reasons, and
+        # only the first is about the 64-name cap: minting is also what
+        # CHARGES the job's byte budget, so tickets for artifacts that a
+        # budget overrun means we never send would be charged for nothing.
+        for start in range(0, len(to_send), TICKET_BATCH):
+            if not in_time():
+                break
+            batch = [{"name": name, "size_bytes": size} for name, size in to_send[start:start + TICKET_BATCH]]
+            tickets = self._tickets(lease.job_id, batch)
+            for entry in batch:
+                ticket = tickets.get(entry["name"])
+                if ticket is None:
+                    continue
+                digest = _digest(job_dir / entry["name"], in_time)
+                if digest is None:
                     break
-                batch = entries[start:start + TICKET_BATCH]
-                if time.monotonic() > deadline:
-                    # Out of budget with artifacts still to send. The manifest
-                    # must describe what was UPLOADED, not what was found:
-                    # listing an artifact that never reached the store is a
-                    # download link that 404s.
-                    out_of_budget = True
-                    break
-                tickets = self._tickets(lease.job_id, batch)
-                for entry in batch:
-                    if time.monotonic() > deadline:
-                        out_of_budget = True
-                        break
-                    ticket = tickets.get(entry["name"])
-                    if ticket is None:
-                        continue
-                    self._api.upload_artifact(ticket, entry["name"],
-                                              job_dir / entry["name"])
-                    uploaded.append(entry)
-            truncated = truncated or len(uploaded) < len(entries)
-            entries = uploaded
+                self._api.upload_artifact(ticket, entry["name"], job_dir / entry["name"])
+                entries.append({**entry, "sha256": digest})
+        truncated = len(entries) < len(wanted)
 
         # The report is among what was sent, so this is said on the job only
         sent = {e["name"] for e in entries}
-        missing = Counter(rel.parts[0] if len(rel.parts) > 1 else rel.name
-                          for rel in (p.relative_to(job_dir) for p in wanted) if str(rel) not in sent)
+        missing = Counter(name.partition("/")[0] for name, _ in wanted if name not in sent)
         upload_note = ""
         if missing:
             upload_note = (f"not complete: {missing.total()} of {len(wanted)} files not uploaded ("
                            + ", ".join(f"{name}: {n}" for name, n in missing.most_common(8)) + ")")
+        if too_large:
+            upload_note += (f"; {len(too_large)} of them larger than the {MAX_ARTIFACT_BYTES} bytes the platform takes "
+                            "as one file: " + ", ".join(f"{name[:200]!r} ({size} bytes)" for name, size in too_large[:3]))
 
         # The capability documents this run produced, each of which must also
         # be among what was UPLOADED -- the platform refuses a manifest that
@@ -2175,12 +2175,17 @@ class Analysis:
             time.sleep(min(0.5, deadline - time.monotonic()))
 
 
-def _digest(path: Path) -> str:
+def _digest(path: Path, goes_on) -> str | None:
+    """The file's sha256, or None when `goes_on()`, asked before each piece,
+    said no first."""
     h = hashlib.sha256()
     with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+        while goes_on():
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                return h.hexdigest()
             h.update(chunk)
-    return h.hexdigest()
+    return None
 
 
 def _phase_overran(phase: str, what: str, budget: float):
