@@ -24,7 +24,7 @@ advapi32.dll,ChangeServiceConfig2A,log,hService:lpvoid,dwInfoLevel:dword,lpInfo:
 advapi32.dll,ChangeServiceConfig2W,log,hService:lpvoid,dwInfoLevel:dword,lpInfo:lpvoid
 advapi32.dll,ChangeServiceConfigA,log,hService:lpvoid,dwServiceType:dword,dwStartType:dword,dwErrorControl:dword,lpBinaryPathName:lpcstr,lpLoadOrderGroup:lpcstr,lpdwTagId:lpvoid,lpDependencies:lpcstr,lpServiceStartName:lpcstr,lpPassword:lpcstr,lpDisplayName:lpcstr
 advapi32.dll,ChangeServiceConfigW,log,hService:lpvoid,dwServiceType:dword,dwStartType:dword,dwErrorControl:dword,lpBinaryPathName:lpcwstr,lpLoadOrderGroup:lpcwstr,lpdwTagId:lpvoid,lpDependencies:lpcwstr,lpServiceStartName:lpcwstr,lpPassword:lpcwstr,lpDisplayName:lpcwstr
-advapi32.dll,CheckTokenMembership,log,TokenHandle:lpvoid,SidToCheck:lpvoid,IsMember:lpvoid
+advapi32.dll,CheckTokenMembership,log,TokenHandle:lpvoid,SidToCheck:psid,IsMember:lpvoid
 advapi32.dll,ClearEventLogA,log,hEventLog:lpvoid,lpBackupFileName:lpcstr
 advapi32.dll,ClearEventLogW,log,hEventLog:lpvoid,lpBackupFileName:lpcwstr
 advapi32.dll,ControlService,log,hService:lpvoid,dwControl:dword,lpServiceStatus:lpvoid
@@ -431,10 +431,10 @@ kernel32.dll,MoveFileW,log,lpExistingFileName:lpcwstr,lpNewFileName:lpcwstr
 kernel32.dll,MoveFileWithProgressA,log,lpExistingFileName:lpcstr,lpNewFileName:lpcstr,lpProgressRoutine:lpvoid,lpData:lpvoid,dwFlags:dword
 kernel32.dll,OpenMutexA,log,dwDesiredAccess:dword,bInheritHandle:dword,lpName:lpcstr
 kernel32.dll,OpenMutexW,log,dwDesiredAccess:dword,bInheritHandle:dword,lpName:lpcwstr
-kernel32.dll,Process32First,log,hSnapshot:lpvoid,lppe:lpvoid
-kernel32.dll,Process32FirstW,log,hSnapshot:lpvoid,lppe:lpvoid
-kernel32.dll,Process32Next,log,hSnapshot:lpvoid,lppe:lpvoid
-kernel32.dll,Process32NextW,log,hSnapshot:lpvoid,lppe:lpvoid
+kernel32.dll,Process32First,log,hSnapshot:lpvoid,lppe:pprocessentry32
+kernel32.dll,Process32FirstW,log,hSnapshot:lpvoid,lppe:pprocessentry32w
+kernel32.dll,Process32Next,log,hSnapshot:lpvoid,lppe:pprocessentry32
+kernel32.dll,Process32NextW,log,hSnapshot:lpvoid,lppe:pprocessentry32w
 kernel32.dll,QueryDosDeviceA,log,lpDeviceName:lpcstr,lpTargetPath:lpvoid,ucchMax:dword
 kernel32.dll,QueryDosDeviceW,log,lpDeviceName:lpcwstr,lpTargetPath:lpvoid,ucchMax:dword
 kernel32.dll,QueryInformationJobObject,log,hJob:lpvoid,JobObjectInformationClass:dword,lpJobObjectInformation:lpvoid,cbJobObjectInformationLength:dword,lpReturnLength:lpvoid
@@ -971,7 +971,7 @@ ucrtbase.dll,strcmp,log,_Str1:lpcstr,_Str2:lpcstr
 ucrtbase.dll,strstr,log,_Str:lpcstr,_SubStr:lpcstr
 ucrtbase.dll,wcscmp,log,_String1:lpcwstr,_String2:lpcwstr
 ucrtbase.dll,wcsstr,log,_Str:lpcwstr,_SubStr:lpcwstr
-urlmon.dll,ObtainUserAgentString,log,dwOption:dword,pszUAOut:lpvoid,cbSize:pulong
+urlmon.dll,ObtainUserAgentString,log,dwOption:dword,pcszUAOut:olpstr,cbSize:pulong
 urlmon.dll,URLDownloadToCacheFileA,log,lpUnkcaller:lpvoid,szURL:lpcstr,szFileName:lpvoid,cchFileName:dword,dwReserved:dword,pBSC:lpvoid
 urlmon.dll,URLDownloadToCacheFileW,log,lpUnkcaller:lpvoid,szURL:lpcwstr,szFileName:lpvoid,cchFileName:dword,dwReserved:dword,pBSC:lpvoid
 urlmon.dll,URLDownloadToFileA,log,pCaller:lpvoid,szURL:lpcstr,szFileName:lpcstr,dwReserved:dword,lpfnCB:lpvoid
@@ -1015,7 +1015,7 @@ user32.dll,FindWindowExW,log,hWndParent:lpvoid,hWndChildAfter:lpvoid,lpszClass:l
 user32.dll,FindWindowW,log,lpClassName:lpcwstr,lpWindowName:lpcwstr
 user32.dll,GetAsyncKeyState,log,vKey:dword
 user32.dll,GetClipboardData,log,uFormat:dword
-user32.dll,GetCursorPos,log,lpPoint:lpvoid
+user32.dll,GetCursorPos,log,lpPoint:ppoint
 user32.dll,GetDC,log,hWnd:lpvoid
 user32.dll,GetDCEx,log,hWnd:lpvoid,hrgnClip:lpvoid,flags:dword
 user32.dll,GetDesktopWindow,log
@@ -1357,7 +1357,7 @@ wininet.dll,HttpEndRequestA,log,hRequest:hinternet,lpBuffersOut:lpinternet_buffe
 wininet.dll,HttpEndRequestW,log,hRequest:hinternet,lpBuffersOut:lpinternet_buffersw,dwFlags:dword,dwContext:dword_ptr
 wininet.dll,InternetConfirmZoneCrossingA,log,hWnd:hwnd,szUrlPrev:lptstr,szUrlNew:lptstr,bPost:bool
 wininet.dll,InternetConfirmZoneCrossingW,log,hWnd:hwnd,szUrlPrev:lptstr,szUrlNew:lptstr,bPost:bool
-wininet.dll,InternetSetOptionA,log,hInternet:hinternet,dwOption:dword,lpBuffer:lpvoid,dwBufferLength:dword
+wininet.dll,InternetSetOptionA,log,hInternet:hinternet,dwOption:dword,lpBuffer:pulong,dwBufferLength:dword
 wintrust.dll,HTTPSCertificateTrust,log,pProvData:pvoid
 wintrust.dll,HTTPSFinalProv,log,pProvData:pvoid
 wkscli.dll,NetGetJoinInformation,log,lpServer:lpcwstr,lpNameBuffer:lpwstr,BufferType:dword

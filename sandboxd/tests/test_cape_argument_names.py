@@ -99,7 +99,7 @@ NO_SUCH_ARGUMENT = {
     # capemon's own spelling of what apimon resolves as `Key`, by hand in the table
     ("RegQueryValueEx", "key"),
     # A text apimon prints the address of: an address must not get its name
-    ("ObtainUserAgentString", "UserAgent"), ("HttpQueryInfo", "Buffer"),
+    ("HttpQueryInfo", "Buffer"),
     ("CryptProtectMemory", "Buffer"), ("CryptUnprotectMemory", "Buffer"),
 }
 
