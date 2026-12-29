@@ -597,10 +597,14 @@ class WorkerAPI:
         so any field after it is not seen and the upload is rejected for a
         missing policy. httpx emits `data=` before `files=`, which is the
         ordering that matters -- the same constraint `submit.py` documents.
+
+        **The file part's name is `${filename}`**, not the artifact's: the store puts
+        it where the key has that text, and a sample can call a file so. Any other
+        name would change the key, which the policy then refuses.
         """
         with open(path, "rb") as fh:
             r = self._store.post(ticket.url, data=ticket.fields,
-                                 files={"file": (name, fh)})
+                                 files={"file": ("${filename}", fh)})
         r.raise_for_status()
 
     # -- transport ----------------------------------------------------------

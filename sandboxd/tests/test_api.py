@@ -15,6 +15,7 @@ connection that drops, a 500 that clears).
 
 from __future__ import annotations
 
+import re
 import gzip
 import hashlib
 import os
@@ -589,6 +590,25 @@ def test_an_artifact_upload_sends_the_policy_before_the_file(tmp_path):
     body = seen["body"]
     assert body.index(b"policy") < body.index(b"events")
     assert body.index(b"x-amz-signature") < body.index(b"events")
+
+
+def test_an_artifact_keeps_its_key_whatever_a_sample_called_it(tmp_path):
+    """The store puts the file part's name where the key says `${filename}`."""
+    stored = []
+
+    def store(request):
+        parts = [p.partition(b"\r\n\r\n") for p in request.content.split(b"\r\n--")]
+        key = next(body for head, _, body in parts if b'name="key"' in head)
+        sent = next(re.search(rb'filename="([^"]*)"', head)[1] for head, _, _ in parts if b"filename=" in head)
+        stored.append(key.replace(b"${filename}", sent).decode())
+        return httpx.Response(204)
+
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    for name in ("trace.log", "extracted/${filename}", "extracted/a${filename}b"):
+        ticket = Ticket(url="https://store/analysis", expires_in=900, fields={"key": f"results/1/{name}", "policy": "abc"})
+        api(ok({}), store=store).upload_artifact(ticket, name, path)
+    assert stored == ["results/1/trace.log", "results/1/extracted/${filename}", "results/1/extracted/a${filename}b"]
 
 
 # --- reconcile -------------------------------------------------------------
