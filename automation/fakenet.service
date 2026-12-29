@@ -126,6 +126,26 @@ RestrictSUIDSGID=yes
 Restart=on-failure
 RestartSec=5s
 
+# --------------------------------------------------------------------- limits
+#
+# One process for the clones of all jobs, on the host that runs them, and the
+# drakvuf-tor@ units had a limit while this one had none. These are the second
+# line: a FakeNet that is ended here is gone for every job for some 5 s, and
+# five times in two minutes for good (StartLimitBurst=). What a sample can make
+# it hold is bounded in FakeNet itself, change 9 of the patch. By that, three
+# clones that open all they may (RESPONDER_PARALLEL_CONNS, 128) come to about
+# 1200 threads and, at some 0.1 MiB each, 64 KiB waiting and 64 KiB of a body
+# for a connection, to 200 MiB (reckoned, not measured on Dom0). Its
+# listeners alone take 30 MiB idle.
+#
+# No swap, for the reason in drakvuf-tor@.service. The one core is what Python
+# uses anyway; more than that is only the making of TLS keys, one for each
+# server name a sample thinks up.
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=2048
+CPUQuota=100%
+
 # ------------------------------------------------------------------ KillSignal
 #
 # SIGINT, not systemd's default SIGTERM. FakeNet's `main()` implements exactly

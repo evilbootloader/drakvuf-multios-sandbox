@@ -559,12 +559,10 @@ MAX_PARALLEL_CONNS = "50"
 #: that its tor is its own, with a memory limit (automation/drakvuf-tor@.service).
 #:
 #: The bytes are those a clone SENDS, all its connections together, and are the
-#: limit of the forwarding modes (MAX_EGRESS_RATE). A sample does not meet it in
-#: ordinary use: FakeNet's proxy moves one connection's data on in pieces of 1 KiB
-#: with a wait of up to 1 ms for each, and tor is slower than that. Whatever is
-#: dropped is sent again by TCP, so an upload takes longer and is complete. What it
-#: bounds is how fast a sample can fill FakeNet's memory, and what it pushes out
-#: through tor over the operator's uplink.
+#: limit of the forwarding modes (MAX_EGRESS_RATE). Only a large upload meets it:
+#: FakeNet's proxy takes about 5 MB/s from one connection (2026-12-29, 1 MB/s before
+#: change 9 of automation/fakenet-divert-no.patch), and tor is slower. Whatever is
+#: dropped is sent again by TCP, so such an upload takes longer and is complete.
 RESPONDER_RATE = MAX_EGRESS_RATE
 RESPONDER_RATE_BURST = MAX_EGRESS_RATE_BURST
 RESPONDER_NEW_CONNS_PER_SEC = "50/sec"

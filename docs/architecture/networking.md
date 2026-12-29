@@ -681,6 +681,14 @@ gives each session its own accounts, accepts uploads and directories and keeps
 none, and the unit has the root read-only and empties it when it starts. Restarting
 FakeNet after a job, as `tor`'s processes are, is no way out: other jobs use it.
 
+**And no job can use it up** (2026-12-29). What a client sent was held in memory
+without a limit, every UDP datagram without an answer and every connection of a
+destroyed clone kept a thread and a descriptor for good, and HTTP served one client
+at a time. Change 9 of the patch bounds each of them, with the figures; the unit's
+`MemoryMax=`, `TasksMax=` and `CPUQuota=` stand behind it, because reaching one of
+those ends the responder of every job. What the log no longer has of a long upload
+is in the capture.
+
 **HTTPS is refused by the sample, and that is disclosed rather than fixed.**
 The proxy terminates TLS with a certificate minted from an ephemeral CA, so a
 client that validates — most samples — answers with

@@ -599,6 +599,10 @@ sandboxd:
 	test "$$(grep -c "except ssl.SSLError" "$$SP/fakenet/listeners/ProxyListener.py")" -eq 1; \
 	test "$$(grep -c "NoActiveMode, " "$$SP/fakenet/listeners/FTPListener.py")" -eq 2; \
 	test "$$(grep -c "NoActiveMode, OwnAccounts, \|NothingKept[)]:" "$$SP/fakenet/listeners/FTPListener.py")" -eq 3; \
+	test "$$(grep -c "client_has_data\|Queue.QUEUED\|def process_request" "$$SP/fakenet/listeners/ProxyListener.py")" -eq 5; \
+	test "$$(grep -c "self.read_body\|ThreadingMixIn, http" "$$SP/fakenet/listeners/HTTPListener.py")" -eq 2; \
+	test "$$(grep -c "self.read_mail" "$$SP/fakenet/listeners/SMTPListener.py")" -eq 1; \
+	test "$$(grep -c "self.dumped < DUMPED" "$$SP/fakenet/listeners/RawListener.py")" -eq 1; \
 	install -m 0644 $(REPO_ROOT)/automation/fakenet.service /etc/systemd/system/; \
 	install -m 0644 $(REPO_ROOT)/automation/drakvuf-egress.target /etc/systemd/system/; \
 	systemctl daemon-reload; \

@@ -2,7 +2,7 @@ Make FakeNet-NG v3.5 survive `DivertTraffic: No`, and stop a sample choosing a
 filename on Dom0.  DRAFT-057 Phase 3.
 
 Pinned to upstream tag v3.5, read 2026-09-01; change 6 read 2026-09-04,
-changes 7 and 8 on 2026-12-29.
+changes 7 to 9 on 2026-12-29.
 `make sandboxd` applies it on Dom0, to a freshly reinstalled FakeNet, and
 checks each change landed.  By hand: `docs/runbooks/13-verify-egress-modes.md`,
 step 6.
@@ -16,14 +16,15 @@ analysis VLAN at once, including the clones submitted as `offline`.  Per-job
 egress selection is the whole of DRAFT-057 and it cannot survive a process that
 redirects everything.  The ini's header carries the long version.
 
-Eight changes, across ten hunks.  Changes 1-3 are that unrun path.  Changes 4
+Nine changes.  Changes 1-3 are that unrun path.  Changes 4
 and 5 are independent of it and of each other, and are here because they land
 in the same file: 4 is about log noise rather than correctness, and 5 is a
 plain upstream bug that makes HTTPS through the proxy impossible.  Changes 6
-to 8 are independent of all of them and are the SECURITY fixes: without 6 a
+to 9 are independent of all of them and are the SECURITY fixes: without 6 a
 sample names a file on the hypervisor, without 7 it names a port on the
-hypervisor's loopback, without 8 it leaves something for the next sample.  They
-are described last, under their own headings.
+hypervisor's loopback, without 8 it leaves something for the next sample, without
+9 it uses up what the other jobs need.  They are described last, under their own
+headings.
 
 Upstream does not appear to run the `DivertTraffic: No` path.  With diversion
 disabled, `Fakenet.start()` leaves `self.diverter` at `None` (fakenet.py:49,
@@ -192,6 +193,35 @@ longer finds the directory it made, and CWD into it stays where it was, with the
 250 it had before.  The other ways to change the root (STOU, SITE CHMOD, MFMT)
 end at the unit, for which the root is read-only.
 
+CHANGE 9: ONE SAMPLE COULD USE UP THE FAKENET THAT ALL JOBS SHARE
+=================================================================
+
+What a client sent was held without a limit, or for ever.  Measured 2026-12-29
+with v3.5's own listeners on loopback, before and after:
+
+  * The proxy read from the client as fast as it sent and handed on 1 KiB per
+    millisecond, the rest waited in memory: 126 MiB in 8 s from one connection.
+    Now at most QUEUED pieces wait, then the client does, and everything that
+    waits is handed on at once.  A POST of 10 MiB had no answer after 13 s, one
+    of 100 MiB has it after 20 s.
+  * HTTP and SMTP kept the whole body.  They read it to the end still, and keep
+    its first 64 KiB, which only the log uses.  The raw listener writes a line
+    into the log for every 16 bytes, which held up a client that sends much; it
+    stops after 64 KiB of a connection.  The capture has all of it.
+  * Every UDP datagram kept a thread and a socket until its answer came, and the
+    raw listener answers none: 300 datagrams, 300 threads, for ever.  FakeNet has
+    1024 descriptors.  Now they end after 5 s, and a client that has 64 of them
+    open gets no further one served until then.
+  * A clone is destroyed with its connections open, and each stayed here for ever
+    in the same way.  The kernel now asks an idle client whether it is there,
+    after 60 s, and closes when three questions get no answer.
+  * HTTP served one client at a time: a request that one sample did not finish
+    kept the pages of every other job waiting, 10 s for each.  Now a thread each.
+
+The queue in the other direction has no limit: it holds what FakeNet itself
+answers, a file of its own at most, and a limit there would leave the thread
+waiting for a client that has gone.
+
 WHAT IT COSTS
 =============
 
@@ -227,7 +257,7 @@ From the repository root, against the venv FakeNet is installed into:
 
     patch -p1 --forward -d "$SP" < automation/fakenet-divert-no.patch
 
-Expect FIVE files patched and no rejects.  Then VERIFY, because the failure
+Expect EIGHT files patched and no rejects.  Then VERIFY, because the failure
 mode above is silent:
 
     grep -c "conn.setblocking(0)"   "$SP/fakenet/listeners/ProxyListener.py"   # 1
@@ -238,20 +268,26 @@ mode above is silent:
     grep -c "NoActiveMode, " "$SP/fakenet/listeners/FTPListener.py"           # 2
     grep -c "NoActiveMode, OwnAccounts, \|(NothingKept):" \
         "$SP/fakenet/listeners/FTPListener.py"                                 # 3
+    grep -c "client_has_data\|Queue.QUEUED\|def process_request" \
+        "$SP/fakenet/listeners/ProxyListener.py"                               # 5
+    grep -c "self.read_body\|ThreadingMixIn, http" \
+        "$SP/fakenet/listeners/HTTPListener.py"                                # 2
+    grep -c "self.read_mail" "$SP/fakenet/listeners/SMTPListener.py"         # 1
+    grep -c "self.dumped < DUMPED" "$SP/fakenet/listeners/RawListener.py"      # 1
 
 Any zero means that change is missing.  Do the same after any `pip install`,
 upgrade or reinstall, and re-check this patch against upstream before moving
 off v3.5 -- change (3) is in a class upstream added recently and is the most
-likely of the eight to be fixed or restructured there.
+likely of the nine to be fixed or restructured there.
 
-**The last three greps are the ones not to skip.**  The other three fail loudly:
+**All but the first three greps are the ones not to skip.**  Those fail loudly:
 an unpatched FakeNet dies at startup, or answers nothing, or drops HTTPS.
-Changes 6 to 8 fail silently and in the sample's favour -- everything works,
+Changes 6 to 9 fail silently and in the sample's favour -- everything works,
 and a servername is a path again, or a PORT a connection, or a job reads what
-the last one left.
+the last one left, or stops the next one's FakeNet.
 
-**`ssl_utils/__init__.py` is CRLF upstream**, alone among the five, so change
-6's hunk carries CRLF and this file has mixed line endings on purpose.  Do not
+**`ssl_utils/__init__.py` and `SMTPListener.py` are CRLF upstream**, so their
+hunks carry CRLF and this file has mixed line endings on purpose.  Do not
 "normalise" it: strip the CRs and the hunk stops matching its own context.
 
 diff -u -r a/fakenet/diverters/diverterbase.py b/fakenet/diverters/diverterbase.py
@@ -390,10 +426,154 @@ diff -u -r a/fakenet/listeners/FTPListener.py b/fakenet/listeners/FTPListener.py
  
      def open(self, filename, mode):
  
+diff -u -r a/fakenet/listeners/HTTPListener.py b/fakenet/listeners/HTTPListener.py
+--- a/fakenet/listeners/HTTPListener.py
++++ b/fakenet/listeners/HTTPListener.py
+@@ -37,6 +37,9 @@
+ 
+ INDENT = '  '
+ 
++# Of a request's body, for the log and the custom responses
++BODY_KEPT = 64 * 1024
++
+ 
+ def qualify_file_path(filename, fallbackdir):
+     path = filename
+@@ -265,7 +268,10 @@
+         self.server.diverterListenerCallbacks = diverterListenerCallbacks
+ 
+ 
+-class ThreadedHTTPServer(http.server.HTTPServer):
++# With the mixin, unlike upstream: one client that did not finish its request
++# kept every other one waiting.
++class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
++    daemon_threads = True
+ 
+     def handle_error(self, request, client_address):
+         exctype, value = sys.exc_info()[:2]
+@@ -333,11 +339,23 @@
+ 
+             self.wfile.write(response)
+ 
++    def read_body(self, length):
++        # All of it, since the client waits for that, but only the start is
++        # kept. A negative length would read until the client closes.
++        kept = b''
++        while length > 0:
++            piece = self.rfile.read(min(length, BODY_KEPT))
++            if not piece:
++                break
++            length -= len(piece)
++            kept = kept or piece
++        return kept
++
+     def do_POST(self):
+         post_body = b''
+ 
+         content_len = int(self.headers.get('content-length', 0))
+-        post_body = self.rfile.read(content_len)
++        post_body = self.read_body(content_len)
+ 
+         # Log request
+         self.server.logger.info(INDENT + self.requestline)
 diff -u -r a/fakenet/listeners/ProxyListener.py b/fakenet/listeners/ProxyListener.py
 --- a/fakenet/listeners/ProxyListener.py
 +++ b/fakenet/listeners/ProxyListener.py
-@@ -167,7 +167,12 @@
+@@ -18,6 +18,11 @@
+ import traceback
+ 
+ BUF_SZ = 1024
++# What one client can make this process hold: pieces of BUF_SZ read from it
++# that its listener has not taken yet, and datagrams that wait for an answer.
++QUEUED = 64
++UDP_WAITING = 64
++UDP_ANSWER_SECONDS = 5
+ 
+ 
+ class ProxyListener(object):
+@@ -142,7 +147,7 @@
+             while True:
+                 readable, writable, exceptional = select.select([self.sock],
+                         [], [], .001)
+-                if not self.remote_q.empty():
++                for _ in range(self.remote_q.qsize()):
+                     data = self.remote_q.get()
+                     self.sock.send(data)
+                 if readable:
+@@ -158,16 +163,85 @@
+ class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+     daemon_threads = True
+ 
++    # A clone is destroyed with its connections open. Nothing is ever sent on
++    # them, so nothing here noticed: each kept its thread and its descriptors,
++    # of which there are 1024. The kernel asks an idle peer whether it is there.
++    def get_request(self):
++        sock, addr = super(ThreadedTCPServer, self).get_request()
++        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
++        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
++        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
++        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
++        return sock, addr
++
+ class ThreadedUDPServer(socketserver.ThreadingMixIn, socketserver.UDPServer):
+     daemon_threads = True
+ 
++    # A thread and a socket for each datagram until it is answered, and the raw
++    # listener never answers. A client that has UDP_WAITING of them gets no
++    # more until one is done; its further datagrams are lost, as UDP's are.
++    def __init__(self, *args, **kwargs):
++        self.waiting = {}
++        self.waiting_lock = threading.Lock()
++        super(ThreadedUDPServer, self).__init__(*args, **kwargs)
++
++    def process_request(self, request, client_address):
++        with self.waiting_lock:
++            count = self.waiting.get(client_address[0], 0)
++            if count >= UDP_WAITING:
++                return
++            self.waiting[client_address[0]] = count + 1
++        try:
++            super(ThreadedUDPServer, self).process_request(request, client_address)
++        except Exception:
++            self.answered(client_address)
++            raise
++
++    def process_request_thread(self, request, client_address):
++        try:
++            super(ThreadedUDPServer, self).process_request_thread(request, client_address)
++        finally:
++            self.answered(client_address)
++
++    def answered(self, client_address):
++        with self.waiting_lock:
++            self.waiting[client_address[0]] -= 1
++            if not self.waiting[client_address[0]]:
++                del self.waiting[client_address[0]]
++
++def client_has_data(conn, remote_q, listener_sock):
++    # Whether to read from the client now. Not while its listener is behind:
++    # what it sends then waits in its own TCP window. When the listener is
++    # gone, the client is read as before and what it sends is thrown away.
++    if not listener_sock.is_alive():
++        while not remote_q.empty():
++            remote_q.get()
++    elif remote_q.full():
++        time.sleep(.001)
++        return False
++    readable, _, _ = select.select([conn], [], [], .001)
++    # select() polls the RAW descriptor, which says nothing about bytes already
++    # decrypted into the SSL object's own buffer. The recv() of the handler
++    # takes at most BUF_SZ, so a TLS request larger than that would strand its
++    # remainder and reach the listener truncated.
++    #
++    # Reasoned from the source rather than observed -- unlike the detach in the
++    # handler -- but deterministic for any TLS request over BUF_SZ bytes, and
++    # silent when it happens.
++    return bool(readable or (isinstance(conn, ssl.SSLSocket) and conn.pending()))
++
+ def get_top_listener(config, data, listeners, diverter, orig_src_ip,
+         orig_src_port, proto):
+     
  
      top_listener = None
      top_confidence = 0
@@ -407,7 +587,16 @@ diff -u -r a/fakenet/listeners/ProxyListener.py b/fakenet/listeners/ProxyListene
  
      for listener in listeners:
    
-@@ -214,8 +219,30 @@
+@@ -190,7 +264,7 @@
+         # queue for data received from the listener
+         listener_q = queue.Queue()
+         # queue for data received from remote
+-        remote_q = queue.Queue()
++        remote_q = queue.Queue(QUEUED)
+         data = None
+ 
+         try:
+@@ -214,8 +288,30 @@
              if ssl_detector.looks_like_ssl(data):
                  is_ssl_encrypted = 'Yes'
                  self.server.logger.debug('SSL detected')
@@ -440,7 +629,7 @@ diff -u -r a/fakenet/listeners/ProxyListener.py b/fakenet/listeners/ProxyListene
  
              else:
                  ssl_remote_sock = None
-@@ -242,18 +269,40 @@
+@@ -242,18 +338,29 @@
  
                  listener_sock.daemon = True
                  listener_sock.start()
@@ -468,23 +657,111 @@ diff -u -r a/fakenet/listeners/ProxyListener.py b/fakenet/listeners/ProxyListene
                      remote_q.put(data)
                  
                  while True:
-                     readable, writable, exceptional = select.select(
+-                    readable, writable, exceptional = select.select(
 -                            [remote_sock], [], [], .001)
 -                    if readable:
-+                            [conn], [], [], .001)
-+                    # select() polls the RAW descriptor, which says nothing
-+                    # about bytes already decrypted into the SSL object's own
-+                    # buffer. The recv() above takes at most BUF_SZ, so a TLS
-+                    # request larger than that would strand its remainder and
-+                    # reach the listener truncated.
-+                    #
-+                    # Reasoned from the source rather than observed -- unlike
-+                    # the detach above -- but deterministic for any TLS request
-+                    # over BUF_SZ bytes, and silent when it happens.
-+                    if readable or (ssl_remote_sock and ssl_remote_sock.pending()):
++                    if client_has_data(conn, remote_q, listener_sock):
                          try:
                              if ssl_remote_sock:
                                  data = ssl_remote_sock.recv(BUF_SZ)
+@@ -312,7 +419,12 @@
+                             orig_src_port, new_sport, 'No')
+ 
+                 sock.sendto(data, (self.server.local_ip, int(top_listener.port)))
+-                reply = sock.recv(BUF_SZ)
++                sock.settimeout(UDP_ANSWER_SECONDS)
++                try:
++                    reply = sock.recv(BUF_SZ)
++                except OSError:
++                    sock.close()
++                    return
+                 self.server.logger.debug('Received %d bytes.', len(data))
+                 sock.close()
+                 remote_sock.sendto(reply, (orig_src_ip, int(orig_src_port)))
+diff -u -r a/fakenet/listeners/RawListener.py b/fakenet/listeners/RawListener.py
+--- a/fakenet/listeners/RawListener.py
++++ b/fakenet/listeners/RawListener.py
+@@ -209,10 +209,15 @@
+     def acceptDiverterListenerCallbacks(self, diverterListenerCallbacks):
+         self.server.diverterListenerCallbacks = diverterListenerCallbacks
+ 
++# Of what one connection sends, for the log. A line for every 16 bytes takes far
++# longer than reading them: a client that sent more than this waited for the log.
++DUMPED = 64 * 1024
++
+ class SocketWithHexdumpRecv():
+     def __init__(self, s, logger):
+         self.s = s
+         self.logger = logger
++        self.dumped = 0
+ 
+     def __getattr__(self, item):
+         if 'recv' == item:
+@@ -231,7 +236,8 @@
+     # custom handler
+     def recv(self, n, flags=0):
+         data = self.s.recv(n, flags)
+-        if data:
++        if data and self.dumped < DUMPED:
++            self.dumped += len(data)
+             self.do_hexdump(data)
+         return data
+ 
+diff -u -r a/fakenet/listeners/SMTPListener.py b/fakenet/listeners/SMTPListener.py
+--- a/fakenet/listeners/SMTPListener.py
++++ b/fakenet/listeners/SMTPListener.py
+@@ -95,8 +95,23 @@
+     def acceptDiverterListenerCallbacks(self, diverterListenerCallbacks):
+         self.server.diverterListenerCallbacks = diverterListenerCallbacks
+ 
++# Of a mail, for the log
++MAIL_KEPT = 64 * 1024
++
+ class ThreadedTCPRequestHandler(socketserver.BaseRequestHandler):
+ 
++    def read_mail(self):
++        # Up to the line with the dot, but only the start is kept
++        kept = end = b""
++        while b"\r\n.\r\n" not in end:
++            piece = self.request.recv(4096)
++            if not piece:
++                break
++            end = end[-4:] + piece
++            if len(kept) < MAIL_KEPT:
++                kept += piece
++        return kept
++
+     def handle(self):
+ 
+         # Timeout connection to prevent hanging
+@@ -128,17 +143,7 @@
+                 elif command == "DATA":
+                     self.request.sendall(b"354 start mail input, end with <CRLF>.<CRLF>\r\n")
+ 
+-                    mail_data = b""
+-                    while True:
+-                        mail_data_chunk = self.request.recv(4096)
+-
+-                        if not mail_data_chunk:
+-                            break
+-
+-                        mail_data += mail_data_chunk
+-
+-                        if b"\r\n.\r\n" in mail_data:
+-                            break
++                    mail_data = self.read_mail()
+ 
+                     self.server.logger.info('Received mail data.')
+                     for line in mail_data.split(b"\n"):
+@@ -151,7 +156,7 @@
+                     # data for NBI.
+                     nbi = {
+                         "Command": command,
+-                        "Mail Data": mail_data.decode('utf-8').split("\n")[0]
++                        "Mail Data": mail_data.split(b"\n")[0].decode('utf-8', 'replace')
+                         }
+                     self.collect_nbi(nbi)
+ 
 diff -u -r a/fakenet/listeners/ssl_utils/__init__.py b/fakenet/listeners/ssl_utils/__init__.py
 --- a/fakenet/listeners/ssl_utils/__init__.py
 +++ b/fakenet/listeners/ssl_utils/__init__.py
