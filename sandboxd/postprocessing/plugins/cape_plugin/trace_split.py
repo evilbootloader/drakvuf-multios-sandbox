@@ -1244,16 +1244,17 @@ class _LinuxEvidence:
     # more of them every filetracer line is read instead
     MAX_NEEDLES = 64
     # sendfile is none: its record names the file the bytes come from
-    _WRITES = frozenset(("write", "pwrite64", "writev", "pwritev", "creat", "truncate", "ftruncate"))
+    _WRITES = frozenset(("write", "pwrite64", "writev", "pwritev", "pwritev2", "splice", "copy_file_range",
+                         "creat", "truncate", "ftruncate"))
     # Of those, the ones through a descriptor that put bytes where they say
-    _DESCRIPTOR_WRITES = frozenset(("write", "pwrite64", "writev", "pwritev"))
+    _DESCRIPTOR_WRITES = frozenset(("write", "pwrite64", "writev", "pwritev", "pwritev2", "splice", "copy_file_range"))
     # The calls whose record is of a descriptor, with the file's name as the
     # kernel has it. The engine prints `FileHandle` for every descriptor but
     # 0, so for that one the call is what tells (filetracer/linux.cpp)
     _BY_DESCRIPTOR = frozenset((
         "read", "pread64", "readv", "preadv", "preadv2", "write", "pwrite64", "writev", "pwritev", "pwritev2", "close",
         "lseek", "llseek", "_llseek", "fstat", "newfstat", "fstat64", "ftruncate", "ftruncate64", "fallocate", "fchmod",
-        "fchown", "fchown32", "fsync", "fdatasync", "sendfile", "sendfile64", "copy_file_range"))
+        "fchown", "fchown32", "fsync", "fdatasync", "sendfile", "sendfile64", "copy_file_range", "splice"))
     # A descriptor opened with O_PATH allows no read and no write, whatever else its flags say
     O_PATH = 0o10000000
     _NAMES = frozenset(("rename", "renameat", "renameat2", "link", "linkat", "symlink", "symlinkat"))

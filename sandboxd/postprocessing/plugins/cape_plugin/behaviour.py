@@ -2457,7 +2457,7 @@ class Summary:
     _LINUX_FILE_WRITE = frozenset((
         "write", "pwrite64", "writev", "pwritev", "pwritev2", "ftruncate", "truncate",
         "fallocate", "rename", "renameat", "renameat2", "mkdir", "mkdirat", "symlink",
-        "symlinkat", "creat", "chmod", "fchmodat", "chown", "fchownat"))
+        "symlinkat", "creat", "chmod", "fchmodat", "chown", "fchownat", "splice", "copy_file_range"))
     _LINUX_FILE_READ = frozenset(("read", "pread64", "readv", "preadv", "preadv2"))
     _LINUX_FILE_OPEN = frozenset(("open", "openat", "openat2"))
     _LINUX_FILE_DELETE = frozenset(("unlink", "unlinkat", "rmdir"))
@@ -2472,6 +2472,12 @@ class Summary:
     _LINUX_FILE_RENAME = frozenset(("rename", "renameat", "renameat2"))
     _LINUX_FILE_LINK = frozenset(("link", "linkat"))
     _LINUX_FILE_SYMLINK = frozenset(("symlink", "symlinkat"))
+    # The kernel copies from one file into another: the argument with the
+    # other end's path, and what that one is
+    _LINUX_FILE_COPY = {
+        **dict.fromkeys(("splice", "copy_file_range"), ("in_path", "read_files")),
+        **dict.fromkeys(("sendfile", "sendfile64"), ("out_path", "write_files")),
+    }
 
     def _deletes(self, call):
         return _file_deleted(call)
@@ -2511,6 +2517,12 @@ class Summary:
             return [(new, ("write_files",))] if isinstance(new, str) and new and not failed else []
         if api in self._LINUX_FILE_SYMLINK and isinstance(new, str) and new:
             return [(new, () if failed else ("write_files",))]
+        if api in self._LINUX_FILE_COPY:
+            argument, kind = self._LINUX_FILE_COPY[api]
+            other = self.get_argument(call, argument)
+            ends = [(filename, "read_files" if kind == "write_files" else "write_files"),
+                    (other if isinstance(other, str) else "", kind)]
+            return [(path, () if failed and what == "write_files" else (what,)) for path, what in ends]
         if api in self._LINUX_FILE_PROBE:
             return [(filename, ("read_files",) if failed else ())]
         if failed and api in self._LINUX_FILE_READ:

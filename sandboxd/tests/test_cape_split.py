@@ -763,6 +763,24 @@ def test_summary_has_linux_renames_services_and_resolved_symbols(tmp_path):
     assert s["resolved_apis"] == ["libcrypto.so.3.EVP_EncryptInit_ex", "RTLD_DEFAULT.ptrace"]
 
 
+def test_summary_has_linux_files_written_in_place_or_by_the_kernel(tmp_path):
+    def ftrace(uid, syscall, name, **extra):
+        return rec("filetracer", uid, 100, ppid=1, method="do_syscall_64", Syscall=syscall, FileName=name, FileHandle=5, **extra)
+    s = behaviour(
+        tmp_path, inject(100),
+        rec("procmon", 0x0f, 100, ppid=1, method="do_execveat_common", FileName="/tmp/s", ImagePathName="/tmp/s", CommandLine="/tmp/s"),
+        ftrace(0x10, "pwritev2", "/home/u/a", iovcnt="1", offset="0"),
+        ftrace(0x11, "fallocate", "/home/u/b", mode="3", offset="0", length="4096"),
+        ftrace(0x12, "copy_file_range", "/home/u/c", in_path="/home/u/from"),
+        ftrace(0x13, "sendfile", "/home/u/sent", out_path="/home/u/d"),
+        # To a socket
+        ftrace(0x14, "sendfile", "/home/u/stolen"),
+        ftrace(0x15, "readv", "/home/u/read", iovcnt="1"),
+        os_=TargetOs.UBUNTU)["summary"]
+    assert s["write_files"] == ["/home/u/a", "/home/u/b", "/home/u/c", "/home/u/d"]
+    assert s["read_files"] == ["/home/u/from", "/home/u/sent", "/home/u/stolen", "/home/u/read"]
+
+
 # --- Enhanced --------------------------------------------------------------------
 
 def events(enhanced):
