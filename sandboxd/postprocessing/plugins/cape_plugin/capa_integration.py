@@ -23,11 +23,14 @@ the extractor refuses the report as an unsupported format).
 import collections
 import logging
 import re
+import time
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, Optional, Set, Tuple
+
+from .deadline import TimeUp, Watch
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +54,25 @@ CAPE_REPORT_VERSION = "2.5-CAPE"
 # Consecutive repeats are NOT folded into one: `count(api(GetTickCount)): 2
 # or more` is two identical calls side by side.
 REPEAT_CAP = 64
+
+# Seconds by the clock. The calls of the sample are read for CAPA_SECONDS, at
+# 1,500 a second (2026-12-29): the bot above takes one minute of them, the
+# whole of a 20-minute Windows trace's postprocessing took four. What was
+# found by then is the result, and the pass has ENDS_IN to put it together.
+# Less where the analysis was late before it (CAPA_BY, counted from its start):
+# the child has 1800 (timing.POSTPROCESS_BUDGET), and the scans, the
+# signatures and the report come after this.
+CAPA_SECONDS = 400
+ENDS_IN = 60
+CAPA_BY = 900
+AT_LEAST = 60
+# And of processor time for one text pattern, counted where it takes longer
+# than a tick of the timer over the texts of 20 calls: 20 us, ordinarily. The
+# rules are not ours, and many have a `.*` that a text of 128 KiB (what DRAKVUF
+# prints of one) keeps busy for seconds, or past the end of the job. It goes over the
+# texts up to SHORT_TEXT characters from then on, and the others over all.
+PATTERN_SECONDS = 5
+SHORT_TEXT = 512
 
 HAVE_FLARE_CAPA = False
 try:
@@ -389,6 +411,27 @@ if HAVE_FLARE_CAPA:
             # Calls read from the logs, and those of them handed to capa (REPEAT_CAP)
             self.calls_seen = 0
             self.calls_fed = 0
+            # time.monotonic() after which no call is read any more, and
+            # whether there were some
+            self.until = float("inf")
+            self.stopped = False
+
+        def _over(self) -> bool:
+            if time.monotonic() > self.until:
+                self.stopped = True
+            return self.stopped
+
+        def calls_left(self) -> int:
+            """The calls the time did not come to."""
+            if not self.stopped:
+                return 0
+            return sum(len(at) for s in self._sources.values() for at in s.offsets.values()) - self.calls_seen
+
+        def get_threads(self, ph):
+            for th in super().get_threads(ph):
+                if self._over():
+                    return
+                yield th
 
         def get_calls(self, ph, th):
             source = self._sources.get(id(ph.inner))
@@ -398,6 +441,8 @@ if HAVE_FLARE_CAPA:
             tid = th.address.tid
             repeats = collections.Counter()
             for index, raw in source.calls(tid):
+                if self._over():
+                    return
                 shaped = _capa_call(raw, tid)
                 self.calls_seen += 1
                 same = hash((shaped["api"], tuple(str(a["value"]) for a in shaped["arguments"])))
@@ -418,6 +463,68 @@ if HAVE_FLARE_CAPA:
             if not cr.behavior.processes:
                 raise EmptyReportError("no processes to analyse")
             return cls(cr, {id(p): s for p, s in zip(cr.behavior.processes, sources) if s is not None})
+
+    class _PatternUp(BaseException):
+        """The time of one pattern is up, not the pass's. No Exception, as TimeUp."""
+
+    class _CapaWatch(Watch):
+        """The time of the pass, and in it that of each text pattern of the
+        rules. Which one is running is looked up when the timer ticks: the
+        others, a million evaluations of 20 us, pay for one function call."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            #: The patterns that look at short texts only for the rest of the pass
+            self.given_up: Set[str] = set()
+            # The long texts each pattern matched last. capa evaluates a rule
+            # that matched a second time, for its tree, and asserts that it
+            # matches again: a pattern given up between the two has to
+            self._matched: Dict[str, list] = {}
+            self._spent = collections.Counter()
+            self._evaluate = capa.features.common.Regex.evaluate
+            self._running = None        # the evaluation the last tick came in, and when
+            self._seen = 0.0
+
+        def __enter__(self) -> "_CapaWatch":
+            real, given_up, matched = self._evaluate, self.given_up, self._matched
+
+            def evaluate(pattern, features, short_circuit=True):
+                name = pattern.value
+                if name not in given_up:
+                    try:
+                        result = real(pattern, features, short_circuit)
+                        if result.success:
+                            long = [text for text in result.statement.matches if len(text) > SHORT_TEXT]
+                            if long:
+                                matched[name] = long
+                        return result
+                    except _PatternUp:
+                        given_up.add(name)
+                known = matched.get(name, ())
+                return real(pattern, {f: at for f, at in features.items() if isinstance(f, capa.features.common.String)
+                                      and (len(f.value) <= SHORT_TEXT or f.value in known)}, short_circuit)
+            capa.features.common.Regex.evaluate = evaluate
+            return super().__enter__()
+
+        def __exit__(self, *exc) -> None:
+            super().__exit__(*exc)
+            capa.features.common.Regex.evaluate = self._evaluate
+            self._running = None
+
+        def _tick(self, signum, frame) -> None:
+            super()._tick(signum, frame)
+            while frame is not None and frame.f_code is not self._evaluate.__code__:
+                frame = frame.f_back
+            before, now = self._seen, time.thread_time()
+            again = frame is not None and frame is self._running
+            self._running, self._seen = frame, now
+            if again:
+                pattern = frame.f_locals["self"].value
+                if pattern in self.given_up:
+                    return
+                self._spent[pattern] += now - before
+                if self._spent[pattern] > PATTERN_SECONDS:
+                    raise _PatternUp(pattern)
 
 
 class _SummaryDoc:
@@ -462,14 +569,36 @@ class _SummaryDoc:
         )
 
 
+def gaps(status: dict) -> list:
+    """[(what, why, limit, count)] for `incomplete`, from flare_capa_details'
+    `status`. A job in which no process of the sample ran has none: there was
+    nothing to look at."""
+    what = "what the sample can do, by capa, and the ATT&CK and MBC entries from it"
+    out = []
+    error = status.get("error") or ""
+    if status.get("calls_left"):
+        out.append((what, "looking at the calls was ended for its time (seconds): what was found by then is listed, the "
+                    "count is of the calls that were not looked at", status["seconds"], status["calls_left"]))
+    elif error and not error.startswith("EmptyReportError"):
+        out.append((what, f"none is listed, for capa did not get to its end: {error[:200]}", None, None))
+    slow = status.get("patterns_given_up")
+    if slow:
+        out.append((what, "a text of the sample took some of its patterns longer than this (seconds): from then on they were "
+                    "looked for in short texts only. They are " + ", ".join(slow)[:150], PATTERN_SECONDS, len(slow)))
+    return out
+
+
 def flare_capa_details(results: dict, rules_path=None, seqids: Optional[Iterable[int]] = None,
-                       disable_progress: bool = True, status: Optional[dict] = None) -> Dict[str, Any]:
+                       disable_progress: bool = True, status: Optional[dict] = None,
+                       began: Optional[float] = None) -> Dict[str, Any]:
     """capa's capabilities over `results["behavior"]`, rendered as CAPE's
     `capa_summary`. {} when capa is missing, the report is empty, or capa
     refuses it -- and `status` (the report's `statistics.capa`) then says
     which, so that no capability listed is not read as none found:
     `completed`, `error` where it did not, and how many calls were read and
-    how many fed (REPEAT_CAP)."""
+    how many fed (REPEAT_CAP). Where its time was up (CAPA_SECONDS, less when
+    the analysis, which `began` then, is late) what it had found is returned,
+    `completed` is False and `calls_left` how many calls it did not come to."""
     status = status if status is not None else {}
     status.update({"completed": False, "repeat_cap": REPEAT_CAP})
 
@@ -485,18 +614,34 @@ def flare_capa_details(results: dict, rules_path=None, seqids: Optional[Iterable
         return failed(f"no rules at {rules_path}")
     capa_output: Dict[str, Any] = {}
     extractor = None
-    try:
-        rules = _rules(str(rules_path))
-        try:
-            extractor = StreamingCapeExtractor.from_inputs(*capa_inputs(results, seqids))
-        except ValidationError as e:
-            log.warning("CAPA ValidationError %s", e)
-            return failed(f"ValidationError: {e}")
+    now = time.monotonic()
+    seconds = CAPA_SECONDS if began is None else min(CAPA_SECONDS, max(AT_LEAST, int(began + CAPA_BY - now)))
+    watch = _CapaWatch()
 
+    def look() -> Dict[str, Any]:
+        nonlocal extractor
+        rules = _rules(str(rules_path))
+        extractor = StreamingCapeExtractor.from_inputs(*capa_inputs(results, seqids))
+        extractor.until = now + seconds
         capabilities = capa.capabilities.common.find_capabilities(rules, extractor, disable_progress=disable_progress)
+        left = extractor.calls_left()
         doc = _SummaryDoc(rules, capabilities.matches, extractor, results)
-        capa_output = render_dictionary(doc)
-        status["completed"] = True
+        found = render_dictionary(doc)
+        if left > 0:
+            status.update({"error": f"stopped after {seconds} s", "seconds": seconds, "calls_left": left})
+        else:
+            status["completed"] = True
+        return found
+
+    try:
+        with watch:
+            capa_output = watch.run(seconds + ENDS_IN, look)
+    except TimeUp:
+        log.warning("FLARE CAPA stopped after %d s, before it had a result", seconds + ENDS_IN)
+        failed(f"stopped after {seconds + ENDS_IN} s")
+    except ValidationError as e:
+        log.warning("CAPA ValidationError %s", e)
+        failed(f"ValidationError: {e}")
     except MemoryError:
         # RLIMIT_DATA of the postprocessing child (config.POSTPROCESS_MAX_MIB)
         log.warning("FLARE CAPA -> MemoryError")
@@ -510,6 +655,9 @@ def flare_capa_details(results: dict, rules_path=None, seqids: Optional[Iterable
     except Exception as e:
         log.exception(e)
         failed(f"{type(e).__name__}: {e}")
+    if watch.given_up:
+        status["patterns_given_up"] = sorted(watch.given_up)
+        log.warning("capa: given up for their time: %s", ", ".join(status["patterns_given_up"]))
     if extractor is not None:
         status.update({"calls_seen": extractor.calls_seen, "calls_fed": extractor.calls_fed})
         log.info("capa: %d of %d calls fed (at most %d of one call per thread), %s",

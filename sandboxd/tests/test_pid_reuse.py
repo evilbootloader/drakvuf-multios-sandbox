@@ -15,7 +15,7 @@ from sandboxd.postprocessing.plugins.plugin_base import (
 from sandboxd.tests.test_cape_signatures_linux import Trace as LinuxTrace, cape_analysis
 from sandboxd.tests.windows_trace import DESKTOP, SAMPLE, SERVICES_PID, SVCHOST, TEMP, WAITING, Trace, reported
 
-needs_capa = pytest.mark.skipif(not behaviour.HAVE_FLARE_CAPA, reason="flare-capa is not installed")
+needs_capa = pytest.mark.skipif(not capa_integration.HAVE_FLARE_CAPA, reason="flare-capa is not installed")
 
 
 @pytest.fixture

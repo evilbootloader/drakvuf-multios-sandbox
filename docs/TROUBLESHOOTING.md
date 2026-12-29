@@ -4612,7 +4612,9 @@ identical calls of one thread are fed and the rest counted — the largest
 `count()` any rule in `sandboxd/data/capa-rules` asks for is 48, and
 consecutive repeats are deliberately not folded into one. And
 `statistics.capa` says `completed`, the `error` when not, and `calls_seen`
-against `calls_fed`. **Read that key before reading an empty summary.**
+against `calls_fed`. **Read that key before reading an empty summary.** Since
+2026-12-29 a pass that failed or was ended for its time is in the report's
+`incomplete` as well.
 Working tree, 2026-11-12; that capa then fits under the limit on Dom0 is on
 `docs/checklists/ubuntu.md`, not yet shown.
 

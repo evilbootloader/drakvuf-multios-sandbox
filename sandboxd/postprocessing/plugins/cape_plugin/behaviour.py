@@ -16,7 +16,7 @@ from ...drakvuf_records import (
     DRAKVUF_ADDRESSED_STRING, environment, procmon_variables, unescape_drakvuf, unescape_glib,
 )
 from .abstracts import Processing
-from .capa_integration import HAVE_FLARE_CAPA, flare_capa_details
+from .capa_integration import flare_capa_details, gaps as capa_gaps
 from .api_kernel import (
     KEY_FILLERS, KEY_MOVES, KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name,
 )
@@ -47,6 +47,8 @@ class CapeOptions:
     # The seqids capa looks at (the sample's processes); None is every process.
     # Not PIDs: the guest gives those out again within a trace.
     capa_seqids: Optional[Set[int]] = None
+    # time.monotonic() when the analysis began: what comes late gets less time
+    began: Optional[float] = None
     # For cape_plugin/modules.py: which processes' files, dumps and
     # connections are the sample's; the YARA rules; Falco's config section,
     # the clone's VLAN and the plugins the trace has records of.
@@ -3999,7 +4001,7 @@ class BehaviorAnalysis(Processing):
         # Upstream runs this for PE files only; the CAPE extractor takes an
         # ELF as well (capa_integration.capa_report says how), and the
         # calls here include the syscalls.
-        if HAVE_FLARE_CAPA and getattr(self.options, "capa", False):
+        if getattr(self.options, "capa", False):
             # Whether capa ran to its end, and over how many calls: an empty
             # capa_summary alone reads as "no capabilities"
             status = self.results.setdefault("statistics", {}).setdefault("capa", {})
@@ -4009,8 +4011,11 @@ class BehaviorAnalysis(Processing):
                     rules_path=self.options.capa_rules,
                     seqids=self.options.capa_seqids,
                     status=status,
+                    began=self.options.began,
                 )
             except Exception as e:
                 log.exception("Can't generate CAPA summary: %s", e)
                 status.update({"completed": False, "error": f"{type(e).__name__}: {e}"})
+            for gap in capa_gaps(status):
+                note(self.results, *gap)
         return behavior

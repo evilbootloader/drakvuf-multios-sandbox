@@ -372,9 +372,8 @@ def test_a_launch_process_the_sample_injects_into_is_the_samples(tmp_path):
 def test_the_shell_of_the_launch_taken_over_is_scored_and_given_to_capa(tmp_path, monkeypatch):
     from sandboxd.postprocessing.plugins.cape_plugin import behaviour as behaviour_module
     seen = {}
-    monkeypatch.setattr(behaviour_module, "HAVE_FLARE_CAPA", True)
     monkeypatch.setattr(behaviour_module, "flare_capa_details",
-                        lambda results, rules_path, seqids, status: seen.update(seqids=set(seqids)) or {})
+                        lambda results, rules_path, seqids, status, began: seen.update(seqids=set(seqids)) or {})
     results = run(tmp_path, *launched(
         opened(0x20, 130, "0x1d0", 100, tid=1),
         *service(0x21, 130, "NtSetContextThread", ThreadHandle="0x1d0", Context="0x2000"),

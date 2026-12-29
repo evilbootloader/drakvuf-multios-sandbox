@@ -731,6 +731,12 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   30 s, by a timer signal that also ends a running `re.search`. One command
   line of 128 KB kept a pattern like `socat\s+.*exec:.*(?:sh|bash)` busy for
   hours, and the job had no report.
+- **capa has one too** (2026-12-29, `capa_integration.py`): 400 s for the calls,
+  with what it found by then as the result, and 5 s of processor time for one
+  text pattern of its rules, by the same timer. The rules are third-party, and
+  one text of 128 KiB keeps thirteen of them busy for between 2 s and longer
+  than a job has (`test_capa_time.py` has each); such a pattern goes over short texts only from
+  then on. All of it is in `incomplete` and `statistics.capa`.
 - **The command patterns of the Linux signatures take a time that grows with
   the command, not with its square or cube**: `drakvuf_utils.in_order` looks
   for the parts of `A.*B.*C` one after the other. For a new pattern: no
