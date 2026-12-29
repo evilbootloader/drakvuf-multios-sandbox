@@ -4452,8 +4452,9 @@ did not know with memdump's.
 
 **Fix.** Where the call's record has the engine's reading, memdump's is not
 asked, and a target of 0 is none (`_WindowsEvidence._memdump`): the call is in
-`transfers_unresolved`. memdump's own lookup is as it was (`sample-scope.md`
-§8). The syscalls plugin had the same lookup until the review of that day
+`transfers_unresolved`. libdrakvuf's lookup, which memdump uses, refuses such
+handles itself since 2026-12-29 (`drakvuf_get_obj_by_caller_handle`). The
+syscalls plugin had the same lookup until the review of that day
 found it by reading; this one was found by running a program made for the
 other.
 

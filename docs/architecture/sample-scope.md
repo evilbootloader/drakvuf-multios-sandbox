@@ -650,6 +650,21 @@ last thread.
 | 27 Linux syscalls printed no arguments (`execve`'s filename, `clone`, `pipe2`, `splice`, `prlimit64`, …) | arguments from the kernel's prototypes. **A failed exec leaves no other trace of what was tried** — procmon's hook is past the binary format's check |
 | `prctl(PR_SET_NAME)` printed a pointer | prints the name |
 
+**libdrakvuf, LibVMI, injector (2026-12-29)**
+
+| Defect | Fix |
+|---|---|
+| a process could map another page at an address and the old one was printed, for up to 100 events | addresses of the user half are looked up in the page tables for every read; only the kernel's are remembered |
+| one frame without memory failed the mapping of a whole range, and with it a dump | that page alone is missing |
+| a string that went on in a page that is not there was printed as if whole | ends with ` [rest unreadable by DRAKVUF]` |
+| a registry name with a NUL in it was printed up to the NUL | `␀` in its place, and what follows |
+| a Linux path of more than 256 names lost its beginning and read as another file's | starts with `[cut by DRAKVUF]` and not with `/` |
+| a program run from a memfd had the name `""` | `/memfd:NAME (deleted)`, as the kernel says; `unbacked` (`syscall_origin.py`) knows it |
+| a handle the Windows kernel refuses named a file, a key, a process or a thread | nothing: one of the kernel's own from user mode, one past the end of the table, one of another kind. fileextractor and filedelete still take the first of these |
+| a process a driver took out of the process list was read as 64-bit, and not found by its handle | its page tables and itself are taken from the object |
+| a Linux process with more than 65536 mappings had libraries and code in no mapping | the kernel's tree of them is asked (before 6.1; there is none after) |
+| the `inject` record cut a path at its first space | whole for everything but a command line |
+
 **filetracer, fileextractor, memdump**
 
 | Defect | Fix |
@@ -835,7 +850,9 @@ nothing).
 | **An executable section mapped into another process** (`NtMapViewOfSection`, with no thread made to run) has synthetic tests only | a sample that does it, in a clone |
 | **The Windows write rules look at one pair of processes at a time** (§4.2): one sample process allocating executable memory in a target and another writing into it, or a section mapped writable and protected executable afterwards, is a write and no transfer | the write is in `trace_split.remote_writes`; following it needs the memory's state kept for each target, across the processes that changed it |
 | **A refused Windows call counts as made**: Windows jobs are traced without `sysret`, so a remote write or thread the kernel refused is followed, and a file renamed **into** one of Windows' own directories is not taken for written (the rule leans the other way there, §4.2) | `sysret` for the calls of §4.2 on Windows, and its cost measured |
-| **memdump's and apimon's own reading of a handle** (`TargetPID` on memdump's `NtWriteVirtualMemory called` record, `ProcessId` in apimon's arguments) goes through libdrakvuf, which does not ask what the handle is open on, reads one with bit 31 set from the System process's table and one past the caller's table from the memory after it: 0, a number out of some other object, or a process the caller has no handle to; where the lookup fails, memdump prints a number it never set. Post-processing takes the syscalls plugin's reading where the record has one, and the call is then in `transfers_unresolved` (seen on a clone, runbook 21 §9 and §10); on a trace of an older engine their word is all there is | the tests of `syscalls/win.cpp` in `drakvuf_get_obj_by_handle`, for every plugin that resolves a caller's handle |
+| **memdump's own reading of a handle, where the lookup fails**: `TargetPID` on its `NtWriteVirtualMemory called` record is a number it never set. What libdrakvuf resolves for it and for apimon is right since 2026-12-29 (§7.1): before, it did not ask what the handle is open on, read one with bit 31 set from the System process's table and one past the caller's table from the memory after it. Post-processing takes the syscalls plugin's reading where the record has one, and the call is then in `transfers_unresolved` (seen on a clone, runbook 21 §9 and §10); on a trace of an older engine their word is all there is | `null` in memdump's record when `drakvuf_get_pid_from_handle` fails |
+| **A guest kernel can show the engine an old page for ten seconds**: LibVMI keeps guest pages mapped, and Xen does not say when the guest puts another page behind a frame (ballooning, `XENMEM_exchange`). Until 2026-12-29 it was for the rest of the trace. Not seen | an event for it in our Xen, from `p2m_altp2m_propagate_change`; mapping every page for every event costs more than the events |
+| **A guest kernel can take all breakpoints out** by giving one of DRAKVUF's shadow pages back to Xen, which then resets the view. It is seen within a second, and the trace ends with exit status 12 | Xen refusing the guest those frames |
 | **A handle whose page of the caller's table is paged out at the call** reads as `null`, like one the kernel will refuse: the call is listed in `transfers_unresolved` and not followed, where before the second review of 2026-12-27 procmon's record of the open was asked. Not seen in the 56 Windows jobs of runbook 21 | the engine telling "not there" from "no such handle" (the entry's own bits), or the call's return (`sysret`) |
 | **What a handle is open on is told by one byte**, the first of the object's body (3 for a process, 6 for a thread): a free entry inside the caller's table, or an object of another kind whose body begins with that byte (a symbolic link's begins with the time it was made), passes for one. The kernel refuses such a handle; the record could name a `TargetPID` all the same. Not seen | the type index in the object's header, which `drakvuf_obj_ref_by_handle` reads already, and the entry's own bits, in `syscalls/win.cpp`; or the call's return |
 | **`TargetExecutable` `null` is "not known", and is read as not executable**: a write of more than sixteen pages whose executable pages are all in the middle, or into a page that is not present at the call, is a `remote_writes` entry and no transfer unless the same process made memory there executable or a thread run | the protection read at the call's return, when the pages just written are present |
