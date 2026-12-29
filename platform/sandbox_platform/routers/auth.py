@@ -218,7 +218,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
     row = None
     # Stays None on every refused path, and that is load-bearing rather than
     # tidiness -- see the success block below.
-    refresh = None
+    access = refresh = None
 
     with connection() as conn:
         try:
@@ -335,6 +335,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                             " WHERE owner = %s",
                             (credentials.hash_password(payload.password), owner),
                         )
+                    access = sessions.access_token(conn, owner)
                     refresh = sessions.issue_refresh_token(conn, owner)
             else:
                 throttle.record_failure(conn, owner, payload.email)
@@ -358,7 +359,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
             status.HTTP_401_UNAUTHORIZED, "a second-factor code is required"
         )
 
-    _set_session_cookies(response, credentials.mint_access_token(owner), refresh)
+    _set_session_cookies(response, access, refresh)
 
     if used_recovery:
         # Logged, because spending one is worth noticing: it means an
@@ -391,6 +392,7 @@ def refresh(request: Request, response: Response) -> None:
     with connection() as conn:
         try:
             new_refresh, owner = sessions.rotate_refresh_token(conn, presented)
+            access = sessions.access_token(conn, owner)
         except sessions.TokenReused as exc:
             sessions.revoke_chain(conn, int(str(exc)))
             log.warning("refresh token replay; chain revoked")
@@ -401,12 +403,11 @@ def refresh(request: Request, response: Response) -> None:
     if refused:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session ended")
 
-    _set_session_cookies(
-        response, credentials.mint_access_token(owner), new_refresh
-    )
+    _set_session_cookies(response, access, new_refresh)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(f"{_REFRESH_PATH.removeprefix(router.prefix)}/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request, response: Response) -> None:
     """End this session everywhere, and clear both cookies.
 
@@ -417,38 +418,30 @@ def logout(request: Request, response: Response) -> None:
     "log out" that leaves other sessions running is not what anyone means by it,
     and the common reason for pressing it is suspecting one of them.
 
-    **The owner is found from the ACCESS cookie when the refresh cookie is not
-    sent, and a browser never sends it here.** `_REFRESH_PATH` scopes the
-    refresh cookie to `/api/v1/auth/refresh`, and `/api/v1/auth/logout` is not
-    a prefix match -- so from a real browser the revoking half of this route was
-    unreachable, and only the two `delete_cookie` calls ever ran. The tests
-    passed because a test client is handed the cookie explicitly. Found when
-    `base.html` gained a sign-out control that had to actually end the session.
+    **Two addresses, and the pages use the second** (`signout.js`). A browser
+    sends the refresh cookie only below `_REFRESH_PATH`, so at `/logout` the
+    owner is known from the access cookie alone, and the browser drops that one
+    after an hour: signing out on a page left open for longer answered 204 and
+    ended nothing. Below the refresh path both cookies arrive, and the refresh
+    cookie still goes nowhere else.
 
-    Trusting the access cookie to identify whom to revoke costs nothing: it is
-    a bearer credential for this owner, so anyone holding it can already act as
-    them for its whole TTL, and all it buys here is ending those sessions.
+    Either cookie names the owner only while it is good for a session. One that
+    was ended ends no others.
     """
     owner = None
 
     presented = request.cookies.get(_REFRESH_COOKIE)
     if presented:
-        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT owner FROM refresh_tokens WHERE token_hash = %s",
-                (credentials.hash_refresh_token(presented),),
-            )
-            row = cur.fetchone()
-            if row is not None:
-                owner = str(row["owner"])
+        with connection() as conn:
+            owner = sessions.owner_of_live(conn, presented)
 
     if owner is None:
         access = request.cookies.get(_ACCESS_COOKIE)
         if access:
             try:
-                owner = credentials.decode_access_token(access)["sub"]
+                owner = auth.live_claims(access)["sub"]
             except credentials.InvalidToken:
-                # Expired or forged. Not an error: the cookies are cleared
+                # Expired, ended or forged. Not an error: the cookies are cleared
                 # below either way, which is the part the caller asked for.
                 # `CredentialsUnconfigured` is deliberately NOT caught -- that
                 # is the deployment being broken, and it is mapped to a 503
@@ -751,8 +744,7 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
                            last_failed_at = NULL,
                            locked_until = NULL,
                            -- An enrolment nobody finished may be that of
-                           -- whoever knew the old password, and their access
-                           -- token outlives this by up to an hour
+                           -- whoever knew the old password
                            totp_secret = CASE WHEN totp_confirmed_at IS NOT NULL
                                               THEN totp_secret END
                      WHERE owner = %s
@@ -797,7 +789,7 @@ def _session_owner(request: Request) -> str:
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no session")
     try:
-        return credentials.decode_access_token(token)["sub"]
+        return auth.live_claims(token)["sub"]
     except credentials.InvalidToken as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no session") from exc
 

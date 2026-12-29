@@ -444,12 +444,11 @@ class Settings:
     # have bought a 60-hour access token, and nothing would have said so.
     # Renamed while nothing consumed them yet, which is the only cheap moment.
     #
-    # Short access, long refresh, and that asymmetry is the whole design: the
-    # access token is checked by signature alone and CANNOT be withdrawn before
-    # it expires, so its lifetime is the window a stolen one stays useful. The
-    # refresh token is a database row, so it can be revoked the moment anything
-    # looks wrong -- which is what buys the access token the right to be
-    # cheap to check.
+    # Short access, long refresh: the access token goes out with every request
+    # and the refresh token to one route, so what is copied more easily lives
+    # shorter. Both end when the owner signs out or changes the password: the
+    # refresh token is a row, and the access token is compared with the
+    # identity's `session_generation` (`auth.live_claims`).
     access_token_ttl_minutes: int = _int("ACCESS_TOKEN_TTL_MINUTES", 60)
     refresh_token_ttl_days: int = _int("REFRESH_TOKEN_TTL_DAYS", 1)
 

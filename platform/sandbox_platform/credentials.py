@@ -235,7 +235,7 @@ class _hash_slot:
 # --- access tokens ----------------------------------------------------------
 
 
-def mint_access_token(subject: str) -> str:
+def mint_access_token(subject: str, generation: int = 0) -> str:
     """A short-lived signed assertion that `subject` is the caller.
 
     `subject` is a TENANT ID -- what `auth.resolve_tenant` returns -- and never
@@ -244,16 +244,18 @@ def mint_access_token(subject: str) -> str:
     stops being valid when someone changes their email, plus a copy of personal
     data in every request log that captures an Authorization header.
 
-    Not revocable, by design: verification is a signature check with no database
-    round trip, which is what makes it cheap enough to do on every request. The
-    revocable half is the refresh token, and the access token's short TTL is the
-    window a stolen one stays useful.
+    `generation` is the identity's `session_generation`, read while holding its
+    turn (`sessions.access_token`). The signature alone says that the token was
+    good once; `auth.live_claims` compares this with the identity's present one,
+    which is how signing out reaches a token that was already issued. A caller
+    that leaves it out gets a token that the first sign-out refuses.
     """
     now = datetime.now(UTC)
     issuer, audience = _require_issuer_and_audience()
     return jwt.encode(
         {
             "sub": subject,
+            "gen": generation,
             "iss": issuer,
             "aud": audience,
             "iat": now,
@@ -278,6 +280,9 @@ def decode_access_token(token: str) -> dict:
     cannot forget. What that buys: the moment this key signs anything else --
     another service, a different token type -- those tokens do not silently
     become valid sessions here.
+
+    **It does not know whether the session was ended since.** That is
+    `auth.live_claims`, which is what a route asks.
 
     The reason a token failed is logged by the caller and NOT returned, matching
     `access_identity`: which check failed is a hint to whoever is probing.

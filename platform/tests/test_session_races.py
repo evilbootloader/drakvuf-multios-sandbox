@@ -181,15 +181,21 @@ def test_the_paths_that_take_these_locks_never_wait_for_each_other(client, conn,
             for _ in range(2):
                 refresh(client, r.cookies["sandbox_refresh"])
 
+    def cookie():
+        """Of the present generation: an ended one signs nobody out, and takes no lock."""
+        with psycopg.connect(DSN, autocommit=True) as c:
+            return {"sandbox_access": credentials.mint_access_token(
+                owner, c.execute("SELECT session_generation FROM identities WHERE id = %s", (owner,)).fetchone()[0])}
+
     def log_out():
-        _post(client, "logout", cookies={"sandbox_access": credentials.mint_access_token(owner)})
+        _post(client, "logout", cookies=cookie())
 
     def reset_it():
         with psycopg.connect(DSN, autocommit=True) as c:
             reset(client, c, owner, PASSWORD)
 
     def codes():
-        _post(client, "totp/enrol", {"password": PASSWORD}, cookies={"sandbox_access": credentials.mint_access_token(owner)})
+        _post(client, "totp/enrol", {"password": PASSWORD}, cookies=cookie())
     before = conn.execute("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()").fetchone()[0]
     loops = [repeat(n, f) for n, f in (("renew", renew), ("replay", renew_then_replay), ("logout", log_out),
                                        ("reset", reset_it), ("enrol", codes),

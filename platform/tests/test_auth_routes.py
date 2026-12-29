@@ -170,6 +170,7 @@ def test_an_identity_with_no_password_looks_like_no_account(client, conn):
     ("/api/v1/auth/login"),
     ("/api/v1/auth/refresh"),
     ("/api/v1/auth/logout"),
+    ("/api/v1/auth/refresh/logout"),
     # Since M-7 the rule reaches past `/auth`. These two were relying on
     # `SameSite=Lax` for our own session and on Cloudflare's cookie policy for
     # the Access assertion -- a policy this project does not set.

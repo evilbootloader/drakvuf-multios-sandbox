@@ -226,13 +226,14 @@ def test_the_six_digits_cannot_be_tried_without_limit(client, conn, account, mon
 
 
 def test_a_reset_drops_an_enrolment_somebody_else_began(client, conn, account):
-    """Whoever knew the old password holds an access token that outlives the reset, and could finish it then."""
+    """Whoever knew the old password could finish it later. Their session ends too, but the secret is what they keep."""
     email, owner = account
     intruder = _session(client, email)
     secret = _post(client, "totp/enrol", cookies=intruder).json()["secret"]
     code = telegram.mint_code(conn, owner, "password_reset")
     assert _post(client, "reset/confirm", {"code": code, "password": "the owner's new long password"}).status_code == 204
-    assert _post(client, "totp/confirm", {"code": pyotp.TOTP(secret).now()}, cookies=intruder).status_code == 400
+    assert _row(conn, owner)[:2] == (None, False)
+    assert _post(client, "totp/confirm", {"code": pyotp.TOTP(secret).now()}, cookies=intruder).status_code == 401
     assert _login(client, email, "the owner's new long password").status_code == 204
 
 

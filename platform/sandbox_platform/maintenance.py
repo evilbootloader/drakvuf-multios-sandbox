@@ -137,12 +137,8 @@ def _sweep_dead_tokens(conn) -> tuple[int, int]:
     column that bounds everything else here: fifteen minutes for a code, and for
     a refresh token no longer than the life it would have had anyway.
 
-    The one caller that reads a row after it dies is `/auth/logout`, which looks
-    the owner up by hash and then revokes that owner's other sessions. Past the
-    grace it finds nothing and revokes nothing -- which needs a hand-built client
-    to reach at all, because `_set_session_cookies` gives the refresh cookie a
-    `max_age` equal to the token's own TTL, so a browser has dropped it long
-    before this sweep can.
+    Nothing reads a row after it dies: `/auth/logout` asks for a live one too
+    (`sessions.owner_of_live`).
     """
     horizon = datetime.now(UTC) - _DEAD_TOKEN_GRACE
     with conn.cursor() as cur:

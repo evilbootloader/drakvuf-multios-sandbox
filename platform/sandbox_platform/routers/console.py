@@ -313,7 +313,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
         # over an Access assertion, and only a caller who produces NEITHER is
         # turned away. Not `Depends(caller_identity)` for the reason above.
         identity = await asyncio.to_thread(
-            auth.session_identity, websocket.cookies.get("sandbox_access"))
+            auth.session_identity, websocket, websocket.cookies.get("sandbox_access"))
         if identity is None:
             access = await asyncio.to_thread(
                 auth.access_identity, websocket.headers.get("cf-access-jwt-assertion"))

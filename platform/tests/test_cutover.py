@@ -355,19 +355,9 @@ def test_sign_out_is_offered_for_a_session_this_platform_issued(
 
 def test_signing_out_clears_the_cookies_and_kills_renewal(client, conn,
                                                           no_identity, account):
-    """What sign-out does, and the one thing it cannot do.
-
-    It clears both cookies and revokes every refresh token for the owner, so a
-    browser is anonymous immediately and the session cannot be renewed.
-
-    **It cannot invalidate an already-issued access token.** That token is a
-    signed assertion checked without a database round trip -- which is what
-    makes it cheap enough to verify on every request, and the reason
-    `ACCESS_TOKEN_TTL_MINUTES` is short: the TTL is the window a copy stays
-    usable after sign-out. Asserted here rather than left as folklore, because
-    "logged out" meaning "for up to an hour, if someone kept the cookie" is
-    worth knowing before it is discovered.
-    """
+    """It clears both cookies, revokes every refresh token of the owner, and
+    ends the access tokens already issued (`test_session_end.py` has the rest):
+    whoever kept a copy of a cookie is a visitor from here on."""
     email, _ = account
     cookies = _sign_in(client, email)
     refresh = client.post(
@@ -384,12 +374,11 @@ def test_signing_out_clears_the_cookies_and_kills_renewal(client, conn,
                    if h.startswith(f"{name}=")]
         assert cleared, f"{name} was not cleared"
 
-    # Renewal is dead: the refresh chain was revoked, so the session cannot
-    # outlive the access token it already minted.
+    # Renewal is dead
     assert client.post("/api/v1/auth/refresh", headers=CSRF,
                        cookies={"sandbox_refresh": refresh}).status_code == 401
 
-    # And the honest limitation, stated as a test rather than a comment.
-    assert client.get("/ui/jobs", cookies=cookies).status_code == 200, (
-        "an already-issued access token is expected to survive to its expiry"
-    )
+    # And so is the cookie itself: the page is a visitor's
+    page = client.get("/ui/jobs", cookies=cookies)
+    assert page.status_code == 200 and 'id="sign-out"' not in page.text
+    assert client.get("/ui/account", cookies=cookies, follow_redirects=False).status_code == 303

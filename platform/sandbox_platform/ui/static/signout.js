@@ -27,8 +27,12 @@
         try {
             /* 204 whether or not there was a session: logout is idempotent, so
              * there is no failure here worth branching on. The route clears
-             * both cookies and revokes every refresh token for the owner. */
-            await fetch("/api/v1/auth/logout", {
+             * both cookies and ends every session of the owner.
+             *
+             * Below /refresh because that is the only place the browser sends
+             * the refresh cookie to, and after an hour on one page it is the
+             * only cookie left that says whose sessions to end. */
+            await fetch("/api/v1/auth/refresh/logout", {
                 method: "POST",
                 headers: { "X-Sandbox-Request": "1" }
             });

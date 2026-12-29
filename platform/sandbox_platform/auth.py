@@ -48,6 +48,7 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import Cookie, Depends, Header, HTTPException, Path, status
+from fastapi.requests import HTTPConnection
 from psycopg.rows import dict_row
 
 from .config import settings
@@ -556,14 +557,43 @@ def counted_as(identity: Caller) -> Hashable | None:
     return None if identity is EVERYTHING else identity
 
 
+def still_signed_in(owner: str, generation: int) -> bool:
+    """Whether the sessions of that generation have not been ended since."""
+    with connection() as conn:
+        row = conn.execute("SELECT session_generation FROM identities WHERE id = %s", (owner,)).fetchone()
+    return row is not None and row[0] == generation
+
+
+def live_claims(token: str) -> dict:
+    """What a session cookie says, if the session still exists; else `InvalidToken`.
+
+    **The one way from a cookie to a tenant**, for the pages, the API, the
+    account routes, signing out and the console. A good signature says that the
+    session existed once: until 2026-12-29 that was all that was asked, and a
+    copied cookie outlived the sign-out and the password reset that were meant
+    to end it by up to an hour.
+
+    One lookup by primary key per request, not cached: signing out is over when
+    it answers. A token from before there were generations has none and counts
+    as 0, the one every identity starts in.
+    """
+    from . import credentials
+
+    claims = credentials.decode_access_token(token)
+    if not still_signed_in(claims["sub"], claims.get("gen", 0)):
+        raise credentials.InvalidToken("the session was ended")
+    return claims
+
+
 def session_identity(
+    request: HTTPConnection,
     sandbox_access: Annotated[str | None, Cookie()] = None,
 ) -> str | None:
     """The tenant id from a session this platform issued, or None.
 
     The cookie's `sub` IS the tenant id -- `mint_access_token` puts it there --
-    so unlike the Access path there is nothing to resolve and no database round
-    trip on the read path.
+    so unlike the Access path there is nothing to resolve. Kept on the request:
+    a page asks twice, for its reader and for the sign-out control.
 
     **An invalid or expired cookie is None, not a refusal.** A stale cookie is
     the ordinary state of a browser tab left open overnight, and turning it into
@@ -576,11 +606,13 @@ def session_identity(
         return None
     from . import credentials
 
-    try:
-        return credentials.decode_access_token(sandbox_access)["sub"]
-    except credentials.CredentialsError as exc:
-        log.debug("ignoring an unusable session cookie: %s", exc)
-        return None
+    if not hasattr(request.state, "session"):
+        try:
+            request.state.session = live_claims(sandbox_access)["sub"]
+        except credentials.CredentialsError as exc:
+            log.debug("ignoring an unusable session cookie: %s", exc)
+            request.state.session = None
+    return request.state.session
 
 
 def caller_identity(
@@ -637,9 +669,7 @@ def reader_identity(
     return caller_identity(session, access)
 
 
-def session_is_ours(
-    sandbox_access: Annotated[str | None, Cookie()] = None,
-) -> bool:
+def session_is_ours(request: HTTPConnection) -> bool:
     """Whether this request's identity came from a session THIS platform issued.
 
     **The UI needs it because sign-out is only honourable for our own
@@ -658,15 +688,7 @@ def session_is_ours(
     Deliberately NOT derived from `caller_identity`: this has to answer for a
     caller that has no identity at all, and it must not raise.
     """
-    if not sandbox_access:
-        return False
-    from . import credentials
-
-    try:
-        credentials.decode_access_token(sandbox_access)
-    except credentials.CredentialsError:
-        return False
-    return True
+    return session_identity(request, request.cookies.get("sandbox_access")) is not None
 
 
 # The tenant id -- what every read predicate and every owned row uses.

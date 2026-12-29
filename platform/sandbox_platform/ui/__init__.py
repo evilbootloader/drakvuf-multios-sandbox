@@ -140,14 +140,13 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     # `/ui/login` is on the public router and must render for a caller with no
     # identity at all -- a dependency that refused would make the sign-in page
     # unreachable, which is the bug the public router exists to avoid.
-    ctx.setdefault("own_session",
-                   auth.session_is_ours(request.cookies.get("sandbox_access")))
+    ctx.setdefault("own_session", auth.session_is_ours(request))
     return templates.TemplateResponse(request, template, ctx)
 
 
 @public_router.get("/login", response_class=HTMLResponse)
 def login_view(request: Request) -> HTMLResponse:
-    signed_in = auth.session_is_ours(request.cookies.get("sandbox_access"))
+    signed_in = auth.session_is_ours(request)
     return _render(request, "login.html", view="login", anonymous=not signed_in)
 
 

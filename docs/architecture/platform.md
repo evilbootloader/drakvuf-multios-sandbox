@@ -745,6 +745,32 @@ untested.
 
 ---
 
+### Accounts and sessions
+
+The platform issues its own credentials since 2026-09-15 (DRAFT-061; the
+deployment is runbook 17). The reasons for each piece are in the docstrings of
+`platform/sandbox_platform/{credentials,sessions,throttle,telegram}.py` and
+`routers/auth.py`; this is what holds between them.
+
+**A sign-in is two cookies, and both end together.** The access token goes out
+with every request and lives an hour, the refresh token goes to one route and
+lives a day. The refresh token is a row. The access token is not stored: it
+carries the generation its owner's sessions were in when it was issued
+(`identities.session_generation`), and every request compares the two
+(`auth.live_claims`), one lookup by primary key. Signing out and a new password,
+from the reset route or from `create_user.py`, begin the next generation in the
+transaction that revokes the refresh tokens, so a copied cookie is refused by
+the next request. **Signing out therefore signs out every device of the
+account, at once.** Until 2026-12-29 the others stayed for up to an hour. A
+token issued before that date names no generation and counts as the first, so
+the change signed nobody out.
+
+One case leaves access tokens to their hour: a refresh token presented twice
+ends its own chain and not the owner's other sessions, and which access tokens
+belong to that chain is not recorded.
+
+---
+
 ## API surface
 
 Candidate. Names and shapes are the design's, not an implementation's.

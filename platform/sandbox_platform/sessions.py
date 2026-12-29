@@ -21,6 +21,12 @@ UPDATE of the rows it can see, and the successor a refresh has inserted but not
 committed is not among them -- so a refresh in flight came out of a logout or a
 password reset with a live token.
 
+**And so does an access token** (`access_token`). It is not stored, so what ends
+it is the identity's `session_generation`, which every revocation of all
+sessions moves on and every request compares (`auth.live_claims`). What ends a
+single chain, a replay, leaves the access tokens of that chain to their expiry:
+which of the owner's tokens those are is not recorded.
+
 **The order of locks, for every path that takes more than one**: a code in
 `verification_tokens`, the identity's `tenant_credentials` row, its `identities`
 row, then `refresh_tokens`. The reset route and `create_user.py --set-password`
@@ -34,7 +40,7 @@ from datetime import UTC, datetime, timedelta
 from psycopg.rows import dict_row
 
 from .config import settings
-from .credentials import CredentialsError, hash_refresh_token, new_refresh_token
+from .credentials import CredentialsError, hash_refresh_token, mint_access_token, new_refresh_token
 
 
 class TokenReused(CredentialsError):
@@ -56,14 +62,26 @@ class UnknownRefreshToken(CredentialsError):
     """
 
 
-def _one_at_a_time(conn, owner: str) -> None:
+def _one_at_a_time(conn, owner: str) -> int:
     """Wait for any other rotation or revocation of this identity's tokens.
+    Returns the generation its sessions are in.
 
     To the end of the caller's transaction. NO KEY UPDATE, because a plain
     FOR UPDATE would also hold up every insert that merely refers to the
     identity.
     """
-    conn.execute("SELECT 1 FROM identities WHERE id = %s FOR NO KEY UPDATE", (owner,))
+    return conn.execute("SELECT session_generation FROM identities WHERE id = %s FOR NO KEY UPDATE",
+                        (owner,)).fetchone()[0]
+
+
+def access_token(conn, owner: str) -> str:
+    """An access token for `owner`, of the generation its sessions are in now.
+
+    In the transaction that issues or rotates the refresh token beside it, and
+    BEFORE that one is issued: from here on a sign-out waits, so it ends both
+    or neither.
+    """
+    return mint_access_token(owner, _one_at_a_time(conn, owner))
 
 
 def issue_refresh_token(conn, owner: str) -> str:
@@ -209,8 +227,21 @@ def revoke_chain(conn, token_id: int) -> int:
         return cur.rowcount
 
 
+def owner_of_live(conn, presented: str) -> str | None:
+    """Whose session this refresh token still renews, or None.
+
+    By the conditions of `rotate_refresh_token`, because signing out acts for
+    whoever it names: while a revoked token was enough, somebody who had been
+    signed out could go on ending the owner's new sessions for two days.
+    """
+    row = conn.execute("SELECT owner FROM refresh_tokens WHERE token_hash = %s AND revoked_at IS NULL"
+                       " AND replaced IS NULL AND expires_at > now()", (hash_refresh_token(presented),)).fetchone()
+    return str(row[0]) if row else None
+
+
 def revoke_all_for_owner(conn, owner: str) -> int:
-    """Revoke every live refresh token for one identity. Returns how many.
+    """End every session of one identity: its live refresh tokens, and the
+    access tokens issued so far. Returns how many refresh tokens it were.
 
     This is "log out everywhere", and it is also what a password change should
     call -- a changed password that leaves existing sessions running has not
@@ -229,7 +260,8 @@ def revoke_all_for_owner(conn, owner: str) -> int:
     true since 2026-09-14, and false for as long as this docstring had claimed
     it. See `maintenance._DEAD_TOKEN_GRACE` for how long the grace is and why.
     """
-    _one_at_a_time(conn, owner)
+    # The same lock as `_one_at_a_time`, and the end of the access tokens
+    conn.execute("UPDATE identities SET session_generation = session_generation + 1 WHERE id = %s", (owner,))
     with conn.cursor() as cur:
         cur.execute(
             """
