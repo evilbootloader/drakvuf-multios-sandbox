@@ -7,6 +7,8 @@ whole in-scope log in memory and did so in the daemon's own process.
 
 from __future__ import annotations
 
+import os
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -280,3 +282,19 @@ def test_the_entry_point_runs_and_names_what_failed(tmp_path):
         assert out.stdout.splitlines()[-1].startswith(C.FAILED_PREFIX)
     else:
         assert C.FAILED_PREFIX not in out.stdout
+
+
+@pytest.mark.parametrize("option, mib", [((), 3072), (("--max-mib", "2000"), 2000), (("--max-mib", "0"), None)])
+def test_the_same_pass_by_hand_has_the_childs_memory_limit(tmp_path, option, mib):
+    """`python -m ….cape_plugin <dir>`, over a trace the sample wrote, on the host the daemon runs on."""
+    starter = tmp_path / "start.py"
+    starter.write_text("import resource, sys\n"
+                       "from sandboxd.postprocessing.plugins.cape_plugin import __main__ as by_hand\n"
+                       "def run_cape(*_):\n"
+                       "    print('limit', resource.getrlimit(resource.RLIMIT_DATA)[0])\n"
+                       "    return {}\n"
+                       "by_hand.run_cape = run_cape\n"
+                       "by_hand.main(sys.argv[1:])\n")
+    done = subprocess.run([sys.executable, str(starter), str(tmp_path), "--os", "ubuntu", *option],
+                          capture_output=True, text=True, timeout=120, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)})
+    assert f"limit {mib << 20 if mib else resource.getrlimit(resource.RLIMIT_DATA)[0]}" in done.stdout, done.stderr

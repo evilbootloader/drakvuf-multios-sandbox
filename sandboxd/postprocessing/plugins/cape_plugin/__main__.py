@@ -12,7 +12,9 @@ import resource
 import sys
 from pathlib import Path
 
+from .... import config as sandboxd_config
 from ....guests import TargetOs
+from ...__main__ import apply_memory_limit
 from ..cape_analysis import CAPE_RESULTS, run_cape
 from ..plugin_base import CapeConfigSection, PostprocessContext, load_postprocessing_config
 
@@ -29,7 +31,12 @@ def main(argv=None) -> int:
                    help="replace trace.log with trace.log.gz afterwards, as the chain does")
     p.add_argument("--community", type=Path, help="CAPESandbox/community checkout (signatures)")
     p.add_argument("--sample", type=Path, help="the sample file, for its hashes")
+    p.add_argument("--max-mib", type=int, default=sandboxd_config.POSTPROCESS_MAX_MIB,
+                   help="RLIMIT_DATA in MiB, as the daemon's child has it; 0 sets no limit")
     args = p.parse_args(argv)
+    # A trace is the sample's to write, and by hand this runs on Dom0 too
+    if args.max_mib > 0:
+        apply_memory_limit(args.max_mib)
 
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
