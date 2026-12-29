@@ -25,9 +25,9 @@ SIMULATED = Exit(name="sim-local", mode=EgressMode.SIMULATED)
 class Host:
     """Dom0's firewall, and the script run on it as Dom0 does (dash)."""
 
-    def __init__(self, tmp_path: Path):
+    def __init__(self, tmp_path: Path, uplink: str = "192.168.1.5/24"):
         self.bin = tmp_path / "bin"
-        if not fw.install(self.bin):
+        if not fw.install(self.bin, uplink):
             pytest.skip("no file in the temporary directory can be run here (noexec): set TMPDIR")
         script = (ROOT / "automation" / "network-setup.sh").read_text()
         self.script = tmp_path / "network-setup.sh"
@@ -96,6 +96,21 @@ def test_a_run_that_fails_leaves_the_clones_with_nothing(host, fail):
     # and the next run that succeeds puts it right
     assert host.run().returncode == 0
     assert host.steps()[-1] == host.steps()[-1] | {"open": [], "job": "ACCEPT"}
+
+
+def test_a_direct_job_reaches_the_internet_and_nothing_nearer(tmp_path):
+    """On a host whose uplink has a public address: its neighbours there are no more the Internet than a LAN is."""
+    host = Host(tmp_path, uplink="203.0.113.5/24")
+    assert host.run().returncode == 0
+    host.change(*[argv for argv in egress.argv_apply(1, Exit(name="direct", mode=EgressMode.DIRECT, interface="xenbr0"))
+                  if argv[0] == "iptables"])
+
+    def said(address: str) -> str:
+        return fw.verdict(host.rules, "FORWARD", {"i": "xenbr1.1", "o": "xenbr0", "p": "tcp", "dport": 443, "d": address})
+
+    assert [a for a in ("1.1.1.1", "8.8.8.8", "203.0.114.1", "100.63.255.255", "100.128.0.1", "198.20.0.1") if said(a) != "ACCEPT"] == []
+    assert [a for a in ("10.1.2.3", "172.31.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.254", "192.0.0.1",
+                        "198.18.0.1", "198.19.255.1", "240.0.0.1", "203.0.113.1") if said(a) != "DROP"] == []
 
 
 @pytest.mark.parametrize("exit_", [SIMULATED, Exit(name="tor-default", mode=EgressMode.TOR)], ids=lambda e: e.name)

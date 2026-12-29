@@ -35,6 +35,7 @@ The resulting posture:
 clone -> clone            DROP    (two independent rules)
 clone -> LAN / RFC1918    DROP    (incl. the router's admin interface)
 clone -> link-local       DROP    (incl. 169.254.169.254 metadata)
+clone -> provider ranges  DROP    (100.64/10, 192.0.0/24, 198.18/15, 240/4, and the uplink's own network)
 clone -> Dom0 itself      DROP    (replies to Dom0-initiated traffic allowed)
 clone -> Internet         ALLOW   (MASQUERADE out the uplink)
 clone -> anything, IPv6   DROP    (FORWARD and INPUT, no exceptions)

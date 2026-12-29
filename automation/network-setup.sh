@@ -124,6 +124,7 @@
 #   clone -> clone            DROP  (two independent rules)
 #   clone -> LAN / RFC1918    DROP  (incl. the router's admin interface)
 #   clone -> link-local       DROP  (incl. 169.254.169.254 metadata)
+#   clone -> provider ranges  DROP  (100.64.0.0/10 and others, section 6)
 #   clone -> Dom0 itself      DROP  (INPUT chain; replies to Dom0-initiated
 #                                    traffic still allowed)
 #   clone -> Internet         DENY unless a per-VLAN rule says otherwise
@@ -631,10 +632,18 @@ rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -o "$ANALYSIS_BRIDGE.+" -j DROP
 # mechanisms rather than one. 169.254.0.0/16 includes 169.254.169.254, the
 # cloud metadata address malware routinely probes.
 #
-# These four must precede the ACCEPT below. A LAN destination leaves via
+# The second line of ranges is not the Internet either (2026-12-29): the
+# provider's side of a residential line (100.64.0.0/10, carrier-grade NAT),
+# protocol assignments, benchmark networks, and the reserved top. And whatever
+# network the uplink itself is in, which is not private everywhere: read when
+# this runs, so an address that xenbr0 gets later is not covered.
+#
+# These must precede the ACCEPT below. A LAN destination leaves via
 # the uplink like any other, so an `-o xenbr0 -j ACCEPT` placed above them
 # would accept exactly the traffic they exist to block.
-for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
+uplink_nets=$(ip -o -4 addr show dev "$UPLINK_BRIDGE" | awk '{ print $4 }')
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 \
+    100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 $uplink_nets; do
     rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -d "$net" -j DROP
 done
 
@@ -657,8 +666,8 @@ done
 # sandboxd fills per job, so a clone reaches the Internet only if a rule was
 # installed naming ITS vlan and the exit interface its mode chose.
 #
-# Position is unchanged and still load-bearing: BELOW the four RFC1918 and
-# link-local drops. A LAN destination leaves via the uplink like any other,
+# Position is unchanged and still load-bearing: BELOW the drops of RFC1918,
+# link-local and the like. A LAN destination leaves via the uplink like any other,
 # so a per-VLAN ACCEPT placed above them would accept exactly the traffic
 # they exist to block -- and that is now a rule written by another program,
 # which makes the ordering a guarantee this script owes it.
