@@ -286,7 +286,11 @@ two processes alone. apimon reads it there: `hooks.txt` has rpcrt4's
 `I_RpcSend` and `I_RpcSendReceive`, which every COM call to another process
 goes through, with the argument type `bits_rpc_message`. DRAKVUF's
 `BitsMessagePrinter` reports only the calls on a BITS interface that carry a
-string; every other call costs a breakpoint and two small reads. Which job a
+string; every other call costs a breakpoint and two small reads. A method that
+has strings (`AddFile`, `SetNotifyCmdLine`...) with another number of them in
+its message is reported with `Unread`, the message's length: one could not be
+read, or one is there that is no parameter, and the parameters' names may be
+shifted (2026-12-29). Which job a
 request of the service belongs to is decided by its URL, then by host and
 port, then by host, among the calls made before it. An encrypted connection
 has no URL: it goes by the name the service asked the resolver for in the ten
