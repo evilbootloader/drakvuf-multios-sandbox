@@ -7,7 +7,9 @@ StartAddress, a DnsQuery no Name.
 """
 from __future__ import annotations
 
+import ast
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -102,6 +104,37 @@ NO_SUCH_ARGUMENT = {
     ("HttpQueryInfo", "Buffer"),
     ("CryptProtectMemory", "Buffer"), ("CryptUnprotectMemory", "Buffer"),
 }
+
+
+# Calls no line of the hook list can name: a browser's and a script engine's own
+# functions, COM methods, a forwarder (its target is hooked), what capemon
+# makes up; and what every program calls all the time
+NOT_HOOKABLE = {
+    "AddVectoredExceptionHandler", "CDocument_write", "COleScript_Compile", "COleScript_ParseScriptText", "DnsQueryA",
+    "IWbemServices_ExecMethod", "IWbemServices_ExecMethodAsync", "JsEval", "ThemeInitApiHook", "WMI_ExecQuery", "rtcEnvironBstr",
+    "syscall", "sysenter", "NtQueryInformationToken",
+    # apimon's module records are given to signatures under this name (behaviour.py)
+    "DllLoadNotification",
+}
+
+
+def test_a_signature_s_calls_are_hooked_or_it_is_known_why_not():
+    """A signature none of whose calls is in the hook list matches nothing, and
+    nothing in the report says so."""
+    hooked = {api_tables.canonical(line.split(",")[1]) for line in api_tables.HOOKS.read_text().splitlines()
+              if line and not line.startswith("#")}
+    deaf = {}
+    for path in (api_tables.HOOKS.parent / "cape-community/modules/signatures/windows").glob("*.py"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or getattr(node.targets[0], "id", "") != "filter_apinames":
+                continue
+            names = {n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant)}
+            if names and not names & NOT_HOOKABLE and not {api_tables.canonical(n) for n in names} & hooked:
+                deaf[path.name] = sorted(names)
+    assert deaf == {}
 
 
 def test_every_name_capemon_gives_an_argument_of_the_hook_list_is_produced():

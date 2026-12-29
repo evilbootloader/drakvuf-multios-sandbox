@@ -7,6 +7,42 @@
 rpcrt4.dll,I_RpcSend,no-retval,log,Message:bits_rpc_message
 rpcrt4.dll,I_RpcSendReceive,no-retval,log,Message:bits_rpc_message
 
+# Calls that CAPE's signatures filter on and capa's rules do not name: without
+# a line here such a signature never matches, and the report does not say so.
+# Left out, with what reads them: NtClose, NtCreateEvent, NtDuplicateObject,
+# NtQueryInformationToken, NtQuerySystemTime and NtWaitForSingleObject, which
+# every program calls all the time. AddVectoredExceptionHandler is a forwarder:
+# the function is ntdll's. RaiseException does not return.
+advapi32.dll,LookupPrivilegeValueA,log,lpSystemName:lpcstr,lpName:lpcstr,lpLuid:lpvoid
+kernel32.dll,OpenFileMappingA,log,dwDesiredAccess:dword,bInheritHandle:bool,lpName:lpcstr
+kernelbase.dll,DebugActiveProcess,log,dwProcessId:dword
+kernelbase.dll,DebugBreak,log
+kernelbase.dll,GetUserDefaultLCID,log
+kernelbase.dll,GetUserDefaultLocaleName,log,lpLocaleName:lpvoid,cchLocaleName:int
+kernelbase.dll,K32EnumDeviceDrivers,log,lpImageBase:lpvoid,cb:dword,lpcbNeeded:lpvoid
+kernelbase.dll,OpenFileMappingW,log,dwDesiredAccess:dword,bInheritHandle:bool,lpName:lpcwstr
+kernelbase.dll,RaiseException,no-retval,log,dwExceptionCode:dword,dwExceptionFlags:dword,nNumberOfArguments:dword,lpArguments:lpvoid
+ntdll.dll,LdrUnloadDll,log,DllHandle:lpvoid
+ntdll.dll,NtAdjustPrivilegesToken,log,TokenHandle:lpvoid,DisableAllPrivileges:dword,NewState:lpvoid,BufferLength:dword,PreviousState:lpvoid,ReturnLength:lpvoid
+ntdll.dll,NtCreateNamedPipeFile,log,NamedPipeFileHandle:lpvoid*,DesiredAccess:dword,ObjectAttributes:lpvoid,IoStatusBlock:lpvoid,ShareAccess:dword,CreateDisposition:dword,CreateOptions:dword,NamedPipeType:dword,ReadMode:dword,CompletionMode:dword,MaximumInstances:dword,InboundQuota:dword,OutboundQuota:dword,DefaultTimeout:lpvoid
+ntdll.dll,NtGetContextThread,log,ThreadHandle:lpvoid,ThreadContext:lpvoid
+ntdll.dll,NtOpenEvent,log,EventHandle:lpvoid*,DesiredAccess:dword,ObjectAttributes:lpvoid
+ntdll.dll,NtOpenProcessTokenEx,log,ProcessHandle:lpvoid,DesiredAccess:dword,HandleAttributes:dword,TokenHandle:lpvoid*
+ntdll.dll,NtQueryAttributesFile,log,ObjectAttributes:lpvoid,FileInformation:lpvoid
+ntdll.dll,NtRaiseHardError,log,ErrorStatus:dword,NumberOfParameters:dword,UnicodeStringParameterMask:dword,Parameters:lpvoid,ValidResponseOptions:dword,Response:pulong
+ntdll.dll,NtReadVirtualMemory,log,ProcessHandle:lpvoid,BaseAddress:lpvoid,Buffer:lpvoid,NumberOfBytesToRead:lpvoid,NumberOfBytesRead:lpvoid
+ntdll.dll,NtSetInformationProcess,log,ProcessHandle:lpvoid,ProcessInformationClass:dword,ProcessInformation:pulong,ProcessInformationLength:dword
+ntdll.dll,NtSetSystemPowerState,log,SystemAction:dword,LightestSystemState:dword,Flags:dword
+ntdll.dll,NtShutdownSystem,log,Action:dword
+ntdll.dll,RtlAddVectoredExceptionHandler,log,First:dword,Handler:lpvoid
+slc.dll,SLGetWindowsInformation,log,pwszValueName:lpcwstr,peDataType:lpvoid,pcbValue:lpvoid,ppbValue:lpvoid
+urlmon.dll,IsValidURL,log,pBC:lpvoid,szURL:lpcwstr,dwReserved:dword
+user32.dll,EnumDisplayDevicesA,log,lpDevice:lpcstr,iDevNum:dword,lpDisplayDevice:lpvoid,dwFlags:dword
+user32.dll,EnumDisplayDevicesW,log,lpDevice:lpcwstr,iDevNum:dword,lpDisplayDevice:lpvoid,dwFlags:dword
+user32.dll,SendMessageTimeoutA,log,hWnd:lpvoid,Msg:dword,wParam:lpvoid,lParam:lpvoid,fuFlags:dword,uTimeout:dword,lpdwResult:lpvoid
+user32.dll,SendMessageTimeoutW,log,hWnd:lpvoid,Msg:dword,wParam:lpvoid,lParam:lpvoid,fuFlags:dword,uTimeout:dword,lpdwResult:lpvoid
+wininet.dll,InternetSetOptionW,log,hInternet:lpvoid,dwOption:dword,lpBuffer:pulong,dwBufferLength:dword
+
 # BEGIN GENERATED -- scripts/gen-hook-lists.py
 # capa-rules v10.0.0-2-g42cbfd4d, Speakeasy win32json 071df4995290, phnt 53fbbdc5b5d2, arch=x64, xwin=enabled. Regenerate with
 # scripts/gen-hook-lists.py; hand-curated lines above are preserved.

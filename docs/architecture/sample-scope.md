@@ -133,6 +133,16 @@ capa rule or `cape_plugin` code names it beyond its category, so nothing reads
 its result; both strings are still recorded. **The effect on a job's speed is
 UNMEASURED**: these are shares of one recorded trace.
 
+**2026-12-29: 29 lines added** for calls that CAPE's signatures filter on and
+capa's rules do not name (`DebugActiveProcess`, `EnumDisplayDevicesW`,
+`NtSetInformationProcess`, `RtlAddVectoredExceptionHandler`...): seven enabled
+signatures had no call they could match on, and the report does not name such
+a signature. They stand above the generated block. Not added, for how often
+every program calls them: `NtClose`, `NtCreateEvent`, `NtDuplicateObject`,
+`NtQueryInformationToken`, `NtQuerySystemTime`, `NtWaitForSingleObject`;
+`test_cape_argument_names.py` holds the list of what cannot be hooked. **The
+events they add to a job are UNMEASURED.**
+
 **The file's size, for anyone meeting an older figure:** 1,403 hook lines
 before `3857c8b`, 1,358 at it, **1,352** at `3cbb3f2` (lines that are
 neither blank nor a comment). `CURRENT-STATE.md` §2b has the superseded
