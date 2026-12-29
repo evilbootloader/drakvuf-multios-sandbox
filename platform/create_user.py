@@ -84,7 +84,7 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
     beside it. The UPDATE half then covers the ordinary case of an operator
     resetting a password for someone who cannot use the Telegram route.
 
-    The three lockout columns are cleared on the same statement, matching
+    The lockout columns are cleared on the same statement, matching
     `auth.py`'s reset route: a new password that still refuses the login
     because the old one was typed wrong five minutes ago is indistinguishable
     from a password that did not take.
@@ -156,6 +156,7 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
                     failed_attempts = 0,
                     last_failed_at = NULL,
                     locked_until = NULL,
+                    totp_failures = 0,
                     totp_secret = CASE WHEN tenant_credentials.totp_confirmed_at
                                             IS NOT NULL
                                        THEN tenant_credentials.totp_secret END

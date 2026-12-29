@@ -766,6 +766,13 @@ account, at once.** Until 2026-12-29 the others stayed for up to an hour. A
 token issued before that date names no generation and counts as the first, so
 the change signed nobody out.
 
+**Guesses at the second factor have a budget of their own.** The lockout forgets
+after five minutes and at every sign-in of the owner, which suits typing errors
+and let whoever knew the password try 860 codes a day. Wrong codes after the
+right password are counted for 30 days, and after `MAX_WRONG_CODES` (50) only a
+recovery code or a new password signs in. Each is a warning in the log with the
+account's id: the owner mistyped, or somebody else has the password.
+
 One case leaves access tokens to their hour: a refresh token presented twice
 ends its own chain and not the owner's other sessions, and which access tokens
 belong to that chain is not recorded.

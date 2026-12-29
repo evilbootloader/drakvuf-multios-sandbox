@@ -59,3 +59,60 @@ def test_two_logins_at_once_do_not_both_spend_one_code(client, conn, account, mo
     second = _login(client, email, totp=code).status_code
     gate.set()
     assert sorted((first().status_code, second)) == [204, 401]
+
+
+# --- guesses ---------------------------------------------------------------------------------------------------------
+
+LIMIT = 4
+
+
+@pytest.fixture
+def guessed(client, conn, account, monkeypatch):  # noqa: F811
+    """An account whose password somebody has, who has tried LIMIT codes, slowly, while the owner went on signing in."""
+    monkeypatch.setattr(throttle, "settings", dataclasses.replace(throttle.settings, max_wrong_codes=LIMIT))
+    email, owner = account
+    secret, r = turn_on(client, {"sandbox_access": cookies(_login(client, email))["sandbox_access"]})
+    client.cookies.clear()
+    for _ in range(LIMIT):
+        _fresh_step(conn, owner)
+        assert _login(client, email, totp=pyotp.TOTP(secret).now()).status_code == 204
+        assert _login(client, email, totp="abcdef").status_code == 401
+        minutes_later(conn, owner)
+    _fresh_step(conn, owner)
+    return email, owner, secret, r.json()["recovery_codes"]
+
+
+def minutes_later(conn, owner):
+    """What the short count remembers is forgotten."""
+    conn.execute("UPDATE tenant_credentials SET last_failed_at = last_failed_at - interval '1 hour', locked_until = NULL"
+                 " WHERE owner = %s", (owner,))
+
+
+def test_slow_guesses_come_to_an_end_and_a_recovery_code_still_passes(client, guessed):
+    email, _, secret, recovery = guessed
+    r = _login(client, email, totp=pyotp.TOTP(secret).now())
+    assert r.status_code == 401 and "recovery code" in r.json()["detail"]
+    assert "second-factor" not in r.json()["detail"]        # which login.js reads as "ask for the code"
+    # Nothing of this to somebody without the password
+    assert _login(client, email, "not the password", totp="abcdef").json()["detail"] == "invalid email or password"
+    assert _login(client, email, totp=recovery[0]).status_code == 204
+
+
+def test_a_new_password_opens_it_again(client, conn, guessed):
+    email, owner, secret, _ = guessed
+    reset(client, conn, owner)
+    assert _login(client, email, NEW, totp=pyotp.TOTP(secret).now()).status_code == 204
+
+
+def test_and_so_does_time(client, conn, guessed):
+    email, owner, secret, _ = guessed
+    conn.execute("UPDATE tenant_credentials SET totp_failures_since = now() - interval '31 days' WHERE owner = %s", (owner,))
+    assert _login(client, email, totp=pyotp.TOTP(secret).now()).status_code == 204
+
+
+def test_a_wrong_code_after_the_right_password_is_in_the_log(client, conn, account, caplog):  # noqa: F811
+    email, owner, _ = _enrolled(client, conn, account)
+    client.cookies.clear()
+    _login(client, email, totp="abcdef")
+    assert [r.getMessage() for r in caplog.records if owner in r.getMessage()] == [
+        f"wrong second-factor code after the right password for {owner}, number 1 in 30 days"]

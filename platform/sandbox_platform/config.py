@@ -561,6 +561,13 @@ class Settings:
     # only ever rises, and an account locks on its fifth lifetime typo.
     decay_window_minutes: int = _int("DECAY_WINDOW_MINUTES", 5)
 
+    # Wrong second-factor codes with the RIGHT password that an account takes in
+    # `throttle.WRONG_CODE_PERIOD` (30 days) before only a recovery code or a
+    # new password signs in. Six digits, of which three are good at any moment:
+    # 50 a month is one chance in 500 per year. The five-minute lockout alone
+    # let 860 a day through. Somebody who mistypes once a day reaches 30.
+    max_wrong_codes: int = _int("MAX_WRONG_CODES", 50)
+
     # **Which header carries the real client address, or empty for none.**
     #
     # Empty means use the socket peer, which is correct in development and for

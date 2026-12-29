@@ -23,6 +23,13 @@ are the two things standing in front of that.
     refusing, and whoever watched that knew it was one (finding 10 of
     2026-12-24). Now every address is locked alike.
 
+`tenant_credentials.totp_failures`, wrong codes after the RIGHT password
+    None of the above stops whoever knows the password from trying the six
+    digits a few at a time, for months: those counts forget within minutes and
+    whenever the owner signs in. This one forgets after 30 days, or with the
+    password. Only somebody who has the password can use it up, and a recovery
+    code still passes, so it is no way for a stranger to lock the owner out.
+
 **Bucket keys carry their kind**: `ip:203.0.113.5`, `email:alice@example.test`.
 One table and one primary key for both, which is what lets an address that has
 no account be counted exactly like one that does -- see `login_buckets`.
@@ -35,6 +42,10 @@ from datetime import UTC, datetime, timedelta
 from psycopg.rows import dict_row
 
 from .config import settings
+
+
+#: How long wrong second-factor codes are counted together.
+WRONG_CODE_PERIOD = timedelta(days=30)
 
 
 class Throttled(Exception):
@@ -233,6 +244,34 @@ def _record_for_address(cur, address: str, decay: timedelta, lockout: timedelta)
         " WHERE address = lower(%s) AND failed_attempts >= %s",
         (lockout, address, settings.lockout_threshold),
     )
+
+
+def codes_used_up(row) -> bool:
+    """Whether this account takes no more second-factor codes for now. `row` has
+    `totp_failures` and `totp_failures_since`."""
+    since = row["totp_failures_since"]
+    return (since is not None and datetime.now(UTC) - since < WRONG_CODE_PERIOD
+            and row["totp_failures"] >= settings.max_wrong_codes)
+
+
+def record_wrong_code(conn, owner: str) -> int:
+    """Count a wrong second-factor code that came with the right password.
+    Returns how many there were in this period.
+
+    `record_success` leaves the count alone: the owner signs in every day, and
+    that says nothing about who made the guesses. A new password clears it, and
+    so does a new factor.
+    """
+    return conn.execute(
+        """
+        UPDATE tenant_credentials
+           SET totp_failures = CASE WHEN totp_failures_since > now() - %(period)s THEN totp_failures + 1 ELSE 1 END,
+               totp_failures_since = CASE WHEN totp_failures_since > now() - %(period)s THEN totp_failures_since
+                                          ELSE now() END
+         WHERE owner = %(owner)s
+        RETURNING totp_failures
+        """,
+        {"period": WRONG_CODE_PERIOD, "owner": owner}).fetchone()[0]
 
 
 def record_success(conn, owner: str) -> None:

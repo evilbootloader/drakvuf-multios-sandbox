@@ -213,6 +213,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
     failed = False
     mfa_required = False
     used_recovery = False
+    used_up = False
     owner = None
     stored = None
     row = None
@@ -233,7 +234,8 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                     """
                     SELECT i.id AS owner, c.hashed_password, c.totp_secret,
                            c.totp_confirmed_at, c.totp_last_step,
-                           c.password_changed_at
+                           c.password_changed_at, c.totp_failures,
+                           c.totp_failures_since
                       FROM identities i
                       LEFT JOIN tenant_credentials c ON c.owner = i.id
                      WHERE lower(i.email) = lower(%s)
@@ -267,6 +269,8 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                         mfa_required = True
                     else:
                         try:
+                            if used_up := throttle.codes_used_up(row):
+                                raise credentials.InvalidCredentials("no more codes")
                             step = credentials.verify_totp(
                                 row["totp_secret"], payload.totp,
                                 row["totp_last_step"],
@@ -288,9 +292,15 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                             # is what it was. Tried second so a valid
                             # authenticator code never touches the codes table.
                             if _spend_recovery_code(conn, owner, payload.totp):
-                                used_recovery = True
+                                used_recovery, used_up = True, False
                             else:
                                 throttle.record_failure(conn, owner, payload.email)
+                                if not used_up:
+                                    # Said, because the password was right: the
+                                    # owner mistyped, or somebody else has it
+                                    log.warning("wrong second-factor code after the right password for %s,"
+                                                " number %d in %d days", owner, throttle.record_wrong_code(conn, owner),
+                                                throttle.WRONG_CODE_PERIOD.days)
                                 failed = True
                         except credentials.TotpReplayed:
                             # Correct but spent. Not counted as a failed
@@ -356,6 +366,13 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
     # account exists.
     if throttled:
         raise throttle.RateLimited("too many attempts")
+    if used_up:
+        # Only after the right password, like the refusal below. Not worded like
+        # that one: `login.js` would ask for a code again
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "too many wrong codes were tried with this password: sign in with a recovery code, or reset the password",
+        )
     if failed:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "invalid email or password"
@@ -753,6 +770,7 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
                            failed_attempts = 0,
                            last_failed_at = NULL,
                            locked_until = NULL,
+                           totp_failures = 0,
                            -- An enrolment nobody finished may be that of
                            -- whoever knew the old password
                            totp_secret = CASE WHEN totp_confirmed_at IS NOT NULL
@@ -1012,7 +1030,7 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
                                        row["totp_last_step"])
         conn.execute(
             "UPDATE tenant_credentials SET totp_confirmed_at = now(),"
-            " totp_last_step = %s WHERE owner = %s",
+            " totp_last_step = %s, totp_failures = 0 WHERE owner = %s",
             (step, owner),
         )
         codes = _issue_recovery_codes(conn, owner)
