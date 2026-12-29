@@ -11,7 +11,7 @@ import json
 import httpx
 import pytest
 from conftest import TEST_WORKER_ID, owner_id
-from test_server_limits import B, PASSWORD, certificate, running, world  # noqa: F401
+from test_server_limits import B, PASSWORD, certificate, dial, running, world  # noqa: F401
 
 from sandbox_platform import manifest
 from sandbox_platform.app import app
@@ -125,10 +125,9 @@ def test_a_stranger_does_not_choose_how_much_memory_the_service_uses(certificate
 def test_a_console_frame_has_a_size(certificate, world, size, taken):
     """16 MiB if nobody says otherwise. sandboxd sends 64 KiB at most (vnc.CHUNK), and a viewer keys and clicks."""
     from websockets.exceptions import ConnectionClosed
-    from websockets.sync.client import connect
     with (running(certificate, CONSOLE_ENABLED="1", CONSOLE_PAIR_TIMEOUT="20") as server,
-          connect(f"wss://127.0.0.1:{server.port}/api/v1/jobs/{world[0][B]}/console", ssl=server.context,
-                  origin=f"https://127.0.0.1:{server.port}", additional_headers={"Cookie": server.cookie(B)}) as ws):
+          dial(f"wss://127.0.0.1:{server.port}/api/v1/jobs/{world[0][B]}/console", ssl=server.context,
+               origin=f"https://127.0.0.1:{server.port}", additional_headers={"Cookie": server.cookie(B)}) as ws):
         ws.send(b"\0" * size)
         with pytest.raises(TimeoutError if taken else ConnectionClosed) as end:     # taken: it waits for the worker's end
             ws.recv(timeout=2)

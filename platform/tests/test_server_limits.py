@@ -147,6 +147,21 @@ def running(certificate, **env):
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
+def dial(url, **kw):
+    """`websockets.sync.client.connect`, again where no answer came.
+
+    That client reads in one thread and writes in another, on one TLS connection. In 5 of 600 connections its request never
+    came to the server, in none of 4,200 of a client with one thread (2026-12-29). An answer, a refusal too, is the first one's.
+    """
+    from websockets.sync.client import connect
+    for left in (2, 1, 0):
+        try:
+            return connect(url, **{"open_timeout": 5, **kw})
+        except TimeoutError:
+            if not left:
+                raise
+
+
 @pytest.fixture
 def world(conn, worker_headers):
     """Two accounts, a job of A's nobody uploaded, and a running job of B's with its worker's heartbeat."""
@@ -294,10 +309,9 @@ def test_a_client_that_does_not_read_its_answer_is_closed(certificate, world):
 def test_a_console_socket_still_opens_through_the_listeners_protocol(certificate, world):
     """The upgrade hands the connection to another protocol; the refusal it gets is the application's own."""
     from websockets.exceptions import InvalidStatus
-    from websockets.sync.client import connect
     with running(certificate) as server:
         with pytest.raises(InvalidStatus) as refused:
-            connect(f"wss://127.0.0.1:{server.port}/api/v1/jobs/{world[0][B]}/console", ssl=server.context)
+            dial(f"wss://127.0.0.1:{server.port}/api/v1/jobs/{world[0][B]}/console", ssl=server.context)
         assert refused.value.response.status_code == 403
         assert others(server, world) == FINE
 

@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from conftest import S3_BUCKET
-from test_server_limits import A, B, certificate, running, world  # noqa: F401
+from test_server_limits import A, B, certificate, dial, running, world  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 NGINX = os.environ.get("NGINX_BIN") or shutil.which("nginx") or shutil.which("nginx", path="/usr/sbin")
@@ -303,15 +303,14 @@ def test_an_event_stream_is_not_held_back(front, world):  # noqa: F811
 
 
 def test_a_console_opens_and_carries_bytes_both_ways(front, world):  # noqa: F811
-    from websockets.sync.client import connect
     jobs, worker = world
-    here = {"ssl": front.api.context, "open_timeout": 10}
+    here = {"ssl": front.api.context}
     console, mine = f"/api/v1/jobs/{jobs[B]}/console", {"Cookie": front.api.cookie(B)}
-    with connect(f"wss://127.0.0.1:{front.api.port}/api/v1/worker/jobs/{jobs[B]}/console", additional_headers=worker, **here) as dom0:
+    with dial(f"wss://127.0.0.1:{front.api.port}/api/v1/worker/jobs/{jobs[B]}/console", additional_headers=worker, **here) as dom0:
         assert front.ask("GET", console, headers={
             **mine, "Origin": "https://elsewhere.example", "Connection": "Upgrade", "Upgrade": "websocket",
             "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}).status_code == 403
-        with connect(f"wss://localhost:{front.port}{console}", additional_headers=mine, origin=front.origin, **here) as viewer:
+        with dial(f"wss://localhost:{front.port}{console}", additional_headers=mine, origin=front.origin, **here) as viewer:
             assert isinstance(dom0.recv(10), str)       # somebody is watching
             dom0.send(b"RFB 003.008\n")
             assert viewer.recv(10) == b"RFB 003.008\n"
