@@ -126,6 +126,13 @@ Three more edits are in the same commit, none of them a removal:
 - A `kernelbase.dll,CreateProcessInternalW` line is added, beside the
   `kernel32.dll` ones that were already there.
 
+**2026-12-29: a call whose return is not seen is in the trace.** apimon and
+libmon report a call at its return. One that never got there (left by an
+exception or for another stack, a return address that is not mapped, still
+waiting when its process or the trace ended, an `execve` that succeeded) had no
+record at all; it has one now, with the time of the call, `ReturnValue` `null`
+and without the arguments the call was to fill in (`return_tracker.h`).
+
 **2026-12-28: `_wcsicmp` in msvcrt and ucrtbase is `no-retval` too.** It was
 195,932 of the 614,327 API calls in one kept 150 s Windows trace (32 %), and
 its return trap about 10 % of that trace's breakpoint hits. No CAPE signature,
