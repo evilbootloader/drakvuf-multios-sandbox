@@ -103,6 +103,12 @@ trade: a half-provisioned network that looks like it works is the failure mode
 this script was rewritten to stop having. The next run that succeeds replaces
 the chains and so removes the two rules.
 
+**What a dead daemon left running is ended first.** `sandboxd` destroys every
+clone it finds before it calls the script (`sweep.end_clones`), and so also on a
+start that ends there because the script fails. Until 2026-12-29 the sweep came
+after the script, and on a failed start not at all: the clones went on with
+nobody watching them.
+
 ### Why IPv6 is dropped outright
 
 Everything except the last row is `iptables`, and `iptables` is IPv4 only.

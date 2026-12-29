@@ -834,6 +834,28 @@ def test_a_missing_script_is_named_rather_than_ignored(tmp_path):
     assert "absent.sh" in str(exc.value)
 
 
+def test_a_dead_daemons_clones_are_ended_before_the_network_is_touched(monkeypatch):
+    """And so also when it cannot be set up: until 2026-12-29 the daemon left then, and the clones went on."""
+    r = FakeRunner()
+    r.script(("xl", "list"), stdout=XL_EMPTY + "ubuntu_sandbox 3 2048 2 -b---- 1.0\nubuntu_sandbox-1-clone 7 2048 2 -b---- 3.0\n")
+    r.script(("xl", "domid"), rc=1)
+    before = []
+
+    def provision(max_clones):
+        before.extend(r.argvs())
+        raise D.NetworkSetupFailed("xenbr1 does not exist")
+
+    monkeypatch.setattr(D, "refuse_if_another_orchestrator_runs", lambda: None)
+    monkeypatch.setattr(D, "Runner", lambda *a: r)
+    monkeypatch.setattr(D, "provision_analysis_network", provision)
+    monkeypatch.setattr(D.sweep.proc, "iter_processes", lambda: iter(()))
+    for name, value in {"SANDBOXD_API": "https://p:8443", "WORKER_TOKEN": "t", "SANDBOXD_TOTAL_MIB": "16384"}.items():
+        monkeypatch.setenv(name, value)
+
+    assert D.main() == 1
+    assert [a for a in before if a[:2] == ("xl", "destroy")] == [("xl", "destroy", "ubuntu_sandbox-1-clone")]
+
+
 def test_the_shipped_script_path_resolves(tmp_path):
     """The default points at the real `automation/network-setup.sh`. A rename
     would otherwise only surface on Dom0, at startup, in production."""

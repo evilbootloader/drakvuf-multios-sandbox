@@ -185,6 +185,22 @@ def sweep(
     return report
 
 
+def end_clones(runner, *, bridge: str = "xenbr1", settle: int = DESTROY_SETTLE_SECONDS, vlans=()) -> SweepReport:
+    """The first half of `sweep`: end what a dead sandboxd left running.
+
+    For the daemon to do before it touches the network. `network-setup.sh` can
+    fail, and then no sweep follows: until 2026-12-29 the daemon gave up there
+    and left the clones up, malware that nobody watched. The volumes, files and
+    rules are left to `sweep`, which finds the VLANs by the volumes.
+    """
+    report = SweepReport()
+    domains = _clone_domains(runner, report)
+    _kill_strays(runner, domains, bridge, report, vlans)
+    for name in domains:
+        _destroy(runner, name, settle, report)
+    return report
+
+
 def _revoke_egress(runner, vlans, bridge: str, report: SweepReport) -> None:
     """Remove per-VLAN egress rules a dead process left behind (DRAFT-057).
 

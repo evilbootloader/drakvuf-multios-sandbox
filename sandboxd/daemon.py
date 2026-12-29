@@ -898,6 +898,14 @@ def main(argv=None) -> int:
     log.info("host values: %s", ", ".join(
         f"{v}={os.environ.get(v) or '<default>'}" for v in HOST_VALUE_VARS))
 
+    # Before the network, and so also when that cannot be set up
+    runner, cfg = Runner(settings.engine_max_mib), Config()
+    left = sweep.end_clones(runner, bridge=cfg.bridge, settle=cfg.waits.destroy_settle,
+                            vlans=settings.vlans)
+    if left.domains or left.processes:
+        log.warning("ended what a sandboxd that died had left running: %s (%d process(es))",
+                    ", ".join(left.domains) or "no clone", len(left.processes))
+
     # After the lock, deliberately: provisioning rebuilds host-wide iptables
     # chains, and doing that while another orchestrator is mid-analysis would
     # disturb a running clone's isolation.
@@ -911,7 +919,7 @@ def main(argv=None) -> int:
         log.error("%s", exc)
         return 1
 
-    daemon = Daemon(settings)
+    daemon = Daemon(settings, cfg, runner)
     signal.signal(signal.SIGTERM, daemon.stop)
     signal.signal(signal.SIGINT, daemon.stop)
 
