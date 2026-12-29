@@ -438,6 +438,8 @@ def test_hostile_filenames_round_trip_through_submission(registered, put_object,
     "a" * 513,                   # over the byte ceiling
     "é" * 300,              # 600 bytes: max_length in CHARS missed this
     "back\\slash.bin",           # refused for EVERY target since 2026-11-03: Dom0 refuses it
+    "${filename}",               # a template in the key of the upload form, not a name
+    "a${filename}.exe",
 ])
 def test_a_filename_that_cannot_be_a_path_component_is_refused(client, name):
     """Refused at submission, before a row exists or a URL is signed.

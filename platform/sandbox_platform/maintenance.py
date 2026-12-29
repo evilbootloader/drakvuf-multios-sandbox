@@ -201,7 +201,8 @@ def expire_uploads() -> int:
     time and is sent slowly can still arrive. Until 2026-12-29 the first look
     was the last, and what arrived after it was counted for nobody.
 
-    A store that does not answer ends the pass and changes nothing, so the next
+    A key the store refuses to write is passed over until the next day. A
+    store that does not answer ends the pass and changes nothing, so the next
     one starts at the same job.
     """
     with connection() as conn:
@@ -212,7 +213,13 @@ def expire_uploads() -> int:
     for job_id, filename, key_prefix in rows:
         key = objects.sample_key(job_id, filename, key_prefix)
         there = objects.head(key) is not None
-        emptied += there and objects.empty(key)
+        try:
+            emptied += there and objects.empty(key)
+        except objects.Refused as exc:
+            # Asked again tomorrow, and still counted. Ending the pass here
+            # would leave every other tenant's uploads behind this one key.
+            log.warning("job %s: its upload could not be emptied: %s", job_id, exc)
+            there = False
         with connection() as conn:
             conn.execute(queries.UPLOAD_CHECKED, {"job_id": job_id, "empty": there})
     return emptied

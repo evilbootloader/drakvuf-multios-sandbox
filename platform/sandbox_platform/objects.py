@@ -63,6 +63,10 @@ class Unavailable(Exception):
     nothing about the object: whoever asked must not conclude it is gone."""
 
 
+class Refused(Unavailable):
+    """The store answered and will not do it, now or when asked again."""
+
+
 def _connect(audience: Audience, **limits):
     """One boto3 client per audience, over the same bucket and credentials.
 
@@ -234,6 +238,9 @@ def empty(key: str) -> bool:
     Not a delete: this service cannot delete, by design (garage/README.md,
     decision A2), and the object front refuses it. Writing over a key is what
     it could always do, by the same presigned POST an upload uses.
+
+    `Refused` when the store answers and does not take it: that is about this
+    key, and asking again gives the same.
     """
     stored = head(key)
     if stored is None or stored[0] == 0:
@@ -244,7 +251,8 @@ def empty(key: str) -> bool:
                        verify=settings.s3_ca_bundle or True, timeout=15)
         r.raise_for_status()
     except httpx.HTTPError as exc:
-        raise Unavailable(f"the object store did not take an empty object: {exc}") from exc
+        refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500
+        raise (Refused if refused else Unavailable)(f"the object store did not take an empty object: {exc}") from exc
     return True
 
 

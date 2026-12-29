@@ -173,6 +173,27 @@ def test_one_tenants_many_cancelled_jobs_do_not_delay_anothers(client, conn, put
     assert maintenance.expire_uploads() == 1
 
 
+def test_a_key_the_store_refuses_holds_up_no_other_upload(client, conn, put_object, as_a, as_b, monkeypatch):
+    """The oldest row was tried again at every pass, and ended it: nothing newer of any tenant was emptied."""
+    stuck, other = submit(client, as_a).json(), submit(client, as_b).json()
+    for job, who in ((stuck, as_a), (other, as_b)):
+        put_object(job["upload_fields"]["key"], ELF)
+        client.post(f"/api/v1/jobs/{job['job_id']}/cancel", headers=who)
+    conn.execute("UPDATE jobs SET created_at = now() - interval '26 hours' WHERE id = %s", (stuck["job_id"],))
+    conn.execute("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE id = %s", (other["job_id"],))
+    real = objects.presigned_artifact_upload
+
+    def ticket(key, size, **how):       # for another key than the one of the row, as a name with a template in it was
+        return dataclasses.replace(real(key, size, **how), url=real(key, size, **how).url + "-no-such-bucket") \
+            if stuck["job_id"] in key else real(key, size, **how)
+    monkeypatch.setattr(objects, "presigned_artifact_upload", ticket)
+    assert maintenance.expire_uploads() == 1
+    assert objects.head(other["upload_fields"]["key"])[0] == 0
+    assert maintenance.expire_uploads() == 0
+    held = conn.execute("SELECT size_bytes FROM jobs WHERE id = %s", (stuck["job_id"],)).fetchone()[0]
+    assert held == SIZE
+
+
 def test_a_store_that_does_not_answer_leaves_the_upload_for_the_next_pass(client, conn, put_object, as_a, monkeypatch):
     job = submit(client, as_a).json()
     put_object(job["upload_fields"]["key"], ELF)

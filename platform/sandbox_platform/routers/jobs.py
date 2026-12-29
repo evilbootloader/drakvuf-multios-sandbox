@@ -225,6 +225,11 @@ def _reject_unsafe_filename(name: str, target: TargetOs | None = None) -> str:
         raise ValueError(f"filename is a directory entry, not a sample: {name!r}")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in name):
         raise ValueError(f"filename contains a control character: {name!r}")
+    if "${filename}" in name:
+        # S3's rule for form uploads: in the `key` this stands for the name of
+        # the uploaded file part, which whoever holds the ticket chooses. The key
+        # that was signed is then not the key that is written.
+        raise ValueError("filename contains ${filename}, which the object store replaces")
     if target is TargetOs.WINDOWS:
         _reject_for_windows_guest(name)
     return name
