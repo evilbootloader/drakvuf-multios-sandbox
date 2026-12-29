@@ -171,6 +171,19 @@ Sample bytes never touch the platform server's filesystem.
 
    Passing moves the job `admitted` → `queued`.
 
+   Hashing takes as long as the sample is large, so **no database connection is
+   held meanwhile** (audit finding of 2026-12, `routers/jobs.py::_admit`). It
+   was, and ten calls of one account took all ten of the pool: the heartbeats of
+   running jobs got none, and their leases ran out. What the job's row said
+   before is checked again by the write after, which names the state it was
+   decided on. And few run at a time (`loading.Gate`): one of a job, two of an
+   account (`MAX_ADMISSIONS_PER_TENANT`), six in all (`MAX_ADMISSIONS`). Past
+   that the answer is 429 or 503 with `Retry-After`, the job stays `received`,
+   and the submit form, `submit.py` and `scripts/bazaar-submit.py` ask again
+   without another upload. The limits count in one process, of which the unit
+   runs one. A second run reads the same bytes and takes the same places, before
+   its job is made, so a refused one leaves none behind.
+
 ### Issue #3 is preserved, not reversed
 
 `target_os` still comes from the submitter and is validated against the enum
@@ -731,8 +744,8 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/v1/jobs` | Create; returns `job_id` + presigned PUT. Optional `drop_location` (a key), `drop_subdir` and `arguments` — `sandbox_platform/launch.py`, checked again by sandboxd before cloning. Optional `second_pass` (a strict boolean, migration 0015): the sample is traced again with hooks on what the first run's memory showed, `sandboxd/stagehints.py` |
-| `POST /api/v1/jobs/{id}/second-run` | The owner only. A new job that runs a completed job's sample again, with hooks on what its memory showed: the sample is copied inside the store, the options are the first job's, `second_run_of` names it, and the host is leased `hints_url` (the first job's `hints.txt` artifact). 409 without that artifact, 410 once retention took the sample. The report's "Run again with unpacked code hooked", in the Memory and Dropped tabs; the submit form has no such option. Optional body `{"timeout": seconds}` (the submit form's bounds), the first job's otherwise |
-| `POST /api/v1/jobs/{id}/uploaded` | Admission checks; `queued` or `rejected` |
+| `POST /api/v1/jobs/{id}/second-run` | The owner only. A new job that runs a completed job's sample again, with hooks on what its memory showed: the sample is copied inside the store, the options are the first job's, `second_run_of` names it, and the host is leased `hints_url` (the first job's `hints.txt` artifact). 409 without that artifact, 410 once retention took the sample. The report's "Run again with unpacked code hooked", in the Memory and Dropped tabs; the submit form has no such option. Optional body `{"timeout": seconds}` (the submit form's bounds), the first job's otherwise. 429 and 503 as for `uploaded`, and then no job was made |
+| `POST /api/v1/jobs/{id}/uploaded` | Admission checks; `queued` or `rejected`. 429 while this job or `MAX_ADMISSIONS_PER_TENANT` (2) others of its owner are being admitted, 503 past `MAX_ADMISSIONS` (6) over all tenants, both with `Retry-After`: the job is as it was, ask again |
 | `GET /api/v1/jobs` | History, filter and search |
 | `GET /api/v1/jobs/{id}` | Status, manifest, artifact download links |
 | `GET /api/v1/jobs/{id}/artifacts.zip` | Every artifact, one encrypted archive |

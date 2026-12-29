@@ -141,6 +141,27 @@ def test_terminal_states_match_the_platforms():
     assert bz.TERMINAL_STATES == frozenset(s.value for s in TERMINAL_STATES)
 
 
+def test_a_sample_the_platform_has_no_place_for_yet_is_admitted_later(monkeypatch, tmp_path):
+    """Its admission answers 429 or 503 with Retry-After while others are read: a run that lasts a day goes on."""
+    import httpx
+    sample, asked, slept = tmp_path / "s", [], []
+    sample.write_bytes(b"x")
+    busy = [httpx.Response(429, headers={"Retry-After": "5"}), httpx.Response(503, headers={"Retry-After": "5"})]
+
+    def answer(request):
+        asked.append(request.url.path)
+        if request.url.path == "/api/v1/jobs":
+            return httpx.Response(201, json={"job_id": "J", "upload_url": "http://lab.invalid/store", "upload_fields": {}})
+        if request.url.path == "/store":
+            return httpx.Response(204)
+        return busy.pop(0) if busy else httpx.Response(200, json={"id": "J", "state": "queued"})
+    monkeypatch.setattr(bz.time, "sleep", slept.append)
+    lab = object.__new__(bz.Platform)
+    lab.c = httpx.Client(base_url="http://lab.invalid", transport=httpx.MockTransport(answer))
+    assert lab.submit(sample, "s.exe", "windows", 120, [], None)["state"] == "queued"
+    assert asked == ["/api/v1/jobs", "/store"] + ["/api/v1/jobs/J/uploaded"] * 3 and slept == [5, 5]
+
+
 class FakeLab:
     """A platform whose nth job ends after `polls[n]` polls (default one)."""
 

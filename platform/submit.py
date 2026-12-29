@@ -52,6 +52,10 @@ from client_tls import ssl_context
 # really had finished.
 TERMINAL = {"completed", "failed", "rejected", "cancelled", "interrupted"}
 
+#: Seconds to keep asking for an admission the server has no place for. The
+#: upload waits twenty minutes for one (`S3_UPLOAD_TTL` and the sweep's margin).
+ADMISSION_PATIENCE = 300
+
 
 class Submitter:
     def __init__(self, api: str, cacert: str | None = None,
@@ -131,8 +135,19 @@ class Submitter:
         server, against the stored object rather than against anything the
         client said: real size, SHA-256, libmagic type, and the ETag that later
         proves the bytes did not change between admission and execution.
+
+        The server reads the whole object for that, so it does few at a time:
+        a 429 or 503 with Retry-After left the job as it was, and is asked
+        again for as long as ADMISSION_PATIENCE says.
         """
-        r = self.http.post(f"/api/v1/jobs/{job_id}/uploaded")
+        deadline = time.monotonic() + ADMISSION_PATIENCE
+        while True:
+            r = self.http.post(f"/api/v1/jobs/{job_id}/uploaded")
+            wait = r.headers.get("Retry-After", "") if r.status_code in (429, 503) else ""
+            if not wait.isdecimal() or time.monotonic() + int(wait) > deadline:
+                break
+            print(f"  not admitted yet, asking again in {wait} s: {r.json().get('detail')}")
+            time.sleep(int(wait))
         r.raise_for_status()
         return r.json()
 

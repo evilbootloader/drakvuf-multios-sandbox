@@ -249,6 +249,18 @@ class Settings:
     # having been rotated by hand, which would have refused the 12 MB sample.
     max_sample_bytes: int = _int("MAX_SAMPLE_BYTES", 1024 * 1024 * 1024)
 
+    # Admissions at a time, of all tenants and of one: `/uploaded` and
+    # `/second-run`, which read a whole sample out of the store to hash it.
+    # Past the second number the caller gets a 429, past the first anyone a
+    # 503, both with Retry-After. Refused rather than made to wait: a waiting
+    # one holds a thread of the pool of forty that also serves the heartbeats,
+    # and what it waits for is up to 1 GiB. Ordinary samples take a fraction of
+    # a second, so few ever meet this. Counted in this process, of which the
+    # unit runs one; what holds across processes is the state in the UPDATE's
+    # WHERE clause (`routers.jobs._moved_on`).
+    max_admissions: int = _int("MAX_ADMISSIONS", 6)
+    max_admissions_per_tenant: int = _int("MAX_ADMISSIONS_PER_TENANT", 2)
+
     # What one tenant may have reserved or stored in samples that never ran,
     # together (finding 29 of 2026-12-24). A run is paid for in analysis
     # seconds; a sample that never runs costs its owner nothing, and the store

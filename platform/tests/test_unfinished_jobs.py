@@ -86,7 +86,15 @@ def test_a_finished_job_is_run_again_on_the_same_terms(client, conn, put_object,
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 2
 
 
-def test_run_again_pressed_many_times_at_once(client, conn, put_object, worker_headers):
+@pytest.mark.parametrize("at_once, refusal", [(1, 429), (6, 402)], ids=["one process", "several"])
+def test_run_again_pressed_many_times_at_once(client, conn, put_object, worker_headers, monkeypatch, at_once, refusal):
+    """One process makes one second run of a job at a time (`routers.jobs._one_per_job`). What several make together the
+    balance has to stop."""
+    from sandbox_platform import loading
+    from sandbox_platform.routers import jobs
+    if at_once > 1:
+        monkeypatch.setattr(jobs, "_one_per_job", loading.Gate(at_once, at_once))
+        monkeypatch.setattr(jobs, "_admissions", loading.Gate(at_once, at_once))
     first = finished(client, conn, put_object, worker_headers)
     balance(conn, 1)
     answers = []
@@ -96,7 +104,9 @@ def test_run_again_pressed_many_times_at_once(client, conn, put_object, worker_h
         t.start()
     for t in threads:
         t.join()
-    assert sorted(answers) == [201] + [402] * 5
+    # A click that comes when the first run is made already meets the balance in either case
+    assert sorted(answers)[0] == 201 and set(sorted(answers)[1:]) <= {402, refusal} and len(answers) == 6
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 2
 
 
 # --- what does not count ----------------------------------------------------------------------------------------------

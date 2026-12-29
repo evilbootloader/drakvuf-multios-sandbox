@@ -228,6 +228,7 @@
               : r.status === 422 ? "seconds out of range"
               : r.status === 410 ? "the sample is no longer stored — submit it again"
               : r.status === 409 ? "nothing to run again with"
+              : r.status === 429 || r.status === 503 ? "the server is busy with other samples — try again in a few seconds"
               : "failed (" + r.status + ")"
           );
         }

@@ -41,6 +41,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Hashable
 from typing import Annotated
 from uuid import UUID
 
@@ -546,6 +547,13 @@ ANONYMOUS = _Anonymous()
 #: nothing else. Naming the union once means the next value added to it reaches
 #: all six.
 Caller = str | _Everything | _Anonymous | None
+
+
+def counted_as(identity: Caller) -> Hashable | None:
+    """Who a limit per caller counts this one as: a tenant as itself, visitors
+    without an account as one together. None is infrastructure, which such a
+    limit does not apply to; the total over all callers still does."""
+    return None if identity is EVERYTHING else identity
 
 
 def session_identity(

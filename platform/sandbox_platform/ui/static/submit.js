@@ -57,6 +57,11 @@
                 "Submit it again without one."
     };
 
+    /* How often admission is asked for while the server has no place for it:
+     * five minutes at the five seconds it names, of the twenty for which the
+     * upload is kept waiting. */
+    var ADMISSION_TRIES = 60;
+
     /* A file named .zip or .7z is unpacked in the guest, and one of its files is
      * started: the names are read here (zip.js, sevenzip.js), because the
      * platform never opens a sample. The last choice opens the archive itself,
@@ -331,7 +336,7 @@
             }
 
             say("Admitting…");
-            var job = await post("/api/v1/jobs/" + created.job_id + "/uploaded", null);
+            var job = await admit("/api/v1/jobs/" + created.job_id + "/uploaded");
 
             if (job.state === "rejected") {
                 say(REJECTION[job.failure_reason] || ("Rejected: " + job.failure_reason), true);
@@ -344,6 +349,22 @@
             button.disabled = false;
         }
     });
+
+    /* Admission reads the whole sample, so the server does few at a time and
+     * past that answers 429 or 503 with Retry-After: the file is stored and
+     * the job as it was. Asked again from here, because pressing Submit again
+     * would upload the file a second time, as another job. */
+    async function admit(url) {
+        for (var asked = 1; ; asked++) {
+            try {
+                return await post(url, null);
+            } catch (err) {
+                if (!err.retryAfter || asked >= ADMISSION_TRIES) { throw err; }
+                say("Uploaded. Waiting to be admitted: " + err.message);
+                await new Promise(function (r) { setTimeout(r, err.retryAfter * 1000); });
+            }
+        }
+    }
 
     async function post(url, payload) {
         /* X-Sandbox-Request on EVERY call, including the one with no body.
@@ -375,7 +396,12 @@
             if (Array.isArray(detail)) {
                 detail = detail.map(function (d) { return d.msg; }).join("; ");
             }
-            throw new Error(detail || (r.status + " " + r.statusText));
+            var refusal = new Error(detail || (r.status + " " + r.statusText));
+            if (r.status === 429 || r.status === 503) {
+                /* Seconds, or 0 for a refusal that asking again does not change */
+                refusal.retryAfter = Math.min(Number(r.headers.get("Retry-After")) || 0, 60);
+            }
+            throw refusal;
         }
         return data;
     }

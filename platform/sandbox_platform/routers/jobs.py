@@ -12,7 +12,9 @@ object-store credentials.
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -29,6 +31,7 @@ from ..auth import Caller
 from .. import events
 from .. import jobs as dal
 from .. import launch
+from .. import loading
 from .. import manifest as manifest_schema
 from .. import objects
 from .. import packaging
@@ -761,6 +764,52 @@ def _reject(conn, job_id: UUID, reason: RejectReason,
     ))
 
 
+#: An admission reads a whole sample, so few run at a time: one of a job, whose
+#: second could only read it again and lose at `_moved_on`, and so many of one
+#: tenant's and of everybody's.
+_one_per_job = loading.Gate(settings.max_admissions, each=1)
+_admissions = loading.Gate(settings.max_admissions, settings.max_admissions_per_tenant)
+
+
+@contextlib.contextmanager
+def _admitting(job_id: UUID, identity: Caller) -> Iterator[None]:
+    """A place to read this job's sample in, or a refusal that says when to
+    ask again. Nothing has been decided about the job then, so a caller takes
+    its place before it writes anything that asking again would write twice."""
+    try:
+        with _admissions.place(auth.counted_as(identity)), _one_per_job.place(job_id):
+            yield
+    except loading.Busy as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS if exc.mine else status.HTTP_503_SERVICE_UNAVAILABLE,
+            "this sample or others of this account are being admitted right now; ask again in a few seconds"
+            if exc.mine else "too many samples are being admitted right now; ask again in a few seconds",
+            headers={"Retry-After": "5"},
+        ) from exc
+
+
+def _to_admit(conn, job_id: UUID, identity: Caller) -> dict:
+    """The row of a job this caller may have admitted, or 404; 409 once it has been."""
+    scope, scope_params = auth.acts_on(identity)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT id, state, target_os, submitted_filename, size_bytes,"
+            "       egress_mode, egress_exit, key_prefix, sample_key, use_gpu FROM jobs"
+            f" WHERE id = %s AND {scope}",
+            (job_id, *scope_params),
+        )
+        job = cur.fetchone()
+
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
+    if job["state"] != JobState.RECEIVED.value:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"job is {job['state']}; admission runs once, from received",
+        )
+    return job
+
+
 @router.post("/{job_id}/uploaded")
 def mark_uploaded(job_id: Annotated[UUID, Path()],
                   identity: auth.Identity = None) -> JobDetail:
@@ -773,49 +822,58 @@ def mark_uploaded(job_id: Annotated[UUID, Path()],
     `create_job`. The check buys nothing on the honest path and is here anyway,
     because a route that is scoped on some paths and not others is what gets
     copied into the next one.
+
+    429 while this job is being admitted already or its owner has
+    MAX_ADMISSIONS_PER_TENANT others that are, 503 past MAX_ADMISSIONS over all
+    tenants, both with Retry-After: the job is as it was, and the same request
+    a few seconds later admits it.
     """
-    scope, scope_params = auth.acts_on(identity)
     with connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT id, state, target_os, submitted_filename, size_bytes,"
-                "       egress_mode, egress_exit, key_prefix, sample_key, use_gpu FROM jobs"
-                f" WHERE id = %s AND {scope}",
-                (job_id, *scope_params),
-            )
-            job = cur.fetchone()
+        # Before the place is taken: a refusal below is about a job of the
+        # caller's, and says nothing about anybody else's.
+        _to_admit(conn, job_id, identity)
+    with _admitting(job_id, identity):
+        return _admit(job_id, identity)
 
-        if job is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such job")
-        if job["state"] != JobState.RECEIVED.value:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"job is {job['state']}; admission runs once, from received",
-            )
 
-        key = objects.job_sample_key(job_id, job["submitted_filename"], job["key_prefix"],
-                                     job["sample_key"])
+def _admit(job_id: UUID, identity: Caller) -> JobDetail:
+    """`mark_uploaded`, for a caller that is inside `_admitting`.
 
-        # Missing or empty. Checked first because everything below reads bytes.
-        stored = objects.head(key)
-        if stored is None:
-            _reject(conn, job_id, RejectReason.NOT_STORED, JobState.RECEIVED)
-            return _detail(conn, job_id, identity)
-        if stored[0] == 0:
-            _reject(conn, job_id, RejectReason.UNREADABLE, JobState.RECEIVED)
-            return _detail(conn, job_id, identity)
+    **No database connection is held while the store is read.** That takes as
+    long as the sample is large, and the pool has ten, for the heartbeats of
+    running jobs too: ten admissions at a time left none for anybody else. So
+    the row can change meanwhile, and every write below names the state it was
+    decided on (`_moved_on`).
+    """
+    with connection() as conn:
+        # Again, now that nobody else admits it: whoever did has finished
+        job = _to_admit(conn, job_id, identity)
 
-        # The REAL size, not the declared one. The signed policy bounds what
-        # could be written; this establishes what actually was. Smaller is
-        # refused too: the ticket stays good for the declared size after
-        # admission, so a one-byte upload reserved a gigabyte nobody counted.
-        if stored[0] > settings.max_sample_bytes or stored[0] != (job["size_bytes"] or stored[0]):
-            _reject(conn, job_id, RejectReason.REJECTED_SIZE, JobState.RECEIVED)
-            return _detail(conn, job_id, identity)
+    key = objects.job_sample_key(job_id, job["submitted_filename"], job["key_prefix"],
+                                 job["sample_key"])
+    refused = facts = detected = None
 
+    # Missing or empty. Checked first because everything below reads bytes.
+    stored = objects.head(key)
+    if stored is None:
+        refused = RejectReason.NOT_STORED
+    elif stored[0] == 0:
+        refused = RejectReason.UNREADABLE
+    # The REAL size, not the declared one. The signed policy bounds what
+    # could be written; this establishes what actually was. Smaller is
+    # refused too: the ticket stays good for the declared size after
+    # admission, so a one-byte upload reserved a gigabyte nobody counted.
+    elif stored[0] > settings.max_sample_bytes or stored[0] != (job["size_bytes"] or stored[0]):
+        refused = RejectReason.REJECTED_SIZE
+    else:
         # Streamed: hashed without being stored, header kept for libmagic.
         facts = objects.inspect(key)
         detected = magic.from_buffer(facts.head_bytes)
+
+    with connection() as conn:
+        if refused:
+            _reject(conn, job_id, refused, JobState.RECEIVED)
+            return _detail(conn, job_id, identity)
 
         # Of two calls that got here one matches; the row stays locked to the
         # end of this transaction, so what follows cannot be overtaken.
@@ -1544,7 +1602,9 @@ def second_run(job_id: Annotated[UUID, Path()],
     second run would add), 410 when retention has taken the sample or the
     lines, 402 with no balance left (`_time_for_run`). Admission then runs as for an upload,
     so the new job may come back `rejected` (no capacity, no such exit any
-    more) with the reason on it.
+    more) with the reason on it. It reads the sample as an upload's does, so it
+    has the same limits (`mark_uploaded`): a 429 or 503 made no job, and the
+    same request a few seconds later does.
     """
     with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
@@ -1565,6 +1625,15 @@ def second_run(job_id: Annotated[UUID, Path()],
             f"functions its file did not have ({SECOND_RUN_HINTS} among its artifacts)",
         )
 
+    # The place its admission needs, before the job is made: a refusal has to
+    # leave nothing behind, or asking again makes another. One second run of a
+    # job at a time, which is also what a double click gets.
+    with _admitting(job_id, owner):
+        return _run_again(job_id, first, owner, req)
+
+
+def _run_again(job_id: UUID, first: dict, owner: str, req: SecondRunRequest | None) -> SecondRunResponse:
+    """`second_run`, for a caller that is inside `_admitting`."""
     # A second run of a second run runs the same object again
     sample = objects.job_sample_key(job_id, first["submitted_filename"], first["key_prefix"],
                                     first["sample_key"])
@@ -1602,7 +1671,7 @@ def second_run(job_id: Annotated[UUID, Path()],
     # The same admission an upload gets: the copy is hashed and typed again,
     # and capacity and the exit are checked as they are today, not as they
     # were when the first job was admitted.
-    admitted = mark_uploaded(new_id, owner)
+    admitted = _admit(new_id, owner)
     return SecondRunResponse(job_id=new_id, state=admitted.state)
 
 

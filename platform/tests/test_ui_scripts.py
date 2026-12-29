@@ -18,7 +18,8 @@ STATIC = Path(__file__).resolve().parent.parent / "sandbox_platform" / "ui" / "s
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed; the page scripts are UNTESTED")
 
 # An element is an object with the members the scripts use; `$(id)` makes it on first mention. fetch answers from
-# `answers` ("METHOD path": [status, body]) and records every call.
+# `answers` ("METHOD path": [status, body, headers], or a list of those, one a call and the last for good) and records
+# every call.
 STUB = """
 const elements = {}, calls = [], events = {}, timers = [];
 let answers = {};
@@ -38,8 +39,9 @@ class CustomEvent { constructor(type) { this.type = type; } }
 async function fetch(path, options) {
   const o = options || {}, method = o.method || "GET", body = typeof o.body === "string" ? JSON.parse(o.body) : null;
   calls.push([method, path, body, (o.headers || {})["X-Sandbox-Request"] || null]);
-  const [status, answer] = answers[method + " " + path] || [404, {}];
-  return { ok: status < 400, status, json: async () => answer,
+  const listed = answers[method + " " + path] || [404, {}];
+  const [status, answer, headers] = Array.isArray(listed[0]) ? (listed.length > 1 ? listed.shift() : listed[0]) : listed;
+  return { ok: status < 400, status, json: async () => answer, headers: { get: (name) => (headers || {})[name] ?? null },
            text: async () => (typeof answer === "string" ? answer : JSON.stringify(answer)) };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await null; };
@@ -140,6 +142,37 @@ def test_the_submit_form_says_why_nothing_was_stored(status, answer, job, said):
         print({ said: $("result").children.at(-1).textContent, again: !chosen['button[type="submit"]'].disabled });
         """)
     assert said in out["said"] and out["again"]
+
+
+@pytest.mark.parametrize("refusals, said, posts", [
+    # No place for it yet: asked again, without another upload or another job
+    ([[429, {"detail": "being admitted"}, {"Retry-After": "0.01"}], [503, {"detail": "too many"}, {"Retry-After": "0.01"}]],
+     "/ui/jobs/J", 3),
+    # Refused for good
+    ([[503, {"detail": "broken"}, {}]], "broken", 1), ([[409, {"detail": "job is cancelled"}, {"Retry-After": "1"}]], "job is cancelled", 1),
+], ids=["busy", "no retry-after", "conflict"])
+def test_the_submit_form_waits_to_be_admitted_and_uploads_once(refusals, said, posts):
+    answers = refusals + ([[200, {"state": "queued"}]] if posts > 1 else [])
+    out = run("submit.js", f"""
+        const chosen = {{ 'input[type="file"]': {{ files: [new File(["x"], "a.bin")] }}, 'input[name="target_os"]:checked': {{ value: "ubuntu" }},
+          'input[name="timeout"]': {{ value: "180" }}, 'button[type="submit"]': {{ disabled: false }} }};
+        $("submit-form").querySelector = (s) => chosen[s] || null;
+        $("submit-form").querySelectorAll = () => [];
+        document.body = element("body");
+        answers = {{ "POST /api/v1/jobs": [201, {{ job_id: "J", upload_url: "/analysis", upload_fields: {{}} }}],
+          "POST /analysis": [204, ""], "POST /api/v1/jobs/J/uploaded": {json.dumps(answers)} }};
+        """, """
+        $("submit-form").fire("submit");
+        await new Promise((r) => setTimeout(r, 200));
+        const n = (path) => calls.filter((c) => c[1] === path).length;
+        print({ said: $("result").children.map((c) => c.textContent), went: window.location,
+                posts: [n("/api/v1/jobs"), n("/analysis"), n("/api/v1/jobs/J/uploaded")] });
+        """)
+    assert out["posts"] == [1, 1, posts]
+    if posts > 1:
+        assert out["went"] == said and "Uploaded. Waiting to be admitted: being admitted" in out["said"]
+    else:
+        assert out["said"][-1] == said and out["went"] != "/ui/jobs/J"
 
 
 def test_a_refused_fragment_says_so_where_it_was_to_go():

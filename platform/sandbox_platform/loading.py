@@ -17,14 +17,22 @@ One `Shelf` for all four kinds, because it is one process's memory:
 
 `Busy` and a store that did not answer say nothing about the document, so
 neither is ever kept.
+
+A `Gate` is the limit alone, for work whose result is not kept: the admissions
+(`routers/jobs.py`). Unlike the shelf's it knows who asks: no caller has more
+than its share of the places.
+
+Both count in this process. The unit runs one (Makefile, `web_sandbox`); each
+further one would have as many places again.
 """
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
-from collections import OrderedDict
-from collections.abc import Callable, Hashable
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Hashable, Iterator
 from typing import Any
 
 PARALLEL = 2
@@ -34,10 +42,61 @@ KEPT_BYTES = 256 * 1024 * 1024
 
 
 class Busy(Exception):
-    """Too many documents are being read. Not a fact about the one asked for."""
+    """Too many documents are being read. Not a fact about the one asked for.
+    `mine`: the caller's own requests are what is in the way."""
 
-    def __init__(self):
+    def __init__(self, mine: bool = False):
+        self.mine = mine
         super().__init__("the server is busy reading other reports; try again in a few seconds")
+
+
+class Gate:
+    """`parallel` pieces of work at a time, at most `each` of them for one
+    caller. Up to `waiting` more, `waiting_each` of one caller, wait for a
+    place for `patience` seconds; past any of it, `Busy`.
+
+    A caller of None is held to the totals only. Not to be entered again by
+    whoever is inside: it could wait for itself.
+    """
+
+    def __init__(self, parallel: int, each: int, waiting: int = 0, waiting_each: int = 0, patience: float = 0.0):
+        self.parallel, self.each, self.patience = parallel, each, patience
+        self.waiting, self.waiting_each = waiting, waiting_each
+        self._changed = threading.Condition()
+        self._inside: Counter = Counter()
+        self._waiters: Counter = Counter()
+
+    @contextlib.contextmanager
+    def place(self, who: Hashable | None) -> Iterator[None]:
+        deadline = time.monotonic() + self.patience
+        with self._changed:
+            while True:
+                mine = who is not None and self._inside[who] >= self.each
+                if not mine and self._inside.total() < self.parallel:
+                    self._inside[who] += 1
+                    break
+                left = deadline - time.monotonic()
+                crowd = who is not None and self._waiters[who] >= self.waiting_each
+                if left <= 0 or crowd or self._waiters.total() >= self.waiting:
+                    raise Busy(mine)
+                self._waiters[who] += 1
+                try:
+                    self._changed.wait(left)
+                finally:
+                    self._leave(self._waiters, who)
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._leave(self._inside, who)
+                self._changed.notify_all()
+
+    @staticmethod
+    def _leave(counter: Counter, who: Hashable | None) -> None:
+        # Not left at zero: a counter with every caller there ever was grows
+        counter[who] -= 1
+        if not counter[who]:
+            del counter[who]
 
 
 class Shelf:

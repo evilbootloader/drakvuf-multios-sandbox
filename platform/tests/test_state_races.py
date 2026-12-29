@@ -71,7 +71,19 @@ def host(client, worker_headers):
 
 
 # --- admission (30) -------------------------------------------------------------------------------------------------
+#
+# One process admits a job once at a time (`routers.jobs._one_per_job`), so two that overlap are of two processes, or of a
+# client and an infrastructure caller. The rule that holds between those is the state in the UPDATE, and it is what is
+# tested here.
 
+@pytest.fixture
+def two_processes(monkeypatch):
+    from sandbox_platform import loading
+    from sandbox_platform.routers import jobs
+    monkeypatch.setattr(jobs, "_one_per_job", loading.Gate(2, 2))
+
+
+@pytest.mark.usefixtures("two_processes")
 def test_an_overlapping_uploaded_does_not_take_a_running_job_back(client, conn, monkeypatch, put_object, host, as_a):
     job = create(client, as_a, put_object)
     held = Held(monkeypatch, objects, "inspect", *[lambda: post(client, f"jobs/{job}/uploaded", as_a)] * 2)
@@ -99,6 +111,7 @@ def test_admission_does_not_revive_a_job_that_ended_meanwhile(client, conn, monk
     assert row(conn, job, "state") == ended
 
 
+@pytest.mark.usefixtures("two_processes")
 @pytest.mark.parametrize("body, reason", [(b"", "unreadable"), (b"MZ".ljust(len(ELF), b"\0"), "unsupported_type")],
                          ids=["unreadable", "unsupported_type"])
 def test_a_late_rejection_does_not_end_a_running_job(client, conn, monkeypatch, put_object, host, as_a, body, reason):

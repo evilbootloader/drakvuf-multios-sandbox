@@ -82,6 +82,9 @@ SECONDS_MIN, SECONDS_MAX = 120, 1200
 MAX_BYTES_DEFAULT = 99 * 1000 * 1000
 TERMINAL_STATES = frozenset({"completed", "rejected", "cancelled", "failed", "interrupted"})
 API_HEADERS = {"X-Sandbox-Request": "1"}   # the CSRF marker the API wants on every call
+#: How often admission is asked for while the platform has no place for it: five
+#: minutes at the five seconds it names, of the twenty an upload is kept waiting
+ADMISSION_TRIES = 60
 
 
 # --- the pure parts, tested in sandboxd/tests/test_bazaar_submit.py --------
@@ -354,7 +357,16 @@ class Platform:
                          headers={})
         if up.status_code not in (200, 201, 204):
             raise SystemExit(f"upload refused by the object store: {up.status_code} {up.text[:300]}")
-        r = self._call("POST", f"/api/v1/jobs/{created['job_id']}/uploaded")
+        # Admission reads the whole sample, so the platform does few at a time
+        # and answers 429 or 503 with Retry-After past that. A run lasts a day:
+        # somebody else's upload must not end it.
+        for _ in range(ADMISSION_TRIES):
+            r = self._call("POST", f"/api/v1/jobs/{created['job_id']}/uploaded")
+            wait = r.headers.get("Retry-After", "") if r.status_code in (429, 503) else ""
+            if not wait.isdecimal():
+                break
+            log(f"job {created['job_id']}: not admitted yet, asking again in {wait} s")
+            time.sleep(int(wait))
         if r.status_code != 200:
             raise SystemExit(f"mark-uploaded refused: {r.status_code} {r.text[:300]}")
         return r.json()
