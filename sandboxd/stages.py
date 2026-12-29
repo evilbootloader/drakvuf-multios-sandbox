@@ -1394,7 +1394,7 @@ class Analysis:
                 f"contradiction."
             )
 
-        handoff = f"{guests.PATHS[job.target_os].staging_dir}/.pm.tmp"
+        handoff = guests.apk_handoff(job)
         self._runner.run(guests.argv_install_apk(job, handoff),
                          timeout=left("pm install"), what="pm install",
                          check=True)
@@ -1468,7 +1468,7 @@ class Analysis:
             dest.unlink(missing_ok=True)
             done = self._runner.run(argv, timeout=left("readfile"),
                                     what="injector readfile", check=False)
-            said = dest.read_text(errors="replace").split() if done.ok and dest.exists() else []
+            said = _guest_text(dest).split() if done.ok and dest.exists() else []
             if said[-1:] in ([guests.UNPACKED], [guests.NOT_UNPACKED]):
                 break
             if time.monotonic() >= deadline:
@@ -1531,7 +1531,7 @@ class Analysis:
             done = self._runner.run(argv, timeout=left("readfile"),
                                     what="injector readfile", check=False)
             if done.ok and dest.exists():
-                last = dest.read_text().strip()
+                last = _guest_text(dest).strip()
             if guests.component_is_launchable(last):
                 return last
             if time.monotonic() >= deadline:
@@ -2173,6 +2173,20 @@ class Analysis:
             if beat.cancelled.is_set():
                 raise Cancelled()
             time.sleep(min(0.5, deadline - time.monotonic()))
+
+
+#: Bytes read of a file that came out of the guest: its last, where the
+#: guest's own shell says how a step went. tar's complaints before it are text
+#: for a failure message, which keeps 1000 characters.
+GUEST_TEXT_MAX = 64 * 1024
+
+
+def _guest_text(path: Path) -> str:
+    """The end of a file `injector readfile` brought from the guest. How long
+    that file is, the guest decides, and this is the daemon's own memory."""
+    with open(path, "rb") as fh:
+        fh.seek(max(0, fh.seek(0, os.SEEK_END) - GUEST_TEXT_MAX))
+        return fh.read(GUEST_TEXT_MAX).decode(errors="replace")
 
 
 def _digest(path: Path, goes_on) -> str | None:

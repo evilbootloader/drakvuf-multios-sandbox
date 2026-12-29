@@ -60,6 +60,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import shlex
 import struct
 import zipfile
@@ -1166,6 +1167,11 @@ class Job:
     # On Dom0: the tar of a submitted ZIP's files, the sample among them
     # (sandboxd/unpack.py). None for a job whose upload is the sample itself.
     archive: Path | None = None
+    # What the preconfig's own files in the guest are called (`_scratch`), new
+    # for every run and in no answer of the platform: a submitter knows the job
+    # id before the archive is made, and `<job id>.log` among its files took
+    # the place of the file that says how the unpacking went (2026-12-29).
+    scratch: str = field(default_factory=lambda: secrets.token_hex(8))
 
     @property
     def drop_dir(self) -> str:
@@ -1284,9 +1290,16 @@ def argv_make_drop_dir(job: Job) -> list[str]:
 
 
 def _scratch(job: Job, suffix: str) -> str:
-    """A work file of the unpacking, named by nothing a sample could look for."""
+    """A work file of the preconfig, in a directory a submitted archive may
+    unpack into: named by nothing its files could be called, nor a sample look
+    for."""
     paths = PATHS[job.target_os]
-    return f"{paths.scratch_dir}{paths.sep}{job.job_id[:8]}{suffix}"
+    return f"{paths.scratch_dir}{paths.sep}{job.scratch}{suffix}"
+
+
+def apk_handoff(job: Job) -> str:
+    """Where the install leaves the launcher component (`argv_install_apk`)."""
+    return _scratch(job, ".pm")
 
 
 def argv_deliver_archive(job: Job) -> list[str]:

@@ -187,7 +187,9 @@ def _package(analysis_dir: Path, os_: TargetOs) -> Optional[str]:
     """The package an APK job started: the component stages.py had the guest
     resolve, `com.example.app/.Main`."""
     try:
-        component = (analysis_dir / "launch-component").read_text(errors="replace").strip()
+        # The guest wrote it, as long as it liked; a component is a line
+        with open(analysis_dir / "launch-component", errors="replace") as f:
+            component = f.read(1 << 16).strip()
     except OSError:
         return None
     return component.split("/")[0] if os_ == TargetOs.ANDROID and component_is_launchable(component) else None

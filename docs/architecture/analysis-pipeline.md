@@ -407,6 +407,11 @@ A row has a launch command or a command line, never both.
    injection takes 0.2 s on Windows and up to 26 s on Ubuntu, whatever its size.
    It ends a file with `OK` or `FAILED` that preconfig waits for: the sample never
    starts with half of its files. The tar and that file are gone before it does.
+   Both have a random name, another in every run (`Job.scratch`, 2026-12-29).
+   They were named after the job, which the submitter knows before the archive is
+   made, and in `/tmp` a file of the archive then took the place of the one that
+   says `OK`. Of that file, and of an APK's launcher component, Dom0 reads the last
+   64 KiB (`stages._guest_text`), because the guest decides how long they are.
    `tar` and not 7-Zip, because every guest has it and a password stays on Dom0.
    **7-Zip is there for launch commands**, other formats such as `.rar` on
    Windows, and a sample that looks for it: `7z` on Ubuntu (`p7zip-full`), and on
