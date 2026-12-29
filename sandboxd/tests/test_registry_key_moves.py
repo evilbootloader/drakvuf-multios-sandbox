@@ -110,6 +110,32 @@ def test_a_key_named_in_capitals_is_the_same_key(tmp_path):
     assert keys[-1] == "HKEY_CURRENT_USER\\SOFTWARE\\New\\v"
 
 
+def test_folders_renamed_from_the_innermost_outwards_leave_one_key_each(tmp_path):
+    """The values under each old name were carried again with every folder around it: twice as many each time, 8,191 for
+    these twelve, and at about twenty the child's memory was gone (2026-12-29)."""
+    depth = 12
+    trace = Trace().value_set(HKCU + "".join(f"\\a{i}" for i in range(depth)), "v", "1")
+    for i in reversed(range(depth)):
+        renamed(trace, HKCU + "".join(f"\\a{n}" for n in range(i + 1)), f"b{i}")
+    results = trace.run(tmp_path, signatures=False)
+    keys = summary(results)["write_keys"]
+    assert "HKEY_CURRENT_USER" + "".join(f"\\b{i}" for i in range(depth)) + "\\v" in keys and not results.get("incomplete")
+    # Each value once under each name it had, and each folder under each of its own
+    assert len(keys) == 1 + sum(1 + depth - i for i in range(depth))
+
+
+def test_a_key_written_again_under_its_old_name_is_carried_again(tmp_path):
+    a, b = HKCU + "\\Software\\A", HKCU + "\\Software\\B"
+    trace = renamed(Trace().value_set(a, "v", "1").value_set(a, "w", "1"), a, "B")
+    keys = summary(renamed(trace.value_set(a, "v", "2"), a, "C").run(tmp_path, signatures=False))["write_keys"]
+    assert "HKEY_CURRENT_USER\\Software\\C\\v" in keys and "HKEY_CURRENT_USER\\Software\\C\\w" not in keys
+    # and back to where it was
+    (tmp_path / "back").mkdir()
+    trace = renamed(renamed(Trace().value_set(a, "v", "1"), a, "B"), b, "A")
+    keys = summary(renamed(trace, a, "D").run(tmp_path / "back", signatures=False))["write_keys"]
+    assert keys[-1] == "HKEY_CURRENT_USER\\Software\\D\\v"
+
+
 def test_renames_without_end_stop_carrying_values_and_the_report_says_so(tmp_path, monkeypatch):
     from sandboxd.postprocessing.plugins.cape_plugin.behaviour import Summary
     monkeypatch.setattr(Summary, "MAX_RENAME_LOOKUPS", 3, raising=False)

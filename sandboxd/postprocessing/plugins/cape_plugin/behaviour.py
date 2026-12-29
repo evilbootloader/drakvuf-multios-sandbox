@@ -2064,6 +2064,7 @@ class Summary:
         self._unnamed_moves = Counter()
         self._renames_cut = 0
         self._rename_lookups = 0
+        self._moved_keys = set()        # written under a name that was renamed since
         # The lists again, per process: what the platform's Summary shows,
         # one section per process of the sample. seqid (as text, a JSON key)
         # -> list name -> items, each process's own in the order it made
@@ -2208,6 +2209,7 @@ class Summary:
             self._add(getattr(self, kind), name)
 
     def _write_key(self, name):
+        self._moved_keys.discard(name)
         self._add(self.write_keys, name)
         # A service installed by writing its key, not through
         # CreateService (which services.exe, not the sample, turns into
@@ -2216,9 +2218,10 @@ class Summary:
         if m:
             self._add_service(self.created_services, m.group(1))
 
-    #: Written keys looked through for the values of renamed ones, in all: some
-    #: seconds. A program renames a handful; renames in a loop, each carrying
-    #: what the ones before it did, end here
+    #: Written keys looked through for the values of renamed ones, in all, and
+    #: every 64 characters of the new names as one more: some seconds, 128 MB.
+    #: A program renames a handful; renames in a loop, each carrying what the
+    #: ones before it did, end here
     MAX_RENAME_LOOKUPS = 2_000_000
 
     def _handle_key_move(self, call):
@@ -2248,9 +2251,14 @@ class Summary:
         self._add(self.delete_keys, old)
         carried = []
         if self._rename_lookups < self.MAX_RENAME_LOOKUPS:
-            self._rename_lookups += len(self.write_keys)
-            under = old.lower() + "\\"        # one call's path is in capitals, another's not
-            carried = [new + key[len(old):] for key in self.write_keys if key.lower().startswith(under)]
+            whole = old.lower()             # one call's path is in capitals, another's not
+            under = whole + "\\"
+            here = [key for key in self.write_keys if key.lower().startswith(under) or key.lower() == whole]
+            # What went with an earlier rename is not under its old name any
+            # more: carried again, the keys doubled with each folder renamed
+            carried = [new + key[len(old):] for key in here if len(key) > len(old) and key not in self._moved_keys]
+            self._moved_keys.update(here)
+            self._rename_lookups += len(self.write_keys) + sum(map(len, carried)) // 64
         else:
             self._renames_cut += 1
         for key in [new, *carried]:
