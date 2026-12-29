@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import ast
 import struct
+import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
 
+from sandboxd.guests import TargetOs
+from sandboxd.postprocessing.plugins.cape_analysis import _target
 from sandboxd.postprocessing.plugins.cape_plugin import static
 from sandboxd.postprocessing.plugins.cape_plugin.plugins import list_plugins
 from sandboxd.postprocessing.plugins.cape_plugin.signatures import load_signatures
@@ -78,6 +82,75 @@ def test_no_signature_raises_on_a_plain_program(tmp_path):
 ])
 def test_a_packers_section_is_that_packers_signature(tmp_path, section, signature):
     assert signature in fired(static.pe_info(pe(tmp_path / "a.exe", b".text", section)))
+
+
+def target(path: Path) -> tuple:
+    """The sample's own fields as the report has them, and what `incomplete` says."""
+    cut: dict = {}
+    return _target(TargetOs.WINDOWS, path, "", cut=cut)["file"], cut.get("incomplete", [])
+
+
+def overlapping(path: Path, sections: int, content: bytes) -> Path:
+    """A PE whose `sections` all hold the same `content`, each from a little further on."""
+    data = bytearray(pe(path, *(b"s%d" % i for i in range(sections))).read_bytes()[:0x400 + 40 * sections])
+    at = len(data) + -len(data) % 0x200
+    for i in range(sections):
+        struct.pack_into("<LL", data, 328 + 40 * i + 16, len(content), at + 0x200 * i)
+    path.write_bytes(data.ljust(at, b"\0") + content + bytes(0x200 * sections))
+    return path
+
+
+def test_sections_over_the_same_bytes_do_not_cost_the_job_its_time(tmp_path):
+    content = bytes(range(256)) * (4 << 10)     # 1 MiB; 200 times that is half a minute
+    began = time.thread_time()
+    file, said = target(overlapping(tmp_path / "a.exe", 200, content))
+    assert time.thread_time() - began < 10
+    assert len(file["pe"]["sections"]) == 200 and file["pe"]["sections"][0]["entropy"] == "8.00"
+    [entry] = said
+    assert "entropy" in entry["what"] and entry["count"] == sum("entropy" not in s for s in file["pe"]["sections"]) > 190
+
+
+def test_an_ordinary_program_has_every_entropy_and_nothing_is_missing(tmp_path):
+    file, said = target(pe(tmp_path / "a.exe", b".text", b".rdata", b".data"))
+    assert [s["entropy"] for s in file["pe"]["sections"]][1:] == ["0.00", "0.00"] and said == []
+
+
+def test_a_pe_that_cannot_be_read_is_not_one_with_nothing_to_find(tmp_path, monkeypatch):
+    broken = pe(tmp_path / "a.exe", b".text")
+    broken.write_bytes(broken.read_bytes()[:0x60])
+    file, said = target(broken)
+    assert "pe" not in file and ["PE" in e["what"] for e in said] == [True]
+    # Not one at all
+    dos = tmp_path / "dos.exe"
+    dos.write_bytes(b"MZ" + bytes(200))
+    assert target(dos)[1] == []
+
+    def endless(*_, **__):
+        while True:
+            pass
+    monkeypatch.setattr(static, "MAX_PE_SECONDS", 1)
+    monkeypatch.setattr(static.pefile, "PE", endless)
+    [entry] = target(pe(tmp_path / "b.exe", b".text"))[1]
+    assert "ended after 1 s" in entry["why"]
+
+
+def test_a_long_text_in_utf_16_is_read_like_any_other(tmp_path):
+    """`re` kept 33 bytes for each byte of it: 90 MB ran the child out of its memory, and the strings were gone without a word."""
+    log = tmp_path / "log.txt"
+    log.write_bytes("abcdefgh".encode("utf-16-le") * (256 << 10))
+    tracemalloc.start()
+    facts = static.file_static(log)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert facts["strings_total"] == 1 and peak < 8 * log.stat().st_size
+
+
+def test_static_facts_that_could_not_be_read_are_in_incomplete(tmp_path, monkeypatch):
+    def out_of_memory(*_):
+        raise MemoryError
+    monkeypatch.setattr(static, "_strings", out_of_memory)
+    file, said = target(pe(tmp_path / "a.exe", b".text"))
+    assert "static" not in file and ["MemoryError" in e["why"] for e in said] == [True]
 
 
 def test_the_first_lines_of_a_script_and_none_of_a_binary(tmp_path):

@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ....guests import zip_directory
+from .deadline import TimeUp, Watch
 from .incomplete import note
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,14 @@ MAX_ELF_STEPS = 1_000_000
 MAX_ELF_SECONDS = 60
 # Read, or inflated, for the sections' entropy
 MAX_ELF_BYTES = 256 << 20
+# And for a PE, of which pefile itself reads at most 2048 sections and 8192
+# imports: seconds by the clock for its headers and tables. An ordinary one of
+# 100 MB takes one or two.
+MAX_PE_SECONDS = 120
+# How many times the file may be read for its sections' entropy, at 7 MB/s:
+# what a linker writes does not overlap, so that is once; 2,000 sections over
+# the same 30 MB took longer than the job has.
+MAX_PE_TIMES = 2
 MAX_STRINGS = 2000
 MAX_STRING_CHARS = 300
 MAX_IOCS = 500
@@ -104,97 +113,138 @@ def _text(raw) -> str:
     return str(raw)
 
 
-def pe_info(path: Path) -> dict:
-    """{} for a file pefile will not parse."""
+def _says_pe(path: Path) -> bool:
+    """Whether it has the two marks of a PE: a DOS program has the first only."""
+    with path.open("rb") as f:
+        head = f.read(64)
+        if len(head) < 64 or head[:2] != b"MZ":
+            return False
+        f.seek(int.from_bytes(head[60:], "little"))
+        return f.read(4) == b"PE\0\0"
+
+
+def pe_info(path: Path, results: dict | None = None) -> dict:
+    """{} for a file pefile will not parse. What is left out is noted on
+    `results` (incomplete.py)."""
+    results = {} if results is None else results
     if pefile is None:
         return {}
+    why, pe = "they could not be read", None
     try:
-        pe = pefile.PE(str(path), fast_load=False)
+        with Watch() as watch:
+            watch.end = time.monotonic() + MAX_PE_SECONDS
+            pe = watch.run(MAX_PE_SECONDS, lambda: pefile.PE(str(path), fast_load=False))
+            info = watch.run(MAX_PE_SECONDS, _pe, pe)
+        _section_entropy(pe, info["sections"], results)
+        return info
+    except TimeUp:
+        why = f"reading them was ended after {MAX_PE_SECONDS} s"
     except Exception as e:  # noqa: BLE001 - pefile.PEFormatError and whatever a hostile header finds
-        log.debug("%s is not a PE pefile reads: %s", path.name, e)
-        return {}
-    try:
-        sections = [{
-            "name": _text(s.Name),
-            "raw_address": f"0x{s.PointerToRawData:08x}",
-            "virtual_address": f"0x{s.VirtualAddress:08x}",
-            "virtual_size": f"0x{s.Misc_VirtualSize:08x}",
-            "size_of_data": f"0x{s.SizeOfRawData:08x}",
-            "characteristics": "|".join(
-                name for name, bit in (("IMAGE_SCN_CNT_CODE", 0x20), ("IMAGE_SCN_MEM_EXECUTE", 0x20000000),
-                                       ("IMAGE_SCN_MEM_READ", 0x40000000), ("IMAGE_SCN_MEM_WRITE", 0x80000000))
-                if s.Characteristics & bit),
-            "characteristics_raw": f"0x{s.Characteristics:08x}",
-            "entropy": f"{s.get_entropy():.02f}",
-        } for s in pe.sections]
-
-        imports = {}
-        for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-            dll = _text(entry.dll)
-            imports[dll.rsplit(".", 1)[0]] = {"dll": dll, "imports": [
-                {"address": f"0x{imp.address:x}", "name": _text(imp.name) if imp.name else str(imp.ordinal)}
-                for imp in entry.imports]}
-        exports = [{"address": f"0x{pe.OPTIONAL_HEADER.ImageBase + sym.address:x}",
-                    "name": _text(sym.name) if sym.name else "", "ordinal": sym.ordinal}
-                   for sym in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", [])]
-
-        # Each (name, value) once. pefile reads one StringTable per language
-        # of the version resource, and an installer carrying 29 translations
-        # of the same four strings listed them 29 times (SteamSetup.exe, job
-        # bd31b474, 2026-11-14). A name whose value differs by language keeps
-        # every distinct value.
-        versioninfo, seen = [], set()
-        for info in getattr(pe, "FileInfo", []) or []:
-            for entry in info if isinstance(info, list) else [info]:
-                for table in getattr(entry, "StringTable", []) or []:
-                    for key, value in table.entries.items():
-                        pair = (_text(key), _text(value))
-                        if pair not in seen:
-                            seen.add(pair)
-                            versioninfo.append({"name": pair[0], "value": pair[1]})
-
-        overlay_offset = pe.get_overlay_data_start_offset()
-        overlay = None
-        if overlay_offset:
-            overlay = {"offset": f"0x{overlay_offset:08x}",
-                       "size": f"0x{len(pe.__data__) - overlay_offset:08x}"}
-
-        pdbpath = None
-        for dbg in getattr(pe, "DIRECTORY_ENTRY_DEBUG", []) or []:
-            name = getattr(getattr(dbg, "entry", None), "PdbFileName", None)
-            if name:
-                pdbpath = _text(name)
-                break
-
-        stamp = pe.FILE_HEADER.TimeDateStamp
-        return {
-            "imagebase": f"0x{pe.OPTIONAL_HEADER.ImageBase:08x}",
-            # An RVA, as CAPE's and as the sections' addresses above: the
-            # signatures compare the two (pe_entrypoint_outside_sections
-            # fired on every PE while this held the VA)
-            "entrypoint": f"0x{pe.OPTIONAL_HEADER.AddressOfEntryPoint:08x}",
-            # static_pe_anomaly indexes it without asking
-            "osversion": f"{pe.OPTIONAL_HEADER.MajorOperatingSystemVersion}."
-                         f"{pe.OPTIONAL_HEADER.MinorOperatingSystemVersion}",
-            "machine_type": pefile.MACHINE_TYPE.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
-            "timestamp": datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "imphash": pe.get_imphash(),
-            "sections": sections,
-            "imports": imports,
-            "imported_dll_count": len(imports),
-            "exports": exports,
-            "versioninfo": versioninfo,
-            "overlay": overlay,
-            "pdbpath": pdbpath,
-            "digital_signers": [],
-            "guest_signers": {},
-            "resources": [],
-        }
-    except Exception as e:  # noqa: BLE001 - a malformed directory must not cost the target entry
-        log.warning("PE fields of %s not read: %s", path.name, e)
-        return {}
+        why += f" ({type(e).__name__}: {str(e)[:100]})"
     finally:
-        pe.close()
+        if pe is not None:
+            pe.close()
+    # A malformed directory must not cost the target entry
+    if _says_pe(path):
+        log.warning("PE fields of %s not read: %s", path.name, why)
+        note(results, "headers, sections and imports of the sample's PE, and the signatures that read them", why)
+    return {}
+
+
+def _section_entropy(pe, sections: list, results: dict) -> None:
+    """Each section's, as pefile has it; none for those past MAX_PE_TIMES."""
+    size = len(pe.__data__)
+    left, known, skipped = MAX_PE_TIMES * size, {}, 0
+    for s, entry in zip(pe.sections, sections):
+        region = s.PointerToRawData, s.SizeOfRawData
+        if region not in known:
+            left -= min(s.SizeOfRawData, size)
+            if left < 0:
+                skipped += 1
+                continue
+            known[region] = f"{s.get_entropy():.02f}"
+        entry["entropy"] = known[region]
+    if skipped:
+        note(results, "entropy of the sections of the sample's PE, and the signature that reads it",
+             "they are larger together than what is read (bytes): they overlap, as no linker's do", MAX_PE_TIMES * size, skipped)
+
+
+def _pe(pe) -> dict:
+    sections = [{
+        "name": _text(s.Name),
+        "raw_address": f"0x{s.PointerToRawData:08x}",
+        "virtual_address": f"0x{s.VirtualAddress:08x}",
+        "virtual_size": f"0x{s.Misc_VirtualSize:08x}",
+        "size_of_data": f"0x{s.SizeOfRawData:08x}",
+        "characteristics": "|".join(
+            name for name, bit in (("IMAGE_SCN_CNT_CODE", 0x20), ("IMAGE_SCN_MEM_EXECUTE", 0x20000000),
+                                   ("IMAGE_SCN_MEM_READ", 0x40000000), ("IMAGE_SCN_MEM_WRITE", 0x80000000))
+            if s.Characteristics & bit),
+        "characteristics_raw": f"0x{s.Characteristics:08x}",
+    } for s in pe.sections]
+
+    imports = {}
+    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+        dll = _text(entry.dll)
+        imports[dll.rsplit(".", 1)[0]] = {"dll": dll, "imports": [
+            {"address": f"0x{imp.address:x}", "name": _text(imp.name) if imp.name else str(imp.ordinal)}
+            for imp in entry.imports]}
+    exports = [{"address": f"0x{pe.OPTIONAL_HEADER.ImageBase + sym.address:x}",
+                "name": _text(sym.name) if sym.name else "", "ordinal": sym.ordinal}
+               for sym in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", [])]
+
+    # Each (name, value) once. pefile reads one StringTable per language
+    # of the version resource, and an installer carrying 29 translations
+    # of the same four strings listed them 29 times (SteamSetup.exe, job
+    # bd31b474, 2026-11-14). A name whose value differs by language keeps
+    # every distinct value.
+    versioninfo, seen = [], set()
+    for info in getattr(pe, "FileInfo", []) or []:
+        for entry in info if isinstance(info, list) else [info]:
+            for table in getattr(entry, "StringTable", []) or []:
+                for key, value in table.entries.items():
+                    pair = (_text(key), _text(value))
+                    if pair not in seen:
+                        seen.add(pair)
+                        versioninfo.append({"name": pair[0], "value": pair[1]})
+
+    overlay_offset = pe.get_overlay_data_start_offset()
+    overlay = None
+    if overlay_offset:
+        overlay = {"offset": f"0x{overlay_offset:08x}",
+                   "size": f"0x{len(pe.__data__) - overlay_offset:08x}"}
+
+    pdbpath = None
+    for dbg in getattr(pe, "DIRECTORY_ENTRY_DEBUG", []) or []:
+        name = getattr(getattr(dbg, "entry", None), "PdbFileName", None)
+        if name:
+            pdbpath = _text(name)
+            break
+
+    stamp = pe.FILE_HEADER.TimeDateStamp
+    return {
+        "imagebase": f"0x{pe.OPTIONAL_HEADER.ImageBase:08x}",
+        # An RVA, as CAPE's and as the sections' addresses above: the
+        # signatures compare the two (pe_entrypoint_outside_sections
+        # fired on every PE while this held the VA)
+        "entrypoint": f"0x{pe.OPTIONAL_HEADER.AddressOfEntryPoint:08x}",
+        # static_pe_anomaly indexes it without asking
+        "osversion": f"{pe.OPTIONAL_HEADER.MajorOperatingSystemVersion}."
+                     f"{pe.OPTIONAL_HEADER.MinorOperatingSystemVersion}",
+        "machine_type": pefile.MACHINE_TYPE.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
+        "timestamp": datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "imphash": pe.get_imphash(),
+        "sections": sections,
+        "imports": imports,
+        "imported_dll_count": len(imports),
+        "exports": exports,
+        "versioninfo": versioninfo,
+        "overlay": overlay,
+        "pdbpath": pdbpath,
+        "digital_signers": [],
+        "guest_signers": {},
+        "resources": [],
+    }
 
 
 # --- ELF ------------------------------------------------------------------------
@@ -408,7 +458,9 @@ def _elf(elf, results: dict) -> dict:
 # --- any file ---------------------------------------------------------------------
 
 _ASCII = re.compile(rb"[\x20-\x7e]{6,}")
-_UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+# Possessive: without it `re` keeps 33 bytes for each byte of a run, to go back
+# to, and 90 MB of such text (a log, a script) ran the child out of its memory
+_UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){6,}+")
 # What a reader scans a sample's strings for. Hints, not detections: a URL in
 # a binary may be a certificate's or a library's.
 _IOCS = (
@@ -519,6 +571,8 @@ def file_static(path: Path, results: dict | None = None) -> dict:
                 strings, total, iocs, head = [], 0, [], b""
     except Exception as e:  # noqa: BLE001 - the target entry must survive a read error
         log.warning("static facts of %s not read: %s", path.name, e)
+        note({} if results is None else results, "entropy, strings, indicators, archive members and text of the sample",
+             f"they could not be read ({type(e).__name__})")
         return {}
     out = {"entropy": f"{_entropy(counts, size):.03f}", "strings": strings,
            "strings_total": total, "iocs": iocs}

@@ -89,7 +89,7 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
         file = FileInfo(yara_rules, cape_rules, scans).describe(sample)
         file["name"] = sample.name
         file["type"] = file["type"] or "data"
-        pe = pe_info(sample)
+        pe = pe_info(sample, cut)
         if pe:
             file["pe"] = pe
         # An ELF's headers (CAPE's parse_elf names), and for any format its
