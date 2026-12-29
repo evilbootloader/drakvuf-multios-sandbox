@@ -2317,9 +2317,11 @@ def _records_of(trace, stats, aux_dir, aux, last_uid, last_rank, skip_pids=None)
                 continue
             plugin = m.group(1).decode("ascii")
             stats.plugins[plugin] += 1
-            log_name = plugin if plugin in AUX_PLUGINS else (
-                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else
-                LIMITS_LOG if plugin.endswith(("_fail", "_skip")) or _LIMIT_EVENTS.match(line, m.end()) else None)
+            # What it says of itself first: in the log of an AUX plugin nobody looks for that, and
+            # each of rootkitmon's is a kernel structure changed
+            log_name = LIMITS_LOG if plugin.endswith(("_fail", "_skip")) or _LIMIT_EVENTS.match(line, m.end()) else (
+                plugin if plugin in AUX_PLUGINS else
+                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else None)
             if aux_dir is not None and log_name:
                 handle = aux.get(log_name)
                 if handle is None:

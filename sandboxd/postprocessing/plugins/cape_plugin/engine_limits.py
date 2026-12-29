@@ -69,6 +69,16 @@ RELEARNS = "re-learning"
 STATIC = "no AT_BASE"
 LOADER = re.compile(r"(?:^|/)ld(?:-[^/]*)?\.so[^/]*$")
 NOT_DUMPED = "(not dumped"
+# What is lost where a plugin did not look at something that is of no process
+NOBODYS = {
+    "rootkitmon": "changes of the guest's kernel",
+    "regmon": "registry calls of the guest's processes",
+}
+# procdump_fail, in our words; another message is given as it is
+NO_DUMP = {
+    "Timeout": "the time for the dumps was up",
+    "Failed to read process memory": "its memory could not be read",
+}
 PART_DUMPED = "a part of the region is dumped"
 
 
@@ -109,7 +119,7 @@ class EngineLimits(_Module):
         # it is there as well
         self.own = {pid: process for pid, process in self.options.own_processes.items() if pid}
         files = {kind: _Names() for kind in WHY}
-        calls, other = Counter(), Counter()
+        calls, other, nobodys = Counter(), Counter(), Counter()
         unwatched: Dict[int, str] = {}      # PID -> why
         undumped: Dict[int, str] = {}
         for rec in aux_records(self.aux_path, LIMITS_LOG):
@@ -129,13 +139,15 @@ class EngineLimits(_Module):
                 kind = next((kind for name, part, kind in FILES if name == plugin and part in says), None)
                 if kind:
                     files[kind].add(self._guest_path(rec), self._when(rec))
+            elif rec.get("Event") == "not_tracked" and pid is None:
+                if (plugin, says) in nobodys or len(nobodys) < MAX_OTHERS:
+                    nobodys[plugin, says] += 1
             elif rec.get("Event") == "not_tracked":
                 if pid in self.own and RELEARNS not in says and (STATIC not in says or LOADER.search(self.own[pid][0])):
                     unwatched.setdefault(pid, says)
             elif plugin == "procdump_fail":
                 if pid in self.own:
-                    undumped.setdefault(pid, "the time for the dumps was up" if says == "Timeout" else
-                                        "its memory could not be read")
+                    undumped.setdefault(pid, NO_DUMP.get(says) or f"DRAKVUF says: {_short(says)}")
             elif plugin.endswith("_fail") and ((plugin, says) in other or len(other) < MAX_OTHERS):
                 other[plugin, says] += 1
         self._files(files)
@@ -147,6 +159,8 @@ class EngineLimits(_Module):
             note(self.results, f"calls of the guest's processes ({', '.join(sorted(calls))})",
                  "more calls had not returned than DRAKVUF keeps: the oldest are in no record, and it is not known "
                  "which processes made them", count=sum(calls.values()))
+        for (plugin, says), n in nobodys.items():
+            note(self.results, NOBODYS.get(plugin, f"what {plugin} records"), f"DRAKVUF says: {_short(says)}", count=n)
         for (plugin, says), n in other.items():
             note(self.results, f"what {plugin[:-len('_fail')]} records of the sample", f"DRAKVUF says: {_short(says)}", count=n)
         return [{"plugin": plugin, "says": says, "records": n, "of_sample": own}

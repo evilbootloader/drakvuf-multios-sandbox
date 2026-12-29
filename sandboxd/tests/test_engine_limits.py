@@ -197,6 +197,32 @@ def test_a_dump_that_lacks_something_is_no_missing_dump(tmp_path):
     assert entry["what"].startswith("process dump procdump.0 of") and entry["why"] == "the size limit of one dump was reached"
 
 
+def test_what_was_not_compared_of_the_kernel_is_no_rootkit(tmp_path):
+    """A driver was unloaded and something else is in its place: rootkitmon cannot tell, and says that."""
+    unlisted = {"Plugin": "rootkitmon", "Event": "not_tracked", "Type": "DriverCRC", "Action": "Unlisted",
+                "Reason": "not in the list of drivers any more, and something else is in its place: b.sys"}
+    changed = {"Plugin": "rootkitmon", "TimeStamp": "1001.5", "Type": "SSDT", "Action": "Modified"}
+    results = windows(tmp_path, unlisted, changed)
+    assert [a["message"] for a in results["behavior"]["anomaly"] if a["category"] == "rootkit"] == ["Modified"]
+    [entry] = results["incomplete"]
+    assert entry["what"] == "changes of the guest's kernel" and "in its place: b.sys" in entry["why"]
+
+
+@pytest.mark.parametrize("plugin", ["fileextractor", "unixsocketmon", "filetracer"])
+def test_dropped_calls_are_said_whatever_log_the_plugin_has(tmp_path, plugin):
+    dropped = {"Plugin": plugin, "Event": "calls_dropped", "Calls": 1024, "Reason": "too many calls have not returned"}
+    [entry] = linux(tmp_path, dropped)["incomplete"]
+    assert plugin in entry["what"] and entry["count"] == 1024
+
+
+@pytest.mark.parametrize("message, why", [("Timeout", "the time for the dumps was up"),
+                                          ("Failed to read process memory", "its memory could not be read"),
+                                          ("Too many processes wait to be dumped", "Too many processes wait to be dumped")])
+def test_a_missing_dump_has_the_reason_drakvuf_gave(tmp_path, message, why):
+    [entry] = windows(tmp_path, rec("procdump_fail", 0x90, 130, Message=message))["incomplete"]
+    assert entry["what"].startswith("the memory of processes") and entry["why"].endswith(why)
+
+
 def test_flooding_the_records_does_not_flood_the_report(tmp_path):
     records = [failed(0x100 + n, f"\\Users\\u\\{n}.exe", message=f"ZwCreateSection failed with status {n:#x}{'abcdefgh'[n % 8]}{n % 97}")
                for n in range(12_000)]
