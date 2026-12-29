@@ -69,6 +69,33 @@ def _require_bot_token() -> str:
     return settings.telegram_bot_token
 
 
+class CallFailed(Exception):
+    """The Bot API did not do it. Says what went wrong, and not where: the
+    address of every call contains the bot's token."""
+
+
+def _call(send, method: str, **request) -> httpx.Response:
+    """One call of the Bot API by `send`, `httpx.get` or `httpx.post`.
+
+    **No exception of httpx leaves here.** Their texts name the address, and
+    with it the token, which reads every message to the bot and writes in its
+    name; and whoever may read the service's log is not whoever may read its
+    environment. `from None`, or a traceback prints the first one as well.
+    """
+    url = f"{_API}/bot{_require_bot_token()}/{method}"
+    try:
+        return send(url, **request).raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise CallFailed(f"{method}: HTTP {exc.response.status_code}") from None
+    except Exception as exc:
+        raise CallFailed(f"{method}: {type(exc).__name__}") from None
+
+
+# httpx writes a line with the address for every call, at INFO. Nobody has asked
+# for that level yet; the first to do so must not find the token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
 def send_message(chat_id: int, text: str) -> None:
     """Deliver one message, or log and move on.
 
@@ -80,15 +107,9 @@ def send_message(chat_id: int, text: str) -> None:
     actionable.
     """
     try:
-        httpx.post(
-            f"{_API}/bot{_require_bot_token()}/sendMessage",
-            json={"chat_id": chat_id, "text": text},
-            timeout=_HTTP_TIMEOUT,
-        ).raise_for_status()
-    except CredentialsUnconfigured:
-        raise
-    except Exception:
-        log.exception("could not deliver a Telegram message to %s", chat_id)
+        _call(httpx.post, "sendMessage", json={"chat_id": chat_id, "text": text}, timeout=_HTTP_TIMEOUT)
+    except CallFailed as exc:
+        log.error("could not deliver a Telegram message to %s: %s", chat_id, exc)
 
 
 def mint_code(conn, owner: str, purpose: str, telegram_user_id: int | None = None) -> str:
@@ -264,13 +285,8 @@ def poll_once(offset: int) -> tuple[int, int]:
     what tells the server the previous batch was processed; without advancing
     it, the same updates arrive forever and every /start is answered repeatedly.
     """
-    response = httpx.get(
-        f"{_API}/bot{_require_bot_token()}/getUpdates",
-        params={"offset": offset, "timeout": _POLL_SECONDS},
-        timeout=_HTTP_TIMEOUT + _POLL_SECONDS,
-    )
-    response.raise_for_status()
-    updates = response.json().get("result", [])
+    updates = _call(httpx.get, "getUpdates", params={"offset": offset, "timeout": _POLL_SECONDS},
+                    timeout=_HTTP_TIMEOUT + _POLL_SECONDS).json().get("result", [])
 
     handled = 0
     for update in updates:
@@ -303,6 +319,9 @@ async def _loop() -> None:
             # and restarting is the only step needed.
             log.warning("Telegram polling idle: no bot token configured")
             await asyncio.sleep(60)
+        except CallFailed as exc:
+            log.error("Telegram poll failed: %s", exc)
+            await asyncio.sleep(5)
         except Exception:
             log.exception("Telegram poll failed")
             await asyncio.sleep(5)
