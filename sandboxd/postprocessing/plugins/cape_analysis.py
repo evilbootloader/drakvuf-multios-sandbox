@@ -602,9 +602,14 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
 
         # Inside the `with`: evented signatures iterate the same lazy calls.
         if cfg.signatures:
-            loaded = load_signatures(cfg.community)
-            if loaded["signatures"]:
-                RunSignatures(context=context, results=results, began=began).run()
+            try:
+                if load_signatures(cfg.community)["signatures"]:
+                    RunSignatures(context=context, results=results, began=began).run()
+                else:
+                    incomplete.note(results, "the signatures, and the score", "there are none on this host to be run")
+            except Exception as e:  # noqa: BLE001 - what the sample did is in the report without them
+                log.exception("the signatures failed as a whole")
+                incomplete.module_failed(results, "signatures", e)
 
         _not_in_its_archive(results, context)
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,

@@ -484,7 +484,7 @@ class RunSignatures:
             # Run the signature and if it gets matched, extract key information
             # from it and append it to the results container.
             pretime = timeit.default_timer()
-            data = self.watch.run(SIGNATURE_SECONDS, signature.run)
+            data = self.watch.run(SIGNATURE_SECONDS, self._entry(signature))
             timediff = timeit.default_timer() - pretime
             self.results["statistics"]["signatures"].append(
                 {
@@ -501,7 +501,7 @@ class RunSignatures:
             log.debug('Failed to run signature "%s": %s', signature.name, e)
             self._failed(signature, "run", e)
         except NotImplementedError:
-            return None
+            self.results["statistics"].setdefault("signatures_not_run", []).append(signature.name)
         except TimeUp as e:
             self._out_of_time(signature, "run", e)
         except Exception as e:
@@ -509,6 +509,20 @@ class RunSignatures:
             self._failed(signature, "run", e)
 
         return None
+
+    @staticmethod
+    def _entry(signature):
+        """What decides whether a signature that is given no calls matches:
+        `run`, or `on_complete` for one that calls itself evented and has no
+        `on_call`. Ten are like that, seven of them for discovery commands;
+        CAPE passes over them, and so did this until 2026-12-29. One that has
+        neither `run` nor the mark (disables_security, modify_proxy,
+        antivm_generic_cpu) CAPE never runs. Two of these raise on every job
+        and one matches a key WinINet itself writes in any program that uses it
+        (ZoneMap\\ProxyBypass): they are in `statistics.signatures_not_run`."""
+        def own(method):
+            return getattr(type(signature), method) is not getattr(Signature, method)
+        return signature.on_complete if signature.evented and own("on_complete") and not own("run") else signature.run
 
     def _out_of_time(self, signature, stage, error):
         """Stopped: said once in `incomplete`, at the end (_run), for all of them."""
@@ -534,6 +548,12 @@ class RunSignatures:
             note(self.results, f"what the signatures look for that were stopped: {some}",
                  f"their time was up, {'each its own' if limit == SIGNATURE_SECONDS else 'that of all together'} (seconds); "
                  "what they had found by then counts", limit, len(names))
+        raised_ = sorted({f["name"] for f in self.results["statistics"].get("signature_failures", ()) if f["error"] != "TimeUp"})
+        if raised_:
+            some = ", ".join(raised_[:8]) + (f" and {len(raised_) - 8} more" if len(raised_) > 8 else "")
+            note(self.results, f"what the signatures look for that failed: {some}",
+                 "they raised an error over what the sample did, and one that does says nothing of whether it is there; "
+                 "statistics.signature_failures has the errors", count=len(raised_))
 
     def _run(self, test_signature: str = False):
         """Run evented signatures.
