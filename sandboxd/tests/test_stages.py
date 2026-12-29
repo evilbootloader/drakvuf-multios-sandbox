@@ -561,6 +561,15 @@ def test_the_clone_is_destroyed_on_success(tmp_path):
     assert r.ran(("lvremove", "-f", "/dev/vg-root/ubuntu_sandbox-3-clone"))
 
 
+def test_the_frames_of_its_screen_go_with_the_clone(tmp_path, monkeypatch):
+    frames = tmp_path / "xen"
+    frames.mkdir()
+    (frames / "hidsim-41.ppm").write_bytes(b"P6")
+    monkeypatch.setattr(S.sweep, "FRAME_DIR", frames)
+    run(tmp_path, runner=runner_ready())
+    assert not list(frames.iterdir())
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_the_clone_stops_with_its_trace(tmp_path, monkeypatch, fails):
     """What is waited for next, a locator reading a late dropped program, takes up to two minutes. The sample had those

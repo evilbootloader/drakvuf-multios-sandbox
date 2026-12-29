@@ -42,6 +42,8 @@ removes the reason the next one would fail.
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,10 +52,19 @@ from . import egress, proc
 from .clone import CMD_TIMEOUT, DESTROY_SETTLE_SECONDS
 from .naming import is_clone, parse_clone
 
+log = logging.getLogger(__name__)
+
 # Only these are killed, and only when their argv names a clone or a clone's
 # VLAN interface. A sweep that killed anything else on Dom0 would be a denial
 # of service against the host it runs on.
 SWEEPABLE = ("drakvuf", "injector", "tcpdump")
+
+
+# hidsim's frames of a guest's screen (its SCREEN_STUB): DRAKVUF removes them
+# as it stops, and one that is killed does not. /run is in memory and has the
+# Xen tools' own files.
+FRAME_DIR = Path("/run/xen")
+_FRAME = re.compile(r"hidsim-(\d+)\.ppm(?:\.part)?")
 
 
 @dataclass
@@ -164,6 +175,7 @@ def sweep(
         _remove_lv(runner, vg, name, report)
 
     _unlink_configs(config_dir, report)
+    report.configs += remove_frames(runner)
     if staging_dir is not None:
         _clear_staging(staging_dir, report)
 
@@ -309,6 +321,30 @@ def reclaim(runner, vlan: int, *, vg: str, bridge: str, settle: float) -> str | 
         if runner.run(argv, timeout=CMD_TIMEOUT, what="egress probe").returncode != 1:
             return f"{argv[-1]} in the firewall"
     return None
+
+
+def remove_frames(runner) -> list[str]:
+    """Remove the screen frames of domains that are gone: which they were.
+
+    A frame of a domain that is there is its DRAKVUF's. The files are looked
+    at before the domains, so one that is made meanwhile is kept. Never raises."""
+    try:
+        if not FRAME_DIR.is_dir():
+            return []
+        frames = [(path, int(found[1])) for path in FRAME_DIR.iterdir() if (found := _FRAME.fullmatch(path.name))]
+        if not frames:
+            return []
+        result = runner.run(argv_xl_list(), timeout=CMD_TIMEOUT, what="xl list")
+        if not result.complete:
+            return []
+        there = {int(fields[1]) for line in result.stdout.splitlines() if len(fields := line.split()) > 1 and fields[1].isdigit()}
+        gone = [path for path, domid in frames if domid not in there]
+        for path in gone:
+            path.unlink(missing_ok=True)
+        return [str(path) for path in gone]
+    except Exception as exc:  # noqa: BLE001 - neither a teardown nor the sweep raises
+        log.warning("hidsim's frames in %s were not removed: %s", FRAME_DIR, exc)
+        return []
 
 
 # --- finding -----------------------------------------------------------------

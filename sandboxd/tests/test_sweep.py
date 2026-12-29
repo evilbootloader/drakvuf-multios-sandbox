@@ -279,6 +279,26 @@ def test_an_unrelated_program_is_never_killed(tmp_path, monkeypatch):
 
 # --- files ------------------------------------------------------------------
 
+def test_the_screen_frames_of_a_killed_drakvuf_are_removed(tmp_path, monkeypatch):
+    """hidsim removes its own as it stops, which a killed one does not. 7 and 8 are clones that run (XL_LIST)."""
+    monkeypatch.setattr(S, "FRAME_DIR", tmp_path)
+    kept = ["hidsim-7.ppm", "hidsim-8.ppm.part", "hidsim-5.ppm.bak", "hidsim-x.ppm", "qmp-libxl-5"]
+    for name in ["hidsim-5.ppm", "hidsim-5.ppm.part", "hidsim-70.ppm", *kept]:
+        (tmp_path / name).write_bytes(b"P6")
+    runner = FakeRunner()
+    runner.script(("xl", "list"), stdout=XL_LIST)
+    assert len(S.remove_frames(runner)) == 3
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(kept)
+
+    unanswered = FakeRunner()
+    unanswered.script(("xl", "list"), rc=1)
+    (tmp_path / "hidsim-5.ppm").write_bytes(b"P6")
+    assert S.remove_frames(unanswered) == [] and (tmp_path / "hidsim-5.ppm").exists(), "which are gone is not known"
+    runner = loaded()
+    assert str(tmp_path / "hidsim-5.ppm") in S.sweep(runner, config_dir=tmp_path / "none").configs
+    assert not (tmp_path / "hidsim-7.ppm").exists(), "the sweep has just destroyed that one"
+
+
 def test_stale_clone_configs_are_removed_and_others_are_not(tmp_path):
     (tmp_path / "ubuntu_sandbox-1-clone.config").write_text("x")
     (tmp_path / "ubuntu_sandbox.config").write_text("keep me")

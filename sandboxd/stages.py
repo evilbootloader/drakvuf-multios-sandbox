@@ -2106,6 +2106,7 @@ class Analysis:
         if clone is not None:
             problems += self._remove_clone(clone.name)
             clone.config_path.unlink(missing_ok=True)
+            sweep.remove_frames(self._runner)
         elif self._built:
             # A build that failed removes what it made, and only logs what
             # would not go. The next job here may be another guest's, whose
