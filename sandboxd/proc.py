@@ -55,6 +55,7 @@ handles and the grep disappears rather than being fixed.
 from __future__ import annotations
 
 import os
+import resource
 import signal
 import subprocess  # noqa: S404 -- the one permitted import; see module docstring
 import threading
@@ -322,8 +323,14 @@ def spawn(
     stderr_path: str | Path | None = None,
     capture: bool = False,
     env: dict[str, str] | None = None,
+    data_limit: int | None = None,
 ) -> Child:
     """Start a command in its own process group.
+
+    `data_limit`: its `RLIMIT_DATA` in bytes, and that of whatever it starts.
+    Set from here once the program runs, a moment after its first instruction:
+    what it had by then counts, and the alternative is Python code between fork
+    and exec in a daemon with threads.
 
     `capture=False` by default, and that default matters for a long-lived
     child: piping a stream nobody reads fills the pipe buffer and blocks the
@@ -356,6 +363,11 @@ def spawn(
         for f in (out_f, err_f):
             if hasattr(f, "close"):
                 f.close()
+    if data_limit:
+        try:
+            resource.prlimit(proc.pid, resource.RLIMIT_DATA, (data_limit, data_limit))
+        except ProcessLookupError:
+            pass    # it has ended already
     return Child(argv=argv_t, _proc=proc)
 
 
@@ -369,12 +381,13 @@ def run(
     stderr_path: str | Path | None = None,
     env: dict[str, str] | None = None,
     started: Callable[[Child], None] | None = None,
+    data_limit: int | None = None,
 ) -> Completed:
     """Run a command to completion. `spawn()` plus `wait()`, nothing more.
 
     `started` is given the child, for whoever may have to end it earlier."""
     child = spawn(argv, stdout_path=stdout_path, stderr_path=stderr_path,
-                  capture=True, env=env)
+                  capture=True, env=env, data_limit=data_limit)
     if started is not None:
         started(child)
     result = child.wait(timeout=timeout)

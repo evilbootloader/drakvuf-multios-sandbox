@@ -328,6 +328,22 @@ ARCHIVE_MAX_MIB = 1024
 #: with the error in its manifest notes -- never a lost trace.
 POSTPROCESS_MAX_MIB = 3072
 
+#: MiB one `drakvuf` or `injector` may allocate -- `RLIMIT_DATA`, set on each by
+#: sandboxd/runner.py. 0 removes the limit. Overridable with
+#: `SANDBOXD_ENGINE_MAX_MIB`.
+#:
+#: What these two hold in memory follows what the guest does, and audit run 3
+#: found five ways for a sample to have it grow without an end. Those are the
+#: engine's to close; this is for the next one: a trace that ends early and says
+#: so (`stages._ran_out_of_memory`) in place of a Dom0 whose kernel chooses what
+#: to kill. A job is traced or postprocessed and never both, so under
+#: POSTPROCESS_MAX_MIB this takes nothing from the arithmetic above.
+#:
+#: The guest's pages do not count: they are shared mappings of foreign memory,
+#: which RLIMIT_DATA leaves out and RLIMIT_AS would not. Thread stacks do, 8 MiB
+#: each. 2048 was chosen and not measured.
+ENGINE_MAX_MIB = 2048
+
 
 # ===========================================================================
 # Egress -- where a clone's traffic goes (DRAFT-057)

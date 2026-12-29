@@ -5069,6 +5069,15 @@ chose is itself missing from the report and not the report from the job. The
 report says so: `error: TimeUp` in `statistics.signature_failures`, and a line
 in `incomplete`.
 
+**And since 2026-12-29 the engine has a limit of its own**
+(`SANDBOXD_ENGINE_MAX_MIB`, 2048 by default, `RLIMIT_DATA` on every `drakvuf` and
+`injector`): what DRAKVUF keeps of a guest is the sample's to make grow. Over it
+DRAKVUF ends, the trace so far is the result, and `incomplete` and the manifest's
+`notes` say `the trace (DRAKVUF ended … out of the memory one may have on this
+host …)`. If a sample that does nothing unusual gets that, the limit is too low:
+`grep VmData /proc/$(pgrep -xo drakvuf)/status` during a trace is what counts
+against it.
+
 **How to see it next time.** `journalctl -k --no-pager | grep -iE 'oom-kill|Killed process'`;
 the daemon's high-water mark while it runs,
 `for p in $(fuser /run/lock/sandboxd.lock 2>/dev/null); do grep -E '^VmHWM' /proc/$p/status; done`;

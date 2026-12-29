@@ -344,6 +344,8 @@ class Config:
     # SANDBOXD_POSTPROCESS_MAX_MIB: the postprocessing child's RLIMIT_DATA.
     # The arithmetic, and the OOM kill it answers, are at the constant.
     postprocess_max_mib: int = config.POSTPROCESS_MAX_MIB
+    # SANDBOXD_ENGINE_MAX_MIB, to say it on a job: `Runner` is what sets it.
+    engine_max_mib: int = config.ENGINE_MAX_MIB
     # What one run may write, and what is left free: SANDBOXD_TRACE_MAX_MIB
     # and its neighbours, at the constants.
     disk: disk.Limits = field(default_factory=disk.Limits)
@@ -1657,6 +1659,11 @@ class Analysis:
                 self._incomplete.append({
                     "what": "the trace", "limit": None, "count": None,
                     "why": f"it was ended on request after {traced:.0f} of {job.options.timeout} s"})
+            if not result.ok and self._cfg.engine_max_mib and _ran_out_of_memory(job.result_dir / TRACE_STDERR):
+                self._incomplete.append({
+                    "what": "the trace", "limit": self._cfg.engine_max_mib << 20, "count": None,
+                    "why": f"DRAKVUF ended {result.duration:.0f} s after its start, out of the memory one may have "
+                           "on this host. What the sample did after that is not recorded"})
             if self._screens is not None:
                 self._screens.mark("trace_end")
             # NOT `check=True`, and the choice is deliberate rather than an
@@ -2215,6 +2222,21 @@ def _guest_text(path: Path) -> str:
     with open(path, "rb") as fh:
         fh.seek(max(0, fh.seek(0, os.SEEK_END) - GUEST_TEXT_MAX))
         return fh.read(GUEST_TEXT_MAX).decode(errors="replace")
+
+
+#: What a C++ program and GLib say of an allocation that failed, as they end.
+#: Of a plain `malloc` nothing is said: that one is a crash like any other.
+_NO_MEMORY = re.compile(rb"std::bad_alloc|GLib[^\n]*failed to allocate \d+ bytes")
+
+
+def _ran_out_of_memory(stderr: Path) -> bool:
+    """Whether the engine's last words, in `stderr`, are about its memory."""
+    try:
+        with open(stderr, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - 4096))
+            return _NO_MEMORY.search(fh.read(4096)) is not None
+    except OSError:
+        return False
 
 
 def _digest(path: Path, goes_on) -> str | None:

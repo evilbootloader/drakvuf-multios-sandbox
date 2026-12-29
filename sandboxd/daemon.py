@@ -162,6 +162,10 @@ class Settings:
     # kill behind it; 0 removes the limit.
     postprocess_max_mib: int = config.POSTPROCESS_MAX_MIB
 
+    # SANDBOXD_ENGINE_MAX_MIB: the same for each drakvuf and each injector
+    # (`config.ENGINE_MAX_MIB`); 0 removes the limit.
+    engine_max_mib: int = config.ENGINE_MAX_MIB
+
     # SANDBOXD_TRACE_MAX_MIB, _CAPTURE_MAX_MIB, _JOB_MAX_MIB: what one run may
     # write. SANDBOXD_MIN_FREE_MIB, _MIN_FREE_POOL_MIB: without them no job is claimed.
     # SANDBOXD_KEPT_MAX_MIB, _KEPT_MAX_DAYS: the results that stay here. 0
@@ -238,6 +242,7 @@ class Settings:
             screenshots_enabled=screenshots_enabled,
             keep_results=keep_results,
             postprocess_max_mib=postprocess_max_mib,
+            engine_max_mib=number("SANDBOXD_ENGINE_MAX_MIB", config.ENGINE_MAX_MIB),
             total_mib=int(env["SANDBOXD_TOTAL_MIB"]),
             vlans=range(1, max_clones + 1),
             total_slots=int(env.get("SANDBOXD_MAX_SLOTS", str(max_clones))),
@@ -383,7 +388,7 @@ class Daemon:
         self._gpu_offered = False
         self._gpu_jobs: set[str] = set()
 
-        self._runner = runner or Runner()
+        self._runner = runner or Runner(settings.engine_max_mib)
         self._api = api or WorkerAPI(
             settings.api, settings.token, settings.worker_id,
             cacert=settings.cacert, client_cert=settings.client_cert)
@@ -415,6 +420,11 @@ class Daemon:
                         "(SANDBOXD_POSTPROCESS_MAX_MIB=0); a 20-minute trace "
                         "can take this host into swap before the kernel "
                         "kills the child")
+        self._cfg.engine_max_mib = settings.engine_max_mib
+        if not settings.engine_max_mib:
+            log.warning("drakvuf and injector run with NO memory limit "
+                        "(SANDBOXD_ENGINE_MAX_MIB=0); a sample that makes one "
+                        "grow takes this host's memory")
         if settings.cacert or settings.client_cert:
             from .tls import ssl_context
             self._cfg.ssl_context = ssl_context(settings.cacert,

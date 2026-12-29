@@ -23,7 +23,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from . import proc
+from . import config, proc
+
+#: The programs that read a running guest: what they allocate follows what the
+#: guest does (config.ENGINE_MAX_MIB)
+ENGINE = ("drakvuf", "injector")
 
 
 class Runner:
@@ -34,7 +38,16 @@ class Runner:
     the real PATH is as much a Dom0 dependency as running it, and leaving it on
     `shutil` made the clone builder untestable in a container that correctly
     has no `xl`.
+
+    The engine's memory limit is set here and not where each of its dozen
+    commands is run, so that the next one has it too.
     """
+
+    def __init__(self, engine_max_mib: int = config.ENGINE_MAX_MIB) -> None:
+        self._engine_max_mib = engine_max_mib
+
+    def _data_limit(self, argv) -> int | None:
+        return self._engine_max_mib << 20 if Path(argv[0]).name in ENGINE else None
 
     def which(self, name: str) -> str | None:
         import shutil
@@ -54,7 +67,7 @@ class Runner:
     ) -> proc.Completed:
         return proc.run(argv, timeout=timeout, what=what, check=check,
                         stdout_path=stdout_path, stderr_path=stderr_path,
-                        env=env, started=started)
+                        env=env, started=started, data_limit=self._data_limit(argv))
 
     def spawn(
         self,
@@ -66,4 +79,5 @@ class Runner:
         env: dict[str, str] | None = None,
     ) -> proc.Child:
         return proc.spawn(argv, stdout_path=stdout_path,
-                          stderr_path=stderr_path, capture=capture, env=env)
+                          stderr_path=stderr_path, capture=capture, env=env,
+                          data_limit=self._data_limit(argv))
