@@ -822,7 +822,7 @@ would format the platform's root and the object store.
 ## 3a. The refusal, against the real platform
 
 The cheapest test of the guard, and nothing is changed by it: the target
-installs `lvm2` and `debootstrap`, finds `vg-root/thinpool`, then stops at the
+installs `lvm2`, `debootstrap` and `debian-archive-keyring`, finds `vg-root/thinpool`, then stops at the
 first existing volume.
 
 ```bash

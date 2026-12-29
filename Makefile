@@ -112,6 +112,9 @@ INSTALLERS_MIRROR_CA ?= /etc/sandboxd/tls/ca.crt
 INSTALLERS_MIRROR_DIR := /srv/vendor/win-installers
 INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
 
+# Of the package debian-archive-keyring
+DEBIAN_KEYRING := /usr/share/keyrings/debian-archive-keyring.gpg
+
 .PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets
 
 xen:
@@ -211,7 +214,11 @@ web_vm:
 	# volume is touched: without it `make web_sandbox` has no way into the DomU.
 	test -n '$(RSA_KEY)' || { echo "RSA_KEY is empty: put the operator's public key in Makefile.local, e.g. RSA_KEY := ssh-ed25519 AAAA... root@dom0" >&2; exit 1; }
 
-	sudo apt install -y lvm2 debootstrap
+	# Debian's keys (2026-12-29): Dom0 is Ubuntu, and a debootstrap that finds no
+	# keyring for the suite says so and goes on. What came over plain HTTP then
+	# ran as root on Dom0, in a chroot with its /dev, and became the platform.
+	sudo apt install -y lvm2 debootstrap debian-archive-keyring
+	test -s $(DEBIAN_KEYRING) || { echo "$(DEBIAN_KEYRING) is missing: nothing to check Debian's signature with" >&2; exit 1; }
 
 	# The thin pool every guest volume lives in, created once, here, before
 	# the first volume that needs it. Until 2026-11-03 it was created at the
@@ -234,6 +241,7 @@ web_vm:
 	sudo mount /dev/vg-root/$(VM) /mnt/$(VM)
 
 	sudo debootstrap \
+		--force-check-gpg --keyring=$(DEBIAN_KEYRING) \
 		--arch=amd64 \
 		trixie \
 		/mnt/$(VM) \
