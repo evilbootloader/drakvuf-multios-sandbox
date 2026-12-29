@@ -19,8 +19,10 @@ One `Shelf` for all four kinds, because it is one process's memory:
 neither is ever kept.
 
 A `Gate` is the limit alone, for work whose result is not kept: the admissions
-(`routers/jobs.py`). Unlike the shelf's it knows who asks: no caller has more
-than its share of the places.
+(`routers/jobs.py`), and a page or a search of the calls and timeline logs,
+which is read and parsed for each request that asks (`members`). Unlike the
+shelf's it knows who asks: no caller has more than its share of the places, and
+all visitors without an account are one caller.
 
 Both count in this process. The unit runs one (Makefile, `web_sandbox`); each
 further one would have as many places again.
@@ -29,6 +31,7 @@ further one would have as many places again.
 from __future__ import annotations
 
 import contextlib
+import functools
 import threading
 import time
 from collections import Counter, OrderedDict
@@ -39,6 +42,16 @@ PARALLEL = 2
 WAITING = 12
 PATIENCE = 10.0
 KEPT_BYTES = 256 * 1024 * 1024
+
+# Pages and searches of the calls and timeline logs at a time, of all callers
+# and of one; and how many more may wait, likewise. A search is up to a second
+# or two of parsing, nearly all of it under the interpreter's lock, so more at
+# a time finish no sooner. With the shelf's 14 and the admissions' places
+# (`config.max_admissions`), what waits here leaves threads of the pool's forty.
+MEMBER_READS = 4
+MEMBER_READS_EACH = 2
+MEMBER_WAITING = 8
+MEMBER_WAITING_EACH = 4
 
 
 class Busy(Exception):
@@ -148,3 +161,14 @@ class Shelf:
 
 
 shelf = Shelf(PARALLEL, WAITING, PATIENCE, KEPT_BYTES)
+members = Gate(MEMBER_READS, MEMBER_READS_EACH, MEMBER_WAITING, MEMBER_WAITING_EACH, PATIENCE)
+
+
+def reads_members(work: Callable) -> Callable:
+    """`work(log, ...)` in a place of `members`, taken for `log.who`: one for
+    the whole of it, however many members it goes through."""
+    @functools.wraps(work)
+    def placed(log, *args, **kw):
+        with members.place(log.who):
+            return work(log, *args, **kw)
+    return placed

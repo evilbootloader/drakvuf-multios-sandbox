@@ -18,8 +18,9 @@ A page costs one ranged read of one member and its inflation; a filtered
 page reads members until it has a page or has read MAX_MEMBERS_PER_PAGE,
 skipping members whose category counts say they hold none of the category
 asked for. Every read is bounded (member bytes, inflated bytes, lines,
-arguments), the index is validated before an offset in it is used, and the
-calls reach the page as text through autoescape.
+arguments), and so is how many pages are read at a time, of one caller and of
+all (`loading.members`); the index is validated before an offset in it is used,
+and the calls reach the page as text through autoescape.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import zlib
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -207,6 +209,8 @@ class Available:
     # Set when the run has an index this page will not use: its processes'
     # calls are recorded and not shown, which is not "none were made"
     error: str | None = None
+    # Whose share of `loading.members` a page takes (`auth.counted_as`)
+    who: Hashable | None = None
 
     def process(self, seqid: int) -> ProcessCalls | None:
         return self.index.processes.get(seqid) if self.index else None
@@ -238,7 +242,8 @@ def _load(key: str, sha256: str) -> Index | str:
     return loading.shelf.get((key, sha256), lambda: _fetch(key))
 
 
-def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Available:
+def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False, *,
+            who: Hashable | None) -> Available:
     if expired:
         return Available()
     names = {a.name: a for a in manifest_schema.parse(manifest).artifacts}
@@ -247,7 +252,7 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
         return Available()
     prefix = objects.result_prefix(job_id, key_prefix)
     index = _load(prefix + INDEX_NAME, entry.sha256)
-    return Available(error=index) if isinstance(index, str) else Available(index, prefix + LOG_NAME)
+    return Available(error=index) if isinstance(index, str) else Available(index, prefix + LOG_NAME, who=who)
 
 
 def _read_member(available: Available, chunk: Chunk, reader=None) -> list[Any]:
@@ -288,6 +293,7 @@ def _cursor(text: str) -> tuple[int, int]:
         return 0, 0
 
 
+@loading.reads_members
 def page(available: Available, seqid: int, cursor: str = "", category: str = "",
          api: str = "", tid: str = "", failed: bool = False, reader=None) -> Page | None:
     """A page of one process's calls from `cursor` ("chunk.line"), filtered;
@@ -322,6 +328,7 @@ def page(available: Available, seqid: int, cursor: str = "", category: str = "",
     return out
 
 
+@loading.reads_members
 def call(available: Available, seqid: int, cid: int, reader=None) -> Call | None:
     """One call by its cid, for a signature's mark."""
     proc = available.process(seqid)

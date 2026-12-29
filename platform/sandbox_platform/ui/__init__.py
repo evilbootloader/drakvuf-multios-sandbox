@@ -508,7 +508,8 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
     timeline_error = None
     if loaded.report is not None:
         try:
-            timeline_file = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+            timeline_file = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired,
+                                                   who=auth.counted_as(identity))
             if isinstance(timeline_file, str):
                 timeline_file, timeline_error = None, timeline_file
         except loading.Busy as exc:
@@ -534,7 +535,10 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
     if active == "timeline" and loaded.report is not None:
         seqid, at, q = timeline_at
         source = timeline_file or timeline_store.from_events(loaded.report.events)
-        timeline = _timeline_ctx(source, loaded.report, seqid, at or 0, q, target=at)
+        try:
+            timeline = _timeline_ctx(source, loaded.report, seqid, at or 0, q, target=at)
+        except loading.Busy as exc:
+            loaded = cape.Loaded(error=str(exc), again=True)
 
     return {
         **timeline,
@@ -682,8 +686,9 @@ def _report_for(job_id: UUID, identity):
     return job, key_prefix, loaded.report
 
 
-def _calls_for(job, key_prefix: str) -> calls_store.Available:
-    return calls_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+def _calls_for(job, key_prefix: str, identity) -> calls_store.Available:
+    return calls_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired,
+                               who=auth.counted_as(identity))
 
 
 @reading_router.get("/jobs/{job_id}/process/{seqid}", response_class=HTMLResponse)
@@ -699,7 +704,7 @@ def process_view(request: Request,
     process = report.by_seqid.get(seqid)
     if process is None:
         raise HTTPException(404, "no such process among the sample's")
-    available = _calls_for(job, key_prefix)
+    available = _calls_for(job, key_prefix, identity)
     summary = available.process(seqid)
     page = calls_store.page(available, seqid) if summary else None
     return _render(request, "tabs/_process.html", job=job, report=report, process=process,
@@ -724,7 +729,7 @@ def calls_view(request: Request,
     job, key_prefix, report = _report_for(job_id, identity)
     if seqid not in report.by_seqid:
         raise HTTPException(404, "no such process among the sample's")
-    available = _calls_for(job, key_prefix)
+    available = _calls_for(job, key_prefix, identity)
     summary = available.process(seqid)
     if summary is None:
         raise HTTPException(404, available.error or "no calls recorded for this process")
@@ -751,7 +756,7 @@ def call_view(request: Request,
     process = report.by_seqid.get(seqid) if seqid is not None else report.process_for(pid)
     if process is None or process.seqid is None:
         raise HTTPException(404, "no such process among the sample's")
-    available = _calls_for(job, key_prefix)
+    available = _calls_for(job, key_prefix, identity)
     found = calls_store.call(available, process.seqid, cid)
     if found is None:
         raise HTTPException(404, available.error or "no such call")
@@ -779,10 +784,11 @@ def signature_view(request: Request,
 # search moves through the list and marks the match rather than filtering
 # (operator, 2026-11-14); a row number goes straight to that row.
 
-def _timeline_source(job, key_prefix: str, report: cape.Report):
+def _timeline_source(job, key_prefix: str, report: cape.Report, identity):
     """The run's timeline file, or for a run from before it, its CAPE
     events -- the same operations over either."""
-    store = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired)
+    store = timeline_store.for_job(job.id, job.manifest, key_prefix, expired=job.artifacts_expired,
+                                   who=auth.counted_as(identity))
     return store if isinstance(store, timeline_store.Store) else timeline_store.from_events(report.events)
 
 
@@ -805,7 +811,7 @@ def _timeline_ctx(source, report: cape.Report, seqid: int | None, at: int, q: st
 
 def _timeline_for(job_id: UUID, identity):
     job, key_prefix, report = _report_for(job_id, identity)
-    return job, report, _timeline_source(job, key_prefix, report)
+    return job, report, _timeline_source(job, key_prefix, report, identity)
 
 
 @reading_router.get("/jobs/{job_id}/timeline", response_class=HTMLResponse)

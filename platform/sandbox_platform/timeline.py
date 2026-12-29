@@ -22,6 +22,11 @@ Three operations, each bounded:
   where to resume when the match is further on; the page re-issues it until
   it finds one or reaches the end.
 
+Whichever it is, one member's rows are in memory at a time, and few of them run
+at a time, of one caller fewer still (`loading.members`): a member of 100 KiB is
+0.5 MiB of rows, a search goes through 250 of them, and a published run's
+timeline is open to visitors without an account.
+
 A run from before the timeline was written gets the same three operations
 over its CAPE events (`from_events`), which the report already holds.
 
@@ -36,7 +41,7 @@ import json
 import logging
 import zlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Hashable, Iterable
 from uuid import UUID
 
 from . import loading
@@ -214,7 +219,8 @@ def _probe(needle: str) -> bytes | None:
 class Store:
     """A run's timeline in the object store."""
 
-    def __init__(self, index: Index, log_key: str, reader: Callable | None = None):
+    def __init__(self, index: Index, log_key: str, reader: Callable | None = None, who: Hashable | None = None):
+        self.who = who      # whose share of `loading.members` its reads take
         self.index = index
         self.log_key = log_key
         self.read = reader or objects.range_bytes
@@ -222,10 +228,14 @@ class Store:
         self.plugins = index.plugins
         self.processes = index.processes
 
-    def _members(self, first: int, last: int, probe: bytes | None = None) -> Iterable[tuple[int, list[Any]]]:
-        """Members first..last inclusive, read in one range: (chunk, rows).
-        With a `probe`, a member whose bytes cannot hold it is skipped
-        unparsed (see `_probe`)."""
+    def _members(self, first: int, last: int, probe: bytes | None = None,
+                 backwards: bool = False) -> Iterable[tuple[int, list[Any]]]:
+        """Members first..last inclusive, read in one range: (chunk, rows),
+        the last one first when `backwards`. With a `probe`, a member whose
+        bytes cannot hold it is skipped unparsed (see `_probe`).
+
+        Each is inflated and parsed when it is asked for, so whoever stops at a
+        match has paid for no member behind it. Not to be made a list of."""
         chunks = self.index.chunks
         start, end = chunks[first].offset, chunks[last].offset + chunks[last].length
         try:
@@ -233,7 +243,7 @@ class Store:
         except Exception as exc:  # noqa: BLE001 - one bad read is an empty window
             log.warning("timeline bytes %d-%d unreadable: %s", start, end, exc)
             return
-        for ci in range(first, last + 1):
+        for ci in range(last, first - 1, -1) if backwards else range(first, last + 1):
             c = chunks[ci]
             if c.length > MAX_MEMBER_BYTES:
                 continue
@@ -257,6 +267,7 @@ class Store:
         seqids = self.index.chunks[ci].seqids
         return seqid is None or seqids is None or seqid in seqids
 
+    @loading.reads_members
     def window(self, start: int, seqid: int | None = None, size: int = WINDOW) -> Window:
         out = Window([], None, start)
         if start >= self.count:
@@ -286,6 +297,7 @@ class Store:
             ci += 1
         return out
 
+    @loading.reads_members
     def before(self, end: int, seqid: int | None = None, size: int = WINDOW) -> Window:
         """The `size` rows above `end` (theirs, under a process filter);
         `start` is the first index read, 0 when the top was reached."""
@@ -311,6 +323,7 @@ class Store:
         reached_top = ci < 0 and len(found) <= size
         return Window(rows, end, 0 if reached_top else top)
 
+    @loading.reads_members
     def find(self, needle: str, start: int, seqid: int | None = None, backwards: bool = False) -> Found:
         needle = needle.lower()[:MAX_QUERY]
         chunks = self.index.chunks
@@ -324,8 +337,7 @@ class Store:
             while first > 0 and last - first < MAX_SEARCH_MEMBERS and size + chunks[first - 1].length <= SEARCH_BYTES:
                 first -= 1
                 size += chunks[first].length
-            members = list(self._members(first, last, _probe(needle)))
-            for ci, rows in reversed(members):
+            for ci, rows in self._members(first, last, _probe(needle), backwards=True):
                 if not self._wanted(ci, seqid):
                     continue
                 base = chunks[ci].first
@@ -358,6 +370,7 @@ class Store:
         return Found(None, end if end < self.count else None, end)
 
 
+    @loading.reads_members
     def matches(self, needle: str, start: int = 0, seqid: int | None = None, limit: int = WINDOW) -> Window:
         """Up to `limit` rows from `start` holding `needle`, the others left
         out: one Network row's own timeline -- the rows naming its address
@@ -473,9 +486,11 @@ def _load(key: str, sha256: str) -> Index | str:
     return loading.shelf.get((key, sha256), lambda: _fetch(key))
 
 
-def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False) -> Store | str | None:
+def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False, *,
+            who: Hashable | None) -> Store | str | None:
     """The run's timeline file; None for a run without one or past retention;
-    the reason, for a run that has one this module will not use."""
+    the reason, for a run that has one this module will not use. `who` reads
+    it, as `auth.counted_as` says it."""
     if expired:
         return None
     names = {a.name: a for a in manifest_schema.parse(manifest).artifacts}
@@ -484,4 +499,4 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
         return None
     prefix = objects.result_prefix(job_id, key_prefix)
     index = _load(prefix + INDEX_NAME, entry.sha256)
-    return index if isinstance(index, str) else Store(index, prefix + LOG_NAME)
+    return index if isinstance(index, str) else Store(index, prefix + LOG_NAME, who=who)

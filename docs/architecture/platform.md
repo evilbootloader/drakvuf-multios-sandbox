@@ -698,6 +698,16 @@ visitors together count as one tenant for the event streams; nothing else limits
 how often one asks, and the reports they open are read through the same few
 places as everybody's (`loading.py`).
 
+**A page or a search of the calls and the timeline is not kept, so it has a
+limit of its own** (audit finding of 2026-12, `loading.members`): four at a time,
+two of one caller, a few more wait up to 10 s, and past that the answer is 503
+with `Retry-After`. All visitors without an account are one caller here, so
+together they leave two places for the accounts. A search goes through 256
+members of the log a request at most, one at a time and none behind the match,
+in either direction. Until then a search upwards parsed
+everything it had read before it looked at the first row, and nothing limited
+how many did. The places that read whole reports still do not know who asks.
+
 One boundary the same migration moved: **`jobs.owner` is NOT NULL**, so there
 is no longer an ownerless shared pool. The `owner IS NULL` arm of
 `visible_to` survives as unreachable code, and that constraint is the only
