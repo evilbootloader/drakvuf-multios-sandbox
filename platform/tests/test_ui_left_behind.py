@@ -6,6 +6,7 @@ and the HTTP cache.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -55,7 +56,7 @@ def signed_in(base, page, account):  # noqa: F811
 def job_id(conn, put_object, account):  # noqa: F811
     job_id, frame = uuid.uuid4(), png()
     manifest = {"schema_version": 1, "truncated": False, "documents": [],
-                "artifacts": [{"name": "screenshots/000.png", "size_bytes": len(frame), "sha256": "0" * 64}]}
+                "artifacts": [{"name": "screenshots/000.png", "size_bytes": len(frame), "sha256": hashlib.sha256(frame).hexdigest()}]}
     conn.execute("INSERT INTO jobs (id, target_os, submitted_filename, state, owner, manifest)"
                  " VALUES (%s, 'ubuntu', 'private-sample.bin', 'completed', %s, %s)", (job_id, account[1], json.dumps(manifest)))
     put_object(f"results/{job_id}/screenshots/000.png", frame)
