@@ -443,6 +443,13 @@ def test_procmon_is_a_syscall_call_with_capes_names(tmp_path):
     assert args["ProcessId"] == "200"                                   # decimal, as capemon
 
 
+def test_a_send_says_how_much_of_its_payload_was_not_read(tmp_path):
+    send = dict(ppid=1, method="sock_sendmsg", Type="AF_LOCAL", RemotePath="/run/x", Size=5)
+    [process] = processes(tmp_path, inject(100), rec("unixsocketmon", 0x10, 100, Value="hello", **send),
+                          rec("unixsocketmon", 0x11, 100, Value="", Unread=5, **send), os_=TargetOs.UBUNTU)
+    assert [(c["size"], c.get("unread")) for c in process["calls"]] == [(5, None), (5, 5)]
+
+
 def test_a_path_is_given_as_capemon_gives_it(tmp_path):
     calls = list(processes(
         tmp_path, *BASE,

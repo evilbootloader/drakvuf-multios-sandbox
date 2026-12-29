@@ -523,9 +523,10 @@ class JsonParser:
                 data = [dec.get("RemotePath", ""), dec.get("LocalPath", ""), dec.get("Value")]
             else:
                 return False
-            # The rest of the record, for signatures: the send's size, a
-            # listen's backlog, whether the socket was connected.
-            data.append({"sockettype": sockettype, "size": dec.get("Size"),
+            # The rest of the record, for signatures: the send's size, how much
+            # of `value` the engine could not read, a listen's backlog, whether
+            # the socket was connected.
+            data.append({"sockettype": sockettype, "size": dec.get("Size"), "unread": dec.get("Unread"),
                          "backlog": dec.get("Backlog"), "connected": dec.get("Connected")})
             self.fd.log_unixsocketmon(context, dec["Method"], sockettype, data)
 
