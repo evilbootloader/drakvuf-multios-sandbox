@@ -766,6 +766,18 @@ account, at once.** Until 2026-12-29 the others stayed for up to an hour. A
 token issued before that date names no generation and counts as the first, so
 the change signed nobody out.
 
+**A stranger's wrong passwords do not keep the owner out of a browser they have
+used.** Attempts are limited by source, and by the address they name, and five
+wrong ones lock the account for five minutes, for every source: that is what
+stops guessing from many machines, and by itself it let anybody who knew an
+address keep its owner out for good. A complete sign-in therefore leaves a third
+cookie, `sandbox_device` (180 days, sent to the login route only, ended by a new
+password). It opens nothing: a sign-in that shows it is counted by that browser
+and not held to the lockout. A browser the account has not used is still locked
+with everybody else. Its way in is a reset, which has limits of its own that one
+source cannot use up, and which makes the browser known (by API only so far:
+no page offers one).
+
 **Guesses at the second factor have a budget of their own.** The lockout forgets
 after five minutes and at every sign-in of the owner, which suits typing errors
 and let whoever knew the password try 860 codes a day. Wrong codes after the

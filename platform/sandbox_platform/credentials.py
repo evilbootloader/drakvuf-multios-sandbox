@@ -302,6 +302,52 @@ def decode_access_token(token: str) -> dict:
         raise InvalidToken(str(exc)) from exc
 
 
+# --- a browser that has signed in before ------------------------------------
+
+#: How long a browser that nobody signs in from stays known.
+DEVICE_TTL = timedelta(days=180)
+
+
+def _password_mark(changed_at: datetime | None) -> str:
+    return "" if changed_at is None else str(changed_at.timestamp())
+
+
+def mint_device_token(owner: str, password_changed_at: datetime | None, device: str | None = None) -> str:
+    """Says that `owner` signed in completely from the browser that holds it,
+    with the password they have now.
+
+    **It opens nothing.** It decides whose wrong attempts an attempt is counted
+    with (`throttle.count_attempt`), and the password and the second factor are
+    asked for all the same. Its audience is not that of a session, so
+    `decode_access_token` refuses it. It ends with the password: whoever got
+    one with a stolen password is a stranger again after the reset.
+    """
+    now = datetime.now(UTC)
+    issuer, audience = _require_issuer_and_audience()
+    return jwt.encode({"sub": owner, "jti": device or secrets.token_hex(8), "pwd": _password_mark(password_changed_at),
+                       "iss": issuer, "aud": f"{audience}#device", "iat": now, "exp": now + DEVICE_TTL},
+                      _require_signing_key(), algorithm=_ALGORITHM, headers={"kid": _KID})
+
+
+def known_device(token: str | None, owner: str | None, password_changed_at: datetime | None) -> str | None:
+    """The id of the browser that holds `token`, if it is known for `owner`.
+
+    `owner` is None for an address without an account, and the token is checked
+    all the same: a caller holding one of their own must not be able to time
+    which addresses have an account.
+    """
+    if not token:
+        return None
+    issuer, audience = _require_issuer_and_audience()
+    try:
+        claims = jwt.decode(token, _require_signing_key(), algorithms=[_ALGORITHM], issuer=issuer,
+                            audience=f"{audience}#device")
+    except jwt.InvalidTokenError:
+        return None
+    known = claims["sub"] == owner and claims["pwd"] == _password_mark(password_changed_at)
+    return claims["jti"] if known else None
+
+
 # --- refresh tokens ---------------------------------------------------------
 
 

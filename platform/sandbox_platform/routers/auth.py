@@ -74,6 +74,12 @@ _REFRESH_COOKIE = "sandbox_refresh"
 # has any use for it.
 _REFRESH_PATH = "/api/v1/auth/refresh"
 
+# That this browser has signed in before (`credentials.mint_device_token`), for
+# the one route that asks. Not cleared by signing out: the next sign-in is what
+# it is for.
+_DEVICE_COOKIE = "sandbox_device"
+_DEVICE_PATH = "/api/v1/auth/login"
+
 
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
@@ -177,6 +183,18 @@ def _set_session_cookies(response: Response, access: str, refresh: str) -> None:
     )
 
 
+def _remember_device(response: Response, owner: str, password_changed_at, device: str | None = None) -> None:
+    response.set_cookie(
+        _DEVICE_COOKIE,
+        credentials.mint_device_token(owner, password_changed_at, device),
+        max_age=int(credentials.DEVICE_TTL.total_seconds()),
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path=_DEVICE_PATH,
+    )
+
+
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
 def login(payload: LoginRequest, request: Request, response: Response) -> None:
     """Exchange an address and password for a session.
@@ -222,40 +240,40 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
     access = refresh = None
 
     with connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT i.id AS owner, c.hashed_password, c.totp_secret,
+                       c.totp_confirmed_at, c.totp_last_step,
+                       c.password_changed_at, c.totp_failures,
+                       c.totp_failures_since
+                  FROM identities i
+                  LEFT JOIN tenant_credentials c ON c.owner = i.id
+                 WHERE lower(i.email) = lower(%s)
+                """,
+                (payload.email,),
+            )
+            row = cur.fetchone()
+
+        # A LEFT JOIN, so "no such identity" and "identity with no password
+        # set" arrive the same way: both leave `stored` None and take the
+        # dummy-hash path, rather than being two branches with two timings.
+        owner = str(row["owner"]) if row else None
+        stored = row["hashed_password"] if row else None
+
+        # A browser this account has signed in from is not held to what
+        # strangers did: with the lockout alone, anybody who knew the address
+        # could keep its owner out for good. It has a count of its own.
+        device = credentials.known_device(request.cookies.get(_DEVICE_COOKIE), owner,
+                                          row["password_changed_at"] if row else None)
         try:
-            for bucket in throttle.login_buckets(ip, payload.email):
-                throttle.enforce_limit(conn, bucket)
+            throttle.count_attempt(conn, ip, payload.email, device)
+            # Whether or not there is an account: an address that is never
+            # locked is one that has none
+            if device is None:
+                throttle.assert_not_locked(conn, owner, payload.email)
         except throttle.Throttled:
             throttled = True
-
-        if not throttled:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    """
-                    SELECT i.id AS owner, c.hashed_password, c.totp_secret,
-                           c.totp_confirmed_at, c.totp_last_step,
-                           c.password_changed_at, c.totp_failures,
-                           c.totp_failures_since
-                      FROM identities i
-                      LEFT JOIN tenant_credentials c ON c.owner = i.id
-                     WHERE lower(i.email) = lower(%s)
-                    """,
-                    (payload.email,),
-                )
-                row = cur.fetchone()
-
-            # A LEFT JOIN, so "no such identity" and "identity with no password
-            # set" arrive the same way: both leave `stored` None and take the
-            # dummy-hash path, rather than being two branches with two timings.
-            owner = str(row["owner"]) if row else None
-            stored = row["hashed_password"] if row else None
-
-            # Whether or not there is an account: an address that is never locked
-            # is one that has none
-            try:
-                throttle.assert_not_locked(conn, owner, payload.email)
-            except throttle.Throttled:
-                throttled = True
 
         if not throttled:
             if credentials.verify_password(stored, payload.password):
@@ -387,6 +405,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
         )
 
     _set_session_cookies(response, access, refresh)
+    _remember_device(response, owner, row["password_changed_at"], device)
 
     if used_recovery:
         # Logged, because spending one is worth noticing: it means an
@@ -558,8 +577,7 @@ def signup(payload: SignupRequest, request: Request) -> None:
 
     with connection() as conn:
         try:
-            for bucket in throttle.login_buckets(ip, payload.email):
-                throttle.enforce_limit(conn, bucket)
+            throttle.count_attempt(conn, ip, payload.email)
         except throttle.Throttled:
             throttled = True
 
@@ -705,8 +723,7 @@ def request_reset(payload: ResetRequest, request: Request,
 
     with connection() as conn:
         try:
-            for bucket in throttle.login_buckets(ip, payload.email):
-                throttle.enforce_limit(conn, bucket)
+            throttle.count_reset_request(conn, ip, payload.email)
         except throttle.Throttled:
             throttled = True
 
@@ -739,16 +756,21 @@ def request_reset(payload: ResetRequest, request: Request,
 
 
 @router.post("/reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
-def confirm_reset(payload: ResetConfirm, request: Request) -> None:
+def confirm_reset(payload: ResetConfirm, request: Request, response: Response) -> None:
     """Set a new password from a reset code, and end every existing session.
 
     **Revoking sessions is the point, not a courtesy.** The usual reason for
     resetting a password is believing someone else has it; leaving their
     sessions running means the reset changed nothing for the person it was for.
+
+    The browser it was done in counts as known from here on: the code came from
+    the owner's Telegram account, and whoever kept them out of the login may
+    still be at it.
     """
     ip = _client_ip(request)
     throttled = False
     owner = None
+    changed = None
 
     with connection() as conn:
         try:
@@ -762,7 +784,7 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
         if not throttled:
             owner = telegram.redeem_code(conn, payload.code, "password_reset")
             if owner is not None:
-                conn.execute(
+                changed = conn.execute(
                     """
                     UPDATE tenant_credentials
                        SET hashed_password = %s,
@@ -776,9 +798,10 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
                            totp_secret = CASE WHEN totp_confirmed_at IS NOT NULL
                                               THEN totp_secret END
                      WHERE owner = %s
+                    RETURNING password_changed_at
                     """,
                     (credentials.hash_password(payload.password), owner),
-                )
+                ).fetchone()
                 sessions.revoke_all_for_owner(conn, owner)
 
     if throttled:
@@ -788,6 +811,8 @@ def confirm_reset(payload: ResetConfirm, request: Request) -> None:
             status.HTTP_400_BAD_REQUEST,
             "that code is not valid, or has already been used",
         )
+    if changed is not None:
+        _remember_device(response, owner, changed[0])
 
 
 # --- the second factor (DRAFT-061 decision 3) -------------------------------
@@ -1062,7 +1087,7 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
 def _password_bucket(owner: str) -> str:
     """The rate-limit bucket for re-proving a password inside a session.
 
-    **Not `throttle.login_buckets`**, which is the login shape: it keys on a
+    **Not `throttle.count_attempt`**, which is the login shape: it keys on a
     submitted address, and these routes are given none -- the owner comes from
     the access cookie. Its per-address bucket exists to make a nonexistent
     account accumulate a counter like a real one, which is an enumeration

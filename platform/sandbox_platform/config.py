@@ -551,6 +551,10 @@ class Settings:
     # substitutes for the other: a window cannot stop a slow distributed
     # attack, and lockout cannot stop a flood against addresses that do not
     # exist.
+    #
+    # Both can be used up for an address by anybody who knows it. A browser its
+    # owner has signed in from is counted by itself (`throttle.count_attempt`),
+    # with the same number.
     attempts_per_window: int = _int("ATTEMPTS_PER_WINDOW", 5)
     window_length_minutes: int = _int("WINDOW_LENGTH_MINUTES", 5)
 

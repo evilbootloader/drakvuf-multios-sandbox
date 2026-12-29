@@ -32,7 +32,12 @@ are the two things standing in front of that.
 
 **Bucket keys carry their kind**: `ip:203.0.113.5`, `email:alice@example.test`.
 One table and one primary key for both, which is what lets an address that has
-no account be counted exactly like one that does -- see `login_buckets`.
+no account be counted exactly like one that does -- see `count_attempt`.
+
+**What is counted by account or by address, anybody can use up**, and until
+2026-12-29 five wrong passwords every five minutes kept a named customer out for
+as long as somebody cared to send them. So a browser the account has signed in
+from is counted by itself, and asking for a reset has limits of its own.
 """
 
 from __future__ import annotations
@@ -71,32 +76,64 @@ class AccountLocked(Throttled):
     """This account is locked out after repeated failures."""
 
 
-def login_buckets(src_ip: str | None, email: str) -> list[str]:
-    """The buckets one login attempt counts against.
+#: How many sources it takes to use up what one address may ask for in resets.
+RESET_SOURCES = 4
 
-    **Two, and the second is what closes an enumeration hole.** Counting only
-    by source address leaves this divergence: guesses at a real account
-    eventually lock and return 429, while guesses at an address that does not
-    exist have nothing to increment and return 401 forever. An attacker does not
-    need to read the error text -- they watch which addresses eventually change
+
+def count_attempt(conn, src_ip: str | None, address: str, device: str | None = None) -> None:
+    """Count one attempt to sign in or up, or refuse it.
+
+    **The source first, and nothing else once that is over its limit.** The
+    other way round one client went on filling the counts of any number of
+    addresses with requests that were refused.
+
+    **Then the address, and that is what closes an enumeration hole.** Counting
+    only by source leaves this divergence: guesses at a real account eventually
+    lock and return 429, while guesses at an address that does not exist have
+    nothing to increment and return 401 forever. An attacker does not need to
+    read the error text -- they watch which addresses eventually change
     behaviour.
 
-    Bucketing on the submitted address as well means a nonexistent account
+    Counting the submitted address as well means a nonexistent account
     accumulates a counter exactly like a real one and hits the same limit at the
     same point, so the two paths stay identical over time as well as per
     request.
 
+    **Or `device` in its place**: a browser this account has signed in from
+    (`credentials.known_device`) gets as many attempts as everybody else
+    together, so theirs do not use up its own. The caller does not ask it for
+    the lockout either. What it gets wrong still counts towards that.
+
     `src_ip` may be None where no trusted header is configured and the socket
-    peer is not meaningful; the address bucket still applies.
+    peer is not meaningful; the second count still applies.
     """
-    buckets = [f"email:{email.lower()}"]
     if src_ip:
-        buckets.append(f"ip:{src_ip}")
-    return buckets
+        enforce_limit(conn, f"ip:{src_ip}")
+    if device:
+        enforce_limit(conn, f"device:{device}")
+    else:
+        enforce_limit(conn, "email:", address)
 
 
-def enforce_limit(conn, bucket_key: str) -> None:
-    """Count one attempt against `bucket_key`, refusing past the limit.
+def count_reset_request(conn, src_ip: str | None, address: str) -> None:
+    """Count one request for a reset code, or refuse it.
+
+    Not in the counts of `count_attempt`: a reset is the way back in for
+    somebody who is being kept out of the login. One source cannot use up what
+    an address may ask for; the limit on that is for the owner's Telegram chat.
+    """
+    if src_ip:
+        enforce_limit(conn, f"reset-request:{src_ip}")
+    enforce_limit(conn, "reset-address:", address, times=RESET_SOURCES)
+
+
+def enforce_limit(conn, bucket_key: str, address: str = "", times: int = 1) -> None:
+    """Count one attempt against `bucket_key`, refusing past the limit, or past
+    `times` as much.
+
+    `address` completes the key, lowered by the DATABASE as the lookup of the
+    account is: Python makes two characters of a capital dotted I and Postgres
+    one, so each spelling was a count of its own for one account.
 
     **One UPSERT, not a SELECT then an INSERT.** Two requests arriving together
     would both miss the read, both insert, and one would hit the primary key --
@@ -114,16 +151,16 @@ def enforce_limit(conn, bucket_key: str) -> None:
         cur.execute(
             """
             INSERT INTO rate_limit (window_start, bucket_key)
-            VALUES (%s, %s)
+            VALUES (%s, %s || lower(%s))
             ON CONFLICT (window_start, bucket_key)
             DO UPDATE SET count = rate_limit.count + 1
             RETURNING count
             """,
-            (window, bucket_key),
+            (window, bucket_key, address),
         )
         count = cur.fetchone()["count"]
 
-    if count > settings.attempts_per_window:
+    if count > settings.attempts_per_window * times:
         raise RateLimited(f"too many attempts for {bucket_key}")
 
 
