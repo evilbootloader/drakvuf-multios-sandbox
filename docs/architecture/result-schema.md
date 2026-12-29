@@ -272,6 +272,14 @@ does not get there leaves the manifest `truncated`, and Dom0 then keeps the
 job's directory. The report marks each (`unpacked`), so that the page does not
 say it is in the archive.
 
+**DRAKVUF bounds the copies in `extracted/` itself, by size and not by the
+blocks they take** (`fileextractor/private.h`): 128 MiB for a file and 4 GiB
+for a trace, on Windows also 1 GiB of what files span without holding it. A
+sample can set a file's end to terabytes for nothing, and every reader after
+that, the engine's own hash first, reads them. A Windows file over the first
+limit is cut there and its sidecar says `Incomplete`; one over the others is
+left out or not extended. Each is a `fileextractor_fail` record in the trace.
+
 **Reserved means a worker may not use the name for anything else**, so a
 reader can trust that `procmon.log` is procmon's output.
 
