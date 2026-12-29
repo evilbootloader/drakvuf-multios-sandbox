@@ -120,6 +120,21 @@ def test_a_file_past_the_limit_of_one_is_no_whole_file(tmp_path):
     assert "incomplete copy" in dropped["reason"]
 
 
+def test_a_linux_file_written_where_the_engine_does_not_look_is_said(tmp_path):
+    dump = extracted(tmp_path, "00000000__tmp_part")
+    way = "Written by copy_file_range, which is not followed: the copy is incomplete or missing"
+    results = linux(tmp_path, of("fileextractor_fail", BOT, FileName="/tmp/copied", Source="/tmp/payload", Message=way),
+                    of("fileextractor_fail", BOT, FileName="/tmp/mapped", at=2001,
+                       Message="Mapped shared and writable, which is not followed: the copy is incomplete or missing"),
+                    # A byte written the ordinary way afterwards takes nothing back
+                    of("fileextractor", BOT, Reason="WriteFile", FileName="/tmp/copied", Size=1, DumpFile=dump, at=2002),
+                    of("fileextractor_fail", BOT, FileName="/tmp/part", at=2003,
+                       Message="Some of what was written could not be read from the memory of the process: the copy is incomplete"))
+    unfollowed, cut = sorted(results["incomplete"], key=lambda e: "only in part among" in e["why"])
+    assert "/tmp/copied" in unfollowed["what"] and "shared mapping" in unfollowed["why"] and unfollowed["count"] == 2
+    assert "/tmp/part" in cut["what"] and cut["count"] == 1
+
+
 def test_the_limit_of_the_trace_is_said_whoever_came_to_it(tmp_path):
     results = linux(tmp_path, of("fileextractor", ANOTHER, Reason="per-trace extraction cap reached; nothing more is extracted",
                                  FileName="/var/log/syslog", Size=4294967297, DumpFile="/srv/results/job/extracted/00000001__x"))

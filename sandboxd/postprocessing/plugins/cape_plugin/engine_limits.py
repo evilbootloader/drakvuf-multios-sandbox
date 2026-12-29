@@ -39,9 +39,12 @@ MAX_OTHERS = 3
 MAX_NAME_CHARS = 160
 
 COPY = "the copy is"
+UNFOLLOWED = "which is not followed"
 WHY = {
-    "cut": "only in part among the dropped files: larger than what is copied of one file, or written to while they were "
-           "copied. Their hashes and YARA hits are the copy's",
+    "cut": "only in part among the dropped files: larger than what is copied of one file, written to while they were "
+           "copied, or not all of what was written could be read. Their hashes and YARA hits are the copy's",
+    "unfollowed": "not among the dropped files, or only in part: the kernel copied into them (sendfile, splice, "
+                  "copy_file_range), or a process wrote through a shared mapping, and DRAKVUF follows neither",
     "full": "not copied out of the guest, or only in part: the copies of one trace have a limit together, and it was reached",
     "failed": "not copied out of the guest as they were left: a step of the copy failed, or the trace ended first",
     "excluded": "not copied out of the guest: files of this directory never are, the browser updates itself there",
@@ -50,6 +53,8 @@ WHY = {
 FILES = (
     # A pipe, a console, NUL: nothing that could be copied
     ("fileextractor_fail", "stop processing device type", None),
+    # Linux; `Source` is the file the kernel copied from
+    ("fileextractor_fail", UNFOLLOWED, "unfollowed"),
     ("fileextractor_fail", COPY, "cut"),
     ("fileextractor_fail", "Per-trace extraction cap", "full"),
     ("fileextractor_fail", "", "failed"),
