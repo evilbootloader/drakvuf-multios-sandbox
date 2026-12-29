@@ -352,13 +352,12 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
         # -- a console that typed into the guest while its artifacts were being
         # pulled, changing what got collected after the trace had ended.
         #
-        # **KNOWN GAP (DRAFT-056): input is not restricted to `executing`.**
-        # View-only was deferred (`live-console.md`, "view-only is DEFERRED"),
-        # so v1 is interactive-only, and during `cloning` and `preparing` what
-        # can be TYPED is as wide as what can be watched: an operator can act
-        # on the guest before the sample runs. `interacted` records that a
-        # human was involved, but not when. Dropping client->server frames
-        # outside `executing` is the fix and is its own change.
+        # **What a viewer sends before the sample was started does not reach the
+        # guest** (2026-12-29). sandboxd lets through what asks for the picture
+        # and nothing else until then (`sandboxd/vnc.py`, `ViewerInput`;
+        # `live-console.md` §1.3). There and not here: this process sees the job
+        # as `executing` during the preconfig of a second pass too. `interacted`
+        # is set by the first bytes of any viewer all the same, watched or typed.
         await websocket.close(
             POLICY,
             f"job is {state.value}; a console needs a job with a live clone")

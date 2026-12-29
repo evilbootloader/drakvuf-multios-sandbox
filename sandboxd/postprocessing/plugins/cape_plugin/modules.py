@@ -296,8 +296,10 @@ class Dropped(_Module):
     key = "dropped"
     order = 2
     # The sidecar's `Incomplete`: what the sample wrote while the file was
-    # copied out was more than DRAKVUF holds back, or the copy ran out of time
-    INCOMPLETE = "incomplete copy: writes made while it was taken are missing"
+    # copied out was more than DRAKVUF holds back, or the file is larger than
+    # DRAKVUF copies of one (fileextractor/private.h). Which it was is in the
+    # trace, a `fileextractor_fail` record.
+    INCOMPLETE = "incomplete copy: the file was larger than what is copied, or written to while it was copied"
     # Bytes read of all the files here, as large as they SAY they are. DRAKVUF
     # copies at most this much of a trace; a file whose end the sample set far
     # past what it wrote takes no room on the disk, and hashing one of terabytes

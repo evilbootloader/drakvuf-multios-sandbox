@@ -341,7 +341,9 @@ POSTPROCESS_MAX_MIB = 3072
 #:
 #: The guest's pages do not count: they are shared mappings of foreign memory,
 #: which RLIMIT_DATA leaves out and RLIMIT_AS would not. Thread stacks do, 8 MiB
-#: each. 2048 was chosen and not measured.
+#: each. Measured on 2026-12-29 (`VmData`): drakvuf 290 MiB on Windows with
+#: every plugin of the default set and 670 on Ubuntu with a sample that forks
+#: 300 times, injector 600 on Ubuntu. 2048 is three times the highest.
 ENGINE_MAX_MIB = 2048
 
 
