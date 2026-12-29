@@ -757,10 +757,11 @@ with every request and lives an hour, the refresh token goes to one route and
 lives a day. The refresh token is a row. The access token is not stored: it
 carries the generation its owner's sessions were in when it was issued
 (`identities.session_generation`), and every request compares the two
-(`auth.live_claims`), one lookup by primary key. Signing out and a new password,
-from the reset route or from `create_user.py`, begin the next generation in the
-transaction that revokes the refresh tokens, so a copied cookie is refused by
-the next request. **Signing out therefore signs out every device of the
+(`auth.live_claims`), one lookup by primary key. Signing out, a new password
+(from the reset route or from `create_user.py`) and turning the second factor on
+begin the next generation in the transaction that revokes the refresh tokens, so
+a copied cookie is refused by the next request. The browser that turned the
+factor on gets new cookies in the answer. **Signing out therefore signs out every device of the
 account, at once.** Until 2026-12-29 the others stayed for up to an hour. A
 token issued before that date names no generation and counts as the first, so
 the change signed nobody out.

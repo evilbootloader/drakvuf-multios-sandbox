@@ -179,10 +179,12 @@ def test_enrolling_again_once_confirmed_is_refused(client, conn, account):
     email, _ = account
     session = _session(client, email)
     secret = _post(client, "totp/enrol", cookies=session).json()["secret"]
-    _post(client, "totp/confirm", {"code": pyotp.TOTP(secret).now()},
-          cookies=session)
+    r = _post(client, "totp/confirm", {"code": pyotp.TOTP(secret).now()},
+              cookies=session)
 
-    r = _post(client, "totp/enrol", cookies=session)
+    # With the session of the answer: turning it on ended the one before
+    r = _post(client, "totp/enrol",
+              cookies={"sandbox_access": r.cookies["sandbox_access"]})
     assert r.status_code == 409
 
 

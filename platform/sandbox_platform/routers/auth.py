@@ -314,12 +314,16 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                 # it revokes this session too. Not counted: nobody guessed.
                 # `password_changed_at` rather than the hash, which a rehash by
                 # a second login of the same person also changes.
-                if not (mfa_required or failed) and conn.execute(
-                        "SELECT 1 FROM tenant_credentials WHERE owner = %s"
-                        " AND password_changed_at IS NOT DISTINCT FROM %s"
-                        " FOR UPDATE",
-                        (owner, row["password_changed_at"])).fetchone() is None:
-                    failed = True
+                #
+                # The same for a second factor turned on meanwhile: this login
+                # was not asked for it.
+                if not (mfa_required or failed):
+                    changed, confirmed = conn.execute(
+                        "SELECT password_changed_at, totp_confirmed_at"
+                        "  FROM tenant_credentials WHERE owner = %s FOR UPDATE",
+                        (owner,)).fetchone() or (None, None)
+                    failed = changed != row["password_changed_at"]
+                    mfa_required = confirmed is not None and row["totp_confirmed_at"] is None
                 if not (mfa_required or failed):
                     throttle.record_success(conn, owner)
                     # Rehashed HERE: this is the only moment the plaintext
@@ -952,8 +956,14 @@ def _spend_recovery_code(conn, owner: str, code: str) -> bool:
 
 
 @router.post("/totp/confirm")
-def confirm_totp(payload: TotpConfirm, request: Request) -> dict:
+def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> dict:
     """Finish enrolment, and hand back the recovery codes.
+
+    **Every session opened before ends here**, and this one gets a new pair of
+    cookies. They were opened with the password alone, and whoever turns the
+    factor on because somebody else has it would have left that person inside,
+    renewing the session for as long as they liked and able to turn the factor
+    off again with the same password.
 
     **The codes are part of enabling it, not an afterthought.** Issued in the
     same call that turns the factor on, because a user who is asked to save them
@@ -980,7 +990,7 @@ def confirm_totp(payload: TotpConfirm, request: Request) -> dict:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT totp_secret, totp_confirmed_at, totp_last_step"
-                " FROM tenant_credentials WHERE owner = %s",
+                " FROM tenant_credentials WHERE owner = %s FOR UPDATE",
                 (owner,),
             )
             row = cur.fetchone()
@@ -1000,7 +1010,11 @@ def confirm_totp(payload: TotpConfirm, request: Request) -> dict:
             (step, owner),
         )
         codes = _issue_recovery_codes(conn, owner)
+        sessions.revoke_all_for_owner(conn, owner)
+        access = sessions.access_token(conn, owner)
+        refresh = sessions.issue_refresh_token(conn, owner)
 
+    _set_session_cookies(response, access, refresh)
     return {"recovery_codes": codes}
 
 

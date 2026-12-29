@@ -192,7 +192,8 @@
             state.textContent = "Two-factor authentication is ON.";
             showCodes((await r.json()).recovery_codes);
             showRemaining();
-            say("Enabled. You will be asked for a code next time you sign in.");
+            say("Enabled. You will be asked for a code next time you sign in."
+                + " Every other device was signed out.");
             return;
         }
         if (r.status === 429) {
