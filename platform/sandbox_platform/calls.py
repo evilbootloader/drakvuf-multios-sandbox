@@ -220,11 +220,11 @@ class Available:
 WEIGHT = 10
 
 
-def _fetch(key: str) -> tuple[Index | str, int | None]:
+def _fetch(key: str, sha256: str) -> tuple[Index | str, int | None]:
     """The index, or the reason there is none to use."""
     out = bytearray()
     try:
-        for chunk in objects.chunks(key):
+        for chunk in objects.recorded(key, None, sha256):
             out += chunk
             if len(out) > MAX_INDEX_BYTES:
                 log.warning("calls index %s is over %d bytes; not read", key, MAX_INDEX_BYTES)
@@ -233,13 +233,15 @@ def _fetch(key: str) -> tuple[Index | str, int | None]:
     except IndexError_ as exc:
         log.warning("calls index %s unusable: %s", key, exc)
         return f"{INDEX_NAME} could not be used", 1024
+    except objects.Altered as exc:
+        return str(exc), 1024
     except Exception as exc:  # noqa: BLE001 - a page must render without it
         log.warning("calls index %s could not be read: %s", key, exc)
         return f"{INDEX_NAME} could not be read from the store", None
 
 
 def _load(key: str, sha256: str, who: Hashable | None) -> Index | str:
-    return loading.shelf.get((key, sha256), lambda: _fetch(key), who)
+    return loading.shelf.get((key, sha256), lambda: _fetch(key, sha256), who)
 
 
 def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = False, *,

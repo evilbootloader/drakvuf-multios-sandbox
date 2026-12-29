@@ -85,3 +85,56 @@ def test_a_frame_that_is_refused_gives_its_place_back(client, conn, put_object, 
     monkeypatch.setattr(jobs, "_frames", loading.Gate(1, 1))
     job = job_with(conn, put_object, {FRAME: b"<html>"})
     assert [client.get(f"/api/v1/jobs/{job}/screenshot?name={FRAME}").status_code for _ in range(3)] == [415] * 3
+
+
+# --- a ticket used after the job was complete ------------------------------------------------------------------------
+
+def test_a_download_ends_before_its_last_piece_when_the_object_is_another(client, conn, put_object):
+    """An upload ticket outlives the job and the token it was given for: what is written with it later is not the run's."""
+    from sandbox_platform.objects import Altered
+    big = b"a" * (3 << 20)
+    files = {"trace.log": b"what the run did", "dumps.zip": big, FRAME: png()}
+    job = job_with(conn, put_object, files)
+    for name in files:
+        assert client.get(f"/api/v1/jobs/{job}/artifact.zip?name={name}").status_code == 200
+    put_object(f"results/{job}/trace.log", b"what a run does!")      # as long as the other
+    put_object(f"results/{job}/dumps.zip", big + b"and more")
+    put_object(f"results/{job}/{FRAME}", png() + b"\0")
+    for name in files:
+        with pytest.raises(Altered):
+            client.get(f"/api/v1/jobs/{job}/artifact.zip?name={name}")
+    with pytest.raises(Altered):
+        client.get(f"/api/v1/jobs/{job}/artifacts.zip")
+    r = client.get(f"/api/v1/jobs/{job}/screenshot?name={FRAME}")
+    assert r.status_code == 404 and "not the file this run uploaded" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("name, tab, says", [
+    ("cape_results.json", "summary", "so none of it is shown"),
+    ("timeline_index.json", "timeline", "timeline_index.json in the store is not the file this run uploaded"),
+    ("screenshots.json", "screenshots", "screenshots.json in the store is not the file this run uploaded"),
+])
+def test_a_report_that_is_not_the_runs_is_said_to_be_that_and_not_shown(client, conn, put_object, name, tab, says):
+    import json
+
+    import cape_fixture as F
+    from test_screenshots import index_doc
+    index, log = F.timeline_log()
+    files = {"cape_results.json": json.dumps(F.document()).encode(), "timeline_index.json": index, "timeline.jsonl.gz": log,
+             "screenshots.json": json.dumps(index_doc("x", frames=(0,))).encode(), FRAME: png()}
+    job = job_with(conn, put_object, files, target_os="windows")
+    put_object(f"results/{job}/{name}", files[name].replace(b"invoice.exe", b"harmless.exe") + b" ")
+    page = client.get(f"/ui/jobs/{job}/tabs?tab={tab}")
+    assert page.status_code == 200 and says in page.text and "harmless.exe" not in page.text
+    untouched = job_with(conn, put_object, files, target_os="windows")
+    assert says not in client.get(f"/ui/jobs/{untouched}/tabs?tab={tab}").text
+
+
+def test_calls_whose_index_is_not_the_runs_are_not_read(client, conn, put_object):
+    import cape_fixture as F
+    from test_ui_report import _job
+    job = _job(conn, put_object)
+    index, _ = F.calls_log(F.CALL_COUNTS)
+    put_object(f"results/{job}/calls_index.json", index + b" ")
+    page = client.get(f"/ui/jobs/{job}/process/10")
+    assert page.status_code == 200 and "calls_index.json in the store is not the file this run uploaded" in page.text

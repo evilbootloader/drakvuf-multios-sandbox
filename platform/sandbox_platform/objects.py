@@ -27,6 +27,7 @@ thing refusing traversal on this store. The three live copies of that rule --
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
@@ -39,6 +40,8 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import settings
+
+log = logging.getLogger(__name__)
 
 
 class Audience(Enum):
@@ -336,6 +339,34 @@ def chunks(key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
     `inspect` requires of a sample.
     """
     return _chunks(key, chunk_size)
+
+
+class Altered(Exception):
+    """The object is not the one the run's manifest recorded."""
+
+
+def recorded(key: str, size_bytes: int | None, sha256: str | None, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+    """`chunks`, for an artifact whose size and digest its manifest has. Raises
+    `Altered` in place of the last piece when what was read is another object.
+
+    A worker's upload ticket stays good for `artifact_upload_ttl` after the job
+    is complete, and after its token was rotated: nothing can take a presigned
+    POST back. So what was written with one later has to be told from what the
+    run left. A manifest from before digests has nothing to compare."""
+    digest, size, last = hashlib.sha256(), 0, None
+    for chunk in chunks(key, chunk_size):
+        if last is not None:
+            yield last
+        digest.update(chunk)
+        size += len(chunk)
+        last = chunk
+        if size_bytes is not None and size > size_bytes:
+            break
+    if (size_bytes is not None and size != size_bytes) or (sha256 and digest.hexdigest() != sha256):
+        log.error("%s is not the object its run's manifest recorded", key)
+        raise Altered(f"{key.rsplit('/', 1)[-1]} in the store is not the file this run uploaded")
+    if last is not None:
+        yield last
 
 
 def _get(key: str) -> dict:

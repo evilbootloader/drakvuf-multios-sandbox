@@ -150,7 +150,8 @@ class ArtifactEntry(BaseModel):
 
     **`sha256` is not integrity against a compromised worker**, and should not
     be described as if it were: the same host supplies the file and the digest.
-    It detects corruption in transit and loss in the store.
+    It detects corruption in transit, loss in the store, and an object written
+    over with an upload ticket after the job was complete (`objects.recorded`).
     """
 
     model_config = ConfigDict(extra="forbid")

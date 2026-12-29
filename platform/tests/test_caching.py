@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import uuid
 
@@ -23,7 +24,7 @@ def job(conn, put_object):
     job_id = uuid.uuid4()
     objects = {"trace.txt": b"one tenant's trace", "screenshots/000.png": png(), "screenshots/001.png": b"not a PNG"}
     manifest = {"schema_version": 1, "truncated": False, "documents": [],
-                "artifacts": [{"name": n, "size_bytes": len(b), "sha256": "0" * 64} for n, b in objects.items()]}
+                "artifacts": [{"name": n, "size_bytes": len(b), "sha256": hashlib.sha256(b).hexdigest()} for n, b in objects.items()]}
     conn.execute("INSERT INTO jobs (id, target_os, submitted_filename, state, owner, manifest) VALUES (%s, 'ubuntu', 'x', 'completed',"
                  " %s, %s)", (job_id, owner_id(conn, A), json.dumps(manifest)))
     for name, body in objects.items():

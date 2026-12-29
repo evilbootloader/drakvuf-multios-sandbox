@@ -421,6 +421,15 @@ until DRAFT-018, the most it did.
 > **`sha256` is not integrity against a compromised worker** and must not be
 > described as if it were: the same host supplies both the file and the
 > digest. It detects corruption in transit and loss in the store.
+>
+> **Every reader compares it since 2026-12-29** (`objects.recorded`): the report,
+> the indexes of the calls, the timeline and the screenshots, a frame and a
+> download. An upload ticket is good for `S3_ARTIFACT_UPLOAD_TTL` (30 min) and
+> neither the job's end nor a new worker token takes it back, so whoever had one
+> could write another report over a finished run's. The page says that the file
+> is not the one the run uploaded, and a download breaks off before its last
+> piece. Not compared: the pieces of `calls.jsonl.gz` and `timeline.jsonl.gz`
+> that a page reads by their offsets, of which nothing has a digest.
 
 `documents` names the capability documents the run produced, and every one
 must also appear in `artifacts` — claiming a document that was never uploaded

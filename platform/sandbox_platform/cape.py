@@ -1736,10 +1736,10 @@ def parse(raw: bytes | bytearray) -> Loaded:
         return Loaded(error=f"cape_results.json could not be read: {type(exc).__name__}")
 
 
-def _read(key: str) -> bytearray | None:
+def _read(key: str, sha256: str) -> bytearray | None:
     """At most MAX_RESULTS_BYTES of one object, or None past the cap."""
     out = bytearray()
-    for chunk in objects.chunks(key):
+    for chunk in objects.recorded(key, None, sha256):
         out += chunk
         if len(out) > MAX_RESULTS_BYTES:
             return None
@@ -1757,9 +1757,11 @@ def _too_large(size: int | None = None) -> Loaded:
 WEIGHT = 3
 
 
-def _fetch(key: str) -> tuple[Loaded, int | None]:
+def _fetch(key: str, sha256: str) -> tuple[Loaded, int | None]:
     try:
-        raw = _read(key)
+        raw = _read(key, sha256)
+    except objects.Altered as exc:
+        return Loaded(error=f"{exc}, so none of it is shown"), 1024
     except Exception as exc:  # noqa: BLE001 - the page must render regardless
         log.warning("report %s could not be read: %s", key, exc)
         return Loaded(error="cape_results.json could not be read from the store", again=True), None
@@ -1773,7 +1775,7 @@ def _load(key: str, sha256: str, who: Hashable | None) -> Loaded:
     """One parsed report per (object, digest): a retried run's new report at
     the same key is a new entry, and an entry never goes stale."""
     try:
-        return loading.shelf.get((key, sha256), lambda: _fetch(key), who)
+        return loading.shelf.get((key, sha256), lambda: _fetch(key, sha256), who)
     except loading.Busy as exc:
         return Loaded(error=str(exc), again=True)
 

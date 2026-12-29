@@ -1356,6 +1356,11 @@ def get_job(job_id: Annotated[UUID, Path()],
 # store for it and a turn in the pool that also serves the heartbeats. One
 # caller could have as many as there are connections.
 
+#
+# **Only what the run uploaded.** An object whose size or digest is not the
+# manifest's ends the answer before its last piece (`objects.recorded`), so the
+# archive does not open; the log names it.
+
 #: Archives being packed, and frames being sent, of all callers and of one
 _downloads = loading.Gate(settings.max_downloads, settings.max_downloads_per_tenant)
 _frames = loading.Gate(settings.max_frames, settings.max_frames_per_tenant)
@@ -1459,7 +1464,7 @@ def download_all_artifacts(job_id: Annotated[UUID, Path()],
     return _FromStore(
         _downloads, identity,
         packaging.stream(
-            (a.name, objects.chunks(f"{key}{a.name}")) for a in artifacts
+            (a.name, objects.recorded(f"{key}{a.name}", a.size_bytes, a.sha256)) for a in artifacts
         ),
         media_type="application/zip",
         headers=_attachment(f"job-{job_id}-artifacts"),
@@ -1489,7 +1494,7 @@ def download_one_artifact(
     key = objects.result_prefix(job_id, key_prefix)
     return _FromStore(
         _downloads, identity,
-        packaging.stream([(match.name, objects.chunks(f"{key}{match.name}"))]),
+        packaging.stream([(match.name, objects.recorded(f"{key}{match.name}", match.size_bytes, match.sha256))]),
         media_type="application/zip",
         headers=_attachment(match.name.rsplit("/", 1)[-1]),
     )
@@ -1554,16 +1559,19 @@ def screenshot_frame(
         raise HTTPException(status.HTTP_404_NOT_FOUND,
                             "frame too large to show inline; download it")
 
-    chunks = objects.chunks(objects.result_prefix(job_id, key_prefix)
-                            + match.name, _FRAME_CHUNK)
+    chunks = objects.recorded(objects.result_prefix(job_id, key_prefix) + match.name,
+                              match.size_bytes, match.sha256, _FRAME_CHUNK)
     head = b""
 
     def is_a_png():
         nonlocal head
-        for chunk in chunks:
-            head += chunk
-            if len(head) >= len(screenshot_store.PNG_SIGNATURE):
-                break
+        try:
+            for chunk in chunks:
+                head += chunk
+                if len(head) >= len(screenshot_store.PNG_SIGNATURE):
+                    break
+        except objects.Altered as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         if not head.startswith(screenshot_store.PNG_SIGNATURE):
             chunks.close()
             # Not a frame sandboxd wrote. Worth a line in the log: either the
