@@ -781,6 +781,23 @@ def test_summary_has_linux_files_written_in_place_or_by_the_kernel(tmp_path):
     assert s["read_files"] == ["/home/u/from", "/home/u/sent", "/home/u/stolen", "/home/u/read"]
 
 
+def test_a_linux_name_read_at_the_return_is_the_calls(tmp_path):
+    """The engine says of a name that was not in memory at the entry that it is missing, and prints the call again,
+    with the name, where it returns."""
+    def ftrace(**extra):
+        return rec("filetracer", 0x10, 100, ppid=1, method="do_syscall_64", Syscall="rename", FileName="/tmp/a", **extra)
+    s = behaviour(
+        tmp_path, inject(100),
+        rec("procmon", 0x0f, 100, ppid=1, method="do_execveat_common", FileName="/tmp/s", ImagePathName="/tmp/s", CommandLine="/tmp/s"),
+        ftrace(name_unread="1"),
+        rec("syscall", 0x10, 100, ppid=1, method="rename", Syscall=82, oldpath="/tmp/a", newpath="0x7f0000001000"),
+        rec("sysret", 0x11, 100, ppid=1, method="rename", Syscall=82, Ret="0x0"),
+        ftrace(newpath="/home/u/lib.so"),
+        os_=TargetOs.UBUNTU)["summary"]
+    assert s["write_files"] == ["/home/u/lib.so"]
+    assert s["delete_files"] == ["/tmp/a"]
+
+
 # --- Enhanced --------------------------------------------------------------------
 
 def events(enhanced):
