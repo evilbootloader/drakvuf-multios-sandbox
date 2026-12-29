@@ -33,7 +33,7 @@ def configure(monkeypatch, **router):
 def tunnel(monkeypatch):
     configure(monkeypatch)
     monkeypatch.setattr(throttle, "settings", dataclasses.replace(settings, attempts_per_window=LIMIT))
-    monkeypatch.setattr(credentials, "verify_password", lambda *_: False)       # what is counted is under test, not argon2
+    monkeypatch.setattr(credentials, "verify_password", lambda *_, **__: False)       # what is counted is under test, not argon2
 
 
 def attempts(peer: str, *named, path="login") -> list[int]:

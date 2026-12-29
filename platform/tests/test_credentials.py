@@ -308,3 +308,41 @@ def test_a_refresh_token_is_stored_only_as_a_hash():
 
 def test_refresh_tokens_do_not_repeat():
     assert len({credentials.new_refresh_token()[0] for _ in range(50)}) == 50
+
+
+def test_strangers_cannot_hold_every_hashing_slot(monkeypatch):
+    """A flood of sign-ins from many machines left nobody a slot (audit of 2026-12-28)."""
+    import threading
+
+    stored, full, gate = credentials.hash_password("the owner's password"), threading.Semaphore(0), threading.Event()
+
+    class Slow:
+        def verify(self, *args):
+            full.release()
+            assert gate.wait(10)
+    real = credentials._HASHER
+    monkeypatch.setattr(credentials, "_HASHER", Slow())
+    refused = []
+
+    def stranger():
+        try:
+            credentials.verify_password(None, "x")
+        except credentials.HashCapacityExceeded:
+            refused.append(1)
+            full.release()
+    flood = [threading.Thread(target=stranger) for _ in range(credentials.settings.max_concurrent_hashes + 2)]
+    for t in flood:
+        t.start()
+    for _ in flood:
+        assert full.acquire(timeout=10)
+    monkeypatch.setattr(credentials, "_HASHER", real)
+    try:
+        assert refused
+        assert credentials.verify_password(stored, "the owner's password", known=True)
+        with pytest.raises(credentials.HashCapacityExceeded):
+            credentials.verify_password(stored, "the owner's password")
+    finally:
+        gate.set()
+        for t in flood:
+            t.join(10)
+    assert credentials.verify_password(stored, "the owner's password")      # and every slot came back

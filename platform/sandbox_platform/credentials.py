@@ -79,6 +79,13 @@ _HASHER = PasswordHasher.from_parameters(settings.argon2_params)
 # before any window has closed.
 _HASH_SLOTS = threading.Semaphore(settings.max_concurrent_hashes)
 
+# **All but one of them, for callers nobody knows.** A sign-in for any address
+# at all costs a hash, so a flood from many machines held every slot and nobody
+# got in. The last is for whoever has shown something a stranger has not: a
+# session, a code from Telegram, or the cookie of a browser that has signed in
+# before.
+_STRANGERS = threading.Semaphore(max(1, settings.max_concurrent_hashes - 1))
+
 # A real argon2id hash of a value nobody knows, verified against when the
 # account does not exist. Without it `verify_password` would return early on an
 # unknown address and answer in microseconds where a known one takes ~100ms,
@@ -160,18 +167,22 @@ def _require_issuer_and_audience() -> tuple[str, str]:
 
 
 def hash_password(password: str) -> str:
-    """An argon2id hash of `password`, at the configured cost.
+    """An argon2id hash of `password`, at the configured cost. For a caller who
+    has proved something: a password, or a code.
 
     The cost parameters are encoded into the returned string, so raising them
     later is a rehash-on-next-login rather than a migration -- see
     `needs_rehash`.
     """
-    with _hash_slot():
+    with _hash_slot(known=True):
         return _HASHER.hash(password)
 
 
-def verify_password(stored_hash: str | None, password: str) -> bool:
+def verify_password(stored_hash: str | None, password: str, known: bool = False) -> bool:
     """Whether `password` matches, in the same time whether the account exists.
+
+    `known`: the caller has shown something besides the password they are
+    trying (`_STRANGERS`).
 
     **`None` means no such account, and is handled rather than short-circuited.**
     That is the point of the signature: the caller looks up the credentials row,
@@ -184,7 +195,7 @@ def verify_password(stored_hash: str | None, password: str) -> bool:
     outcome of a working system and the caller has to count it against a lockout
     either way.
     """
-    with _hash_slot():
+    with _hash_slot(known):
         try:
             _HASHER.verify(stored_hash if stored_hash is not None else _DUMMY_HASH,
                            password)
@@ -222,14 +233,21 @@ class _hash_slot:
     round trip would make the cap bound the wrong thing.
     """
 
+    def __init__(self, known: bool) -> None:
+        self._slots = (_HASH_SLOTS,) if known else (_STRANGERS, _HASH_SLOTS)
+
     def __enter__(self) -> None:
-        if not _HASH_SLOTS.acquire(blocking=False):
-            raise HashCapacityExceeded(
-                f"all {settings.max_concurrent_hashes} hashing slots are in use"
-            )
+        for n, slot in enumerate(self._slots):
+            if not slot.acquire(blocking=False):
+                for held in self._slots[:n]:
+                    held.release()
+                raise HashCapacityExceeded(
+                    f"all {settings.max_concurrent_hashes} hashing slots are in use"
+                )
 
     def __exit__(self, *exc) -> None:
-        _HASH_SLOTS.release()
+        for slot in self._slots:
+            slot.release()
 
 
 # --- access tokens ----------------------------------------------------------

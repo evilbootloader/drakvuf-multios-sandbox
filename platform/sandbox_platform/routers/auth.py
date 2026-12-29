@@ -276,7 +276,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
             throttled = True
 
         if not throttled:
-            if credentials.verify_password(stored, payload.password):
+            if credentials.verify_password(stored, payload.password, known=device is not None):
                 # **The second factor is checked only AFTER the password.**
                 # Whether an account has one is disclosed by the refusal below,
                 # so the refusal must be unreachable without the password --
@@ -1146,7 +1146,7 @@ def _verify_password_for_session(conn, owner: str,
     # enumeration to protect against here, but there is also nothing this
     # caller could do about it, and one refusal is one thing for the UI to say.
     if row is None or not credentials.verify_password(
-            row["hashed_password"], password):
+            row["hashed_password"], password, known=True):
         throttle.record_failure(conn, owner)
         return "failed", row
 
