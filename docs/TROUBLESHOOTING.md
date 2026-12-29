@@ -1784,6 +1784,11 @@ not know they move.
 address inside the image. Hints already stored keep the old bytes: submit the
 sample again for a first run with new ones, then "Run again".
 
+A packer that writes other code in each run has the same result, and nothing
+fixes that. The job's notes say since 2026-12-29 that a function whose code is
+not the same is not hooked. KNOWN GAP: they do not say how many were: apimon
+writes no record of a hook it places after `dll_loaded`.
+
 ### A Go function named by signature is called with nonsense arguments
 
 **Symptom.** `net/http.Get` in a garbled Go bot's second run, called 300 times

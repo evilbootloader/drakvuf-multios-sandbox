@@ -482,6 +482,33 @@ def test_memory_with_nothing_to_add_is_one_run(tmp_path):
     assert "second pass: not made, the first run's memory showed no function" in outcome.manifest["notes"]
 
 
+@pytest.mark.parametrize("again", [False, True])
+def test_a_second_run_does_not_say_that_its_functions_were_hooked(tmp_path, monkeypatch, again):
+    """They are looked for, and the sample can have written other code. When the job's hook list could not be made they were
+    not even that."""
+    told = []
+
+    def look(runner, job_dir, *args, work_dir, **kw):
+        told.append(json.loads((work_dir / "hints.json").read_text())["applied"])
+    monkeypatch.setattr(stages.S, "postprocess_in_child", look)
+    def how():
+        return dict(api=ApiWithHints(), lease=Again(plugins=PLUGINS)) if again else dict(lease=Lease(plugins=PLUGINS))
+    outcome, _ = stages.run(tmp_path / "a", runner=two_run_runner()[0], **how())
+    assert told == [True] and "not the same in this run is not hooked" in outcome.manifest["notes"]
+
+    r, state = two_run_runner()
+    plain = r.run
+
+    def run(argv, **kw):
+        if "sandboxd.samplehooks" in argv and "--hints" in argv:
+            return Completed(argv=tuple(argv), returncode=1, stdout="", stderr="", duration=0.0)
+        return plain(argv, **kw)
+    r.run = run
+    outcome, _ = stages.run(tmp_path / "b", runner=r, **how())
+    assert told == [True, False] and state["clones"] == (1 if again else 2)
+    assert "memory were not hooked" in outcome.manifest["notes"]
+
+
 def test_a_second_run_that_fails_leaves_the_first_as_the_result(tmp_path):
     r, state = two_run_runner(second_clone_fails=True)
     outcome, api = stages.run(tmp_path, runner=r, lease=Lease(plugins=PLUGINS), keep_results=True)

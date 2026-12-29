@@ -1190,13 +1190,14 @@ class Analysis:
         (_work_dir(sample) / "hints.json").write_text(
             json.dumps({"hooked": count, "from_job": earlier, "applied": True}))
         self._second_pass_note = (f"second run of {earlier}, with {count} "
-                                  f"function{'s' if count != 1 else ''} found in its memory hooked")
+                                  f"function{'s' if count != 1 else ''} found in its memory to hook. {_NOT_ALL_HOOKED}")
         return out
 
     @staticmethod
     def _mark_hints(sample: Path, applied: bool) -> None:
         """Say in what the report reads (`hints.json`, cape_analysis) whether
-        the trace it describes ran with the lines hooked. Never raises."""
+        the trace it describes ran with the lines in its hook list, which is
+        not that each was hooked (`_NOT_ALL_HOOKED`). Never raises."""
         path = _work_dir(sample) / "hints.json"
         try:
             found = json.loads(path.read_text())
@@ -1275,7 +1276,7 @@ class Analysis:
             return None
         self._second_pass_note = (
             f"second pass: this is the second run, with {count} "
-            f"function{'s' if count != 1 else ''} found in the first run's memory hooked"
+            f"function{'s' if count != 1 else ''} found in the first run's memory to hook. {_NOT_ALL_HOOKED}"
             if asked else
             f"second run available: {count} function{'s' if count != 1 else ''} found in this "
             f"run's memory that the file did not have ({HINTS})")
@@ -1342,6 +1343,10 @@ class Analysis:
             self._incomplete.append({
                 "what": "functions located in the sample", "limit": int(timing.SAMPLEHOOKS_BUDGET), "count": None,
                 "why": "the search ran out of time" if result.timed_out else "the search failed"})
+            if hints is not None:       # they were for the list that was not made
+                self._mark_hints(sample, applied=False)
+                self._second_pass_note = ("second run: the functions found in the first run's memory were not hooked, "
+                                          "making the hook list failed")
             return job
         return replace(job, hooks_list=out)
 
@@ -2298,6 +2303,12 @@ class Analysis:
                 raise Cancelled()
             time.sleep(min(0.5, deadline - time.monotonic()))
 
+
+#: Said with every number of functions a second run was given. A hook waits for
+#: the first bytes the function had (`when:`), and a packer can write others.
+#: How many were placed cannot be counted: apimon records none that is placed
+#: after its module was loaded, which is when unpacked code is there.
+_NOT_ALL_HOOKED = "One whose code is not the same in this run is not hooked, and its calls are not in the report"
 
 #: Bytes read of a file that came out of the guest: its last, where the
 #: guest's own shell says how a step went. tar's complaints before it are text
