@@ -130,8 +130,9 @@ runs, preserving the agentless design.
 >   and in the executable: until now a child that never exec'd produced no
 >   libmon record at all. Operator's decision, 2026-11-14 — an Ubuntu trace
 >   of a forking sample holds more `api_called` records than before.
-> - **libusermode.** After ntdll, the process's own image VAD is looked up by
->   the process's path and offered to the hook lists like a mapped DLL. The
+> - **libusermode.** After ntdll, the process's own image VAD is looked up (by
+>   the address in `_EPROCESS.SectionBaseAddress` since 2026-12-29, by the
+>   process's path before) and offered to the hook lists like a mapped DLL. The
 >   module is spelled as the VAD names it: no drive (`Users\u\Desktop\s.exe`).
 > - **Go's calling conventions** (same date, same standing). A hook line may
 >   carry `goabi` (arguments in RAX, RBX, RCX, RDI, RSI, R8–R11: amd64 from
