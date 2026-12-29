@@ -285,6 +285,13 @@ class Settings:
         "MAX_UNRUN_SAMPLE_BYTES", 20 * 1024 * 1024 * 1024
     )
 
+    # Jobs of one tenant that ended before a host had them -- cancelled,
+    # refused -- in the last 24 hours, past which no more are taken. Such a job
+    # costs nothing and its row is never deleted, so making and cancelling them
+    # filled the database for free. Jobs that run, wait or ran do not count: a
+    # batch of any size is submitted as before. 0 disables it.
+    max_unrun_jobs_per_day: int = _int("MAX_UNRUN_JOBS_PER_DAY", 1000)
+
     # What one tenant may have in the store in all, samples and results, inside
     # RETENTION_DAYS (`queries.STORED_BYTES`). Past it nothing new is taken and
     # what is still queued is refused; what runs is finished, so an account can

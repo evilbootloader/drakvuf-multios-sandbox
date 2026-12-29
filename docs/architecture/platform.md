@@ -689,6 +689,8 @@ and are recorded because the shape of each answer matters:
   refused with `no_storage`. Until 2026-12-29 a sample stopped counting when a
   host claimed its job, so runs that failed in seconds filled the store for
   almost nothing, and results had a limit for a job and none for a tenant.
+  Past `MAX_UNRUN_JOBS_PER_DAY` (1000) jobs that were cancelled or refused before
+  a host had them, a tenant waits as well: they cost nothing and their rows stay.
   An upload that was never admitted is emptied after a day
   (`maintenance.expire_uploads`) and then counts no more. One that is not there
   yet goes on counting, and is looked for every day until the retention has

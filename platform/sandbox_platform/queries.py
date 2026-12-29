@@ -230,13 +230,18 @@ RETURNING id
 # requires to be equal, so neither a reservation nor an upload can be larger
 # than what is counted; NULL once `expire_uploads` has emptied it.
 # results_bytes is what the job had upload tickets for (0004).
+#
+# free_rows: jobs of the last day that ended before a host had them. They cost
+# their owner nothing, and their rows stay for good.
 # --------------------------------------------------------------------------
 _KEPT = "(%(days)s = 0 OR created_at > now() - make_interval(days => %(days)s + 2))"
 _SAMPLE_BYTES = "CASE WHEN sample_key IS NULL THEN coalesce(size_bytes, 0) ELSE 0 END"
 
 STORED_BYTES = f"""
 SELECT coalesce(sum({_SAMPLE_BYTES}) FILTER (WHERE state <> 'completed'), 0)::bigint AS unrun,
-       coalesce(sum({_SAMPLE_BYTES} + results_bytes), 0)::bigint AS stored
+       coalesce(sum({_SAMPLE_BYTES} + results_bytes), 0)::bigint AS stored,
+       count(*) FILTER (WHERE state IN ('rejected', 'cancelled', 'failed') AND started_at IS NULL
+                          AND created_at > now() - interval '1 day') AS free_rows
   FROM jobs
  WHERE owner = %(owner)s
    AND {_KEPT}

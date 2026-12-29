@@ -243,7 +243,8 @@ class CreateJobRequest(BaseModel):
     target_os: TargetOs
     filename: str = Field(min_length=1, max_length=_MAX_SAMPLE_NAME)
     size_bytes: int = Field(gt=0)
-    plugins: list["str"]
+    # No longer than the catalogue: names may repeat, and the row keeps them all
+    plugins: list[str] = Field(max_length=len(PLUGINS))
     timeout: int = Field(gt=0, le=MAX_TRACE_TIMEOUT)
     # Absent means the guest's default (`catalogue.sysret_disabled_by_default`),
     # resolved in `create_job` -- what the submit form would have sent, not a
@@ -609,14 +610,22 @@ def _time_for_run(conn, owner: str) -> None:
 
 def _room_for_sample(conn, owner: str, size: int) -> None:
     """Refuse a sample when this tenant already has too much stored: in
-    samples without a completed run, or in all. A second run has a `size` of 0.
+    samples without a completed run, or in all; or has made too many jobs that
+    never ran. A second run has a `size` of 0.
 
     Takes the tenant's row lock, held to the end of the caller's transaction,
     so that requests arriving together are counted one after the other.
     """
     conn.execute("SELECT 1 FROM tenants WHERE owner = %s FOR UPDATE", (owner,))
-    unrun, stored = conn.execute(queries.STORED_BYTES,
-                                 {"owner": owner, "days": settings.retention_days}).fetchone()
+    unrun, stored, free_rows = conn.execute(queries.STORED_BYTES,
+                                            {"owner": owner, "days": settings.retention_days}).fetchone()
+    limit = settings.max_unrun_jobs_per_day
+    if limit and free_rows >= limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"{free_rows} jobs of this account were cancelled or refused before they ran in the last 24 hours;"
+            " new ones are taken again as those get older than that",
+        )
     limit = settings.max_unrun_sample_bytes
     if limit and unrun + size > limit:
         raise HTTPException(

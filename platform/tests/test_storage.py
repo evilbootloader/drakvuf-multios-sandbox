@@ -109,6 +109,28 @@ def test_an_upload_smaller_than_its_reservation_is_refused(client, conn, put_obj
     assert (detail["state"], detail["failure_reason"]) == ("rejected", "rejected_size")
 
 
+def test_making_and_cancelling_jobs_has_an_end(client, conn, put_object, as_a, as_b, monkeypatch, worker_headers):
+    """It cost nothing, and every row stays."""
+    client.post("/api/v1/worker/register", headers=worker_headers, json=REGISTRATION)
+    monkeypatch.setattr(jobs_router, "settings", dataclasses.replace(jobs_router.settings, max_unrun_jobs_per_day=3))
+    made = [submit(client, as_a).json() for _ in range(5)]          # that they wait is no reason
+    for job in made[:3]:
+        assert client.post(f"/api/v1/jobs/{job['job_id']}/cancel", headers=as_a).status_code == 200
+    refused = submit(client, as_a)
+    assert refused.status_code == 429 and "before they ran" in refused.json()["detail"]
+    assert submit(client, as_b).status_code == 201
+    conn.execute("UPDATE jobs SET started_at = now() WHERE id = %s", (made[0]["job_id"],))      # one that ran and was cancelled
+    assert submit(client, as_a).status_code == 201
+    conn.execute("UPDATE jobs SET started_at = NULL, created_at = now() - interval '25 hours'")
+    assert submit(client, as_a).status_code == 201
+
+
+def test_a_job_does_not_store_a_plugin_list_longer_than_the_catalogue(client, as_a):
+    ask = {"target_os": "ubuntu", "filename": "a.bin", "size_bytes": 1, "timeout": 60}
+    assert client.post("/api/v1/jobs", headers=as_a, json={**ask, "plugins": ["syscalls"] * 5000}).status_code == 422
+    assert client.post("/api/v1/jobs", headers=as_a, json={**ask, "plugins": ["syscalls"] * 2}).status_code == 201
+
+
 def test_the_limit_the_deployment_gets_is_far_from_ordinary_use():
     s = jobs_router.settings
     assert s.max_unrun_sample_bytes >= 10 * s.max_sample_bytes
