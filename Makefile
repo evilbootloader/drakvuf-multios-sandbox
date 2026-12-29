@@ -620,14 +620,14 @@ sandboxd:
 	python3 -m venv .venv-sandboxd; \
 	.venv-sandboxd/bin/pip install --require-hashes -r sandboxd/requirements.txt; \
 	# Dom0's lvm2 must never parse a clone volume: automation/lvmlocal.conf, \
-	# appended once (its first line is the marker) and validated. \
-	# The block of 2026-11-03, which did not keep them out, is replaced. A \
+	# appended once (its first pattern is the marker) and validated. \
+	# An older block, which did not keep them all out, is replaced. A \
 	# filter that hides vg-root would leave Dom0 without its root at the next \
 	# boot, so the old file comes back if vg-root is not found with it. \
-	if ! grep -q 'DRAKVUF volumes, allowlist' /etc/lvm/lvmlocal.conf 2>/dev/null; then \
+	if ! grep -qF '|nvme|mmcblk)[^/]*$$|' /etc/lvm/lvmlocal.conf 2>/dev/null; then \
 		sudo touch /etc/lvm/lvmlocal.conf; \
 		sudo cp -p /etc/lvm/lvmlocal.conf /etc/lvm/lvmlocal.conf.before-allowlist; \
-		sudo sed -i -e '/^# DRAKVUF clone volumes/,/^}/{/^}/!d; s/^}//}' -e '$$a\' /etc/lvm/lvmlocal.conf; \
+		sudo sed -i -e '/^# DRAKVUF \(clone \)\?volumes/,/^}/{/^}/!d; s/^}//; /^$$/d}' -e '$$a\' /etc/lvm/lvmlocal.conf; \
 		sudo tee -a /etc/lvm/lvmlocal.conf < $(REPO_ROOT)/automation/lvmlocal.conf >/dev/null; \
 		if ! sudo vgs vg-root >/dev/null; then \
 			sudo cp -p /etc/lvm/lvmlocal.conf.before-allowlist /etc/lvm/lvmlocal.conf; \
