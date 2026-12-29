@@ -63,7 +63,7 @@ def test_dom0_admits_a_clone_to_its_own_tor_only():
     """A UDP packet to the gateway that is not for port 53 is not redirected, so it is the INPUT chain that keeps VLAN 1
     from asking VLAN 2's tor: its accepts name VLAN 1's ports, and the end of the chain drops the rest."""
     rules = [a for a in argv_apply(1, TOR) if "-A" in a and a[a.index("-A") + 1] == in_chain(1)]
-    accepted = [a[a.index("--dport") + 1] for a in rules if a[-1] == "ACCEPT"]
+    accepted = [a[a.index("--dport") + 1] for a in rules if a[-1] == "ACCEPT" and "ESTABLISHED,RELATED" not in a]
     assert sorted(accepted) == sorted(ports(1).values())
     assert not set(accepted) & set(ports(2).values())
     assert rules[-1][-1] == "DROP" and "--dport" not in rules[-1]

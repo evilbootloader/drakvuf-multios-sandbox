@@ -520,8 +520,8 @@ EXITS: dict[str, dict] = {
 
 # Routed and direct maximum values
 
-#: Per-clone egress throttles, applied to `direct` and `routed` only --
-#: `argv_apply` returns before them for tor and simulated. DRAFT-057 Phase 5.
+#: Per-clone egress throttles of `direct` and `routed`. DRAFT-057 Phase 5. `tor`
+#: and `simulated` have the RESPONDER_* ones below, of which the byte rate is this one.
 #:
 #: **UNMEASURED.** These four numbers are guesses; no benign baseline has been
 #: taken. Runbook 15 step 4 is what replaces them with measured values, and the
@@ -557,6 +557,16 @@ MAX_PARALLEL_CONNS = "50"
 #: one clone asked for 489,000 in a minute. That one is not held by the rate,
 #: which counts new flows: its queries came from one UDP port. What holds it is
 #: that its tor is its own, with a memory limit (automation/drakvuf-tor@.service).
+#:
+#: The bytes are those a clone SENDS, all its connections together, and are the
+#: limit of the forwarding modes (MAX_EGRESS_RATE). A sample does not meet it in
+#: ordinary use: FakeNet's proxy moves one connection's data on in pieces of 1 KiB
+#: with a wait of up to 1 ms for each, and tor is slower than that. Whatever is
+#: dropped is sent again by TCP, so an upload takes longer and is complete. What it
+#: bounds is how fast a sample can fill FakeNet's memory, and what it pushes out
+#: through tor over the operator's uplink.
+RESPONDER_RATE = MAX_EGRESS_RATE
+RESPONDER_RATE_BURST = MAX_EGRESS_RATE_BURST
 RESPONDER_NEW_CONNS_PER_SEC = "50/sec"
 RESPONDER_NEW_CONNS_BURST = "200"
 RESPONDER_PARALLEL_CONNS = "128"

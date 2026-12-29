@@ -776,8 +776,19 @@ def _argv_responder_limits(vlan: int, ichain: str, iface: str) -> list[list[str]
 
     One bucket for the interface and one count for the whole /24, not one per
     source address: a clone can send from any address of its own subnet.
+
+    The bytes first, on every packet. The chain is asked before
+    `DRAKVUF_INPUT` lets the packets of open connections in (the accept after
+    it is that rule for this VLAN): until 2026-12-29 what a clone sent on a
+    connection, once it was open, met no limit at all.
     """
     return [
+        ["iptables", "-A", ichain, "-i", iface,
+         "-m", "hashlimit", "--hashlimit-above", config.RESPONDER_RATE,
+         "--hashlimit-burst", config.RESPONDER_RATE_BURST,
+         "--hashlimit-name", f"dv_v{vlan}_rate", "-j", "DROP"],
+        ["iptables", "-A", ichain, "-i", iface, "-m", "conntrack",
+         "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
         ["iptables", "-A", ichain, "-i", iface, "-m", "conntrack", "--ctstate", "NEW",
          "-m", "hashlimit", "--hashlimit-above", config.RESPONDER_NEW_CONNS_PER_SEC,
          "--hashlimit-burst", config.RESPONDER_NEW_CONNS_BURST,

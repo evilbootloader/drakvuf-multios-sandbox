@@ -25,7 +25,7 @@ The filtering lives in **five dedicated chains**, replaced on every run:
 |---|---|---|
 | `DRAKVUF_NAT` | `nat`, from `POSTROUTING` | `-o xenbr0 -j MASQUERADE` |
 | `DRAKVUF_ISOLATION` | `filter`, inserted at head of `FORWARD` | clone-to-clone DROP, RFC1918 and link-local destination DROPs, then the terminal pair: uplink ACCEPT + `ESTABLISHED,RELATED` return ACCEPT, closed by DROPs in both directions |
-| `DRAKVUF_INPUT` | `filter`, inserted at head of `INPUT` | `ESTABLISHED,RELATED` ACCEPT, then DROP everything from `xenbr1.+` |
+| `DRAKVUF_INPUT` | `filter`, inserted at head of `INPUT` | DROPs that keep the responders' ports from the LAN, the jump to the per-job chains, `ESTABLISHED,RELATED` ACCEPT, then DROP everything from `xenbr1.+` |
 | `DRAKVUF_ISOLATION6` | `filter6`, head of `FORWARD` | DROP everything to or from `xenbr1.+` |
 | `DRAKVUF_INPUT6` | `filter6`, head of `INPUT` | DROP everything from `xenbr1.+` |
 
@@ -510,6 +510,14 @@ an open proxy for anyone who can reach it. It drops 9040 and 9053 too, the
 ports of the one tor of before 2026-12-25, for a Dom0 where that still runs.
 Until 2026-11-04 the drop named the uplink bridge alone, so an interface added
 later, a tunnel or a second NIC, would have reached the listeners (review L-2).
+
+**What a clone sends has a limit in these two modes as well** (2026-12-29):
+`RESPONDER_RATE`, 6 MB/s for all its connections together, the figure the
+forwarding modes have. It is the first rule of the job's `INPUT` chain, and
+`DRAKVUF_INPUT` jumps there before it lets the packets of open connections in.
+Before, that accept came first: the limits on new and on parallel connections were
+the only ones a clone met, and what it sent on an open one had none. TCP sends
+again what is dropped, so an upload takes longer and arrives whole.
 
 #### `tor`: one process for each VLAN
 

@@ -330,7 +330,7 @@ def test_tor_redirects_dns_by_port_not_by_resolver_address():
 def test_tor_grants_input_access_to_exactly_two_ports():
     """The hole punched in DRAKVUF_INPUT is one VLAN wide and two ports deep."""
     rules = argv_apply(7, TOR)
-    accepts = [a for a in rules if a[-1] == "ACCEPT"]
+    accepts = [a for a in rules if a[-1] == "ACCEPT" and "ESTABLISHED,RELATED" not in a]
     assert len(accepts) == 2
     for argv in accepts:
         assert argv[argv.index("-i") + 1] == "xenbr1.7"
@@ -1359,8 +1359,8 @@ def test_one_clone_cannot_use_up_a_shared_responder(mode):
     """Record 37: 1,021 connections of one clone left the others without FakeNet. The limits come before the first ACCEPT, and
     count the VLAN, not the source address, of which a clone has 254."""
     rules = _input_rules(Exit(name="x", mode=mode))
-    first_accept = next(i for i, a in enumerate(rules) if a[-1] == "ACCEPT")
-    limits = rules[:first_accept]
+    first_accept = next(i for i, a in enumerate(rules) if a[-1] == "ACCEPT" and "--dport" in a)
+    limits = [a for a in rules[:first_accept] if "NEW" in a]
     assert [a[a.index("--ctstate") + 3] for a in limits] == ["hashlimit", "connlimit"]
     assert all(a[-1] == "DROP" for a in limits)
     assert not any("srcip" in a for a in limits)

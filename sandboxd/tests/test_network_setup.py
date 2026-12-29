@@ -98,6 +98,28 @@ def test_a_run_that_fails_leaves_the_clones_with_nothing(host, fail):
     assert host.steps()[-1] == host.steps()[-1] | {"open": [], "job": "ACCEPT"}
 
 
+@pytest.mark.parametrize("exit_", [SIMULATED, Exit(name="tor-default", mode=EgressMode.TOR)], ids=lambda e: e.name)
+def test_an_open_connection_has_a_limit_too(provisioned, exit_):
+    """In the two modes that end in a process on Dom0. Through the whole of INPUT: a limit in the job's chain says nothing
+    when an open connection is let in before that chain is asked, and it was."""
+    rules = json.loads(provisioned)
+    for argv in egress.argv_apply(1, exit_):
+        fw.command(rules, argv)
+    port = egress.LISTENER_PORT.get(exit_.mode) or egress.tor_ports(1)[0]
+
+    def said(vlan=1, dport=port, **more) -> str:
+        return fw.verdict(rules, "INPUT", {"i": f"xenbr1.{vlan}", "p": "tcp", "dport": dport, "d": f"172.16.{vlan}.1"} | more)
+
+    for state in ("NEW", "ESTABLISHED"):
+        assert said(state=state) == "ACCEPT"
+        assert said(state=state, over="bytes") == "DROP", state
+    assert said(over="new") == said(over="parallel") == "DROP"
+    assert said(dport=22) == "DROP"
+    # What Dom0 opened itself is answered, on this VLAN and on one with no such mode
+    assert said(dport=40000, state="ESTABLISHED") == said(vlan=2, dport=40000, state="ESTABLISHED") == "ACCEPT"
+    assert said(vlan=2) == "DROP"
+
+
 class OnHost:
     """A runner whose iptables is the firewall of `host`; whatever else it is asked to run works."""
 

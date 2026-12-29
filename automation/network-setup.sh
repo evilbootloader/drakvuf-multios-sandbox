@@ -488,7 +488,7 @@ iptables -N "$EGRESS_CHAIN" 2>/dev/null || true
 #
 # This chain is where sandboxd punches the one hole that mode needs: the
 # listener's port, on one VLAN, for as long as one clone is running. It is
-# jumped to from DRAKVUF_INPUT between the ESTABLISHED accept and the blanket
+# jumped to from DRAKVUF_INPUT before the ESTABLISHED accept and the blanket
 # drop -- see section 7.
 iptables -N "$EGRESS_IN_CHAIN" 2>/dev/null || true
 
@@ -777,21 +777,25 @@ for fakenet_udp in 69 1337 5300 38926; do
     rule "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$fakenet_udp" -j DROP
 done
 
-# Replies to traffic Dom0 itself started. Without this, an operator
-# pinging or curling a clone from Dom0 gets nothing back -- the reply
-# arrives on INPUT and is dropped. Clone-initiated connections remain
-# blocked; only what Dom0 opened is allowed back.
-rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" \
-    -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-
-# The per-VLAN exceptions for the redirect modes, between the ESTABLISHED
-# accept above and the blanket drop below. Empty unless a clone is running in
-# `tor` or `simulated`, and emptied again when it stops -- so the hole exists
-# only for the VLAN that needs it and only while it needs it.
+# The per-VLAN exceptions for the redirect modes. Empty unless a clone is
+# running in `tor` or `simulated`, and emptied again when it stops -- so the
+# hole exists only for the VLAN that needs it and only while it needs it.
+#
+# BEFORE the ESTABLISHED accept below (2026-12-29): the VLAN's chain starts with
+# what its clone may send per second, and that has to see every packet. After
+# the accept it saw the first one of each connection.
 #
 # Created in section 3a and NEVER flushed here, for the reason given there:
 # this script re-runs while clones are live.
 rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_IN_CHAIN"
+
+# Replies to traffic Dom0 itself started. Without this, an operator
+# pinging or curling a clone from Dom0 gets nothing back -- the reply
+# arrives on INPUT and is dropped. Clone-initiated connections remain
+# blocked; only what Dom0 opened is allowed back. A VLAN in `tor` or
+# `simulated` has the same accept in its own chain.
+rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" \
+    -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 # Everything else from a clone to any Dom0 address, all protocols, all
 # ports. The gateway is deliberately not pingable from inside the guest.
