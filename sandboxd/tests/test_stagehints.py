@@ -383,6 +383,17 @@ def test_the_main_program_writes_hints_only_when_there_are_some(tmp_path):
     assert hints.main(argv) == 0 and not (tmp_path / "hints.txt").exists()
 
 
+def test_a_search_that_failed_does_not_say_it_found_nothing(tmp_path, monkeypatch, capsys):
+    def full(*args, **kw):
+        raise MemoryError("the dumps took it all")
+    monkeypatch.setattr(hints, "hints", full)
+    (tmp_path / "hooks.txt").write_text(LIST)
+    assert hints.main(["--procdumps", str(tmp_path), "--trace-log", str(tmp_path / "t"), "--sample", str(tmp_path / "s"),
+                       "--guest-path", "/root/sample", "--list", str(tmp_path / "hooks.txt"), "--how", "core",
+                       "--out", str(tmp_path / "hints.txt"), "--json", str(tmp_path / "hints.json"), "--max-mib", "0"]) != 0
+    assert "MemoryError" in capsys.readouterr().err and not (tmp_path / "hints.json").exists()
+
+
 def test_every_guest_with_process_dumps_names_a_format_this_reads():
     assert set(G.PROCESS_DUMPS.values()) <= {"core", "minidump"}
     assert G.TargetOs.ANDROID not in G.PROCESS_DUMPS
@@ -480,6 +491,34 @@ def test_a_second_run_that_fails_leaves_the_first_as_the_result(tmp_path):
     assert "the second run failed" in outcome.manifest["notes"]
     assert "this is the first run" in outcome.manifest["notes"]
     assert stages.states_of(api)[-1] == "completed"
+
+
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("how,why", [("late", "the search ran out of time"), ("failed", "the search failed"),
+                                     ("raised", "the search failed"), ("cancelled", None)])
+def test_a_search_of_the_memory_that_did_not_end_is_in_the_report(tmp_path, monkeypatch, asked, how, why):
+    """How long it takes is the sample's to say, and without this an empty list read as nothing found."""
+    r, _ = two_run_runner()
+    api, told = stages.FakeApi(), []
+
+    def stagehints(argv):
+        if how == "raised":
+            raise OSError("no such program")
+        if how == "cancelled":
+            api.cancel_after = 0
+            time.sleep(0.2)
+        return Completed(argv=argv, returncode=-9 if how == "late" else 1, stdout="", stderr="", duration=0.0, timed_out=how == "late")
+    r.hooks.insert(0, ((sys.executable, "-m", "sandboxd.stagehints"), stagehints))
+
+    def look(runner, job_dir, *args, work_dir, **kw):
+        cut = work_dir / "incomplete.json"
+        told.extend(json.loads(cut.read_text()) if cut.is_file() else [])
+    monkeypatch.setattr(stages.S, "postprocess_in_child", look)
+    cfg = stages.config(tmp_path)
+    cfg.config_dir.mkdir(parents=True, exist_ok=True)
+    cfg.heartbeat_interval = 0.01
+    stages.S.Analysis(api, r, cfg).run(Lease(plugins=PLUGINS, second_pass=asked), 3)
+    assert [(t["what"], t["why"]) for t in told] == ([("functions only in the sample's memory", why)] if why else [])
 
 
 @pytest.mark.parametrize("in_run", [1, 2])

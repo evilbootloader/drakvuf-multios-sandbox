@@ -686,9 +686,12 @@ class Analysis:
                     if run_number == 2 or given:
                         break
                     asked = getattr(lease, "second_pass", False)
+                    whole = list(self._incomplete)
                     hints = (None if beat.cancelled.is_set() else
                              self._stage_hints(job, sample, asked, started=beat.ends))
                     if beat.cancelled.is_set():
+                        # Which ended the search as well: nothing failed
+                        self._incomplete = whole
                         self._second_pass_note = ("second pass: not made, the job was ended on request"
                                                   if asked else unread)
                         break
@@ -1224,7 +1227,13 @@ class Analysis:
 
         Made for every job that can have them, `asked` or not: one that did
         not ask keeps them as an artifact, which is what the job page offers
-        a second run from. Only a job that asked is told why there is none."""
+        a second run from. Only a job that asked is told why there is none,
+        and every report is told of a search that did not end: how the
+        sample's memory looks, and so how long it takes, is the sample's."""
+        def not_searched(why: str) -> None:
+            self._incomplete.append({"what": "functions only in the sample's memory", "count": None, "why": f"the search {why}",
+                                     "limit": int(timing.STAGEHINTS_BUDGET) if why == "ran out of time" else None})
+
         how = guests.PROCESS_DUMPS.get(job.target_os)
         if how is None or job.hooks_list is None or guests.PROCDUMP2_PLUGIN not in job.options.plugins:
             self._second_pass_note = ("second pass: not made, it needs this guest's hook plugin "
@@ -1243,10 +1252,14 @@ class Analysis:
                 timeout=timing.STAGEHINTS_BUDGET, what="stagehints", started=started)
         except Exception as exc:  # noqa: BLE001 - one run, as every job was
             log.warning("job %s: no second pass: %s", job.job_id, exc)
+            not_searched("failed")
             if asked:
                 self._second_pass_note = "second pass: not made, the first run's memory could not be read"
             return None
         if not result.ok:
+            log.warning("job %s: the memory of its run was not searched (%s)", job.job_id,
+                        "timed out" if result.timed_out else f"exit {result.returncode}")
+            not_searched("ran out of time" if result.timed_out else "failed")
             if asked:
                 self._second_pass_note = (
                     "second pass: not made, reading the first run's memory "

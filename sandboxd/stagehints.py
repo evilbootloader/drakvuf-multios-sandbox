@@ -617,8 +617,9 @@ def main(argv: Optional[list] = None) -> int:
                               list_text, sh.static_hooks(list_text), go, args.flirt, args.code_signatures,
                               rust=rust, listing=args.flirt_sets)
     except Exception as exc:  # noqa: BLE001 - no hints is one run, as every job was
+        # Not 0, which says that the memory was searched and had none
         print(f"stagehints: {type(exc).__name__}: {exc}", file=sys.stderr)
-        lines = []
+        return 1
     if lines:
         args.out.write_text("\n".join(lines) + "\n")
     if args.json:
