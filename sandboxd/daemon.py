@@ -74,6 +74,11 @@ DRAIN_TIMEOUT = 300.0
 # already retried through.
 IDLE_PAUSE = 5.0
 
+# Seconds between two tries at a VLAN whose teardown failed. Each is about
+# twenty short commands on a VLAN nobody uses, and what a teardown waits for (a
+# volume that is still open, a lock of LVM's) is over in seconds or not at all.
+RECLAIM_EVERY = 60.0
+
 # The values of ONE Dom0 that `config.py` takes from the environment since
 # 2026-11-03 (it used to be sed-edited by the Makefile): where the checkout
 # is, which user the guests run as, and the PID each guest's injection anchors
@@ -654,8 +659,39 @@ class Daemon:
 
     # -- the loop -----------------------------------------------------------
 
+    def _reclaim_loop(self) -> None:
+        """Beside the claim loop and not in it: a domain that will not go
+        holds a command for its whole timeout."""
+        said: dict[int, str] = {}
+        while not self._stopping.wait(RECLAIM_EVERY):
+            try:
+                self._reclaim_vlans(said)
+            except Exception:  # noqa: BLE001 - the next turn may work
+                log.exception("the withheld VLANs could not be looked at")
+
+    def _reclaim_vlans(self, said: dict[int, str]) -> None:
+        """Clean what is left on each withheld VLAN, and admit it once nothing
+        is. `said`: why each was not, so that the log has a reason once."""
+        for vlan in self._table.withheld():
+            left = sweep.reclaim(self._runner, vlan, vg=self._cfg.vg, bridge=self._cfg.bridge,
+                                 settle=self._cfg.waits.destroy_settle)
+            if left:
+                if said.get(vlan) != left:
+                    log.error("vlan %d stays withheld: %s. Tried again every %.0f s",
+                              vlan, left, RECLAIM_EVERY)
+                said[vlan] = left
+                continue
+            said.pop(vlan, None)
+            # Restarted at the teardown, but while the clone may still have
+            # been able to put its addresses into it
+            if any(e.mode is egress.EgressMode.TOR for e in self._cfg.exits):
+                self._cfg.tor.restart(self._runner, vlan)
+            self._table.admit(vlan)
+            log.warning("vlan %d is clean and in use again", vlan)
+
     def run(self) -> None:
         table = self._table or self.start()
+        threading.Thread(target=self._reclaim_loop, daemon=True, name="reclaim-vlans").start()
 
         while not self._stopping.is_set():
             try:
@@ -828,10 +864,10 @@ class Daemon:
                 # same reading `admit` takes of a VLAN the sweep could not
                 # confirm.
                 #
-                # Recovery is a daemon restart: the sweep destroys whatever
-                # survived and re-admits the VLAN. Until then the host runs one
-                # slot short, which is the visible cost `admit` argues is
-                # preferable to the invisible one.
+                # `_reclaim_loop` tries again to clean it, and gives it back
+                # once nothing is left on it. Until then the host runs one slot
+                # short, which is the visible cost `admit` argues is preferable
+                # to the invisible one.
                 #
                 # Passed to `release` rather than done as a following
                 # `withhold` call: those two are separated by a lock release,
@@ -843,10 +879,10 @@ class Daemon:
                 if not clean:
                     log.error(
                         "vlan %d withheld after job %s: cleanup was %r. "
-                        "This host is one slot down until it is restarted "
-                        "-- the startup sweep is what reclaims it.",
+                        "This host is one slot down until nothing is left on "
+                        "it, which is looked at every %.0f s.",
                         held.vlan, lease.job_id,
-                        cleanup_status or "never reported")
+                        cleanup_status or "never reported", RECLAIM_EVERY)
             self._results.reclaim()
 
     # -- shutdown -----------------------------------------------------------

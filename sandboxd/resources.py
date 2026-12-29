@@ -251,8 +251,8 @@ class ResourceTable:
             if not clean:
                 # The hold is gone -- the job is over and must not keep
                 # counting against capacity -- but the VLAN is not offered
-                # again. The startup sweep re-admits it once it has confirmed
-                # there is nothing on it.
+                # again until something has confirmed that there is nothing
+                # on it: `Daemon._reclaim_vlans`, or the next startup sweep.
                 return held
             # Back on the END, not the front. A VLAN that has just carried an
             # analysis is the LAST one to reuse: it maximises the gap before
@@ -263,14 +263,15 @@ class ResourceTable:
             return held
 
     def admit(self, vlan: int) -> None:
-        """Declare a VLAN clean and available. The sweep's only way in.
+        """Declare a VLAN clean and available. The sweep's only way in, and
+        that of `sweep.reclaim` for one that was withheld.
 
         Every VLAN starts withheld (see `__init__`), so nothing is allocatable
         until something has looked at Dom0 and confirmed there is no clone, no
-        snapshot LV and no stray capture process on it. A VLAN the sweep could
-        not fully clean is simply never admitted, and the host runs at reduced
-        capacity until an operator sorts it out -- which is a visible cost,
-        where handing it out anyway is an invisible one.
+        snapshot LV and no stray capture process on it. A VLAN that cannot be
+        cleaned is not admitted, and the host runs at reduced capacity for as
+        long as that lasts -- which is a visible cost, where handing it out
+        anyway is an invisible one.
 
         Idempotent, because the caller is a loop over what it found and calling
         it twice for the same VLAN is not a mistake worth failing on.
@@ -317,6 +318,12 @@ class ResourceTable:
             return True
 
     # -- inspection ---------------------------------------------------------
+
+    def withheld(self) -> list[int]:
+        """The VLANs that are neither free nor a job's."""
+        with self._lock:
+            held = {h.vlan for h in self._held.values()}
+            return [v for v in self._all_vlans if v not in self._available and v not in held]
 
     def held(self) -> list[Held]:
         with self._lock:

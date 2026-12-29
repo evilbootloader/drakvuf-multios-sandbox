@@ -3280,13 +3280,14 @@ separators, `.`/`..` and control characters are refused.
 
 ### The host runs fewer clones than it has VLANs, and capacity keeps dropping
 
-**Symptom.** `capacity: N vlan(s) usable` falls over a daemon's lifetime.
-Restarting `sandboxd` restores it, and it falls again.
+**Symptom.** Fewer jobs run at once than there are VLANs, and the log has
+`vlan N withheld` without a later `vlan N is clean and in use again`.
 
 **Cause.** Working as intended, and the log says which VLAN and why:
 
 ```text
 vlan 3 withheld after job <id>: cleanup was 'dirty: destroy'
+vlan 3 stays withheld: windows_sandbox-3-clone. Tried again every 60 s
 ```
 
 Since 2026-08-31 a teardown that did not finish keeps its VLAN out of the pool
@@ -3300,7 +3301,7 @@ existed for this and had no caller.
 teardown did, and the traceback is just above it in the log. Until 2026-12-24
 it was also said of a clean teardown whose report the platform refused, which
 is what cancelling a running Ubuntu job came to: the lease ran out, the job
-was `interrupted`, and the VLAN was lost until the next restart.
+was `interrupted`, and the VLAN was lost until the daemon's next start.
 
 **Fix.** Do not raise `SANDBOXD_MAX_CLONES` to compensate — that hands out
 more VLANs without fixing the ones stuck. Find the withheld VLAN in the log
@@ -3312,15 +3313,21 @@ lvs | grep -- -3-clone              # a snapshot LV that would not release
 iptables -S DRAKVUF_EGRESS_V3       # egress rules that outlived their revoke
 ```
 
-A restart is the supported recovery: the startup sweep destroys whatever
-survived and re-admits the VLAN. If capacity falls again immediately
-afterwards, the teardown is failing repeatably and the log line names the
-stage — treat that as the real fault rather than restarting on a schedule.
+The daemon does this itself every 60 s (`Daemon._reclaim_vlans`,
+`sweep.reclaim`; until 2026-12-29 it took a restart): it destroys the domain,
+removes the volume and the rules, and gives the VLAN back once `xl list` and
+`lvs` name no clone on it and `iptables` has none of its chains. When one of
+the first two does not answer it stays withheld. So a VLAN that stays out has
+something on it that the same commands cannot remove by hand either; the second
+log line names it, and that is the fault to look for. The teardown itself tries
+`xl destroy` and `lvremove` again for ten seconds (`timing.DESTROY_SETTLE`)
+before it calls a VLAN dirty.
 
 `dirty: egress` specifically means `iptables -S` still answered for one of
 that VLAN's chains after the revoke ran. Note that an emptied but undeleted
-chain is harmless and still counts as dirty; that is deliberate, and the
-sweep reclaims it.
+chain is harmless and still counts as dirty; that is deliberate.
+`dirty: half-built clone` is a clone that failed to build and left its domain or
+volume behind.
 
 ### A job reported `offline` and the capture shows it reached the Internet
 

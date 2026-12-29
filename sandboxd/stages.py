@@ -52,8 +52,8 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import (config, disk, egress, guests, samplehooks, screenshots, stagehooks, timing, tor,
-               unpack, vnc)
+from . import (config, disk, egress, guests, samplehooks, screenshots, stagehooks, sweep, timing,
+               tor, unpack, vnc)
 from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
@@ -533,6 +533,8 @@ class Analysis:
         # What of the run in the job directory was cut or passed over while
         # it ran, for the report's `incomplete` list (`_write_incomplete`)
         self._incomplete: list[dict] = []
+        # A clone was begun: a failed build may have left some of it
+        self._built = False
         # The passed-through device while this job holds it
         self._device: Passthrough | None = None
         self._device_job: str | None = None
@@ -849,6 +851,7 @@ class Analysis:
                                config_dir=self._cfg.config_dir,
                                budget=timing.CLONE_BUDGET,
                                settle=self._cfg.waits.destroy_settle)
+        self._built = True
         return builder.build(spec)
 
     def _unpack(self, lease, os_: TargetOs, upload: Path, sample: Path,
@@ -2008,20 +2011,18 @@ class Analysis:
                 break
 
         if clone is not None:
-            for argv, what in (
-                (["xl", "pause", clone.name], "pause"),
-                (["xl", "destroy", clone.name], "destroy"),
-                (["lvremove", "-f", f"/dev/{self._cfg.vg}/{clone.name}"],
-                 "lvremove"),
-            ):
-                try:
-                    r = self._runner.run(argv, timeout=timing.CLEANUP_BUDGET,
-                                         what=what)
-                    if not r.ok and what != "pause":
-                        problems.append(what)
-                except Exception:
-                    problems.append(what)
+            problems += self._remove_clone(clone.name)
             clone.config_path.unlink(missing_ok=True)
+        elif self._built:
+            # A build that failed removes what it made, and only logs what
+            # would not go. The next job here may be another guest's, whose
+            # clone has another name and would not find it.
+            try:
+                left = sweep.left_on(self._runner, vlan, self._cfg.vg)
+            except Exception:  # noqa: BLE001 - teardown never raises
+                left = None
+            if left is None or any(left):
+                problems.append("half-built clone")
 
         # Not one of the problems: a tor that cannot be restarted takes tor
         # from this VLAN, and every other mode still works on it.
@@ -2029,6 +2030,29 @@ class Analysis:
             self._incomplete.append(cut)
 
         return problems + self._return_device()
+
+    def _remove_clone(self, name: str) -> list[str]:
+        """Destroy the domain and remove its volume: what of the two failed.
+
+        Each is tried again until `destroy_settle` is over. `xl destroy`
+        returns before the block device is released, and an `lvremove` right
+        after it can fail with "Logical volume in use" (timing.DESTROY_SETTLE).
+        The daemon looks again later at what is left (`sweep.reclaim`)."""
+        def done(argv: list[str], what: str) -> bool:
+            try:
+                return self._runner.run(argv, timeout=timing.CLEANUP_BUDGET, what=what).ok
+            except Exception:  # noqa: BLE001 - teardown never raises
+                return False
+
+        done(["xl", "pause", name], "pause")
+        left = [(["xl", "destroy", name], "destroy"),
+                (["lvremove", "-f", f"/dev/{self._cfg.vg}/{name}"], "lvremove")]
+        deadline = time.monotonic() + self._cfg.waits.destroy_settle
+        while True:
+            left = [step for step in left if not done(*step)]
+            if not left or time.monotonic() >= deadline:
+                return [what for _, what in left]
+            time.sleep(1)
 
     @staticmethod
     def _remove_staging(sample: Path) -> list[str]:

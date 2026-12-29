@@ -258,9 +258,9 @@ def test_a_dirty_teardown_does_not_get_its_vlan_back(tmp_path):
     sample -- a restore onto the previous sample's snapshot, which is DRAFT-033.
     `ResourceTable.withhold` was written for this and had no caller.
 
-    Recovery is a restart: the startup sweep destroys what survived and
-    re-admits the VLAN. Until then the host is one slot down, which is the
-    visible cost `admit` argues is better than the invisible one.
+    It comes back once nothing is left on it (test_withheld_vlans.py). Until
+    then the host is one slot down, which is the visible cost `admit` argues
+    is better than the invisible one.
     """
     r = runner()
     r.script(("xl", "destroy"), rc=1)

@@ -61,7 +61,8 @@ load-bearing.
           on Dom0 2026-08-14, where `lvremove` reported "Logical volume in use"
           and succeeded on a retry. This is the single fact behind
           `DESTROY_SETTLE`, and the reason a clone teardown is not simply
-          destroy-then-remove.
+          destroy-then-remove: an analysis's own (`stages._remove_clone`)
+          tries both again for as long, and waits only when one failed.
 
    30s    flock retry on the clone name
           Non-blocking with a bounded retry, never a blocking LOCK_EX: nothing
@@ -247,9 +248,9 @@ class Waits:
     drop_dir_poll: float = DROP_DIR_POLL
     unpacked_timeout: float = UNPACKED_TIMEOUT
     unpacked_poll: float = UNPACKED_POLL
-    # The post-`xl destroy` poll, used by both the clone builder and the
-    # startup sweep. Here with the rest because it is the same kind of thing:
-    # a deliberate wait with a measurement behind it.
+    # The post-`xl destroy` poll, used by the clone builder, the sweep and an
+    # analysis's teardown. Here with the rest because it is the same kind of
+    # thing: a deliberate wait with a measurement behind it.
     destroy_settle: float = DESTROY_SETTLE
 
 

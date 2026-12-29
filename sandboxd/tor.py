@@ -51,7 +51,7 @@ class Instances:
 
     A VLAN that is not in here has not been restarted by this daemon, so what
     its tor holds is not known. No lock: a VLAN's entry is written by the one
-    job that holds the VLAN, and by the daemon before there are jobs.
+    job that holds the VLAN, and by the daemon while no job can get it.
     """
 
     def __init__(self) -> None:

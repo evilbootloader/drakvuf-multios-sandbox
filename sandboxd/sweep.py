@@ -169,13 +169,10 @@ def sweep(
 
     # A VLAN is clean only if nothing named it survived. Recomputed from what
     # is still present rather than tracked as we go, so a step that silently
-    # did nothing cannot leave a VLAN marked clean.
-    surviving = set(_clone_domains(runner, None)) | set(_clone_lvs(runner, vg, None))
-    still_dirty = set()
-    for name in surviving:
-        parsed = parse_clone(name)
-        if parsed:
-            still_dirty.add(parsed.vlan)
+    # did nothing cannot leave a VLAN marked clean. Without both lists no VLAN
+    # is known to be: the daemon looks again at each (`reclaim`).
+    left = _present(runner, vg)
+    still_dirty = set(vlans) | report.dirty_vlans if left is None else {vlan for _, _, vlan in left}
 
     report.clean_vlans = report.dirty_vlans - still_dirty
     report.dirty_vlans = still_dirty
@@ -254,6 +251,64 @@ def _revoke_egress(runner, vlans, bridge: str, report: SweepReport) -> None:
             runner.run(argv, timeout=CMD_TIMEOUT, what="egress revoke blanket")
         except Exception:  # noqa: BLE001 - the sweep never raises
             pass
+
+
+# --- one VLAN, while the daemon runs -----------------------------------------
+
+def _present(runner, vg: str) -> list[tuple[str, str, int]] | None:
+    """("domain" or "volume", name, VLAN) of every clone on this host, or None
+    when either list could not be had whole: what is not known is not gone."""
+    found = []
+    for kind, argv, parse in (("domain", argv_xl_list(), parse_xl_list),
+                              ("volume", argv_lvs(vg), parse_lvs)):
+        result = runner.run(argv, timeout=CMD_TIMEOUT, what=" ".join(argv[:2]))
+        if not result.complete:
+            return None
+        found += [(kind, name, parsed.vlan) for name in parse(result.stdout)
+                  if (parsed := parse_clone(name))]
+    return found
+
+
+def left_on(runner, vlan: int, vg: str) -> tuple[list[str], list[str]] | None:
+    """The domains and the volumes of clones on this VLAN, whatever their
+    guest, or None when that cannot be told."""
+    present = _present(runner, vg)
+    if present is None:
+        return None
+    return tuple([name for kind, name, on in present if on == vlan and kind == wanted]
+                 for wanted in ("domain", "volume"))
+
+
+def reclaim(runner, vlan: int, *, vg: str, bridge: str, settle: float) -> str | None:
+    """Clean one VLAN that is withheld, and that no job holds, as the start-up
+    sweep does all of them: what is still on it, or None once nothing is.
+
+    None is what puts the VLAN back in use, so it is only ever said of what
+    was looked at: both lists read whole, and `iptables` answering for each
+    chain that it does not exist."""
+    unknown = "`xl list` or `lvs` did not answer"
+    left = left_on(runner, vlan, vg)
+    if left is None:
+        return unknown
+    domains, volumes = left
+    report = SweepReport()
+    _kill_strays(runner, domains, bridge, report, (vlan,))
+    for name in domains:
+        _destroy(runner, name, settle, report)
+    for name in volumes:
+        _remove_lv(runner, vg, name, report)
+    left = left_on(runner, vlan, vg) if domains or volumes else left
+    if left is None:
+        return unknown
+    if any(left):
+        return ", ".join(left[0] + left[1])
+    for argv in egress.argv_revoke(vlan, bridge=bridge):
+        runner.run(argv, timeout=CMD_TIMEOUT, what="egress revoke")
+    for argv in egress.argv_probe_chains(vlan, bridge=bridge):
+        # 1 is "no chain by that name"; anything else is not an answer
+        if runner.run(argv, timeout=CMD_TIMEOUT, what="egress probe").returncode != 1:
+            return f"{argv[-1]} in the firewall"
+    return None
 
 
 # --- finding -----------------------------------------------------------------

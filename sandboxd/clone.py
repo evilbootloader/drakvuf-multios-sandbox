@@ -449,11 +449,10 @@ class CloneBuilder:
                                             timeout=CMD_TIMEOUT,
                                             what="cleanup lvremove")
                     if not removed.ok:
-                        # Loud, because the next job on this vlan would restore
-                        # onto whatever this left behind.
+                        # `stages._destroy` finds it and withholds the vlan:
+                        # the next job on it would restore onto this.
                         log.error("the snapshot volume for %r survived cleanup "
-                                  "(lvremove exited %s); vlan %d needs a manual "
-                                  "sweep before it is reused",
+                                  "(lvremove exited %s) on vlan %d",
                                   name, removed.returncode, spec.vlan)
                 config_path.unlink(missing_ok=True)
                 raise
