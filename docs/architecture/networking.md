@@ -687,7 +687,8 @@ destroyed clone kept a thread and a descriptor for good, and HTTP served one cli
 at a time. Change 9 of the patch bounds each of them, with the figures; the unit's
 `MemoryMax=`, `TasksMax=` and `CPUQuota=` stand behind it, because reaching one of
 those ends the responder of every job. What the log no longer has of a long upload
-is in the capture.
+is in the capture. On the disk only the TLS certificates of the last 500 server
+names stay (change 10); before, one stayed for every name any sample ever sent.
 
 **HTTPS is refused by the sample, and that is disclosed rather than fixed.**
 The proxy terminates TLS with a certificate minted from an ephemeral CA, so a

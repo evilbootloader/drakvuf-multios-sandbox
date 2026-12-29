@@ -41,7 +41,7 @@ def piece(file: str, first: str):
     indent = len(lines[at]) - len(lines[at].lstrip())
     end = next((i for i in range(at + 1, len(lines)) if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= indent),
                len(lines))
-    names = {"queue": queue, "select": select, "socket": socket, "socketserver": socketserver, "ssl": ssl, "threading": threading,
+    names = {"os": os, "queue": queue, "select": select, "socket": socket, "socketserver": socketserver, "ssl": ssl, "threading": threading,
              "time": time, "Path": Path}
     exec("\n".join(line for line in lines if re.match(r"[A-Z_]+ = ", line)), names)
     exec(textwrap.dedent("\n".join(lines[at:end])), names)
@@ -157,6 +157,45 @@ def test_a_mail_ends_where_it_ends_and_only_its_start_is_kept(cut):
     kept = read_mail(types.SimpleNamespace(request=request))
     assert parts in ([b"QUIT\r\n"], [b"", b"QUIT\r\n"]), "it stopped at the dot"
     assert mail.startswith(kept) and names["MAIL_KEPT"] <= len(kept) <= names["MAIL_KEPT"] + 4096
+
+
+def test_server_names_do_not_fill_the_disk(tmp_path):
+    """A sample can ask for a new one with every connection, and each left a certificate and a key."""
+    names_class, _ = piece("ssl_utils/__init__.py", "class KnownNames")
+    sni_callback, names = piece("ssl_utils/__init__.py", "def sni_callback")
+    made, loaded = [], []
+
+    class Context:
+        options = 0
+
+        def load_cert_chain(self, certfile, keyfile):
+            assert Path(certfile).exists() and Path(keyfile).exists()
+            loaded.append(Path(certfile).stem)
+
+    class Wrapper(names_class):
+        CN, ca_cert, ca_key = "fakenet.flare", "", ""
+        logger = types.SimpleNamespace(warning=lambda *a: None)
+
+        def create_cert(self, cn, *_ca):
+            files = [tmp_path / f"{cn}.crt", tmp_path / f"{cn}.key"]
+            if not files[0].exists() or not files[1].exists():
+                made.append(cn)
+                for f in files:
+                    f.write_text("")
+                    os.utime(f, (len(made), len(made)))
+            return tuple(map(str, files))
+
+    names["ssl"] = types.SimpleNamespace(SSLContext=lambda _p: Context(), PROTOCOL_TLS=0, OP_NO_TLSv1=0, OP_NO_TLSv1_1=0)
+    wrapper = Wrapper()
+    wrapper.create_cert(wrapper.CN)
+    for i in range(names_class.NAMES_KEPT + 100):
+        sni_callback(wrapper, types.SimpleNamespace(), f"c{i}.example", None)
+    left = {f.stem for f in tmp_path.iterdir()}
+    assert len(left) == names_class.NAMES_KEPT + 1
+    assert wrapper.CN in left, "the certificate everything is signed with stays"
+    assert "c0.example" not in left and f"c{i}.example" in left
+    sni_callback(wrapper, types.SimpleNamespace(), "c0.example", None)
+    assert loaded[-1] == "c0.example", "a name that was forgotten is made again"
 
 
 def test_the_install_counts_every_change():

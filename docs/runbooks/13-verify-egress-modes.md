@@ -486,6 +486,8 @@ grep -c "self.read_body\|ThreadingMixIn, http" \
     "$SP/fakenet/listeners/HTTPListener.py"                                   # 2
 grep -c "self.read_mail" "$SP/fakenet/listeners/SMTPListener.py"            # 1
 grep -c "self.dumped < DUMPED" "$SP/fakenet/listeners/RawListener.py"         # 1
+grep -c "with self.lock:\|self.forget_names" \
+    "$SP/fakenet/listeners/ssl_utils/__init__.py"                             # 2
 ```
 
 Any zero means that change is missing. Do this after every `pip install`,
@@ -499,11 +501,12 @@ whose infrastructure was down, which is the exact failure this issue exists to
 prevent. The patch header explains every change.
 
 **All but the first three greps are the ones whose absence you will not notice.**
-Changes 1–3 and 5 fail loudly; changes 6 to 9 fail in the sample's favour. A venv missing
+Changes 1–3 and 5 fail loudly; changes 6 to 10 fail in the sample's favour. A venv missing
 6 serves TLS perfectly while letting a servername become a path on this host, one
 missing 7 connects to a port of this host's loopback that a sample names, and one
 missing 8 refuses a login because an earlier job used that name. Without 9 one job
-can use up the memory or the descriptors of the FakeNet that all jobs share.
+can use up the memory or the descriptors of the FakeNet that all jobs share, and
+without 10 Dom0's disk.
 
 ```text
 root@dom0:~/drakvuf-multios-sandbox# patch -p1 --forward -d "$(/opt/fakenet-ng/bin/python -c 'import fakenet, os; \
@@ -514,7 +517,7 @@ patching file fakenet/fakenet.py
 patching file fakenet/listeners/ProxyListener.py
 ```
 
-> **This output is from 2026-09-02 and predates changes 6 to 9**, which is why
+> **This output is from 2026-09-02 and predates changes 6 to 10**, which is why
 > it lists three files rather than eight. It is kept as the dated evidence that the
 > apply step works; a run today also prints a `patching file` line for
 > `fakenet/listeners/ssl_utils/__init__.py` and for `FTPListener.py`, `HTTPListener.py`,

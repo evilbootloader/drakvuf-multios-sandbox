@@ -82,7 +82,8 @@ ExecStartPre=+/usr/bin/find /var/lib/fakenet/root -mindepth 1 -delete
 #
 #   * the SNI callback mints a certificate per servername and names the file
 #     after it -- `create_cert()` joins the servername from the clone's own
-#     ClientHello straight into a path under Cert_Dir;
+#     ClientHello straight into a path under Cert_Dir. The last 500 names stay,
+#     change 10 of the patch, or they would fill Dom0's root file system;
 #   * TFTPListener names an upload after the requested filename (no upload
 #     reaches it in v3.5: automation/fakenet.ini, at TFTPRoot).
 #
