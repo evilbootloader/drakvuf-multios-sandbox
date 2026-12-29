@@ -140,6 +140,8 @@ def _same_command(one: str, other: str) -> bool:
 class ProcessTree:
     def __init__(self):
         self.processes: List[Process] = []
+        # PID -> the last of them with it
+        self._latest: Dict[int, Process] = {}
         # (creator's PID, TID of the new process's first thread) -> the
         # Windows creations whose record does not say which process they made
         # (`unidentified_creation`)
@@ -187,6 +189,7 @@ class ProcessTree:
             existing_process.ts_to = ts_from
 
         self.processes.append(process)
+        self._latest[pid] = process
         if parent:
             parent.children.append(process)
         return process
@@ -195,10 +198,7 @@ class ProcessTree:
         """
         Get last seen active process with given PID.
         """
-        for process in reversed(self.processes):
-            if process.pid == pid:
-                return process
-        return None
+        return self._latest.get(pid)
 
     def __str__(self):
         def print_tree_rec(depth: int, root: Process) -> str:

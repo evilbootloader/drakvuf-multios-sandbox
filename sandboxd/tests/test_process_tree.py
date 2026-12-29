@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -104,3 +105,21 @@ def test_a_rebind_takes_the_new_parents_pid_and_happens_once():
     assert c.parent is b and c.ppid == 20
     assert a.children == [] and b.children == [c, d]
     assert len(reachable(tree)) == len(tree.processes)
+
+
+def test_a_sample_of_many_processes_costs_what_each_of_them_does():
+    """Every fork looks up two PIDs: 15,000 of them took 6 s, a hundred thousand longer than the job has (2026-12-29)."""
+    count = 15_000
+
+    def clone(n, pid):
+        return {"TimeStamp": f"{1000 + n / 1000}", "PID": 100, "PPID": 1, "TID": 100, "Method": "kernel_clone", "Flags": "(null)",
+                "EventUID": hex(0x100 + n), "NewPid": pid}
+    ends = {**clone(count, 0), "PID": 1000, "PPID": 100, "TID": 1000, "Method": "do_exit", "ExitStatus": 0, "ExitStatusStr": "0"}
+    log = procmon(running(1, 0, "systemd"), running(100, 1, "bot"), *(clone(n, 1000 + n) for n in range(count)),
+                  ends, clone(count + 1, 1000))
+    began = time.thread_time()
+    tree = tree_from_log(log, TargetOs.UBUNTU)
+    assert time.thread_time() - began < 2
+    # A PID given out again is the last process that had it
+    assert len(tree.processes) == count + 3 and tree.get_process(1000).seqid == count + 2
+    assert tree.get_process(1500).seqid == 502 and tree.get_process(5) is None

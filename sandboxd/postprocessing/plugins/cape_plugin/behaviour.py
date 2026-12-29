@@ -550,6 +550,22 @@ class JsonParser:
         return True
 
 
+class _Threads(list):
+    """The threads of a process, each once. Every call asks whether its own is
+    there: a sample can start hundreds of thousands."""
+
+    def __init__(self):
+        super().__init__()
+        self._seen = set()
+
+    def __contains__(self, thread_id):
+        return thread_id in self._seen
+
+    def append(self, thread_id):
+        self._seen.add(thread_id)
+        super().append(thread_id)
+
+
 class ParseProcessLog(list):
     """Parses process log file."""
 
@@ -565,7 +581,7 @@ class ParseProcessLog(list):
         # method to get a reference to the threads list we eventually build up by fully parsing a log
         # via the behavior analysis that happens later.  By the time the results dict is used later
         # to extract this information, it will finally have valid info.
-        self.threads = []
+        self.threads = _Threads()
         self.first_seen = None
         # trace_split's identity of the process (log_identity)
         self.identity = {}

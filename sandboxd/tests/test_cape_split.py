@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -276,6 +277,22 @@ def test_processes_have_capes_schema_and_calls_that_iterate_twice(tmp_path):
         assert all(isinstance(a["value"], str) and a["raw_value"] == a["value"]
                    for a in call["arguments"])
     assert p["threads"] == ["7"]
+
+
+def test_a_process_of_many_threads_costs_what_its_calls_do(tmp_path):
+    """Each call looked for its thread in a list of them: 30,000 of one call each took 3 s more than one of 30,000 (2026-12-29)."""
+    count = 30_000
+    took = {}
+    for threads in (1, count):
+        (tmp_path / str(threads)).mkdir()
+        [process] = processes(tmp_path / str(threads), inject(100), *(
+            rec("syscall", 0x10 + n, 100, tid=1000 + n % threads, method="close", Module="linux", Syscall=3, fd=hex(n))
+            for n in range(count)), os_=TargetOs.UBUNTU)
+        began = time.thread_time()
+        assert sum(1 for _ in process["calls"]) == count
+        took[threads] = time.thread_time() - began
+        assert json.loads(json.dumps(process["threads"])) == [str(1000 + n) for n in range(threads)]
+    assert took[count] - took[1] < 2
 
 
 def test_arguments_carry_capes_names_beside_the_prototypes(tmp_path):
