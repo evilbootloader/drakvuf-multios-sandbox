@@ -204,7 +204,7 @@ _JWKS_MIN_REFETCH = 60.0
 
 _jwks_lock = threading.Lock()
 _jwks: tuple[float, dict] | None = None      # (fetched_at, keys by kid)
-_jwks_attempted = 0.0                        # last fetch, successful or not
+_jwks_attempted = float("-inf")              # last fetch, successful or not
 
 
 def _signing_key(token: str):
@@ -224,10 +224,12 @@ def _signing_key(token: str):
         if fresh and kid in _jwks[1]:
             return _jwks[1][kid]
 
-        # A fresh cache that does not hold this kid is the suspicious case, and
-        # the only one that is rate-limited. An absent or expired cache must
-        # always fetch: that is the TTL doing its job, not an attacker.
-        if fresh and now - _jwks_attempted < _JWKS_MIN_REFETCH:
+        # Whatever the reason to fetch. A fresh cache that does not hold this
+        # kid is the suspicious case; an expired or absent one has its last
+        # attempt an hour back or never, unless that attempt FAILED -- and then
+        # each token, forged or not, waited here for ten seconds in turn, on the
+        # threads that also serve Dom0. Now one of them does, once a minute.
+        if now - _jwks_attempted < _JWKS_MIN_REFETCH:
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED, "unknown signing key"
             )

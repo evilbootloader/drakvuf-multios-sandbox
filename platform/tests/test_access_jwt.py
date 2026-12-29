@@ -289,8 +289,9 @@ def test_a_rotation_still_recovers_by_itself(jwks, monkeypatch):
 def test_an_expired_cache_always_refetches(jwks, monkeypatch):
     """The TTL doing its job is not an attacker, so the interval must not
     suppress it."""
-    monkeypatch.setattr(auth, "_jwks",
-                        (time.monotonic() - auth._JWKS_TTL - 1, {KID: "old"}))
+    then = time.monotonic() - auth._JWKS_TTL - 1
+    monkeypatch.setattr(auth, "_jwks", (then, {KID: "old"}))
+    monkeypatch.setattr(auth, "_jwks_attempted", then)      # the fetch that filled it
 
     with pytest.raises(auth.HTTPException):
         auth._signing_key(forged(KID))
@@ -298,9 +299,11 @@ def test_an_expired_cache_always_refetches(jwks, monkeypatch):
     assert jwks.calls == 1
 
 
-def test_a_failed_fetch_still_counts_against_the_interval(monkeypatch):
+@pytest.mark.parametrize("cache", ["fresh", "expired", "none yet"])
+def test_a_failed_fetch_still_counts_against_the_interval(monkeypatch, cache):
     """Otherwise an unreachable Cloudflare turns every forged token back into
-    an outbound attempt."""
+    an outbound attempt. An expired or empty cache did, and that is the state an
+    unreachable Cloudflare leads to (audit of 2026-12-28)."""
     calls = []
 
     def boom(url, timeout=None):
@@ -309,7 +312,8 @@ def test_a_failed_fetch_still_counts_against_the_interval(monkeypatch):
 
     configure(monkeypatch, access_team_domain=TEAM)
     monkeypatch.setattr(auth.httpx, "get", boom)
-    monkeypatch.setattr(auth, "_jwks", (time.monotonic(), {KID: "a-key"}))
+    age = auth._JWKS_TTL + 1 if cache == "expired" else 0
+    monkeypatch.setattr(auth, "_jwks", None if cache == "none yet" else (time.monotonic() - age, {KID: "a-key"}))
     monkeypatch.setattr(auth, "_jwks_attempted",
                         time.monotonic() - auth._JWKS_MIN_REFETCH - 1)
 
