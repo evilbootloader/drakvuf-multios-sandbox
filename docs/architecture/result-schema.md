@@ -300,8 +300,10 @@ and the report's `incomplete` counts them (`engine_limits` below).
 data** (`fileextractor/win.cpp`). A file that is written to in another way, through
 a view of a section, `NtWriteFileGather` or `NtCopyFileChunk`, is copied when its
 last handle is closed (`Reason` `CreateSection` for the first of these). One that
-has a copy already, or whose end was set before what the copy has, gets a second
-one then, and both are kept: the first has what is gone from the file. What is
+has a copy already gets a second one then, and so does a file whose end was set
+before what the copy has, and one with a write whose buffer could not be read or
+was not the same at the return as at the call (up to 8 pages of it are compared).
+Both copies are kept: the first can have what is gone from the file. What is
 written through a view that outlives that handle is not in the copy: then its
 sidecar says `Incomplete`. A program that ends without closing such a file leaves
 no copy, or the earlier one with `Incomplete`, and a `fileextractor_fail` record
