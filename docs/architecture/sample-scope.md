@@ -717,6 +717,7 @@ driven over a made-up guest in the container, run on no clone yet)
 | Windows: `TargetPID` was read once, as the call came in: with a second thread that closed the handle and opened another process under its number, a write into that process was one into the sample itself | such a call is printed a second time with `TargetPID` `null` and `HandleClosedBy`, and is in `transfers_unresolved`: the number is free only after an `NtClose`, or an `NtDuplicateObject` that closes its source, which the engine sees |
 | debugmon: every record was no JSON, its `DebugType` the raw byte instead of the number, so no debug exception was in the report; for a type the hardware has no name for the name was read from behind the table | an integer of 8 bits is printed as a number, in every format and for every plugin; a type without a name has `(null)` |
 | A byte that is no UTF-8 — in a file's or a thread's name on Linux, in a string argument that points at a key — made the record one that a strict reader skips: a program dropped under such a name got no hooks of its own | it is printed as `\xNN`, as a control character in an argument is, and `unescape_drakvuf` gives an argument's back as the byte. A sidecar of a Linux process dump has the byte itself still |
+| Windows: a system call through the `int 2Eh` of an ntdll stub, to which any code can jump, had no `StubSyscall` and no `ParentCallTarget`: an indirect syscall made that way looked like ntdll's own call | the stub is found from either of its two ways into the kernel |
 
 ### 7.2 `cape_plugin`
 
