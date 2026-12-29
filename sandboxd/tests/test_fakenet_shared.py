@@ -7,6 +7,7 @@ the header of the patch, change 9.
 from __future__ import annotations
 
 import io
+import ipaddress
 import os
 import queue
 import re
@@ -22,6 +23,8 @@ import types
 from pathlib import Path
 
 import pytest
+
+from sandboxd import config
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCH = (ROOT / "automation" / "fakenet-divert-no.patch").read_bytes().decode()
@@ -41,8 +44,8 @@ def piece(file: str, first: str):
     indent = len(lines[at]) - len(lines[at].lstrip())
     end = next((i for i in range(at + 1, len(lines)) if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= indent),
                len(lines))
-    names = {"os": os, "queue": queue, "select": select, "socket": socket, "socketserver": socketserver, "ssl": ssl, "threading": threading,
-             "time": time, "Path": Path}
+    names = {"os": os, "queue": queue, "select": select, "socket": socket, "socketserver": socketserver, "ssl": ssl,
+             "threading": threading, "time": time, "Path": Path}
     exec("\n".join(line for line in lines if re.match(r"[A-Z_]+ = ", line)), names)
     exec(textwrap.dedent("\n".join(lines[at:end])), names)
     return names[re.match(r"(?:def|class) (\w+)", first)[1]], names
@@ -198,6 +201,25 @@ def test_server_names_do_not_fill_the_disk(tmp_path):
     assert loaded[-1] == "c0.example", "a name that was forgotten is made again"
 
 
+def test_the_unit_takes_packets_of_clones_and_of_no_one_else():
+    """FakeNet starts at boot, on every address, and the rules that hide its ports come with sandboxd, by hand. Read as
+    systemd.resource-control(5) has it: an address in IPAddressAllow= passes, then one in IPAddressDeny= does not."""
+    lists = {"Allow": [], "Deny": []}
+    for line in (ROOT / "automation" / "fakenet.service").read_text().splitlines():
+        if m := re.fullmatch(r"IPAddress(Allow|Deny)=(.*)", line):
+            for word in m[2].split():
+                lists[m[1]] += {"any": ["0.0.0.0/0", "::/0"], "localhost": ["127.0.0.0/8", "::1/128"]}.get(word, [word])
+
+    def passes(address: str) -> bool:
+        ip = ipaddress.ip_address(address)
+        allowed, denied = ([ip in ipaddress.ip_network(net) for net in lists[name]] for name in ("Allow", "Deny"))
+        return any(allowed) or not any(denied)
+
+    assert [a for a in ("192.168.1.10", "10.0.0.7", "8.8.8.8", "fe80::1") if passes(a)] == []
+    assert passes("127.0.0.1"), "the proxy hands every connection on over the loopback"
+    assert all(passes(f"{config.SUBNET_PREFIX}.{vlan}.{host}") for vlan in (1, 128) for host in (1, 2, 254))
+
+
 def test_the_install_counts_every_change():
     """`patch --forward` skips a file it finds partly patched, and says so where nobody looks. Each count `make sandboxd` asks
     for is one the patch makes, with grep's own reading of the pattern."""
@@ -205,5 +227,5 @@ def test_the_install_counts_every_change():
     checks = re.findall(r'^test "\$\(grep -c "(.*)" "\$SP/fakenet/listeners/(.*?)"\)" -eq (\d+); \\$', recipe, re.M)
     assert {file for _, file, _ in checks} == set(re.findall(r"^\+\+\+ b/fakenet/listeners/(\S+)$", PATCH, re.M))
     for pattern, file, count in checks:
-        found = subprocess.run(["grep", "-c", pattern], input="\n".join(after(file)), capture_output=True, text=True).stdout.strip()
-        assert found == count, (pattern, file)
+        found = subprocess.run(["grep", "-c", pattern], input="\n".join(after(file)), capture_output=True, text=True)
+        assert found.stdout.strip() == count, (pattern, file)

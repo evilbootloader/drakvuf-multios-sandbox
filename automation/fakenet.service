@@ -124,6 +124,21 @@ PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictSUIDSGID=yes
 
+# ------------------------------------------------------------- who may talk to it
+#
+# Every listener is on 0.0.0.0 (automation/fakenet.ini), and the rules that keep
+# their ports from the LAN are network-setup.sh's, which sandboxd runs when it
+# starts. This unit starts at boot and sandboxd is started by hand, so until
+# somebody did, the LAN had an FTP, mail and DNS server run by root here. This
+# holds from the first packet on, and also when something flushes iptables.
+#
+# Both ways: FakeNet answers clones and talks to itself over the loopback, which
+# is how its proxy reaches the listeners. The clones' subnets are SUBNET_PREFIX
+# of automation/platform.env, 172.16.<vlan>.0/24. A kernel without the cgroup
+# filter ignores these lines, and systemd says so in the journal.
+IPAddressDeny=any
+IPAddressAllow=localhost 172.16.0.0/16
+
 Restart=on-failure
 RestartSec=5s
 

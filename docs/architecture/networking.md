@@ -658,7 +658,9 @@ the diverter. `network-setup.sh` drops all of them off the analysis VLANs —
 eleven ports and a range, against tor's two, with loopback let through first
 because the proxy listener hands each connection to its protocol listener over
 `127.0.0.1`. The DNS listener is the one that matters most: unguarded it is an
-open resolver on the house LAN.
+open resolver on the house LAN. Those rules come with `sandboxd`, which is started
+by hand, and FakeNet starts at boot, so its unit has `IPAddressAllow=` for the
+loopback and the clones' subnets and nothing else (2026-12-29).
 
 **No listener connects to an address a sample names** (2026-12-29). FTP's active
 mode did: PORT gives an address and a port, the server connects, and pyftpdlib's
