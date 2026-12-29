@@ -338,6 +338,15 @@ exits
   any non-terminal   → cleaning → interrupted   owning process died
 ```
 
+**A job in `cleaning` ends as well when its last report is lost** (audit finding
+of 2026-12). The host sends that one after its heartbeat has ended, so its lease
+says nothing then: `TERMINAL_REPORT_SECONDS` (600; sandboxd's own five tries take
+318 at most) after it the job is `interrupted`, as one whose host fell silent
+earlier. Until then nothing ended it: it stayed in `cleaning` for
+good, could not be cancelled, and its running time was counted against the
+owner's balance until every submission was refused. A host that starts again
+ends its own at once (`reconcile`).
+
 ---
 
 ## Artifacts and publication

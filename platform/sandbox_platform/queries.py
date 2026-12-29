@@ -166,14 +166,20 @@ RETURNING id
 # Marking 'interrupted' rather than requeueing is deliberate: the clone may
 # still be running. sandboxd's startup reconciliation against `xl list` and
 # `ip link` is what actually decides, and it is the authority.
+#
+# 'cleaning' too, since 2026-12-29. The host sends one last report from it, and
+# when that is lost nothing else ends the job: it kept its owner's seconds
+# reserved, more of them every hour, until no submission was taken any more.
+# Its heartbeat has ended by then and says nothing: past its lease the host
+# still has the time its own tries take (`terminal_report_seconds`).
 # --------------------------------------------------------------------------
 REAP = """
 UPDATE jobs
    SET state          = 'interrupted',
        failure_stage  = state,
        failure_reason = 'lease_expired'
- WHERE lease_expires_at < now()
-   AND state IN ('cloning', 'preparing', 'executing', 'collecting')
+ WHERE (state IN ('cloning', 'preparing', 'executing', 'collecting') AND lease_expires_at < now())
+    OR (state = 'cleaning' AND lease_expires_at < now() - %(last_report)s::interval)
 RETURNING id, lease_owner, failure_stage
 """
 
@@ -281,7 +287,7 @@ UPDATE jobs
        failure_stage  = state,
        failure_reason = 'worker_restarted'
  WHERE lease_owner = %(worker_id)s
-   AND state IN ('cloning', 'preparing', 'executing', 'collecting')
+   AND state IN ('cloning', 'preparing', 'executing', 'collecting', 'cleaning')
    AND NOT (id = ANY(%(live_job_ids)s::uuid[]))
 RETURNING id, failure_stage
 """

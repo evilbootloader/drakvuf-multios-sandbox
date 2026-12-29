@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from . import queries
-
+from .config import settings
 
 
 # --- claim results ---------------------------------------------------------
@@ -189,7 +189,7 @@ def reap(conn: psycopg.Connection) -> list[UUID]:
     Bookkeeping only. Frees nothing on the analysis host -- see queries.REAP.
     """
     with conn.cursor() as cur:
-        cur.execute(queries.REAP)
+        cur.execute(queries.REAP, {"last_report": timedelta(seconds=settings.terminal_report_seconds)})
         return [r[0] for r in cur.fetchall()]
 
 

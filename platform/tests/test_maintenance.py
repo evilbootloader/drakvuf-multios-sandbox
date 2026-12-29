@@ -104,6 +104,40 @@ def test_the_sweep_reaps_expired_leases(conn, client, worker_headers):
     assert _state(conn, lease["job_id"]) == ("interrupted", "lease_expired")
 
 
+def _in_cleaning(client, conn, worker_headers) -> str:
+    """A job whose host has reported `cleaning` and nothing since."""
+    enqueue(conn, "ubuntu", 2198)
+    job = client.post("/api/v1/worker/claim", json={"free_mib": 99999, "free_vlans": 4, "free_slots": 4},
+                      headers=worker_headers).json()["job_id"]
+    for state in ("preparing", "executing", "collecting", "cleaning"):
+        assert client.post(f"/api/v1/worker/jobs/{job}/state", json={"state": state}, headers=worker_headers).status_code == 204
+    return job
+
+
+def test_a_job_whose_last_report_was_lost_ends_and_gives_its_time_back(conn, client, worker_headers):
+    """It stayed in `cleaning` for good, and its age was taken for running time of its owner's."""
+    job = _in_cleaning(client, conn, worker_headers)
+    # The host's own tries take this long at most: api.RETRY_BACKOFF and DEFAULT_TIMEOUT
+    conn.execute("UPDATE jobs SET started_at = now() - interval '2 hours', lease_expires_at = now() - interval '320 seconds'"
+                 " WHERE id = %s", (job,))
+    assert maintenance.sweep().reaped == []
+    conn.execute("UPDATE jobs SET lease_expires_at = now() - interval '11 minutes' WHERE id = %s", (job,))
+    submission = {"target_os": "ubuntu", "filename": "a.bin", "size_bytes": 1, "plugins": [], "timeout": 60}
+    assert client.post("/api/v1/jobs", json=submission).status_code == 402
+    assert maintenance.sweep().reaped == [uuid.UUID(job)]
+    assert _state(conn, job) == ("interrupted", "lease_expired")
+    assert client.post("/api/v1/jobs", json=submission).status_code == 201
+    late = client.post(f"/api/v1/worker/jobs/{job}/state", json={"state": "failed"}, headers=worker_headers)
+    assert late.status_code == 409
+
+
+def test_a_host_that_starts_again_ends_what_it_was_cleaning_up(conn, client, worker_headers):
+    job = _in_cleaning(client, conn, worker_headers)
+    answer = client.post("/api/v1/worker/reconcile", json={"live_job_ids": []}, headers=worker_headers)
+    assert answer.json() == {"interrupted": [job]}
+    assert _state(conn, job) == ("interrupted", "worker_restarted")
+
+
 def test_the_sweep_is_idempotent(conn, client):
     """Every statement is `UPDATE ... WHERE` or `DELETE ... WHERE`, so a second
     pass -- or a second instance -- duplicates work rather than corrupting it.

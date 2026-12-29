@@ -371,6 +371,12 @@ class Settings:
     # dead worker's jobs stop occupying the queue; it frees nothing on Dom0.
     lease_seconds: int = _int("LEASE_SECONDS", 120)
 
+    # How long past its lease a job whose host has said `cleaning` is waited
+    # for: the clone is gone, its heartbeat has ended, and one report is left,
+    # which sandboxd tries five times with up to 60 s each (api.RETRY_BACKOFF,
+    # 318 s in all). After this it was lost, and the job ends as `interrupted`.
+    terminal_report_seconds: int = _int("TERMINAL_REPORT_SECONDS", 600)
+
     # Server-side long-poll budget for /worker/claim. Long-polling rather
     # than a tight loop, because the arrangement this replaces logged one
     # "Holding: need ..." line per second forever with no backoff.
