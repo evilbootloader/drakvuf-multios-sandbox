@@ -689,6 +689,10 @@ and are recorded because the shape of each answer matters:
   refused with `no_storage`. Until 2026-12-29 a sample stopped counting when a
   host claimed its job, so runs that failed in seconds filled the store for
   almost nothing, and results had a limit for a job and none for a tenant.
+  An upload that was never admitted is emptied after a day
+  (`maintenance.expire_uploads`) and then counts no more. One that is not there
+  yet goes on counting, and is looked for every day until the retention has
+  passed: a slow enough body arrives after any sweep.
   A submission, and "Run again", is refused (402) when the balance does not
   cover more than the owner's unfinished jobs, each counted at the trace it
   asked for plus `RUN_OVERHEAD_SECONDS` (60), twice for a second pass

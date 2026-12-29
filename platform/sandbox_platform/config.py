@@ -408,7 +408,9 @@ class Settings:
 
     # Seconds after which the sweep empties an upload that was never admitted
     # (`maintenance.expire_uploads`). A day, so that a question the next
-    # morning still finds it, and far past any upload that began in time.
+    # morning still finds it. The upload of every such job is looked for again
+    # after this long, until the store's retention has passed: one that is sent
+    # slowly can still arrive.
     upload_kept: int = _int("UNADMITTED_UPLOAD_KEPT_SECONDS", 24 * 3600)
 
     # --- browser identity -------------------------------------------------

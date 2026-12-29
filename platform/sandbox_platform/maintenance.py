@@ -182,7 +182,7 @@ def _sweep_dead_tokens(conn) -> tuple[int, int]:
         return refresh, cur.rowcount
 
 
-#: Uploads one pass looks at. Two short requests each, every
+#: Uploads one pass looks at. Three short requests each at most, every
 #: `maintenance_interval` seconds: 14,400 an hour.
 _UPLOADS_PER_PASS = 120
 
@@ -194,18 +194,27 @@ def expire_uploads() -> int:
     reported, cancelled first -- and the object then stayed until retention
     came by, with nothing that could ever run it (finding 29 of 2026-12-24).
     `size_bytes` goes NULL with it: nothing of the declared size is stored, and
-    that is also what takes the row out of its owner's `UNRUN_BYTES` and out of
-    the next pass. A store that does not answer ends the pass and changes
-    nothing, so the next one starts at the same job.
+    that is also what takes the row out of its owner's `STORED_BYTES`.
+
+    **Where nothing is stored the declared size stays counted**, and the row is
+    looked at again the next day (queries.UNADMITTED): an upload that began in
+    time and is sent slowly can still arrive. Until 2026-12-29 the first look
+    was the last, and what arrived after it was counted for nobody.
+
+    A store that does not answer ends the pass and changes nothing, so the next
+    one starts at the same job.
     """
     with connection() as conn:
         rows = conn.execute(queries.UNADMITTED, {
-            "kept": timedelta(seconds=settings.upload_kept), "limit": _UPLOADS_PER_PASS}).fetchall()
+            "kept": timedelta(seconds=settings.upload_kept), "days": settings.retention_days,
+            "limit": _UPLOADS_PER_PASS}).fetchall()
     emptied = 0
     for job_id, filename, key_prefix in rows:
-        emptied += objects.empty(objects.sample_key(job_id, filename, key_prefix))
+        key = objects.sample_key(job_id, filename, key_prefix)
+        there = objects.head(key) is not None
+        emptied += there and objects.empty(key)
         with connection() as conn:
-            conn.execute("UPDATE jobs SET size_bytes = NULL WHERE id = %s", (job_id,))
+            conn.execute(queries.UPLOAD_CHECKED, {"job_id": job_id, "empty": there})
     return emptied
 
 

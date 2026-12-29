@@ -11,7 +11,7 @@ from test_jobs_api import ELF, REGISTRATION
 from test_tenancy import as_a, as_b  # noqa: F401
 
 from sandbox_platform import jobs as dal
-from sandbox_platform import maintenance, objects
+from sandbox_platform import maintenance, objects, queries
 from sandbox_platform.routers import jobs as jobs_router
 
 SIZE = len(ELF)
@@ -134,8 +134,43 @@ def test_an_upload_nobody_admitted_is_emptied_after_a_day_and_an_admitted_one_is
     sizes = [(objects.head(j["upload_fields"]["key"]) or (None,))[0] for j in (abandoned, cancelled, refused, missing)]
     assert sizes == [0, 0, SIZE, None]
     assert maintenance.expire_uploads() == 0
-    # What was emptied no longer counts; the refused one, which is still stored, does
-    assert [submit(client, as_a).status_code for _ in range(4)] == [201, 201, 201, 429]
+    # What was emptied no longer counts. The refused one, which is still stored, does, and the one that may still arrive
+    assert [submit(client, as_a).status_code for _ in range(3)] == [201, 201, 429]
+
+
+def test_an_upload_that_arrives_after_the_first_look_is_counted_and_emptied_the_next_day(client, conn, put_object, as_a, limit):
+    """A body sent slowly enough outlives any sweep: it was stored for a month after its bytes had stopped counting."""
+    limit(1)
+    slow = submit(client, as_a).json()
+    client.post(f"/api/v1/jobs/{slow['job_id']}/cancel", headers=as_a)
+    conn.execute("UPDATE jobs SET created_at = now() - interval '25 hours'")
+    assert maintenance.expire_uploads() == 0
+    assert submit(client, as_a).status_code == 429
+    put_object(slow["upload_fields"]["key"], ELF)
+    assert maintenance.expire_uploads() == 0            # looked at today already
+    conn.execute("UPDATE jobs SET upload_checked_at = now() - interval '25 hours'")
+    assert maintenance.expire_uploads() == 1
+    assert objects.head(slow["upload_fields"]["key"])[0] == 0
+    # A second upload with the same ticket was under way as well
+    put_object(slow["upload_fields"]["key"], ELF)
+    conn.execute("UPDATE jobs SET upload_checked_at = now() - interval '25 hours'")
+    assert maintenance.expire_uploads() == 1
+    assert submit(client, as_a).status_code == 201
+    # Until the store would have removed it
+    conn.execute("UPDATE jobs SET created_at = now() - interval '40 days', upload_checked_at = now() - interval '25 hours'")
+    assert conn.execute(queries.UNADMITTED, {"kept": "1 day", "days": 30, "limit": 10}).fetchall() == []
+
+
+def test_one_tenants_many_cancelled_jobs_do_not_delay_anothers(client, conn, put_object, as_a, as_b, monkeypatch):
+    monkeypatch.setattr(maintenance, "_UPLOADS_PER_PASS", 4)
+    for _ in range(6):
+        client.post(f"/api/v1/jobs/{submit(client, as_a).json()['job_id']}/cancel", headers=as_a)
+    conn.execute("UPDATE jobs SET created_at = now() - interval '30 hours'")
+    job = submit(client, as_b).json()
+    put_object(job["upload_fields"]["key"], ELF)
+    client.post(f"/api/v1/jobs/{job['job_id']}/cancel", headers=as_b)
+    conn.execute("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE id = %s", (job["job_id"],))
+    assert maintenance.expire_uploads() == 1
 
 
 def test_a_store_that_does_not_answer_leaves_the_upload_for_the_next_pass(client, conn, put_object, as_a, monkeypatch):

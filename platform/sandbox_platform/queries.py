@@ -332,17 +332,37 @@ SELECT count(*),
 # No sha256 means admission never hashed it: abandoned, cancelled before
 # /uploaded, or refused as absent. No job can run such an object. What WAS
 # admitted is left to the store's retention, whatever became of the job.
+#
+# Again every `kept` until that retention has passed. The store looks at a
+# ticket when an upload starts and nothing ends a slow one, so nothing being
+# there after a day does not say that nothing will come. A store without
+# retention is looked at for thirty days.
+#
+# In turn for each owner: whoever makes and cancels jobs by the thousand waits
+# behind their own rows, and nobody else does.
 # --------------------------------------------------------------------------
 UNADMITTED = """
 SELECT id, submitted_filename, key_prefix
-  FROM jobs
- WHERE state IN ('rejected', 'cancelled')
-   AND sha256 IS NULL
-   AND size_bytes IS NOT NULL
-   AND sample_key IS NULL
-   AND created_at < now() - %(kept)s::interval
- ORDER BY created_at
+  FROM (SELECT id, submitted_filename, key_prefix, created_at,
+               row_number() OVER (PARTITION BY owner ORDER BY upload_checked_at NULLS FIRST, created_at) AS turn
+          FROM jobs
+         WHERE state IN ('rejected', 'cancelled')
+           AND sha256 IS NULL
+           AND sample_key IS NULL
+           AND created_at < now() - %(kept)s::interval
+           AND CASE WHEN upload_checked_at IS NULL THEN size_bytes IS NOT NULL
+                    ELSE upload_checked_at < now() - %(kept)s::interval
+                     AND created_at > now() - make_interval(days => coalesce(nullif(%(days)s, 0), 30) + 2) END
+       ) due
+ ORDER BY turn, created_at
  LIMIT %(limit)s
+"""
+
+UPLOAD_CHECKED = """
+UPDATE jobs
+   SET upload_checked_at = now(),
+       size_bytes        = CASE WHEN %(empty)s THEN NULL ELSE size_bytes END
+ WHERE id = %(job_id)s
 """
 
 # --------------------------------------------------------------------------
