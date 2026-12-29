@@ -1547,6 +1547,12 @@ class ParseProcessLog(list):
             for name in ("NewName", "FileName"):
                 add(name, rec.get(name))
         elif plugin == "procmon":
+            # An open's result, which a trace without sysret has nowhere else
+            status = _parse_int(rec.get("Status"))
+            if status is not None and api == rec.get("Method") and api in ("NtOpenProcess", "NtOpenThread"):
+                call["status"] = (status & 0xFFFFFFFF) < 0x80000000
+                if call.get("return") is None:
+                    call["return"] = rec["Status"]
             # The handle NtOpenProcess gave (_cape_names' process handles)
             if rec.get("Method") == "NtOpenProcess":
                 call["opened_handle"] = rec.get("ProcessHandle")

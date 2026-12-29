@@ -730,6 +730,25 @@ def test_a_handle_to_a_process_the_engine_could_not_name_is_nobodys(tmp_path):
     assert reads == ["100", None, "50"]
 
 
+def test_an_open_that_failed_gives_no_handle_and_is_no_success(tmp_path):
+    def record(uid, client, handle, status):
+        return rec("procmon", uid, 100, method="NtOpenProcess", Status=status, ProcessHandle=handle, DesiredAccess="0x10",
+                   ObjectAttributes="0x0", ClientID=client, ClientName="x")
+
+    def opened(uid, *how):
+        call = api(uid, 100, "NtOpenProcess", ProcessHandle="0xd7f947e508", DesiredAccess="0x10", ClientId="0xd7f947e4a0")
+        call["Kernel"] = [record(uid, *how)]
+        return call
+
+    failed = (100, "0x0", "0xc000000d")
+    [p] = processes(tmp_path, *BASE, opened(0x10, 50, "0x1c4", "0x0"), opened(0x12, *failed), record(0x13, *failed),
+                    api(0x14, 100, "ReadProcessMemory", ret="0x1", hProcess="0x1c4", lpBaseAddress="0x1000"))
+    calls = list(p["calls"])
+    assert [c["status"] for c in calls if (c.get("api") or c.get("syscall")) == "NtOpenProcess"] == [True, False, False]
+    [read] = [c for c in calls if c.get("api") == "ReadProcessMemory"]
+    assert [a["value"] for a in read["arguments"] if a["name"] == "ProcessId"] == ["50"]
+
+
 # --- the community's signatures over DRAKVUF's calls ---------------------------------------
 
 COMMUNITY = ROOT / "sandboxd" / "data" / "cape-community"
