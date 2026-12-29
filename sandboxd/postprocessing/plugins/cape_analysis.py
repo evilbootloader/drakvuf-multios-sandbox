@@ -363,15 +363,28 @@ def write_results(path: Path, results: dict, sample: Optional[set] = None, jit=N
 def _timeline(analysis_dir: Path, results: dict, split) -> None:
     """Every plugin's records of the sample, in time order, beside the calls
     log (cape_plugin/timeline.py): the platform's Timeline tab. A failure
-    here costs the timeline, never the report it is built from; the partial
-    files go, so the platform falls back rather than reading half of one."""
+    here costs the timeline, never the report it is built from, which is
+    written before it and then says so; the partial files go, so the platform
+    falls back rather than reading half of one."""
     try:
         rows = write_timeline(analysis_dir, results, split.sample, split.aux_dir, CALLS_LOG, CALLS_INDEX)
         log.info("timeline: %d rows", rows)
-    except Exception:  # noqa: BLE001 - the report is already written and must ship
+    except Exception as e:  # noqa: BLE001 - the report is already written and must ship
         log.exception("timeline not written")
         for name in (TIMELINE_LOG, TIMELINE_INDEX):
             (analysis_dir / name).unlink(missing_ok=True)
+        said = ("the timeline of all the sample did", f"writing it failed ({type(e).__name__}): the page has the shorter list "
+                "of events made for the signatures; the calls of each process are whole")
+        incomplete.note(results, *said)
+        try:
+            path = analysis_dir / CAPE_RESULTS
+            doc = orjson.loads(path.read_bytes())
+            incomplete.note(doc, *said)
+            again = path.with_name(CAPE_RESULTS + ".tmp")
+            again.write_bytes(orjson.dumps(doc, option=orjson.OPT_INDENT_2))
+            again.replace(path)
+        except Exception:  # noqa: BLE001 - no room for a second copy: the first one stays
+            log.exception("the report does not say that its timeline is missing")
 
 
 def network_filter(cfg: CapeConfigSection) -> dict:

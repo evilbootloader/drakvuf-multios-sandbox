@@ -79,8 +79,22 @@ def test_a_failed_timeline_costs_the_timeline_not_the_report(tmp_path, monkeypat
     monkeypatch.setattr(cape_analysis, "write_timeline", broken)
     context = PostprocessContext(job, PostprocessingConfig(), TargetOs.WINDOWS)
     cape_analysis.run_cape(context, CapeConfigSection(capa=False, signatures=False, compress_trace=False))
-    assert (job / cape_analysis.CAPE_RESULTS).exists()
     assert not (job / timeline.TIMELINE_LOG).exists() and not (job / timeline.TIMELINE_INDEX).exists()
+    # and the report, written before it, says that it is missing
+    results = json.loads((job / cape_analysis.CAPE_RESULTS).read_bytes())
+    [said] = results["incomplete"]
+    assert "timeline" in said["what"] and "OSError" in said["why"]
+    assert results["behavior"]["processes"] and not list(job.glob("*.tmp"))
+
+
+def test_a_port_whose_name_is_a_number_of_thousands_of_digits_is_one_row(tmp_path):
+    connect = rec("syscall", 0x12, 100, method="NtAlpcConnectPort", Module="nt", vCPU=0, CR3="0x1", Syscall=0x7a, NArgs=1,
+                  PortName="0x" + "1" * 4000)
+    job = write_trace(tmp_path, *BASE, connect)
+    context = PostprocessContext(job, PostprocessingConfig(), TargetOs.WINDOWS)
+    cape_analysis.run_cape(context, CapeConfigSection(capa=False, signatures=False, compress_trace=False))
+    assert [r for r in _rows(job) if r["name"] == "NtAlpcConnectPort"]
+    assert "incomplete" not in json.loads((job / cape_analysis.CAPE_RESULTS).read_bytes())
 
 
 def test_a_rows_text_keeps_what_a_reader_searches_for():

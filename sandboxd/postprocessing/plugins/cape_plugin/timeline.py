@@ -57,6 +57,8 @@ TIMELINE_PER_CHUNK = 500
 MAX_SEQIDS_PER_CHUNK = 64
 MAX_VALUE_CHARS = 120
 MAX_TEXT_CHARS = 320
+# A 64-bit number, whichever way it is written but in binary
+MAX_NUMBER_CHARS = 24
 
 # The plugins whose records are not calls, as trace_split sets them aside.
 # socketmon and unixsocketmon are calls too and come in that way.
@@ -90,9 +92,11 @@ def call_text(arguments: Iterable[dict]) -> str:
         value = str(value)
         name = str(arg.get("name") or "?")
         if "port" in name.lower():
-            # A port is the one number a reader searches by: kept, decimal
+            # A port is the one number a reader searches by: kept, decimal. An
+            # ALPC port has a NAME, and one like `0x111...`, of thousands of
+            # digits, is a number Python reads and refuses to print
             try:
-                port = int(value, 0)
+                port = int(value, 0) if len(value) <= MAX_NUMBER_CHARS else None
             except ValueError:
                 port = None
             if port:
