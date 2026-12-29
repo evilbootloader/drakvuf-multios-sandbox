@@ -1,0 +1,105 @@
+"""`network-setup.sh` and the rules of a job, followed packet by packet (fake_iptables.py).
+
+The promise is that a clone never runs without its isolation chains. A clone can run while the script does: an operator's
+re-run beside a job, or a daemon that starts after one that died and left its clones behind.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from sandboxd import egress
+from sandboxd.egress import EgressMode, Exit
+from sandboxd.tests import fake_iptables as fw
+
+ROOT = Path(__file__).resolve().parents[2]
+SIMULATED = Exit(name="sim-local", mode=EgressMode.SIMULATED)
+
+
+class Host:
+    """Dom0's firewall, and the script run on it as Dom0 does (dash)."""
+
+    def __init__(self, tmp_path: Path):
+        self.bin = tmp_path / "bin"
+        if not fw.install(self.bin):
+            pytest.skip("no file in the temporary directory can be run here (noexec): set TMPDIR")
+        script = (ROOT / "automation" / "network-setup.sh").read_text()
+        self.script = tmp_path / "network-setup.sh"
+        # The one thing the script writes that is not a command on PATH
+        self.script.write_text(script.replace("/proc/sys/net/ipv4/ip_forward", str(tmp_path / "ip_forward")))
+        shutil.copy(ROOT / "automation" / "platform.env", tmp_path)
+
+    @property
+    def rules(self) -> dict:
+        return json.loads((self.bin / "rules.json").read_text())
+
+    def run(self, fail: str | None = None) -> subprocess.CompletedProcess:
+        (self.bin / "log").unlink(missing_ok=True)
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin"} | ({"FAKE_FAIL": fail} if fail else {})
+        return subprocess.run([shutil.which("dash") or "/bin/sh", str(self.script), "3"], env=env, capture_output=True,
+                              text=True, timeout=120)
+
+    def steps(self) -> list[dict]:
+        return [json.loads(line) for line in (self.bin / "log").read_text().splitlines()]
+
+    def change(self, *commands: list[str]) -> None:
+        rules = self.rules
+        for argv in commands:
+            fw.command(rules, argv)
+        (self.bin / "rules.json").write_text(json.dumps(rules))
+
+
+@pytest.fixture(scope="module")
+def provisioned(tmp_path_factory) -> str:
+    """What one run leaves on a host that had nothing."""
+    host = Host(tmp_path_factory.mktemp("first"))
+    done = host.run()
+    assert done.returncode == 0, done.stderr
+    return (host.bin / "rules.json").read_text()
+
+
+@pytest.fixture
+def host(tmp_path, provisioned):
+    host = Host(tmp_path)
+    (host.bin / "rules.json").write_text(provisioned)
+    return host
+
+
+def test_the_script_closes_every_way(host):
+    assert "clone to Dom0" in fw.open_ways(fw.new()), "the stand-in has nothing to close"
+    assert fw.open_ways(host.rules) == []
+
+
+def test_a_second_run_opens_nothing_at_any_moment_and_cuts_no_job(host):
+    host.change(*[argv for argv in egress.argv_apply(1, SIMULATED) if argv[0] == "iptables"])
+    before = host.rules
+    assert host.run().returncode == 0
+    steps = host.steps()
+    assert [s for s in steps if s["open"]] == []
+    assert [s for s in steps if s["job"] != "ACCEPT"] == [], "the running job lost its responder"
+    assert host.rules == before, "a run on what a run left changes nothing"
+
+
+@pytest.mark.parametrize("fail", ["DRAKVUF_INPUT ! -i xenbr1.+ -p tcp --dport 38926", "DRAKVUF_INPUT6"])
+def test_a_run_that_fails_leaves_the_clones_with_nothing(host, fail):
+    host.change(*[argv for argv in egress.argv_apply(1, SIMULATED) if argv[0] == "iptables"])
+    done = host.run(fail=fail)
+    assert done.returncode != 0
+    assert host.steps()[-1]["job"] == "DROP", "the network of a run that failed is not one to analyse on"
+    assert [s for s in host.steps() if s["open"]] == []
+    # and the next run that succeeds puts it right
+    assert host.run().returncode == 0
+    assert host.steps()[-1] == host.steps()[-1] | {"open": [], "job": "ACCEPT"}
+
+
+def test_a_first_run_that_fails_closes_what_was_never_there(tmp_path):
+    """Something flushed the firewall under a clone that still runs, and then the script fails."""
+    host = Host(tmp_path)
+    assert host.run(fail="iptables-restore").returncode != 0
+    left = fw.open_ways(host.rules)
+    assert not {"clone to Dom0", "clone to LAN", "clone to clone"} & set(left), left

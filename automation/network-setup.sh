@@ -142,13 +142,13 @@
 #
 #   this script owns    DRAKVUF_NAT, DRAKVUF_ISOLATION, DRAKVUF_INPUT,
 #                       DRAKVUF_ISOLATION6, DRAKVUF_INPUT6
-#                       -- flushed and rebuilt on every run
+#                       -- replaced as a whole on every run
 #
 #   sandboxd owns       DRAKVUF_EGRESS, DRAKVUF_EGRESS_NAT,
 #                       DRAKVUF_EGRESS_PRE
 #                       -- created here, NEVER flushed here
 #
-# Flush-and-rebuild is this script's idempotence mechanism, and it must not
+# Replacing its chains is this script's idempotence mechanism, and it must not
 # cross an ownership line: flushing DRAKVUF_EGRESS on a re-run would cut the
 # network of every clone currently under analysis, silently, mid-trace.
 # Stale per-VLAN rules are cleared by sandboxd's startup sweep instead --
@@ -175,12 +175,14 @@
 # `-P INPUT` are set to. This script sets neither, deliberately -- see
 # section 6.
 #
-# Idempotent: the chains are flushed and rebuilt on every run, so repeated
-# invocations converge instead of appending. sandboxd calls this at every
-# daemon start (daemon.py::provision_analysis_network) and refuses to start if
-# it fails -- it is the only caller left. An aborted run leaves
-# DRAKVUF_ISOLATION denying rather than empty; that is the on_exit trap
-# below, and it will cut the network of any clone already running.
+# Idempotent: the chains are replaced on every run, so repeated invocations
+# converge instead of appending. sandboxd calls this at every daemon start
+# (daemon.py::provision_analysis_network) and refuses to start if it fails --
+# it is the only caller left. The four filter chains are replaced in one
+# transaction per address family, so there is no moment at which one of them
+# is empty or half built. An aborted run leaves DRAKVUF_ISOLATION and
+# DRAKVUF_INPUT denying; that is the on_exit trap below, and it will cut the
+# network of any clone already running.
 #
 # NOT covered, and still open: Android's reaction to an unreachable gateway
 # is untested (DRAFT-013 -- it does connectivity probing and may mark the
@@ -250,36 +252,48 @@ on_exit() {
     fi
     echo "network-setup.sh: FAILED during: $step (exit $rc)" >&2
 
-    # Fail closed. Section 6 flushes DRAKVUF_ISOLATION and repopulates it;
-    # the jump from FORWARD stays installed throughout, and FORWARD's policy
-    # on this host is ACCEPT. Exiting with the chain empty would therefore
-    # permit everything the chain exists to deny -- strictly worse than the
-    # state before the run, because a populated chain has been replaced by
-    # an inert one. That is NET-01's shape a second time: a rule present,
-    # visible in `iptables -S`, and matching nothing.
+    # Fail closed. A half-provisioned network that looks like it works is the
+    # failure mode this script was rewritten to stop having, so whatever step
+    # failed, no clone sends or gets anything until a run has succeeded. That
+    # cuts the network of a clone mid-analysis, and is the intended trade.
     #
-    # Denying instead cuts the network of any clone mid-analysis. That is
-    # the intended trade: a half-provisioned network that looks like it
-    # works is the failure mode this script was rewritten to stop having.
+    # In front of what is there, never instead of it: a flush would leave the
+    # chain empty for a moment, FORWARD's and INPUT's policy on this host is
+    # ACCEPT, and DRAKVUF_INPUT also holds the drops that keep the responders'
+    # ports from the LAN. The next run that succeeds replaces the whole chain.
     #
     # `set +e` is required, not tidiness: this handler runs with -e still
     # in effect, so a failing recovery command would abort the handler and
     # leave exactly the state it exists to prevent.
     set +e
 
-    # Both names are assigned below this point, so under `set -u` a bare
-    # expansion would itself fail here on any early exit -- an argument
-    # error, or a missing bridge. Before section 4 there is no chain to
-    # secure and nothing to do.
-    chain="${ISOLATION_CHAIN:-}"
+    # Assigned below this point, so under `set -u` a bare expansion would
+    # itself fail here on an early exit. Before section 2 has read it there is
+    # no interface to name, and nothing was changed either.
     iface="${ANALYSIS_BRIDGE:-}"
-    if [ -n "$chain" ] && [ -n "$iface" ] && iptables -S "$chain" >/dev/null 2>&1; then
-        iptables -F "$chain"
-        iptables -A "$chain" -i "$iface.+" -j DROP
-        iptables -A "$chain" -o "$iface.+" -j DROP
-        echo "network-setup.sh: $chain left DENYING all analysis-VLAN traffic; re-run to restore" >&2
+    [ -n "$iface" ] || return 0
+    deny FORWARD "$ISOLATION_CHAIN" -i "$iface.+"
+    deny FORWARD "$ISOLATION_CHAIN" -o "$iface.+"
+    deny INPUT "$INPUT_CHAIN" -i "$iface.+"
+}
+
+# deny PARENT CHAIN MATCH...: a DROP at the head of CHAIN, which PARENT jumps
+# to. Says so only when it is there.
+deny() {
+    parent=$1 chain=$2
+    shift 2
+    iptables -w 5 -N "$chain" 2>/dev/null
+    if iptables -w 5 -I "$chain" 1 "$@" -j DROP &&
+        { iptables -w 5 -C "$parent" -j "$chain" 2>/dev/null ||
+            iptables -w 5 -I "$parent" 1 -j "$chain"; }; then
+        echo "network-setup.sh: $chain left DENYING $*; re-run to restore" >&2
+    else
+        echo "network-setup.sh: $chain COULD NOT be closed for $*: destroy every clone" >&2
     fi
 }
+
+ISOLATION_CHAIN=DRAKVUF_ISOLATION
+INPUT_CHAIN=DRAKVUF_INPUT
 trap on_exit EXIT
 
 fail() {
@@ -495,33 +509,26 @@ iptables -t nat -N "$EGRESS_PRE_CHAIN" 2>/dev/null || true
 iptables -t nat -C PREROUTING -j "$EGRESS_PRE_CHAIN" 2>/dev/null ||
     iptables -t nat -A PREROUTING -j "$EGRESS_PRE_CHAIN"
 
-# --- Section 4: isolation chain scaffolding -----------------------------
-
-ISOLATION_CHAIN=DRAKVUF_ISOLATION
-
-step="creating $ISOLATION_CHAIN"
-
-iptables -N "$ISOLATION_CHAIN" 2>/dev/null || true
-
-# The flush deliberately does NOT live here, unlike the other four chains.
-# It used to, and the gap between it and the first rule in section 6 spanned
-# `ip link set` plus the whole per-clone VLAN loop -- every command of which
-# is fatal under `set -eu`, and each one an exit with this chain emptied and
-# still jumped to from FORWARD. It is flushed immediately above the rules
-# that replace it instead, leaving no window a failure can land in.
+# --- Section 4: how the isolation chains are replaced -------------------
 #
-# Creating the chain and installing the jump are safe here: neither is
-# destructive, and both are idempotent.
-
-# Inserted at the HEAD of FORWARD, not appended: a DROP appended below a
-# broader ACCEPT never fires.
+# DRAKVUF_ISOLATION and DRAKVUF_INPUT are what stands between a clone and the
+# LAN, Dom0 and the other clones, and a clone can be running while this script
+# is: an operator's re-run, or a daemon that starts after one that died. Until
+# 2026-12-29 each was flushed and refilled with a command per rule, and what a
+# clone sent in between met the policy, ACCEPT: DRAKVUF_INPUT was without its
+# final DROP for some 25 commands, and a connection opened then was let through
+# afterwards as ESTABLISHED.
 #
-# Position is asserted only when the jump is absent. If another tool later
-# inserts above us we leave it alone -- relocating a rule someone else
-# placed is a policy decision, not provisioning. This is the one thing
-# re-running does NOT converge, and it is deliberate.
-iptables -C FORWARD -j "$ISOLATION_CHAIN" 2>/dev/null ||
-    iptables -I FORWARD 1 -j "$ISOLATION_CHAIN"
+# So sections 6 and 7 only collect their rules, with `rule`, and the end of
+# section 7 hands both chains to the kernel in one iptables-restore. It takes
+# effect as a whole or, when a line is refused, not at all.
+filter_rules=""
+
+# rule CHAIN MATCH... -j TARGET. No argument may hold a space or a quote.
+rule() {
+    filter_rules="$filter_rules-A $*
+"
+}
 
 step="bringing $ANALYSIS_BRIDGE up"
 ip link set "$ANALYSIS_BRIDGE" up
@@ -579,13 +586,6 @@ done
 # rules would give per-VLAN packet counters, showing WHICH clone attempted
 # a blocked connection. The wildcard form gives one counter for all.
 
-step="installing isolation rules"
-
-# Flushed here rather than in section 4, immediately above the rules that
-# replace it, so no failure can exit with the chain empty. See the note
-# there and the on_exit trap.
-iptables -F "$ISOLATION_CHAIN"
-
 # Deny clone-to-clone traffic, stated as what it is.
 #
 # This rule NET-01 was about -- it was written `-o !xenbr0`, the negation
@@ -615,7 +615,7 @@ iptables -F "$ISOLATION_CHAIN"
 # So the chain moves from "deny one named exception" to "deny by default and
 # accept what was asked for", which is the same posture reached from the
 # safer direction.
-iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -o "$ANALYSIS_BRIDGE.+" -j DROP
+rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -o "$ANALYSIS_BRIDGE.+" -j DROP
 
 # Deny the private address space. NAT alone reaches the LAN as readily as
 # the Internet, because both sit behind the uplink -- so without these a
@@ -635,7 +635,7 @@ iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -o "$ANALYSIS_BRIDGE.+" -
 # the uplink like any other, so an `-o xenbr0 -j ACCEPT` placed above them
 # would accept exactly the traffic they exist to block.
 for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
-    iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -d "$net" -j DROP
+    rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -d "$net" -j DROP
 done
 
 # The four rules below make the chain terminal (DRAFT-029). Until 2026-08-12
@@ -667,26 +667,26 @@ done
 # DROP below. **That is `offline`, and it is the default by construction
 # rather than by configuration** -- there is no rule that expresses it, so
 # there is none to get wrong.
-iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_CHAIN"
+rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_CHAIN"
 
 # The return path. Without it, egress still depends on FORWARD's policy,
 # because every rule above matches on the INPUT interface only and a reply
 # arrives on the uplink.
-iptables -A "$ISOLATION_CHAIN" -o "$ANALYSIS_BRIDGE.+" \
+rule "$ISOLATION_CHAIN" -o "$ANALYSIS_BRIDGE.+" \
     -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 # Nothing may OPEN a connection to a clone. No DNAT exists that would let
 # the Internet reach one today, so this denies a path rather than closing an
 # open one -- but it is what stops the previous rule being the only thing
 # standing between an inbound packet and the policy.
-iptables -A "$ISOLATION_CHAIN" -o "$ANALYSIS_BRIDGE.+" -j DROP
+rule "$ISOLATION_CHAIN" -o "$ANALYSIS_BRIDGE.+" -j DROP
 
 # Catch-all for clone-originated traffic. Redundant today -- the chain's
 # first rule drops everything from a VLAN not leaving via the uplink, and
 # the ACCEPT above takes what does -- so it fires only if one of those is
 # ever narrowed. That is the point: terminality is a property of the chain,
 # not a conclusion a reader has to re-derive from the rules above it.
-iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
+rule "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
 
 # Traffic touching no analysis VLAN matches nothing here and RETURNs to
 # FORWARD untouched -- Dom0's other forwarding paths, if any, are not this
@@ -710,14 +710,6 @@ iptables -A "$ISOLATION_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
 #
 # Scope note: this is DRAFT-029's territory, moved into DRAFT-028
 # deliberately at the maintainer's request rather than by accident.
-INPUT_CHAIN=DRAKVUF_INPUT
-
-step="rebuilding $INPUT_CHAIN"
-
-iptables -N "$INPUT_CHAIN" 2>/dev/null || true
-iptables -F "$INPUT_CHAIN"
-iptables -C INPUT -j "$INPUT_CHAIN" 2>/dev/null ||
-    iptables -I INPUT 1 -j "$INPUT_CHAIN"
 
 # The transparent-proxy listeners must not be reachable from the uplink.
 #
@@ -748,10 +740,10 @@ iptables -C INPUT -j "$INPUT_CHAIN" 2>/dev/null ||
 # way the ports below 38926 are meant to be reached. RETURN, not ACCEPT: the
 # host's own INPUT rules still apply to it, as they did when no rule here
 # matched lo.
-iptables -A "$INPUT_CHAIN" -i lo -j RETURN
+rule "$INPUT_CHAIN" -i lo -j RETURN
 for tor_port in 19001:19254 19501:19754 9040 9053; do
-    iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p tcp --dport "$tor_port" -j DROP
-    iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$tor_port" -j DROP
+    rule "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p tcp --dport "$tor_port" -j DROP
+    rule "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$tor_port" -j DROP
 done
 
 # FakeNet-NG's listeners, for exactly the reason above and with more ports to
@@ -779,17 +771,17 @@ done
 # transfer rather than at startup, so it never appears in `ss` at launch and is
 # the one an operator checking by hand would miss.
 for fakenet_tcp in 21 25 80 110 1337 6667 38926 60000:60010; do
-    iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p tcp --dport "$fakenet_tcp" -j DROP
+    rule "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p tcp --dport "$fakenet_tcp" -j DROP
 done
 for fakenet_udp in 69 1337 5300 38926; do
-    iptables -A "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$fakenet_udp" -j DROP
+    rule "$INPUT_CHAIN" ! -i "$ANALYSIS_BRIDGE.+" -p udp --dport "$fakenet_udp" -j DROP
 done
 
 # Replies to traffic Dom0 itself started. Without this, an operator
 # pinging or curling a clone from Dom0 gets nothing back -- the reply
 # arrives on INPUT and is dropped. Clone-initiated connections remain
 # blocked; only what Dom0 opened is allowed back.
-iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" \
+rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" \
     -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 # The per-VLAN exceptions for the redirect modes, between the ESTABLISHED
@@ -799,7 +791,7 @@ iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" \
 #
 # Created in section 3a and NEVER flushed here, for the reason given there:
 # this script re-runs while clones are live.
-iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_IN_CHAIN"
+rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_IN_CHAIN"
 
 # Everything else from a clone to any Dom0 address, all protocols, all
 # ports. The gateway is deliberately not pingable from inside the guest.
@@ -807,7 +799,28 @@ iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j "$EGRESS_IN_CHAIN"
 # One behaviour to watch after deployment: a guest that probes its gateway
 # to decide whether the network is up may conclude it is down. Android's
 # first boot after this lands is the case to check.
-iptables -A "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
+rule "$INPUT_CHAIN" -i "$ANALYSIS_BRIDGE.+" -j DROP
+
+step="replacing $ISOLATION_CHAIN and $INPUT_CHAIN"
+
+# --noflush: every chain that is not named with a `:` line stays as it is, the
+# per-VLAN ones of running jobs and other tools' among them. The two that are
+# named are emptied and filled in the same transaction.
+printf '*filter\n:%s - [0:0]\n:%s - [0:0]\n%sCOMMIT\n' \
+    "$ISOLATION_CHAIN" "$INPUT_CHAIN" "$filter_rules" |
+    iptables-restore -w 5 --noflush
+
+# Inserted at the HEAD of FORWARD and INPUT, not appended: a DROP appended
+# below a broader ACCEPT never fires.
+#
+# Position is asserted only when the jump is absent. If another tool later
+# inserts above us we leave it alone -- relocating a rule someone else
+# placed is a policy decision, not provisioning. This is the one thing
+# re-running does NOT converge, and it is deliberate.
+iptables -C FORWARD -j "$ISOLATION_CHAIN" 2>/dev/null ||
+    iptables -I FORWARD 1 -j "$ISOLATION_CHAIN"
+iptables -C INPUT -j "$INPUT_CHAIN" 2>/dev/null ||
+    iptables -I INPUT 1 -j "$INPUT_CHAIN"
 
 # A clone speaks for an address of its own VLAN only (2026-12-24). The two
 # rules between clones are in FORWARD, and Dom0 answers on INPUT and OUTPUT:
@@ -848,26 +861,23 @@ if command -v ip6tables >/dev/null 2>&1 && ip6tables -S >/dev/null 2>&1; then
     ISOLATION_CHAIN6="${ISOLATION_CHAIN}6"
     INPUT_CHAIN6="${INPUT_CHAIN}6"
 
-    step="rebuilding $ISOLATION_CHAIN6"
-    ip6tables -N "$ISOLATION_CHAIN6" 2>/dev/null || true
-    ip6tables -F "$ISOLATION_CHAIN6"
+    # Both directions in FORWARD, for the same reason the IPv4 chain ends in a
+    # pair: matching the input interface alone leaves anything addressed TO a
+    # clone falling through to FORWARD's policy, which is ACCEPT here too. And
+    # FORWARD alone would miss the actual hole -- the link-local path to Dom0
+    # itself traverses INPUT. One transaction, as in section 7.
+    step="replacing $ISOLATION_CHAIN6 and $INPUT_CHAIN6"
+    printf '*filter\n:%s - [0:0]\n:%s - [0:0]\n%sCOMMIT\n' \
+        "$ISOLATION_CHAIN6" "$INPUT_CHAIN6" \
+        "-A $ISOLATION_CHAIN6 -i $ANALYSIS_BRIDGE.+ -j DROP
+-A $ISOLATION_CHAIN6 -o $ANALYSIS_BRIDGE.+ -j DROP
+-A $INPUT_CHAIN6 -i $ANALYSIS_BRIDGE.+ -j DROP
+" |
+        ip6tables-restore -w 5 --noflush
     ip6tables -C FORWARD -j "$ISOLATION_CHAIN6" 2>/dev/null ||
         ip6tables -I FORWARD 1 -j "$ISOLATION_CHAIN6"
-    ip6tables -A "$ISOLATION_CHAIN6" -i "$ANALYSIS_BRIDGE.+" -j DROP
-
-    # Both directions, for the same reason the IPv4 chain ends in a pair:
-    # matching the input interface alone leaves anything addressed TO a
-    # clone falling through to FORWARD's policy, which is ACCEPT here too.
-    ip6tables -A "$ISOLATION_CHAIN6" -o "$ANALYSIS_BRIDGE.+" -j DROP
-
-    # FORWARD alone would miss the actual hole -- the link-local path to
-    # Dom0 itself traverses INPUT.
-    step="rebuilding $INPUT_CHAIN6"
-    ip6tables -N "$INPUT_CHAIN6" 2>/dev/null || true
-    ip6tables -F "$INPUT_CHAIN6"
     ip6tables -C INPUT -j "$INPUT_CHAIN6" 2>/dev/null ||
         ip6tables -I INPUT 1 -j "$INPUT_CHAIN6"
-    ip6tables -A "$INPUT_CHAIN6" -i "$ANALYSIS_BRIDGE.+" -j DROP
 
 elif [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" = "1" ]; then
     # Nothing to filter. Warn rather than fail: this host was never

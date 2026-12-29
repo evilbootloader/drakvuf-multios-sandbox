@@ -19,8 +19,7 @@ at every daemon start and is now its only caller.
   `ip link add link xenbr1 name xenbr1.$i type vlan id $i` and gateway
   `172.16.$i.1/24`, both guarded so a re-run is not an error.
 
-The filtering lives in **five dedicated chains**, flushed and rebuilt on
-every run:
+The filtering lives in **five dedicated chains**, replaced on every run:
 
 | Chain | Table | Contents |
 |---|---|---|
@@ -82,25 +81,27 @@ RFC1918 and link-local `DROP`s. A LAN destination leaves via `xenbr0` like
 any other, so an `-o xenbr0 -j ACCEPT` placed above them would accept
 exactly the traffic they exist to block.
 
-### An aborted run leaves the chain denying, not empty
+### The chains are never empty, not even while they are replaced
 
-`DRAKVUF_ISOLATION` is flushed and rebuilt, and the jump from `FORWARD`
-stays installed throughout. Exiting between the two would therefore permit
-everything the chain exists to deny — worse than the state before the run,
-because a populated chain has been replaced by an inert one. That is
-NET-01's shape a second time: a rule present, visible in `iptables -S`, and
-matching nothing.
+A clone can be running while the script is: beside an operator's re-run, or
+left behind by a daemon that died. The script therefore collects the rules of
+`DRAKVUF_ISOLATION` and `DRAKVUF_INPUT` and hands both to the kernel in one
+`iptables-restore --noflush`, which takes effect as a whole or not at all, and
+leaves every chain it does not name alone: the per-VLAN ones of running jobs go
+on. The two IPv6 chains go the same way.
 
-Two changes close it. The flush was moved to sit immediately above the
-rules that replace it — it previously sat far enough above them that
-`ip link set` and the entire per-clone VLAN loop ran inside the gap, every
-command of which is fatal under `set -eu`. And the `EXIT` trap now fails
-**closed**: on a non-zero exit it flushes the chain and installs a bare
-deny in both directions.
+Until 2026-12-29 each chain was flushed and refilled with one command per rule.
+`DRAKVUF_INPUT` was without its final `DROP` for some 25 commands, a clone's
+packet met `INPUT`'s policy, `ACCEPT`, in that time, and a connection opened
+then stayed allowed afterwards by the `ESTABLISHED` rule.
 
-Failing closed cuts the network of any clone mid-analysis. That is the
-intended trade — a half-provisioned network that looks like it works is the
-failure mode this script was rewritten to stop having.
+**A run that fails leaves both chains denying**: the `EXIT` trap puts a `DROP`
+for the analysis interfaces at the head of each, in front of what is there. It
+does not flush, because `DRAKVUF_INPUT` also keeps the responders' ports from
+the LAN. That cuts the network of any clone mid-analysis, which is the intended
+trade: a half-provisioned network that looks like it works is the failure mode
+this script was rewritten to stop having. The next run that succeeds replaces
+the chains and so removes the two rules.
 
 ### Why IPv6 is dropped outright
 
@@ -147,7 +148,7 @@ therefore forwarded rather than local, and both sample delivery and tracing
 are VMI operations with no network path (issue #4 removed the last one when
 it replaced Apache/HTTP delivery with `injector -m writefile`).
 
-Chains rather than loose rules for three reasons: flush-and-rebuild makes
+Chains rather than loose rules for three reasons: replacing a whole chain makes
 re-running idempotent by construction, `iptables -S DRAKVUF_ISOLATION`
 shows the whole containment posture as a unit, and undoing it is three
 flushes rather than a hunt through chains other tools also write to.
