@@ -132,6 +132,9 @@ exception or for another stack, a return address that is not mapped, still
 waiting when its process or the trace ended, an `execve` that succeeded) had no
 record at all; it has one now, with the time of the call, `ReturnValue` `null`
 and without the arguments the call was to fill in (`return_tracker.h`).
+`CallerKnown` `no` in an apimon record: `Caller` is the return address, as the
+stack above a system DLL could not be followed to the code that made the call,
+or the return address follows no call instruction (`apimon::find_caller`).
 
 **2026-12-28: `_wcsicmp` in msvcrt and ucrtbase is `no-retval` too.** It was
 195,932 of the 614,327 API calls in one kept 150 s Windows trace (32 %), and
