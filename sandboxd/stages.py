@@ -1648,22 +1648,28 @@ class Analysis:
             marker = guests.sample_start_marker(job)
             started = None
             stage_watcher = self._watch_stages(job)
-            if marker is None:
-                def began(child) -> None:
+            try:
+                if marker is None:
+                    def began(child) -> None:
+                        size_watch.trace(child)
+                        beat.ends(child, grace=timing.CANCEL_GRACE)
+                        self._let_viewer_act(job)
+                    result = self._runner.run(guests.argv_trace(job, component),
+                                              timeout=budgets.trace, what="drakvuf",
+                                              started=began, **outputs)
+                else:
+                    child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
                     size_watch.trace(child)
-                    beat.ends(child, grace=timing.CANCEL_GRACE)
                     self._let_viewer_act(job)
-                result = self._runner.run(guests.argv_trace(job, component),
-                                          timeout=budgets.trace, what="drakvuf",
-                                          started=began, **outputs)
-            else:
-                child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
-                size_watch.trace(child)
-                self._let_viewer_act(job)
-                result, started = self._await_trace(
-                    child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
-                    unless=guests.NOT_THE_START if job.command else (),
-                    on_start=self._console.allow_input if self._console is not None else None)
+                    result, started = self._await_trace(
+                        child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
+                        unless=guests.NOT_THE_START if job.command else (),
+                        on_start=self._console.allow_input if self._console is not None else None)
+            finally:
+                # The sample stops with its trace. What follows can take two
+                # minutes before `_destroy` (a locator is let finish), and it
+                # would run, with its network, and nothing would record it.
+                self._pause(job.clone_domain)
             # Not raised: the sample ran, and what it did is the result
             # (`run`). Seconds of trace, not of the sample's own time where
             # its start was not seen.
@@ -1960,10 +1966,9 @@ class Analysis:
 
         # Egress FIRST, before the domain is destroyed.
         #
-        # The clone is paused below and then destroyed, but between the last
-        # trace instruction and `xl destroy` it is still running and still
-        # holding its address. Removing its way out first shrinks that window
-        # to nothing: the sample loses the network before anything else about
+        # A clone that was traced is paused since (`_trace`). One that was not,
+        # because its job failed or was cancelled before that, still runs and
+        # holds its address: it loses the network before anything else about
         # the teardown can go slowly or fail.
         #
         # Runs even when `clone is None` -- a build that failed part-way may
@@ -2041,6 +2046,13 @@ class Analysis:
         self._return_device()
         return problems
 
+    def _pause(self, name: str) -> None:
+        """Never raises: the clone is destroyed next either way."""
+        try:
+            self._runner.run(["xl", "pause", name], timeout=timing.CLEANUP_BUDGET, what="pause")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s was not paused: %s", name, exc)
+
     def _remove_clone(self, name: str) -> list[str]:
         """Destroy the domain and remove its volume: what of the two failed.
 
@@ -2054,7 +2066,8 @@ class Analysis:
             except Exception:  # noqa: BLE001 - teardown never raises
                 return False
 
-        done(["xl", "pause", name], "pause")
+        # Again for one that was traced; a clone that never was still runs
+        self._pause(name)
         left = [(["xl", "destroy", name], "destroy"),
                 (["lvremove", "-f", f"/dev/{self._cfg.vg}/{name}"], "lvremove")]
         deadline = time.monotonic() + self._cfg.waits.destroy_settle

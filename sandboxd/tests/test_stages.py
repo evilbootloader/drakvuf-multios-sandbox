@@ -561,6 +561,27 @@ def test_the_clone_is_destroyed_on_success(tmp_path):
     assert r.ran(("lvremove", "-f", "/dev/vg-root/ubuntu_sandbox-3-clone"))
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_clone_stops_with_its_trace(tmp_path, monkeypatch, fails):
+    """What is waited for next, a locator reading a late dropped program, takes up to two minutes. The sample had those
+    and its network, and no trace."""
+    r, seen = runner_ready(), []
+
+    class Watcher:
+        def stop(self):
+            seen.append(r.argvs()[-1][:2])
+
+        def incomplete(self):
+            return []
+
+    monkeypatch.setattr(S.Analysis, "_watch_stages", lambda self, job: Watcher())
+    if fails:
+        r.hook(("drakvuf",), lambda argv: 1 / 0)
+    outcome, _ = run(tmp_path, runner=r)
+    assert outcome.state == ("failed" if fails else "completed")
+    assert seen == [("xl", "pause")]
+
+
 def test_the_clone_is_destroyed_when_the_trace_fails(tmp_path):
     r = runner_ready()
     r.script(("drakvuf",), rc=1, stderr="failed to attach")
