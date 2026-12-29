@@ -334,7 +334,10 @@ other. **`null` is an answer too**: at the call the caller's table had no
 process, or thread, under that handle — one closed, of another kind, past the
 table's end, or with bit 31 set, which the kernel keeps for its own callers —
 and the kernel refuses the call. It is listed in `transfers_unresolved` and
-follows nobody. Neither procmon's record of an older open under that number
+follows nobody. So is a call whose handle another thread closes while the call
+is in progress (2026-12-29): something else can have been opened under the
+number by the time the kernel looks it up. It is printed a second time, with
+`null` and the closing thread in `HandleClosedBy`. Neither procmon's record of an older open under that number
 nor memdump's or apimon's lookup of the handle, which do not ask what it is
 open on, stand against it, memdump's "CreateRemoteThread heuristic" for the
 same call included: until the second review of 2026-12-27 a handle that
@@ -711,6 +714,7 @@ driven over a made-up guest in the container, run on no clone yet)
 | Linux: `prctl` and `arch_prctl` options were named by all 64 bits of the register, of which the kernel takes 32: `prctl(0x100000004)` turned dumps off and was printed as `4294967300`, which no signature reads | named by the 32 bits |
 | Linux: a 64-bit call is printed as it comes in, before the kernel stops the thread for who traces it: a program that traced another had it make any call under the name of a harmless one | the tracer's own call, the one that writes the registers (`PTRACE_SETREGS`, `SETREGSET`, `POKEUSER`), is followed to its return, and a call that is another by then is printed once more as what it is, with its thread, its own return and `Replaces`, the name it had. A number taken away (-1, the kernel makes no call) is `syscall_4294967295`. Not on Android, whose traces have no returns |
 | `FromModule` of a call said the file that had been mapped there before: what a frame's address was found in was remembered until the process ended (Windows) or for good (Linux), so code put where a DLL or a file had been unmapped was that file's | what a call unmaps is looked up again (Windows: `NtUnmapViewOfSection[Ex]`, by its handle's process; Linux: `munmap`, `mmap` with `MAP_FIXED`, `mremap`, `brk`, an exec, System V shared memory, for every process with that memory), and nothing found there is remembered until the thread that unmaps it makes its next call |
+| Windows: `TargetPID` was read once, as the call came in: with a second thread that closed the handle and opened another process under its number, a write into that process was one into the sample itself | such a call is printed a second time with `TargetPID` `null` and `HandleClosedBy`, and is in `transfers_unresolved`: the number is free only after an `NtClose`, or an `NtDuplicateObject` that closes its source, which the engine sees |
 
 ### 7.2 `cape_plugin`
 

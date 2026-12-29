@@ -806,6 +806,20 @@ def test_a_handle_the_engine_read_nothing_under_names_nobody(tmp_path):
     assert unresolved(results) == [(130, "NtCreateThreadEx"), (130, "NtSetContextThread"), (130, "NtQueueApcThread")]
 
 
+def test_a_handle_another_thread_closed_during_the_call_is_unresolved(tmp_path):
+    """The engine prints such a call a second time: what the kernel found under the number is not known, whatever the
+    handle was open on when the call came in -- here the sample's own process, in whose stead another was opened."""
+    write = {"ProcessHandle": "0x1c4", "BaseAddress": "0x1f0000", "BufferSize": "0x8"}
+    thread = {"ProcessHandle": "0x1c4", "StartRoutine": "0x1000"}
+    results = run(tmp_path, *launched(
+        service(0x20, 130, "NtWriteVirtualMemory", **write, TargetPID=130)[0],
+        service(0x21, 130, "NtWriteVirtualMemory", **write, TargetPID=None, HandleClosedBy=8)[0],
+        service(0x22, 130, "NtCreateThreadEx", **thread, TargetPID=130)[0],
+        service(0x23, 130, "NtCreateThreadEx", **thread, TargetPID=None, HandleClosedBy=8)[0]))
+    assert followed(results) == [] and remote_writes(results) == []
+    assert sorted(unresolved(results)) == [(130, "NtCreateThreadEx"), (130, "NtWriteVirtualMemory")]
+
+
 def memdump_of_a_write(uid, target, source=130):
     return rec("memdump", uid, source, method="NtWriteVirtualMemory", DumpReason="NtWriteVirtualMemory called",
                TargetPID=target)

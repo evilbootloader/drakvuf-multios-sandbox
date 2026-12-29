@@ -707,7 +707,12 @@ class _WindowsEvidence:
         source) had explorer.exe followed for a thread the kernel refused,
         in a trace without returns, as a Windows one is. A guest whose
         structures the engine does not know has no field at all, as an older
-        engine's record has none: there the handles seen opened are asked."""
+        engine's record has none: there the handles seen opened are asked.
+
+        A call whose handle another thread closed before it was done has a
+        second record with a null and `HandleClosedBy`: what the kernel
+        found under the number by then nobody knows, and that is unresolved
+        too."""
         if "TargetPID" in rec:
             target = rec["TargetPID"]
             return (target if isinstance(target, int) and not isinstance(target, bool) else None), True
