@@ -621,7 +621,8 @@ class Analysis:
                 # unpacked -- and the second run is the same sample, in a new
                 # clone, with hooks on it. The second run is the job's
                 # result and the first one's files are removed: one trace on
-                # the report, and it is the one that saw more. Not run when
+                # the report, and it should be the one that saw more
+                # (`FellShort`, `_compare_with_first`). Not run when
                 # the first run's memory had nothing to add, so asking costs
                 # a second run only where it has something to show.
                 #
