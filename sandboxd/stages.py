@@ -800,6 +800,9 @@ class Analysis:
         # to install, the screen showing what the guest is doing is
         # exactly what is wanted, and `_start_console` never fails the
         # analysis.
+        #
+        # To watch, not to act: it takes no input before the sample was
+        # started (`_let_viewer_act`), on each of two runs.
         self._console = self._start_console(job, beat)
         # The filmstrip, from the same moment and for the same reason:
         # a guest that never got as far as running the sample is the
@@ -1633,15 +1636,18 @@ class Analysis:
                 def began(child) -> None:
                     size_watch.trace(child)
                     beat.ends(child, grace=timing.CANCEL_GRACE)
+                    self._let_viewer_act(job)
                 result = self._runner.run(guests.argv_trace(job, component),
                                           timeout=budgets.trace, what="drakvuf",
                                           started=began, **outputs)
             else:
                 child = self._runner.spawn(guests.argv_trace(job, component), capture=True, **outputs)
                 size_watch.trace(child)
+                self._let_viewer_act(job)
                 result, started = self._await_trace(
                     child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
-                    unless=guests.NOT_THE_START if job.command else ())
+                    unless=guests.NOT_THE_START if job.command else (),
+                    on_start=self._console.allow_input if self._console is not None else None)
             # Not raised: the sample ran, and what it did is the result
             # (`run`). Seconds of trace, not of the sample's own time where
             # its start was not seen.
@@ -1729,6 +1735,25 @@ class Analysis:
         except Exception as exc:  # noqa: BLE001 - never fail the analysis
             log.warning("no live console for job %s: %s", job.job_id, exc)
             return None
+
+    def _let_viewer_act(self, job: Job) -> None:
+        """Have the live console take input once the sample was started.
+        Called as DRAKVUF starts, whose injection still trusts the guest, so
+        not at once. Never fails the analysis.
+
+        Where the trace names the sample's start, `_await_trace` opens the
+        console at that record, and this is for a record that never comes. On
+        the guests without one (`sample_start_marker`) the launch waits
+        LAUNCH_DELAY after its injection, and DRAKVUF's first output is behind
+        the injection."""
+        if self._console is None:
+            return
+        try:
+            self._console.allow_input_later(
+                job.result_dir / TRACE_LOG, None if job.options.launch_slack else guests.LAUNCH_DELAY,
+                timing.CONSOLE_INPUT_AT_MOST)
+        except Exception as exc:  # noqa: BLE001 - never fail the analysis
+            log.warning("job %s: the live console stays without input: %s", job.job_id, exc)
 
     def _start_screenshots(self, job: Job):
         """Start the filmstrip, if this host takes one. Never fails the analysis.
@@ -2120,7 +2145,7 @@ class Analysis:
     @staticmethod
     def _await_trace(child, trace_log: Path, marker: tuple[bytes, ...], timeout: int,
                      budget: float, beat: Heartbeat, *, poll: float = 0.5,
-                     unless: tuple[bytes, ...] = ()):
+                     unless: tuple[bytes, ...] = (), on_start=None):
         """Wait for DRAKVUF, ending the trace `timeout` seconds after the
         sample started: (its result, seconds from DRAKVUF's start to the
         sample's, or None when it was never seen).
@@ -2136,7 +2161,8 @@ class Analysis:
         was made, which only lengthens the window. `budget` guards the phase
         as before: past it the group is killed.
 
-        A line that holds any of `unless` is not that record.
+        A line that holds any of `unless` is not that record. `on_start` is
+        called when it was read.
 
         A cancellation ends the trace in the same way, with less time to
         finish: the caller looks at `beat` for it."""
@@ -2155,6 +2181,8 @@ class Analysis:
                        for line in trace.lines()):
                     started = now - began
                     end_at = now + timeout
+                    if on_start is not None:
+                        on_start()
             elif now >= end_at:
                 child.interrupt()
                 break

@@ -11,6 +11,11 @@ bridges it to the clone's console on loopback.
 
 Nothing here listens. `vnclisten` stays `127.0.0.1` in all five `misc/*.cfg`
 and the console is reachable only from Dom0 itself.
+
+**Until the sample was started a viewer watches and cannot act** (2026-12-29,
+`ViewerInput`). Before that point the injections of Dom0 believe what the guest
+answers, because nothing hostile runs in it yet, and a viewer at its keyboard
+is somebody who can change that.
 """
 
 from __future__ import annotations
@@ -18,7 +23,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import struct
 import threading
+import time
+from pathlib import Path
 
 log = logging.getLogger("sandboxd.vnc")
 
@@ -105,12 +113,146 @@ def resolve_vnc_port(runner, domid: int, domain: str) -> int:
     )
 
 
-async def bridge(ws, host: str, port: int, stop=None) -> None:
+# What a client sends QEMU's VNC server, by the type in the first byte, and how
+# long each is. Both are `protocol_client_msg` in QEMU's ui/vnc.c (9.1.0, Xen
+# 4.20's), which is what these bytes are read by.
+_PICTURE = {0: 20, 3: 10}               # SetPixelFormat, FramebufferUpdateRequest
+_INPUT = {4: 8, 5: 6, 250: 4}           # KeyEvent, PointerEvent, xvp: power off, reset
+_SET_ENCODINGS, _CUT_TEXT, _SET_DESKTOP_SIZE, _QEMU = 2, 6, 251, 255
+_QEMU_KEY_EVENT = 0                     # the second byte of a _QEMU message
+#: QEMU ends a session whose clipboard text is longer
+_MAX_CUT_TEXT = 1 << 20
+#: The one encoding that changes how long a message is: with it a PointerEvent
+#: has 7 bytes when a bit of the second is set, and 6 otherwise
+_EXTENDED_MOUSE_BUTTONS = -316
+#: What the client says before its first message: RFB 3.8, security type None
+#: (no clone has a VNC password), and one byte on sharing, whatever it is
+_HANDSHAKE = (b"RFB 003.008\n", b"\x01", None)
+
+
+class ViewerInput:
+    """What of a viewer's bytes goes on to QEMU: all of them once `allowed` is
+    set, and before that only what asks for the picture.
+
+    RFB has no picture without the client's messages, so "send nothing on" is
+    a black screen, and the messages have to be told apart. Only whole messages
+    go on, each exactly as long as QEMU takes it to be: QEMU is then always at
+    the start of a message when this is, and nothing a viewer writes INTO one
+    can be read as a key. What this does not know ends the session.
+
+    noVNC's continuous updates (150) and fence (248) are among that. It sends
+    them to a server that offered them, QEMU offers neither, and QEMU itself
+    ends a session over either one.
+
+    Of the encodings a client lists, the one for extended mouse buttons is
+    taken out (`_EXTENDED_MOUSE_BUTTONS`): the length of a PointerEvent would
+    depend on an answer of the server, which is not read here. The other two
+    that give input another form stay in: QEMU's own key event is 12 bytes
+    whoever asked for it, and an extended clipboard message says its length, as
+    a negative number.
+
+    What is held is the start of one message, at most the longest list of
+    encodings (256 KiB), and never a text that is thrown away."""
+
+    def __init__(self, allowed: threading.Event | None) -> None:
+        self._allowed = allowed
+        self._handshake = list(_HANDSHAKE)
+        self._held = bytearray()    # a message that is not whole yet
+        self._drop = 0              # bytes still to come of one that does not go on
+        self._open = False
+
+    def feed(self, data: bytes) -> bytes:
+        """The next bytes from the viewer; returns those for QEMU."""
+        if self._open:
+            return data
+        begun = bool(self._held)
+        self._held += data
+        out, at = bytearray(), 0
+        while True:
+            dropped = min(self._drop, len(self._held) - at)
+            at, self._drop = at + dropped, self._drop - dropped
+            if self._drop:
+                break
+            # Between two messages only: one that began before is finished first
+            if not begun and self._allowed is not None and self._allowed.is_set():
+                self._open = True
+                out += self._held[at:]
+                at = len(self._held)
+                break
+            size = self._message(at, out)
+            if size is None:
+                break
+            at, begun = at + size, False
+        del self._held[:at]
+        return bytes(out)
+
+    def _message(self, at: int, out: bytearray) -> int | None:
+        """Put the message at `at` in `out`, or drop it: its bytes that are to
+        be passed over here, or None when it has to be longer to tell."""
+        held, have = self._held, len(self._held) - at
+        if self._handshake:
+            said = self._handshake[0]
+            size = len(said) if said is not None else 1
+            if have < size:
+                return None
+            if said is not None and held[at:at + size] != said:
+                raise ConsoleUnavailable(f"the viewer began with {bytes(held[at:at + size])!r}, not with {said!r}")
+            del self._handshake[0]
+            out += held[at:at + size]
+            return size
+        if not have:
+            return None
+        kind = held[at]
+        if kind in _PICTURE:
+            if have < _PICTURE[kind]:
+                return None
+            out += held[at:at + _PICTURE[kind]]
+            return _PICTURE[kind]
+        if kind == _SET_ENCODINGS:
+            if have < 4:
+                return None
+            count = int.from_bytes(held[at + 2:at + 4], "big")
+            if have < 4 + 4 * count:
+                return None
+            kept = [e for e in struct.unpack_from(f">{count}i", held, at + 4) if e != _EXTENDED_MOUSE_BUTTONS]
+            out += struct.pack(f">BxH{len(kept)}i", kind, len(kept), *kept)
+            return 4 + 4 * count
+        size = self._input_size(kind, at, have)
+        if size is None:
+            return None
+        self._drop = size
+        return 0
+
+    def _input_size(self, kind: int, at: int, have: int) -> int | None:
+        """How long a message is that would act on the guest."""
+        held = self._held
+        if kind in _INPUT:
+            return _INPUT[kind]
+        if kind == _CUT_TEXT:
+            if have < 8:
+                return None
+            length = int.from_bytes(held[at + 4:at + 8], "big", signed=True)
+            if abs(length) > _MAX_CUT_TEXT or -4 < length < 0:
+                raise ConsoleUnavailable(f"the viewer sent a clipboard text of {length} bytes")
+            return 8 + abs(length)
+        if kind == _SET_DESKTOP_SIZE:
+            return 8 + 16 * held[at + 6] if have >= 8 else None
+        if kind == _QEMU:
+            if have < 2:
+                return None
+            if held[at + 1] == _QEMU_KEY_EVENT:
+                return 12
+            raise ConsoleUnavailable(f"the viewer sent a QEMU message of type {held[at + 1]}")
+        raise ConsoleUnavailable(f"the viewer sent a message of type {kind}")
+
+
+async def bridge(ws, host: str, port: int, stop=None, input_allowed: threading.Event | None = None) -> None:
     """Move bytes between an open WebSocket and the clone's console.
 
-    Symmetrical with the platform's `console.pump`, and for the same reason:
-    it does not know what RFB is. Two directions, no parsing, and either side
-    closing ends both.
+    What comes from the console goes on unread. What comes from the viewer
+    goes through a `ViewerInput` of its own for each viewing, which lets no
+    input through until `input_allowed` is set, and never without one. Either
+    side closing ends both.
 
     **The TCP connection to the console is opened only once a viewer has
     attached**, not when the WebSocket is dialled. `sandboxd` dials at the
@@ -127,8 +269,13 @@ async def bridge(ws, host: str, port: int, stop=None) -> None:
     BINARY. That split is the whole control channel -- no framing to parse,
     and RFB data can never be mistaken for a control message because RFB is
     carried in binary frames and nothing else is.
+
+    A viewer whose bytes `ViewerInput` refuses ends the relay, not only this
+    viewing: the platform then tells the browser at once, where a viewing that
+    ended on this side alone would leave it with a still picture.
     """
     reader = writer = None
+    viewer = ViewerInput(input_allowed)
     viewer_left = False
 
     async def wait_for_viewer():
@@ -163,8 +310,9 @@ async def bridge(ws, host: str, port: int, stop=None) -> None:
                 continue
             if not frame:
                 return
-            writer.write(frame)
-            await writer.drain()
+            if wanted := viewer.feed(frame):
+                writer.write(wanted)
+                await writer.drain()
 
     async def to_platform():
         while True:
@@ -239,6 +387,7 @@ async def bridge(ws, host: str, port: int, stop=None) -> None:
                 return
 
             viewer_left = False
+            viewer = ViewerInput(input_allowed)     # a new connection, a new handshake
             reader, writer = await asyncio.open_connection(host, port)
             log.info("console bridged to %s:%d", host, port)
             try:
@@ -303,6 +452,9 @@ class ConsoleSession:
         self._worker_id = worker_id
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        # Set once the sample was started. A second run's console is another
+        # session, so it begins unset again.
+        self._input = threading.Event()
 
     @property
     def url(self) -> str:
@@ -351,6 +503,36 @@ class ConsoleSession:
             self._thread.join(timeout=timeout)
             self._thread = None
 
+    def allow_input(self) -> None:
+        """The sample was started: from now on what the viewer types and
+        clicks reaches the guest, as the bytes come."""
+        if not self._input.is_set():
+            log.info("the console of job %s takes input", self._job_id)
+            self._input.set()
+
+    def allow_input_later(self, trace_log: Path, after_output: float | None, at_most: float) -> None:
+        """`allow_input()` for a trace that does not say when the sample
+        started, or may not; called as DRAKVUF starts.
+
+        `after_output`: seconds after the first bytes in `trace_log`. DRAKVUF
+        writes them when its injection has ended, never before: the record of
+        the injection is the first, and it is held back until the plugins fill
+        the buffer. None where that says too little about the sample.
+        `at_most`: seconds from now, whatever the trace shows. By then the
+        injection is over on any run seen so far; it is no proof that it is."""
+        threading.Thread(target=self._wait_for_launch, args=(trace_log, after_output, at_most), daemon=True,
+                         name=f"console-input-{self._job_id[:8]}").start()
+
+    def _wait_for_launch(self, trace_log: Path, after_output: float | None, at_most: float) -> None:
+        open_at = time.monotonic() + at_most
+        written = after_output is None
+        while not self._stop.wait(min(0.5, max(0.0, open_at - time.monotonic()))):
+            if not written and trace_log.is_file() and trace_log.stat().st_size:
+                written, open_at = True, min(open_at, time.monotonic() + after_output)
+            if self._input.is_set() or time.monotonic() >= open_at:
+                self.allow_input()
+                return
+
     def _run(self, port: int) -> None:
         try:
             asyncio.run(self._session(port))
@@ -372,4 +554,4 @@ class ConsoleSession:
 
         async with connect(self.url, **kwargs) as ws:
             log.info("console dialled out for job %s", self._job_id)
-            await bridge(ws, self._host, port, stop=self._stop)
+            await bridge(ws, self._host, port, stop=self._stop, input_allowed=self._input)

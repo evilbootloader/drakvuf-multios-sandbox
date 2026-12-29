@@ -199,6 +199,12 @@ SAMPLEHOOKS_BUDGET = 120.0
 # stopped because somebody wants it stopped. A Windows sample's memory dump that
 # is not done by then is not in the results; the trace is.
 CANCEL_GRACE = float(PLUGIN_STOP_WAIT)
+# From DRAKVUF's start until the live console takes input all the same, on a job
+# whose trace has not shown the sample starting (stages._let_viewer_act). Behind
+# what was seen of both things it waits for: an injection waited up to 49 s for
+# its anchor to be scheduled (stages.Config.injection_pids), and the slowest
+# sample started 63 s into its trace (guests.LAUNCH_SLACK).
+CONSOLE_INPUT_AT_MOST = 120.0
 # Between the two runs of a job that asked for a second pass
 # (sandboxd/stagehints.py): the first run's process dumps are read through
 # gzip, a gigabyte in a few seconds, and the locators run on each image of

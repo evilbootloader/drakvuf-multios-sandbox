@@ -1,8 +1,7 @@
 """sandboxd's half of the live console: DRAFT-056.
 
-The port resolution is the part with a real decision in it. The bridge is two
-loops that do not know what RFB is, which is the property that keeps the code
-between the internet and a malware host small enough to reason about.
+The port resolution, the dial and the bridge's comings and goings. What a viewer
+may send before the sample was started is in test_console_input.py.
 """
 
 from __future__ import annotations

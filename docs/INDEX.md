@@ -468,22 +468,23 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/live-console.md:21` — [1. Two contradictions in DRAFT-056, and how they are resolved](architecture/live-console.md#1-two-contradictions-in-draft-056-and-how-they-are-resolved)
     - `docs/architecture/live-console.md:23` — [1.1 The relay direction](architecture/live-console.md#11-the-relay-direction)
     - `docs/architecture/live-console.md:69` — [1.2 View-only cannot be enforced without parsing](architecture/live-console.md#12-view-only-cannot-be-enforced-without-parsing)
-  - `docs/architecture/live-console.md:137` — [2. The session model](architecture/live-console.md#2-the-session-model)
-    - `docs/architecture/live-console.md:139` — [2.1 Lifetime](architecture/live-console.md#21-lifetime)
-    - `docs/architecture/live-console.md:183` — [2.2 How a session starts, without Dom0 listening](architecture/live-console.md#22-how-a-session-starts-without-dom0-listening)
-    - `docs/architecture/live-console.md:244` — [2.3 Where it sits on the page](architecture/live-console.md#23-where-it-sits-on-the-page)
-    - `docs/architecture/live-console.md:279` — [2.4 Interaction is recorded as a fact about the run](architecture/live-console.md#24-interaction-is-recorded-as-a-fact-about-the-run)
-  - `docs/architecture/live-console.md:292` — [3. What is deliberately not built](architecture/live-console.md#3-what-is-deliberately-not-built)
-  - `docs/architecture/live-console.md:304` — [4. Threat model](architecture/live-console.md#4-threat-model)
-    - `docs/architecture/live-console.md:306` — [4.1 What the guest can reach](architecture/live-console.md#41-what-the-guest-can-reach)
-    - `docs/architecture/live-console.md:319` — [4.1b A relay socket is open for every analysis](architecture/live-console.md#41b-a-relay-socket-is-open-for-every-analysis)
-    - `docs/architecture/live-console.md:403` — [4.1c The console dial uses the browser listener, and what that implies](architecture/live-console.md#41c-the-console-dial-uses-the-browser-listener-and-what-that-implies)
-    - `docs/architecture/live-console.md:444` — [4.2 What a compromised platform can reach](architecture/live-console.md#42-what-a-compromised-platform-can-reach)
-    - `docs/architecture/live-console.md:455` — [4.3 What a compromised Dom0 can reach](architecture/live-console.md#43-what-a-compromised-dom0-can-reach)
-    - `docs/architecture/live-console.md:466` — [4.4 Authentication — two sides, two mechanisms](architecture/live-console.md#44-authentication--two-sides-two-mechanisms)
-    - `docs/architecture/live-console.md:521` — [4.5 Residual risks, accepted](architecture/live-console.md#45-residual-risks-accepted)
-  - `docs/architecture/live-console.md:537` — [4.6 RESOLVED: `hidsim` has never run](architecture/live-console.md#46-resolved-hidsim-has-never-run)
-  - `docs/architecture/live-console.md:563` — [5. What this changes elsewhere](architecture/live-console.md#5-what-this-changes-elsewhere)
+    - `docs/architecture/live-console.md:143` — [1.3 Until the sample was started, a viewer watches](architecture/live-console.md#13-until-the-sample-was-started-a-viewer-watches)
+  - `docs/architecture/live-console.md:184` — [2. The session model](architecture/live-console.md#2-the-session-model)
+    - `docs/architecture/live-console.md:186` — [2.1 Lifetime](architecture/live-console.md#21-lifetime)
+    - `docs/architecture/live-console.md:228` — [2.2 How a session starts, without Dom0 listening](architecture/live-console.md#22-how-a-session-starts-without-dom0-listening)
+    - `docs/architecture/live-console.md:289` — [2.3 Where it sits on the page](architecture/live-console.md#23-where-it-sits-on-the-page)
+    - `docs/architecture/live-console.md:324` — [2.4 Interaction is recorded as a fact about the run](architecture/live-console.md#24-interaction-is-recorded-as-a-fact-about-the-run)
+  - `docs/architecture/live-console.md:337` — [3. What is deliberately not built](architecture/live-console.md#3-what-is-deliberately-not-built)
+  - `docs/architecture/live-console.md:350` — [4. Threat model](architecture/live-console.md#4-threat-model)
+    - `docs/architecture/live-console.md:352` — [4.1 What the guest can reach](architecture/live-console.md#41-what-the-guest-can-reach)
+    - `docs/architecture/live-console.md:365` — [4.1b A relay socket is open for every analysis](architecture/live-console.md#41b-a-relay-socket-is-open-for-every-analysis)
+    - `docs/architecture/live-console.md:449` — [4.1c The console dial uses the browser listener, and what that implies](architecture/live-console.md#41c-the-console-dial-uses-the-browser-listener-and-what-that-implies)
+    - `docs/architecture/live-console.md:490` — [4.2 What a compromised platform can reach](architecture/live-console.md#42-what-a-compromised-platform-can-reach)
+    - `docs/architecture/live-console.md:501` — [4.3 What a compromised Dom0 can reach](architecture/live-console.md#43-what-a-compromised-dom0-can-reach)
+    - `docs/architecture/live-console.md:512` — [4.4 Authentication — two sides, two mechanisms](architecture/live-console.md#44-authentication--two-sides-two-mechanisms)
+    - `docs/architecture/live-console.md:567` — [4.5 Residual risks, accepted](architecture/live-console.md#45-residual-risks-accepted)
+  - `docs/architecture/live-console.md:584` — [4.6 RESOLVED: `hidsim` has never run](architecture/live-console.md#46-resolved-hidsim-has-never-run)
+  - `docs/architecture/live-console.md:610` — [5. What this changes elsewhere](architecture/live-console.md#5-what-this-changes-elsewhere)
 
 ## `docs/architecture/networking.md`
 
@@ -1717,4 +1718,4 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 
 ---
 
-*1557 headings across 50 documents.*
+*1558 headings across 50 documents.*

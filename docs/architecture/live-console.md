@@ -68,6 +68,14 @@ runs malware. A console session is the same problem and gets the same answer.
 
 ### 1.2 View-only cannot be enforced without parsing
 
+> **Revised 2026-12-29: the relay reads what a viewer sends until the sample was
+> started, and only then moves bytes.** The rest of this section is the decision
+> of 2026-08-26, which left that out until something needed it. Audit run 3 did
+> (X-21a1ccde82): the console opens with the clone, and preconfig works in that
+> clone with injections that believe what the guest answers, on the ground that
+> nothing hostile runs in it yet. A viewer who types into a logged-in desktop is
+> something hostile. §1.3 is what was built.
+
 The draft asks for two things that conflict:
 
 > - **The relay does nothing but move bytes** — no protocol parsing, no framing
@@ -132,6 +140,45 @@ Two things that filter will have to get right, and that are easy to miss:
 written, because clipboard is out of scope entirely: a separate channel into a
 malware VM, not needed to click a button.
 
+### 1.3 Until the sample was started, a viewer watches
+
+`vnc.ViewerInput`, in `sandboxd` and not on the platform: the platform shows
+`executing` during the preconfig of a second pass too, and what guards Dom0
+belongs on Dom0. The other direction, the picture, is not read at all.
+
+**What goes on** is what the picture needs: the handshake (RFB 3.8, security type
+None, one byte of ClientInit), `SetPixelFormat`, `SetEncodings`,
+`FramebufferUpdateRequest`. **What is thrown away** is keys (4, and QEMU's own
+form 255/0), the pointer (5), clipboard text (6, also with a negative length),
+power (250) and `SetDesktopSize` (251). **Anything else ends the relay for that
+job**, a wrong length too, and the browser is told.
+
+- **Only whole messages go on, each as long as QEMU takes it to be**
+  (`protocol_client_msg` in `ui/vnc.c`, 9.1.0). A filter that disagrees with the
+  server about where a message ends lets a key through inside another one. For
+  that reason the encoding for extended mouse buttons (-316) is taken out of the
+  viewer's list: with it a pointer message has two lengths. A new QEMU is a
+  reason to read that function again.
+- noVNC's continuous updates (150) and fence (248) are not let through. It sends
+  them to a server that offered them; QEMU does not, and ends a session over one.
+- What is held is one unfinished message, at most a list of encodings (256 KiB).
+  Text that is thrown away is not collected first.
+
+**The input opens when the sample was started, not when DRAKVUF was**: DRAKVUF
+injects the sample itself, and that injection trusts the guest like the ones
+before it. On Windows the trace names the sample's start, and `_await_trace`
+opens the input at that record. On Ubuntu and Android no record does; DRAKVUF
+writes its first output after its injection, and the input opens `LAUNCH_DELAY`
+(5 s) after that, when the guest's own wait before the sample is over. Where
+neither comes, it opens 120 s after DRAKVUF's start
+(`timing.CONSOLE_INPUT_AT_MOST`), so that a trace that says nothing does not cost
+the console. That last rule is a wait and not a proof. A trace with little in it
+is where it applies: DRAKVUF writes to a file in blocks of 4 KiB.
+
+A message that is half received at that moment is finished under the old rule. From
+then on the relay moves bytes, clipboard text among them. Each run of a second pass
+has a session of its own and begins closed.
+
 ---
 
 ## 2. The session model
@@ -167,12 +214,10 @@ malware VM, not needed to click a button.
   normally. The console is an observer of the analysis, never a participant in
   its lifecycle.
 
-> **KNOWN GAP (DRAFT-056): input is not restricted to `executing`.** View-only
-> was deferred (§1), so v1 is interactive-only and widening the window widens
-> what can be *typed* as well as what can be watched — during `cloning` and
-> `preparing`, an operator can act on the guest before the sample runs.
-> `interacted` records that a human was involved but not when. Dropping
-> client→server frames outside `executing` is the fix, and is its own change.
+> **CLOSED 2026-12-29: input before the sample runs (a known gap of DRAFT-056).**
+> Widening the window had widened what can be *typed* as well as what can be
+> watched. `sandboxd` now lets a viewer watch from the clone's first moment and
+> act once the sample was started (§1.3).
 >
 > **The `collecting` half of this gap is closed (2026-10-30).** The window used
 > to run through `collecting`, which reached the guest while its artifacts were
@@ -293,7 +338,8 @@ nothing.
 
 - **Clipboard, file transfer, audio.** Each is a separate channel into a
   malware VM and none is needed to click a button. Framebuffer out, input in.
-  `ClientCutText` is dropped in **both** modes, not only view-only.
+  `ClientCutText` is thrown away until the sample was started; after that the
+  relay reads nothing, and a client that sends it reaches QEMU (§1.3).
 - **Session recording as an artifact.** Screenshots (DRAFT-054) are the visual
   record.
 - **Multi-user viewing.** One session, one viewer.
@@ -460,8 +506,8 @@ authenticated outbound connections to this exact endpoint for `/claim`,
 `/heartbeat` and artifact upload. The relay adds a socket, not a trust
 relationship: the same worker token, the same service.
 
-The relay's own exposure is bounded by section 1.2 — it moves bytes between two
-sockets and consults a message-type table.
+The relay's own exposure is bounded by section 1.3: it consults a table of message
+types and lengths until the sample was started, and moves bytes after that.
 
 ### 4.4 Authentication — two sides, two mechanisms
 
@@ -522,8 +568,9 @@ incident.
 
 - **One heartbeat of latency** before a session opens. The cost of not
   listening.
-- **The RFB message parser** is the sharpest edge. Bounded by refusing what it
-  cannot parse.
+- **The RFB message parser** (§1.3) is the sharpest edge. Bounded by refusing what
+  it cannot parse, by holding one message at most, and by reading one direction,
+  only until the sample was started.
 - **A human driving a live sample makes outbound consequences deliberate**
   rather than incidental — DRAFT-022 applies with force, and `offline` mode
   (DRAFT-057) should be available alongside this.
