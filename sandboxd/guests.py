@@ -64,7 +64,7 @@ import secrets
 import shlex
 import struct
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterator
@@ -514,6 +514,10 @@ _SAMPLE_START = {
     TargetOs.UBUNTU: _StartRecord(
         "procmon", "do_execveat_common", "FileName", _UBUNTU_WAIT, str),
 }
+# A .bat or .cmd is no program of its own: the cmd.exe of the launch reads it
+# and runs it in itself, and no creation ever names it. It starts where cmd.exe
+# opens it (Dom0 2026-12-29).
+_CMD_SCRIPT_START = replace(_SAMPLE_START[TargetOs.WINDOWS], plugin="filetracer", method="NtCreateFile", image="FileName")
 
 
 class DropLocation(str, Enum):
@@ -1627,7 +1631,7 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
     `starts_sample` says. A creation that fails (elevation required, then UAC)
     starts the clock too: the sample was run. A name JSON would escape is not
     looked for -- the trace then runs to `-t`."""
-    record = _SAMPLE_START.get(job.target_os)
+    record = _start_of(job)
     if not job.options.launch_slack or record is None:
         return None
     if job.command:
@@ -1637,19 +1641,27 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
     return _start_marker(job, record)
 
 
+def _start_of(job) -> _StartRecord | None:
+    if job.target_os is TargetOs.WINDOWS and not job.command and job.guest_sample.lower().endswith(_CMD_SCRIPTS):
+        return _CMD_SCRIPT_START
+    return _SAMPLE_START.get(job.target_os)
+
+
 def _start_marker(job, record: _StartRecord) -> tuple[bytes, ...] | None:
     name = PurePosixPath(job.guest_sample.replace("\\", "/")).name
     if not name or json.dumps(name) != f'"{name}"':
         return None
-    return f'"Plugin":"{record.plugin}"'.encode(), f'"Method":"{record.method}"'.encode()
+    # Others open a script too, to look at it
+    reader = r'\\cmd.exe",' if record is _CMD_SCRIPT_START else ""
+    return f'"Plugin":"{record.plugin}"'.encode(), f'{reader}"Method":"{record.method}"'.encode()
 
 
 def sample_start_record(job) -> tuple[bytes, ...] | None:
     """What a record of the sample's start holds, for a job whose trace must
-    have one (`starts_sample` says which it is). None for one whose may not: no
-    procmon among its plugins, an APK, which no exec starts, a launch command,
-    which need not name the sample, or a name that JSON would escape."""
-    record = _SAMPLE_START.get(job.target_os)
+    have one (`starts_sample` says which it is). None for one whose may not: the
+    plugin that writes it not chosen, an APK, which no exec starts, a launch
+    command, which need not name the sample, or a name that JSON would escape."""
+    record = _start_of(job)
     if (record is None or record.plugin not in job.options.plugins or job.command
             or job.kind is SampleKind.APK):
         return None
@@ -1659,7 +1671,7 @@ def sample_start_record(job) -> tuple[bytes, ...] | None:
 def starts_sample(job, line: bytes) -> bool:
     """Whether a record of a program's start is that of the sample's: its file
     is the image, or an argument on the command line (a script's host, the
-    explorer.exe a launch hands it to).
+    explorer.exe a launch hands it to), or what cmd.exe opened (_CMD_SCRIPT_START).
 
     The whole path, not the name. Whoever made the sample chose its name, and
     `d.exe` is in the `cmd.exe` of the record of the launch's own wait: the
@@ -1671,7 +1683,7 @@ def starts_sample(job, line: bytes) -> bool:
     if not isinstance(record, dict):
         return False
 
-    start = _SAMPLE_START[job.target_os]
+    start = _start_of(job)
     image, command = (start.spelled(text) if isinstance(text := record.get(key), str) else ""
                       for key in (start.image, "CommandLine"))
     path = re.compile(re.escape(start.spelled(job.guest_sample)) + r"""(?![^\s"'\\])""")

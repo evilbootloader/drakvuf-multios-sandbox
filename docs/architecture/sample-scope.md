@@ -559,7 +559,10 @@ it"; on Windows the trade had become most of the window.
    the image; a script is an argument of its host's command line, and so is the
    file `explorer.exe` is handed. Not the file *name*, which was looked for
    anywhere in the line until 2026-12-29: whoever made the sample chose it, and
-   `d.exe` is in the `cmd.exe` that starts the launch's own wait.
+   `d.exe` is in the `cmd.exe` that starts the launch's own wait. **A `.bat`
+   or `.cmd` is never created**: the launch's `cmd.exe` runs it in itself. Its
+   record is filetracer's `NtCreateFile` of the file by a `cmd.exe`
+   (2026-12-29; until then those jobs always ran to the ceiling).
 3. **`timeout` seconds after that record is read, sandboxd sends DRAKVUF
    SIGINT** (`proc.Child.interrupt`). **SIGINT and not SIGTERM**: on SIGINT
    DRAKVUF leaves its loop and stops its plugins as it does when `-t` runs
@@ -576,7 +579,8 @@ Properties worth knowing before reading a trace's length:
 - **A creation that fails starts the clock too** — elevation required, then
   UAC. The sample was run; the retry is inside the window.
 - **A name JSON would escape is not looked for**, and a job without `procmon`
-  writes no such record: both run to the ceiling with the note.
+  (for a `.bat` or `.cmd`, without `filetracer`) writes no such record: both
+  run to the ceiling with the note.
 - **The trace still runs up to `PLUGIN_STOP_WAIT` (30 s) past the interrupt**,
   as it always has past `-t`.
 - **Ubuntu and Android keep DRAKVUF's own clock** (`launch_slack` 0, no row in

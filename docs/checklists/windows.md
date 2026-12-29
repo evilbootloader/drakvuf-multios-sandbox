@@ -218,13 +218,15 @@ the easier way to look.
 - [ ] **DRAKVUF, interrupted, stops its plugins and exits cleanly.**
   Observable: no `drakvuf exited N` in `notes`; `extracted.zip` and the
   finish-time dump are present as on a job that ran to `-t`.
-- [ ] **The marker matches a real record.** It is three byte strings on one
-  line: `"Plugin":"procmon"`, `"Method":"NtCreateUserProcess"` and the file
-  name, with no space after the colons. Observable: the box above passing is
+- [ ] **The marker matches a real record.** It is two byte strings on one
+  line, `"Plugin":"procmon"` and `"Method":"NtCreateUserProcess"`, with no
+  space after the colons, and the sample's whole path in `ImagePathName` or
+  `CommandLine` (`guests.starts_sample`). For a `.bat` or `.cmd` it is
+  filetracer's `NtCreateFile` by `cmd.exe`. Observable: the box above passing is
   the proof; a job that always carries `the sample was not seen to start:
   traced for <timeout+90>s` while the sample visibly ran is this failing.
   Check a `.js` or `.ps1` as well as an `.exe` — a script is named in its
-  host's command line, not as the image.
+  host's command line, not as the image — and a `.bat`.
 - [ ] **A sample that never starts runs to the ceiling and says so.**
   Observable: the note above, on a job whose launch was made to fail.
 - [ ] **A job cancelled mid-trace still stops, and keeps what it recorded.**

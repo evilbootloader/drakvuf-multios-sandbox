@@ -78,6 +78,26 @@ def test_the_sample_starting_is_procmons_record_naming_its_file(tmp_path):
     assert G.starts_sample(script, host)
 
 
+def test_a_batch_file_starts_where_cmd_opens_it(tmp_path):
+    """cmd.exe runs it in itself: no creation names it. Its report said that it may not have run, and the analysis clock never started."""
+    def opened(by, name, method="NtCreateFile"):
+        return (b'{"Plugin":"filetracer","PID":5684,"ProcessName":"\\\\Device\\\\HarddiskVolume2\\\\Windows\\\\System32\\\\' + by
+                + b'","Method":"' + method.encode() + b'","FileName":"\\\\??\\\\C:\\\\Users\\\\' + USER + b'\\\\Desktop\\\\' + name + b'"}')
+
+    for name in ("off.bat", "Off.CMD"):
+        j = windows(tmp_path, submitted_filename=name)
+        assert G.sample_start_marker(j) == G.sample_start_record(j)
+        for line, starts in ((opened(b"cmd.exe", name.encode()), True), (opened(b"cmd.exe", b"other.bat"), False),
+                             (opened(b"cmd.exe", name.encode() + b".txt"), False), (opened(b"MsMpEng.exe", name.encode()), False),
+                             (opened(b"cmd.exe", name.encode(), "NtQueryAttributesFile"), False)):
+            assert (all(part in line for part in G.sample_start_marker(j)) and G.starts_sample(j, line)) is starts, line
+    # A job without that plugin has no such record, and is not said to have missed it
+    without = replace(j.options, plugins=tuple(p for p in j.options.plugins if p != "filetracer"))
+    assert G.sample_start_record(replace(j, options=without)) is None
+    # Any other script has a host, which is created
+    assert b"NtCreateUserProcess" in G.sample_start_marker(windows(tmp_path, submitted_filename="x.js"))[-1]
+
+
 def test_what_is_still_running_at_the_end_is_dumped(tmp_path):
     for os_, kind in ((TargetOs.WINDOWS, SampleKind.PE), (TargetOs.UBUNTU, SampleKind.ELF)):
         argv = G.argv_trace(job(tmp_path, os_, kind))
