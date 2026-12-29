@@ -17,6 +17,11 @@ dialling Dom0, which would give the machine that runs malware an inbound
 listener and break the deploy runbook's step 5 -- the check the draft itself
 says must still pass during a session. Reversed here; `vnclisten` stays on
 Dom0's loopback in all five `misc/*.cfg`.
+
+**Whatever asks the database runs in a thread** (`asyncio.to_thread`). These
+handlers are coroutines, and waiting for a free connection takes up to ten
+seconds when the pool is busy: on the event loop that was everybody's wait,
+the heartbeats of running jobs included.
 """
 
 from __future__ import annotations
@@ -267,7 +272,7 @@ async def _relay(websocket: WebSocket, job_id: UUID, side: console.Side):
             # The request is satisfied or abandoned either way; leaving it set
             # would have sandboxd dial out again on its next beat for a viewer
             # that has gone.
-            _set_console_requested(job_id, False)
+            await asyncio.to_thread(_set_console_requested, job_id, False)
 
 
 @browser_router.websocket("/{job_id}/console")
@@ -307,11 +312,12 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
         # Mirrors `auth.caller_identity`: a session this platform issued wins
         # over an Access assertion, and only a caller who produces NEITHER is
         # turned away. Not `Depends(caller_identity)` for the reason above.
-        identity = auth.session_identity(websocket.cookies.get("sandbox_access"))
+        identity = await asyncio.to_thread(
+            auth.session_identity, websocket.cookies.get("sandbox_access"))
         if identity is None:
-            access = auth.access_identity(
-                websocket.headers.get("cf-access-jwt-assertion"))
-            identity = auth.resolve_tenant(access)
+            access = await asyncio.to_thread(
+                auth.access_identity, websocket.headers.get("cf-access-jwt-assertion"))
+            identity = await asyncio.to_thread(auth.resolve_tenant, access)
     except HTTPException as exc:
         await websocket.close(POLICY, str(exc.detail))
         return
@@ -330,7 +336,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
 
     # Scoped, so someone else's job closes with the SAME message a missing id
     # gets -- the close-code equivalent of returning 404 rather than 403.
-    row = _job_row(job_id, identity)
+    row = await asyncio.to_thread(_job_row, job_id, identity)
     if row is None:
         await websocket.close(POLICY, "no such job")
         return
@@ -366,7 +372,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
     # Asking is what tells sandboxd to dial out -- it learns on its next
     # heartbeat. Set before accepting, so the worker can be on its way while
     # the browser waits.
-    _set_console_requested(job_id, True)
+    await asyncio.to_thread(_set_console_requested, job_id, True)
     await websocket.accept()
     await _relay(websocket, job_id, console.Side.BROWSER)
 
@@ -390,7 +396,8 @@ async def worker_console(websocket: WebSocket, job_id: UUID):
     # `Depends` cannot be used here -- it raises HTTPException, which has no
     # meaning on a WebSocket -- so this calls the same lookup the HTTP routes
     # use and turns a refusal into a close code a client can read.
-    worker_id = _worker_from_token(websocket.headers.get("authorization", ""))
+    worker_id = await asyncio.to_thread(
+        _worker_from_token, websocket.headers.get("authorization", ""))
     if worker_id is None:
         await websocket.close(POLICY, "bad worker credential")
         return
@@ -400,7 +407,7 @@ async def worker_console(websocket: WebSocket, job_id: UUID):
     # meant the same thing by accident -- and meant it for every caller that
     # failed to produce an identity, not just this one. The lease check below
     # is what actually scopes this end.
-    row = _job_row(job_id, auth.EVERYTHING)
+    row = await asyncio.to_thread(_job_row, job_id, auth.EVERYTHING)
     if row is None or JobState(row[0]) not in CONSOLE_STATES:
         # Same window as the browser end, and it has to be: sandboxd now dials
         # as soon as the clone exists rather than at the start of the trace, so
