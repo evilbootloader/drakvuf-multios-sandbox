@@ -495,6 +495,7 @@ limit of its own. Each says so in `trace.log`:
 |---|---|
 | `libmon`, `apimon`, `syscall`, `Event` `not_tracked` or `calls_dropped` | `drakvuf/src/plugins/libmon/README.md`, "Limitations" |
 | `unixsocketmon`, `procmon` (Linux), `Event` `calls_dropped` with `Calls` | more than 4096 receives, or clones, execs and signals, have not returned: only a kernel module leaves that many. The oldest 1024 are not reported |
+| `socketmon_fail`, `Message` | once: neither name of the device that a request with a code of AFD's was made on is in the guest's memory. It and the ones after it are recorded as AFD's |
 | `rootkitmon`, `Event` `not_tracked`, `Type` `DriverStack` or `VolumeFilterCallbacks`, `Action` `Endless` or `Unreadable` | a list of the guest's kernel has more entries than there can be, or leads out of memory: a driver that wrote it did that. What was read before is compared |
 | `rootkitmon`, `Event` `not_tracked`, `Type` `DriverObject`, `Descriptors` or `g_CiEnabled`, `Action` `Unreadable` | at the end of the trace it could not be read, so it is not compared, or only what was read of it: `Reason` |
 | `rootkitmon`, `Event` `not_tracked`, `Type` `DriverCRC`, `Action` `Unlisted` | a driver that was there at the start is in no list any more, and something else is in its place: it was unloaded, or it hides. `Reason` names it |
