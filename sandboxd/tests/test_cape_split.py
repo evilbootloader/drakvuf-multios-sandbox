@@ -798,6 +798,22 @@ def test_a_linux_name_read_at_the_return_is_the_calls(tmp_path):
     assert s["delete_files"] == ["/tmp/a"]
 
 
+def test_a_linux_call_a_tracer_made_of_another_is_in_the_file_lists(tmp_path):
+    """filetracer prints it where the tracer lets the thread go on: after the call the thread came in with, before the
+    return of the one the kernel made."""
+    s = behaviour(
+        tmp_path, inject(100),
+        rec("procmon", 0x0f, 100, ppid=1, method="do_execveat_common", FileName="/tmp/s", ImagePathName="/tmp/s", CommandLine="/tmp/s"),
+        rec("syscall", 0x10, 100, ppid=1, method="getpid", Syscall=39),
+        rec("filetracer", 0x12, 100, ppid=1, method="do_syscall_64", Syscall="rename", FileName="/tmp/a", newpath="/home/u/lib.so"),
+        rec("sysret", 0x13, 100, ppid=1, method="getpid", Syscall=39, Ret="0x0"),
+        rec("syscall", 0x14, 100, ppid=1, method="getpid", Syscall=39),
+        rec("sysret", 0x15, 100, ppid=1, method="getpid", Syscall=39, Ret="0x64"),
+        os_=TargetOs.UBUNTU)["summary"]
+    assert s["write_files"] == ["/home/u/lib.so"]
+    assert s["delete_files"] == ["/tmp/a"]
+
+
 # --- Enhanced --------------------------------------------------------------------
 
 def events(enhanced):
