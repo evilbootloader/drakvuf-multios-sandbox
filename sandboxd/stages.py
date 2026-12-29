@@ -2226,7 +2226,7 @@ def _guest_text(path: Path) -> str:
 
 #: What a C++ program and GLib say of an allocation that failed, as they end.
 #: Of a plain `malloc` nothing is said: that one is a crash like any other.
-_NO_MEMORY = re.compile(rb"std::bad_alloc|GLib[^\n]*failed to allocate \d+ bytes")
+_NO_MEMORY = re.compile(rb"std::bad_alloc|glib/\w+\.c:\d+: failed to allocate (?:\d+ bytes|memory)")
 
 
 def _ran_out_of_memory(stderr: Path) -> bool:

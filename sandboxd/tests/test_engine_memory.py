@@ -49,6 +49,8 @@ print("whole", flush=True)
 """
 CPP = "terminate called after throwing an instance of 'std::bad_alloc'\\n  what():  std::bad_alloc\\n"
 GLIB = "\\n(process:7): GLib-ERROR **: 12:00:00.000: ../../../glib/gmem.c:177: failed to allocate 536870912 bytes\\n"
+# Its other wording, of a text it could not format: seen on Dom0 2026-12-29, the whole of trace.stderr but for the banner
+GLIB_TEXT = "../../../glib/gprintf.c:350: failed to allocate memory\\n"
 
 
 @pytest.fixture
@@ -110,7 +112,7 @@ def job(tmp_path, *, mib=SMALL) -> tuple:
     return analysis.run(stages.FakeLease(), 3), told
 
 
-@pytest.mark.parametrize("says", [CPP, GLIB])
+@pytest.mark.parametrize("says", [CPP, GLIB, GLIB_TEXT])
 def test_a_trace_that_ended_at_the_limit_says_so(engine, tmp_path, says):
     engine(says)
     outcome, told = job(tmp_path)
