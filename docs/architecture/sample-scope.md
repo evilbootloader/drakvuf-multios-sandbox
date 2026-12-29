@@ -707,6 +707,7 @@ driven over a made-up guest in the container, run on no clone yet)
 | Defect | Fix |
 |---|---|
 | Linux: a 64-bit system call numbered past `statx` (332) — io_uring, pidfd, `clone3`, the mount API — or in no table at all, or made through the x32 ABI (bit 30 of the number), had no record | every number has one. The names go on to the end of the i386 table; a number in no table is `syscall_<number>` with `arg0` to `arg5`, the six registers as they are; an x32 call has its x86-64 name and `"ABI":"x32"`, `Type` staying `x64` (`x32` there is a 32-bit call). filetracer, fileextractor and memdump look for the x86-64 numbers alone and see no x32 call yet (`plugins/helpers/linux_x32_syscall.h` has the numbers) |
+| Linux: ptracemon did not see a `ptrace` made through the x32 ABI, with which any 64-bit program can write into another | its entry is hooked too (`__x64_compat_sys_ptrace`), on a kernel that has one |
 
 ### 7.2 `cape_plugin`
 
