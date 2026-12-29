@@ -60,23 +60,24 @@ def test_a_links_old_name_stays_and_the_timeline_names_the_new_one(tmp_path, inf
 
 
 def printed_classes():
-    """{class number: its case's statements} of win_filetracer::set_information_file_cb."""
+    """{class number: the Operation of its record} of the classes that win_filetracer prints as a new name of a file."""
     source = FILETRACER.read_text()
     numbers = {name: int(value) for name, value in re.findall(r"^#define (FILE_\w+) (\d+)$", source, re.M)}
-    body = source.split("win_filetracer::set_information_file_cb(", 1)[1].split("\nevent_response_t ", 1)[0]
-    cases, waiting = {}, []
-    for part in re.split(r"\n\s*(?=case \w+:|default:)", body)[1:]:
-        label, _, statements = part.partition(":")
-        if label == "default":
-            break
-        waiting.append(numbers[label.split()[1]])
-        if "break" in statements:
-            cases.update(dict.fromkeys(waiting, statements))
-            waiting = []
-    return cases
+
+    def body(head):
+        return source.split(head, 1)[1].split("\n}\n", 1)[0]
+
+    operations = {numbers[name]: operation for name, operation in
+                  re.findall(r"case (\w+):\s*return \"(\w+)\";", body("char const* operation_name("))}
+    names = [numbers[name] for name in re.findall(r"== (FILE_\w+)", body("bool is_new_name("))]
+    # What is none of the other classes is printed as a new name
+    others, _, last = body("bool win_filetracer::print_set_information(").rpartition("\n")
+    assert "return print_rename_file_info(" in last
+    handled = {numbers[name] for name in re.findall(r"== (FILE_\w+)", others)}
+    return {number: operations.get(number) for number in names if number not in handled}
 
 
 @pytest.mark.skipif(not FILETRACER.is_file(), reason="the drakvuf submodule is not checked out")
 @pytest.mark.parametrize("info_class", [RENAME, LINK, RENAME_EX, LINK_EX], ids=OPERATION.get)
 def test_filetracer_prints_every_class_that_names_a_file(info_class):
-    assert "print_rename_file_info" in printed_classes().get(info_class, "")
+    assert printed_classes().get(info_class) == OPERATION[info_class]
