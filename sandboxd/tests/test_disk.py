@@ -235,6 +235,75 @@ def test_no_job_is_claimed_without_room_for_one(tmp_path, monkeypatch, caplog):
     assert len(asked) == 2
 
 
+def sized(path: Path, gib: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as fh:
+        fh.truncate(int(gib * (1 << 30)))
+    return path
+
+
+class Child:
+    def __init__(self):
+        self.asked = self.killed = 0
+
+    def running(self):
+        return True
+
+    def interrupt(self):
+        self.asked += 1
+
+    def stop(self, *, grace):
+        self.killed += 1
+
+
+@pytest.mark.parametrize("left,first_ends,after", [(30, True, 6), (34, False, 10)])
+def test_two_traces_leave_room_for_what_postprocessing_makes_of_both(tmp_path, monkeypatch, left, first_ends, after):
+    """Each is written once more, split, before it goes. A run that saw only its own trace went on until the disk held the
+    copy of one, and there were two."""
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(246 << 30, 0, left << 30))
+    d = a_daemon(tmp_path, SANDBOXD_MIN_FREE_MIB="")
+    root = tmp_path / "results"
+    traces = {n: sized(root / job_id(n) / "trace.log", 11.9) for n in (1, 2)}
+    for n in traces:
+        d._results.hold(job_id(n))
+    child = Child()
+    told = {"others": lambda: d._cfg.outstanding(job_id(1))} if hasattr(d._cfg, "outstanding") else {}
+    watch = S.disk.RunWatch(root / job_id(1), d._cfg.disk, traces[1], tmp_path / "none", None, **told)
+    watch._over.set()
+    watch._thread.join()
+    watch.trace(child)
+    watch._look()
+    assert bool(child.asked) is first_ends, f"{left} GiB free, two traces of 11.9 to split: {after} would be left"
+    assert not d._results.room()
+
+    # The other was split and is gone: what it took is in the free space now
+    traces[2].unlink()
+    alone = Child()
+    watch._asked_at = None
+    watch.trace(alone)
+    watch._look()
+    assert not alone.asked
+
+
+def test_a_second_run_leaves_room_for_the_first_one(tmp_path, monkeypatch):
+    """It is put aside unsplit, and is the result if the second fails."""
+    seen = {}
+    real = S.disk.RunWatch
+
+    def watch(job_dir, *args):
+        seen["others"] = args[-1]
+        return real(job_dir, *args)
+
+    monkeypatch.setattr(S.disk, "RunWatch", watch)
+    cfg = TS.config(tmp_path)
+    cfg.config_dir.mkdir(parents=True, exist_ok=True)
+    cfg.disk, cfg.outstanding = S.disk.Limits(free=0, pool=0), {TS.FakeLease().job_id: 5}.__getitem__
+    S.Analysis(TS.FakeApi(), TS.runner_ready(), cfg).run(TS.FakeLease(), 3)
+    assert seen["others"]() == 5
+    sized(cfg.staging_dir / TS.FakeLease().job_id / S.Analysis.FIRST_RUN / "trace.log", 1)
+    assert seen["others"]() == 5 + (1 << 30)
+
+
 # --- the clones' thin pool: a full one gives the platform's volumes I/O errors ------------
 
 def pool(size_gib: float, data: float, metadata: float = 0.5) -> str:

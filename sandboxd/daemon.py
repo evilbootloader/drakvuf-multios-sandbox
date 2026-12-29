@@ -415,6 +415,7 @@ class Daemon:
         self._cfg.disk = settings.disk
         self._results = disk.Results(self._cfg.results_dir, settings.disk,
                                      lambda: disk.pool_free(self._runner, self._cfg.vg))
+        self._cfg.outstanding = self._results.outstanding
         self._cfg.postprocess_max_mib = settings.postprocess_max_mib
         if settings.postprocess_max_mib <= 0:
             # WARNING: this is the switch back to the shape that got the

@@ -252,7 +252,8 @@ JOB_MAX_MIB = 24 * 1024
 
 #: MiB free under RESULTS_DIR without which no job is claimed: a run at its
 #: limit. A run in progress is ended when a third of it is left beside the room
-#: postprocessing needs. Dom0 had 81 to 87 GB free of 246 on 2026-12-03.
+#: postprocessing needs, for this run and for those beside it. Dom0 had 81 to
+#: 87 GB free of 246 on 2026-12-03.
 MIN_FREE_MIB = 24 * 1024
 
 #: MiB free in the thin pool of VG_NAME without which no job is claimed; a run is

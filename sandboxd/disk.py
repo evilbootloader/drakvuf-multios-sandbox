@@ -23,6 +23,8 @@ from . import config, naming
 
 log = logging.getLogger(__name__)
 
+#: A run's trace, until postprocessing has split it
+TRACE_LOG = "trace.log"
 #: Seconds between two looks at a run's files, and between two sums of all of
 #: its directory, which may hold thousands.
 POLL = 1.0
@@ -100,7 +102,7 @@ def pool_free(runner, vg: str) -> int | None:
         return None
 
 
-def _size(path: Path) -> int:
+def size_of(path: Path) -> int:
     try:
         return path.stat().st_size
     except OSError:
@@ -129,12 +131,22 @@ class Results:
         with self._lock:
             self._held.discard(job_id)
 
+    def outstanding(self, other_than: str = "") -> int:
+        """Bytes the jobs that run have still to write once their traces are
+        over: each trace again, as the files postprocessing makes of it before
+        it goes. Two runs that each saw the same free space filled the disk
+        together. Counted whole while that goes on, so at most twice."""
+        with self._lock:
+            jobs = self._held - {other_than}
+        return sum(size_of(self._root / job_id / TRACE_LOG) for job_id in jobs)
+
     def room(self) -> bool:
         """Whether there is room for one more job."""
-        left = free(self._root)
+        left = free(self._root) - self.outstanding()
         if left < self._limits.free:
             return self._no_room(
-                "%d MiB are free under %s and a job needs %d (SANDBOXD_MIN_FREE_MIB). What is there: du -sh %s/*",
+                "%d MiB are free under %s beside what the running jobs need, and a job needs %d "
+                "(SANDBOXD_MIN_FREE_MIB). What is there: du -sh %s/*",
                 left >> 20, self._root, self._limits.free >> 20, self._root)
         left = self._pool() if self._limits.pool else None
         if left is not None and left < self._limits.pool:
@@ -206,7 +218,10 @@ class RunWatch:
     report's `incomplete` list."""
 
     def __init__(self, job_dir: Path, limits: Limits, trace_log: Path, capture_file: Path, capture,
-                 pool=lambda: None) -> None:
+                 pool=lambda: None, others=lambda: 0) -> None:
+        """`others`: bytes of the free space that are spoken for by other runs
+        (`Results.outstanding`)."""
+        self._others = others
         self._pool = pool
         self._pool_left: int | None = None
         self._dir = job_dir
@@ -240,7 +255,7 @@ class RunWatch:
                 log.exception("the size of the run in %s could not be looked at", self._dir)
 
     def _look(self) -> None:
-        if self._capture is not None and 0 < self._limits.capture < _size(self._capture_file):
+        if self._capture is not None and 0 < self._limits.capture < size_of(self._capture_file):
             capture, self._capture = self._capture, None
             capture.stop()
             self._ended("the packet capture", "it was ended at its size limit; later traffic is not in it",
@@ -248,12 +263,12 @@ class RunWatch:
         trace = self._trace
         if trace is None or not trace.running():
             return
-        size = _size(self._trace_log)
-        left = free(self._dir)
+        size = size_of(self._trace_log)
+        left = free(self._dir) - self._others()
         if self._asked_at is not None:
             # Asked, and it goes on: not for as long as it likes
             if (size - self._asked_at > max(self._limits.trace // 4, 64 << 20)
-                    or left < self._limits.run_free // 2):
+                    or self._limits.run_free and left < self._limits.run_free // 2 + size):
                 log.error("the trace in %s goes on after it was asked to end: killed", self._dir)
                 trace.stop(grace=0)
             return

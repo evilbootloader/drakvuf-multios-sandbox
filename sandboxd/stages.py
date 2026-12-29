@@ -49,6 +49,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -152,7 +153,7 @@ MAX_ARTIFACT_BYTES = 0xFFFFFFF0
 TICKET_BATCH = 64
 
 # Reserved names from result-schema.md §4.1.
-TRACE_LOG = "trace.log"
+TRACE_LOG = disk.TRACE_LOG
 TRACE_STDERR = "trace.stderr"
 PRECONFIG_LOG = "preconfig.log"
 CAPTURE = "capture.pcap"
@@ -349,6 +350,9 @@ class Config:
     # What one run may write, and what is left free: SANDBOXD_TRACE_MAX_MIB
     # and its neighbours, at the constants.
     disk: disk.Limits = field(default_factory=disk.Limits)
+    # `disk.Results.outstanding` of the daemon: what the jobs beside this one
+    # still need of the disk
+    outstanding: Callable[[str], int] = lambda job_id: 0
     api_base: str = ""
     # The listener the BROWSER reaches -- see Settings.console_api.
     console_api: str = ""
@@ -1573,9 +1577,12 @@ class Analysis:
         capture = job.result_dir / CAPTURE
         tcpdump = self._runner.spawn(
             guests.argv_tcpdump(job, self._cfg.bridge, capture))
+        # The first of two runs is split after all when the second fails
+        aside = _work_dir(job.sample_path) / self.FIRST_RUN / TRACE_LOG
         size_watch = disk.RunWatch(job.result_dir, self._cfg.disk,
                                    job.result_dir / TRACE_LOG, capture, tcpdump,
-                                   lambda: disk.pool_free(self._runner, self._cfg.vg))
+                                   lambda: disk.pool_free(self._runner, self._cfg.vg),
+                                   lambda: self._cfg.outstanding(job.job_id) + disk.size_of(aside))
         stage_watcher = None
         # **The console is NOT started here**, and has not been since
         # 2026-09-05. It is dialled in `run()` as soon as the clone exists and
