@@ -23,7 +23,7 @@ SIGN_IN = (303, "/ui/login")
 #: GET routes on one job that a visitor may use when it is published, by what follows the id
 OPEN = {"/ui/jobs/{job_id}" + rest for rest in (
     "", "/live", "/tabs", "/process/{seqid}", "/process/{seqid}/calls", "/call", "/signature/{index}", "/timeline",
-    "/timeline/find", "/timeline/matches", "/list/{name}")} | {"/api/v1/jobs/{job_id}/events", "/api/v1/jobs/{job_id}/screenshot"}
+    "/timeline/find", "/timeline/matches", "/list/{name}", "/buffer/{index}")} | {"/api/v1/jobs/{job_id}/events", "/api/v1/jobs/{job_id}/screenshot"}
 JOB_ROUTES = [p for p in reading_routes() if "{job_id}" in p and "/worker/" not in p]
 
 

@@ -1253,6 +1253,20 @@ class Report:
 
     # -- for the templates ----------------------------------------------------------
 
+    @cached_property
+    def _buffers(self) -> dict[int | None, list[tuple[int, EncryptedBuffer]]]:
+        out: dict[int | None, list[tuple[int, EncryptedBuffer]]] = {}
+        for i, b in enumerate(self.encrypted):
+            out.setdefault(b.pid, []).append((i, b))
+        return out
+
+    def buffers(self, seqid: int | None = None) -> list[tuple[int, EncryptedBuffer]]:
+        """A process's encrypted buffers, or everybody's, each with its place in
+        `encrypted`, which is what /buffer/<index> takes."""
+        if seqid is None:
+            return list(enumerate(self.encrypted))
+        return self._buffers.get(self.by_seqid[seqid].process_id, [])
+
     def summary_groups(self) -> list[tuple[Process, dict[str, list[str]], list[EncryptedBuffer]]] | None:
         """Summary, one group per process of the sample, in the tree's order:
         each process, its own lists and its encrypted buffers -- the ones with
@@ -1265,7 +1279,7 @@ class Report:
             for node in root.walk():
                 p = node.process
                 out.append((p, self.summary_by_process.get(p.seqid, {}),
-                            [b for b in self.encrypted if b.pid == p.process_id]))
+                            [b for _, b in self._buffers.get(p.process_id, [])]))
         return out
 
     @cached_property

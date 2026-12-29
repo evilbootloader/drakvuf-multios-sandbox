@@ -1,0 +1,53 @@
+{#
+  What one process touched, on Summary: a closed group whose line counts each
+  list, and in it the first page of each (`rows`).
+#}
+{% from "tabs/_macros.html" import rows with context %}
+
+{#- One list of one process (or of all of them): its first page, the rest in place. -#}
+{% macro listing(name, title, items, seqid=none) -%}
+{%- set autostart = items | select('is_autostart') | list if name == 'write_keys' else [] -%}
+<div class="sub-block">
+  <h3>{{ title }} <span class="count">{{ '{:,}'.format(items | length) }}</span>
+    {%- if autostart %} <span class="chip" data-kind="autostart">{{ '{:,}'.format(autostart | length) }} autostart</span>{% endif %}</h3>
+  {#- autostart first, already: cape.py orders the key lists so every page agrees #}
+  <div class="table-wrap window"><table class="grid list"><tbody>{{ rows(name, seqid) }}</tbody></table></div>
+</div>
+{%- endmacro %}
+
+{#- A process's encrypted buffers. The bytes of one are fetched when its row
+    is opened: a hex dump is five times the buffer, and the sample chooses how
+    many there are. -#}
+{% macro buffers(count, seqid=none) -%}
+<div class="sub-block">
+  <h3>Encrypted buffers <span class="count">{{ '{:,}'.format(count) }}</span></h3>
+  <div class="table-wrap window">
+  <table class="grid">
+    <thead><tr><th>Direction</th><th>API</th><th>Algorithm</th><th class="num">Size</th><th class="fill">Start</th><th></th></tr></thead>
+    <tbody>{{ rows('buffers', seqid) }}</tbody>
+  </table>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro touched(p, lists, encrypted) -%}
+{% set shown = summary_kinds | selectattr(0, 'in', lists) | list %}
+<details class="group proc-group" id="summary-{{ p.seqid }}">
+  <summary>
+    <span class="pname{% if p.seqid in report.roots %} root{% endif %}" title="{{ p.process_name }}">{{ p.basename }}</span>
+    <span class="pid">{{ p.process_id }}</span>
+    {%- if p.seqid in report.roots %}<span class="chip" data-kind="sample">sample</span>{% endif %}
+    {%- if p.seqid in report.followed_seqids %}<span class="chip" data-kind="followed">taken over</span>{% endif %}
+    <span class="kinds">
+      {%- for name, title in shown %}<span class="kind">{{ title | lower }}<b>{{ '{:,}'.format(lists[name] | length) }}</b></span>{% endfor %}
+      {%- if encrypted %}<span class="kind">encrypted buffers<b>{{ '{:,}'.format(encrypted | length) }}</b></span>{% endif %}</span>
+  </summary>
+  <div class="group-body proc-body">
+  <p class="proc-line">
+    {%- if p.command_line %}<span class="mono break dim">{{ p.command_line[:300] }}{% if p.command_line | length > 300 %}…{% endif %}</span>{% endif %}
+    <a class="jump" href="/ui/jobs/{{ job.id }}?tab=behaviour#proc-{{ p.seqid }}" title="its node in the process tree">tree ↗</a></p>
+  {% for name, title in shown %}{{ listing(name, title, lists[name], p.seqid) }}{% endfor %}
+  {% if encrypted %}{{ buffers(encrypted | length, p.seqid) }}{% endif %}
+  </div>
+</details>
+{%- endmacro %}

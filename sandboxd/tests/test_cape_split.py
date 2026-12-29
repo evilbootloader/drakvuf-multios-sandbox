@@ -23,7 +23,7 @@ import importlib  # noqa: E402
 # The module, not the plugin function `plugins/__init__` binds under its name.
 cape_analysis = importlib.import_module("sandboxd.postprocessing.plugins.cape_analysis")
 from sandboxd.postprocessing.plugins.cape_plugin import api_tables, capa_integration  # noqa: E402
-from sandboxd.postprocessing.plugins.cape_plugin.behaviour import CapeOptions, Processes, resolved_path  # noqa: E402
+from sandboxd.postprocessing.plugins.cape_plugin.behaviour import CapeOptions, EncryptedBuffers, Processes, resolved_path  # noqa: E402
 from sandboxd.postprocessing.plugins.cape_plugin.trace_split import split_by_process  # noqa: E402
 from sandboxd.postprocessing.plugins.plugin_base import (  # noqa: E402
     CapeConfigSection, PostprocessContext, PostprocessingConfig,
@@ -883,6 +883,29 @@ def test_encrypted_buffers_carry_the_key_they_were_enciphered_with(tmp_path):
         ("CryptUnprotectData", "decrypt", "hunter2", None, None),
     ]
     assert bufs[0]["crypt_key"] == "0x5550" and bufs[1]["buffer_size"] == 6
+
+
+@pytest.mark.parametrize("limits, chars", [({"MAX_BUFFERS": 6}, 1), ({"MAX_CHARS": 6 * 1030}, 1000)], ids=["number", "size"])
+def test_of_many_encrypted_buffers_the_first_and_the_last_are_kept_and_it_says_so(tmp_path, monkeypatch, limits, chars):
+    """The sample chooses how many there are: 20,000 of 4 KiB would be a report the platform does not open."""
+    for name, value in limits.items():
+        monkeypatch.setattr(EncryptedBuffers, name, value, raising=False)
+
+    def results(name, count):
+        (tmp_path / name).mkdir()
+        return behaviour_results(tmp_path / name, *BASE, *[
+            crypto_call(0x10 + i, "CryptProtectData", f'pDataIn=0x1000:"{"A" * chars}{i:03}"', "dwFlags=0x0") for i in range(count)])
+
+    def kept(got):
+        return [int(b["buffer"][-3:]) for b in got["behavior"]["encryptedbuffers"]]
+
+    def said(got):
+        return [e for e in got.get("incomplete", []) if e["what"] == "encrypted buffers"]
+    many = results("many", 40)
+    assert kept(many) in ([0, 1, 2, 37, 38, 39], [0, 1, 38, 39])
+    assert [e["count"] for e in said(many)] == [40 - len(kept(many))]
+    few = results("few", 4)
+    assert kept(few) == [0, 1, 2, 3] and not said(few)
 
 
 def test_encrypted_buffers_on_linux(tmp_path):

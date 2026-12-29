@@ -232,6 +232,15 @@ each process's own summary lists, which the Summary tab shows one process at
 a time (since 2026-11-12); `trace_split.sample` and `roots`;
 `info.started_ts`. §4.1a lists the keys added on 2026-11-12.
 
+**No list of it is drawn whole** (audit finding of 2026-12): the sample chooses
+how long each is. Summary has the first page of every list, the encrypted buffers
+and the processes among them, and `/ui/jobs/{id}/list/{name}` the next ones, as
+they are scrolled to. A page is 20 entries, or fewer that come to 32 KiB of HTML;
+an entry longer than that is alone on its page and whole (`_TABLES` in
+`platform/sandbox_platform/ui/__init__.py`). The bytes of a buffer come with a
+click on its row (`/buffer/{n}`). Until then each of them was in the page as a hex
+dump, 20 KiB and more for one of 4 KiB.
+
 **The calls are beside it, not in it.** `calls.jsonl.gz` holds the sample's
 calls as CAPE parsed them, one gzip member per 200 calls of one process, and
 `calls_index.json` names each member's offset, length, first call and
@@ -362,6 +371,7 @@ read against this table.
 | `statistics.signature_failures[]` | `{name, error, stage, …}`; `stage` is `run`, `on_complete` or `on_call`. **`error: TimeUp`** (2026-12-24): stopped after its 30 s, or because all of them together had none left (`cape_plugin/plugins.py`, `SIGNATURE_SECONDS`, `SIGNATURES_BY`); `where` is the line it was in, what it had found by then still counts, and `incomplete` names it. Always present, `[]` when every signature ran | — |
 | `statistics.processing_failures[]` (2026-12-24) | `{key, error, message, where, calls}`: what makes `key` (`network`, `behavior.network_map`, …) raised, over all of it or, with `calls`, on that many calls. The key is then missing or short, **and a signature that reads it said "no match"**; also a line in `incomplete`. Always present, `[]` when every module ran | the report is from before |
 | `behavior.summary.executed_commands[]` | an entry ends at 32,767 characters (2026-12-24, `behaviour.MAX_COMMAND_CHARS`), the most Windows runs; `incomplete` then has how many calls named a longer one. The Linux signatures read the exec record, which is not cut | none was longer |
+| `behavior.encryptedbuffers[]` | at most 2,000 of a run and 4 MiB of text together (audit finding of 2026-12, `behaviour.EncryptedBuffers`), the first half of either and the last; `incomplete` has how many are missing. The calls have every one | none was left out |
 | `signatures[].call_marks` | calls the signature marked in all; `data` holds the first 100 | — |
 | `procdump[].pid`, `.process_name`, `.process_path` | the process **dumped** (the sidecar's `TargetPID`, `TargetName`). `finished_by` is the process whose thread finished the dump (`PID`, `ProcessName` of the sidecar): on Windows any of the guest's, svchost's or csrss's for all five dumps at the end of a trace (2026-12-24). Until then `pid` was that one, and the dump was left out of the report and of the upload | — |
 | `procdump[].yara`, `.cape_yara` | hits of the project's rules and of CAPE's family rules over the dump's **inflated** content | no hit. With `scan_error`, not scanned |

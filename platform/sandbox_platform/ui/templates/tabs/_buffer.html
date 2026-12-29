@@ -1,0 +1,11 @@
+{#
+  An encrypted buffer, opened in place under its row on Summary: its key where
+  the process handed it over, and the bytes.
+#}
+{% from "tabs/_macros.html" import hexview with context %}
+<dl class="kv">
+  {% if buffer.crypt_key is not none %}<dt>Key handle</dt><dd class="mono">{{ buffer.crypt_key }}</dd>{% endif %}
+  {% if buffer.key %}<dt>Key</dt><dd class="mono hash">{{ buffer.key }}</dd>{% endif %}
+</dl>
+{{ hexview(buffer.buffer) }}
+{% if buffer.buffer | length > 4096 %}<p class="sub">The first 4,096 of {{ '{:,}'.format(buffer.buffer | length) }} characters; all of them are in cape_results.json.</p>{% endif %}

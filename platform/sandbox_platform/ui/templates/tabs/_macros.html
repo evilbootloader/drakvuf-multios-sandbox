@@ -156,11 +156,24 @@
 {% endfor %}</pre>
 {%- endmacro %}
 
-{#- "Show more": a row that replaces itself with the next rows. -#}
-{% macro more(url, colspan, left) -%}
-<tr class="more-row"><td colspan="{{ colspan }}">
-  <a class="more" href="{{ url }}" hx-get="{{ url }}" hx-trigger="intersect once root:(closest .window), click" hx-target="closest tr" hx-swap="outerHTML">Show more <span class="dim">· {{ '{:,}'.format(left) }} left</span></a>
-</td></tr>
+{#- The first page of one of the report's lists (`_TABLES` in ui/__init__.py),
+    for a <tbody> in a `.window`: the next ones load as it is scrolled. `of` is
+    whose list it is. -#}
+{% macro rows(name, of=none) -%}
+{% with page=page_of(report, name, of), name=name, of=of %}{% include "tabs/_rows.html" %}{% endwith %}
+{%- endmacro %}
+
+{#- "Show more": a row that replaces itself with the next rows. Not in a
+    table, it has no window to scroll, and waits for the click. -#}
+{% macro more(url, colspan, left, tag='tr') -%}
+<{{ tag }} class="more-row">{% if tag == 'tr' %}<td colspan="{{ colspan }}">{% endif %}
+  <a class="more" href="{{ url }}" hx-get="{{ url }}" hx-trigger="{% if tag == 'tr' %}intersect once root:(closest .window), {% endif %}click" hx-target="closest {{ tag }}" hx-swap="outerHTML">Show more <span class="dim">· {{ '{:,}'.format(left) }} left</span></a>
+{% if tag == 'tr' %}</td>{% endif %}</{{ tag }}>
+{%- endmacro %}
+
+{#- What a line of a few leaves out. -#}
+{% macro rest(n) -%}
+{% if n > 0 %} <span class="dim">and {{ '{:,}'.format(n) }} more, in cape_results.json</span>{% endif %}
 {%- endmacro %}
 
 {% macro nothing(text) -%}

@@ -3603,9 +3603,18 @@ class EncryptedBuffers:
     _PLAINTEXTKEYBLOB = 0x8
     _KEY_DATA_BLOB_MAGIC = 0x4D42444B       # BCRYPT_KEY_DATA_BLOB_MAGIC, "KDBM"
 
+    # Kept of a run, the first half of either and the last: the sample chooses
+    # how many buffers there are, and a report over 64 MiB is one the platform
+    # does not show at all. A character can be six bytes of it (`\\u0000`). The
+    # calls log has every buffer.
+    MAX_BUFFERS = 2000
+    MAX_CHARS = 4 << 20
+
     def __init__(self):
-        self.bufs = []
-        # (api_call, buffer) pairs already recorded. The guard below used to be
+        self.first, self.last = [], deque()
+        self.first_chars = self.last_chars = self.left_out = 0
+        # The (api_call, buffer) pairs already met, by their hash: their bytes
+        # would be all that the limits above leave out. The guard below used to be
         # `buf not in self.bufs`, comparing a str against a list of dicts: always true,
         # so nothing was ever deduplicated and every check walked the whole list.
         self.seen = set()
@@ -3633,12 +3642,30 @@ class EncryptedBuffers:
                 return value
         return None
 
+    @staticmethod
+    def _chars(entry):
+        return sum(len(v) for v in entry.values() if isinstance(v, str))
+
     def _record(self, api_call, buf, entry):
-        key = (api_call, buf)
+        key = hash((api_call, buf))
         if key in self.seen:
             return
         self.seen.add(key)
-        self.bufs.append(entry)
+        chars = self._chars(entry)
+        if not self.last and len(self.first) < self.MAX_BUFFERS // 2 and self.first_chars + chars <= self.MAX_CHARS // 2:
+            self.first.append(entry)
+            self.first_chars += chars
+            return
+        self.last.append(entry)
+        self.last_chars += chars
+        while len(self.last) > self.MAX_BUFFERS // 2 or self.last_chars > self.MAX_CHARS // 2:
+            self.last_chars -= self._chars(self.last.popleft())
+            self.left_out += 1
+
+    def gaps(self):
+        """[(what, why, limit, count)] for `incomplete`."""
+        return [("encrypted buffers", f"only the first and the last are kept, {self.MAX_CHARS >> 20} MiB together at most; "
+                 "the calls have every one", self.MAX_BUFFERS, self.left_out)] if self.left_out else []
 
     @staticmethod
     def _bytes(value):
@@ -3728,10 +3755,7 @@ class EncryptedBuffers:
         self._record(name, buf, entry)
 
     def run(self):
-        """Get registry keys, mutexes and files.
-        @return: Summary of keys, read keys, written keys, mutexes and files.
-        """
-        return self.bufs
+        return [*self.first, *self.last]
 
 
 def _timestamp_key(timestamp):
@@ -3962,7 +3986,7 @@ class BehaviorAnalysis(Processing):
                      MAX_COMMAND_CHARS, instance.commands_cut)
 
         for instance in instances:
-            if isinstance(instance, Summary):
+            if hasattr(instance, "gaps"):
                 for gap in instance.gaps():
                     note(self.results, *gap)
 

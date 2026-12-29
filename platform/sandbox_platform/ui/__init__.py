@@ -33,13 +33,16 @@ from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID
 
-from typing import Annotated
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query
 from pydantic import AfterValidator, BeforeValidator
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import escape
 from starlette.requests import Request
 
 from .. import auth, catalogue, egress, launch
@@ -568,7 +571,6 @@ def _job_context(job_id: UUID, tab: str, identity, timeline_at: tuple = (None, N
         "report": loaded.report,
         "report_error": loaded.error,
         "timeline_error": timeline_error,
-        "list_page": LIST_PAGE,
         "strip": strip,
         # A look at the screen from Overview: links to frames, nothing read
         "glimpse": screenshot_store.glimpse(job.id, job.artifacts, 6) if active == "overview" else [],
@@ -710,7 +712,7 @@ def process_view(request: Request,
     return _render(request, "tabs/_process.html", job=job, report=report, process=process,
                    seqid=seqid, activity=report.activity(process), calls=summary, page=page,
                    calls_error=available.error,
-                   filters={}, list_page=LIST_PAGE)
+                   filters={})
 
 
 @reading_router.get("/jobs/{job_id}/process/{seqid}/calls", response_class=HTMLResponse)
@@ -888,8 +890,100 @@ def timeline_matches(request: Request,
     return _render(request, template, **ctx)
 
 
-# The summary's lists, and the other lists a tab draws a page of.
-_LISTS = cape.SUMMARY_KEYS
+# --- the lists of a report, a page at a time -----------------------------------------
+#
+# The sample chooses how many entries each has and how long they are, so no tab
+# draws one whole: it has the first page, and a page's last row fetches the next
+# in its own place. tabs/_rows.html draws both; here is what is in them.
+
+#: What the entries of one page may come to as HTML. Whichever is reached first
+#: ends it, this or the number of rows: twenty paths are 2 KiB, twenty names out
+#: of a hostile file's header 80. An entry longer than this is alone on its
+#: page, whole: nothing of it is cut.
+PAGE_CHARS = 32 * 1024
+
+
+def _drawn(value) -> int:
+    """How long the texts of an entry are on the page, escapes counted. Not
+    counted further than any page has room for."""
+    if isinstance(value, str):
+        return len(escape(_printable(value)))
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, list | tuple):
+        value = vars(value).values() if hasattr(value, "__dict__") else ()
+    total = 0
+    for part in value:
+        total += _drawn(part)
+        if total > 4 * PAGE_CHARS:
+            break
+    return total
+
+
+@dataclass(frozen=True)
+class _Table:
+    """`entries(report, of)`: all of them, of the process, DLL or signature that
+    the URL names as `key`; a LookupError where the report has no such one."""
+    entries: Callable[[cape.Report, int | None], list]
+    columns: int = 1
+    key: str = "of"
+    size: int = LIST_PAGE
+    chars: int = PAGE_CHARS
+    drawn: Callable = _drawn
+    #: The element "Show more" is in, and what it replaces
+    tag: str = "tr"
+
+
+class _Page(NamedTuple):
+    table: _Table
+    rows: list
+    offset: int
+    next: int | None
+    total: int
+
+
+def _page_of(report: cape.Report, name: str, of: int | None = None, offset: int = 0) -> _Page:
+    table = _TABLES[name]
+    entries = table.entries(report, of)
+    end, room = offset, table.chars
+    for entry in entries[offset:offset + table.size]:
+        room -= table.drawn(entry)
+        if room < 0 and end > offset:
+            break
+        end += 1
+    return _Page(table, entries[offset:end], offset, end if end < len(entries) else None, len(entries))
+
+
+#: The summary's lists as the page has them, in its order
+SUMMARY_KINDS = (
+    ("write_files", "Files written"), ("delete_files", "Files deleted"), ("read_files", "Files read"),
+    ("write_keys", "Registry written"), ("delete_keys", "Registry deleted"), ("read_keys", "Registry read"),
+    ("executed_commands", "Commands executed"), ("created_services", "Services created"),
+    ("started_services", "Services started"), ("mutexes", "Mutexes"), ("resolved_apis", "Resolved APIs"))
+
+
+def _touched(report: cape.Report, _=None) -> list:
+    """The processes that have something in the summary, each with it."""
+    kinds = {name for name, _ in SUMMARY_KINDS}
+    return [g for g in report.summary_groups() or [] if g[2] or kinds & g[1].keys()]
+
+
+def _summary_list(name: str) -> Callable:
+    def entries(report: cape.Report, seqid: int | None) -> list:
+        # Without a process: the whole sample's, of a report from before the per-process lists
+        lists = report.summary if seqid is None else (report.summary_by_process or {})[seqid]
+        return lists.get(name, [])
+    return entries
+
+
+_TABLES: dict[str, _Table] = {
+    **{name: _Table(_summary_list(name), key="seqid") for name in cape.SUMMARY_KEYS},
+    "buffers": _Table(cape.Report.buffers, 6, "seqid",
+                      drawn=lambda entry: _drawn([entry[1].api_call, entry[1].algorithm, entry[1].buffer[:80]])),
+    # Each with the first page of every list it has
+    "touched": _Table(_touched, size=25, chars=4 * PAGE_CHARS, tag="div",
+                      drawn=lambda group: sum(min(PAGE_CHARS, _drawn(items[:LIST_PAGE])) for items in group[1].values())),
+}
 
 
 @reading_router.get("/jobs/{job_id}/list/{name}", response_class=HTMLResponse)
@@ -898,23 +992,31 @@ def list_view(request: Request,
               name: str = PathParam(max_length=32),
               offset: int = Query(0, ge=0, le=1 << 30),
               seqid: int | None = Query(None, ge=0, le=10_000_000),
+              of: int | None = Query(None, ge=0, le=10_000_000),
               identity: auth.Reader = None) -> HTMLResponse:
-    """The rest of one of the summary's lists, after its first page: one
-    process's (`seqid`), or the whole sample's for a report from before the
-    per-process lists."""
+    """The next page of one of a report's lists: a process's (`seqid`), or one
+    within another entry (`of`, that entry's number)."""
     job, _, report = _report_for(job_id, identity)
-    if name not in _LISTS:
+    if name not in _TABLES:
         raise HTTPException(404, "no such list")
-    if seqid is not None:
-        if report.summary_by_process is None or seqid not in report.summary_by_process:
-            raise HTTPException(404, "no such process among the sample's")
-        items = report.summary_by_process[seqid].get(name, [])
-    else:
-        items = report.summary.get(name, [])
-    return _render(request, "tabs/_list_rows.html", job=job, report=report, name=name, seqid=seqid,
-                   items=items[offset:offset + LIST_PAGE], offset=offset,
-                   next_offset=offset + LIST_PAGE if offset + LIST_PAGE < len(items) else None,
-                   total=len(items))
+    of = seqid if _TABLES[name].key == "seqid" else of
+    try:
+        page = _page_of(report, name, of, offset)
+    except LookupError:
+        raise HTTPException(404, "no such list among the sample's") from None
+    return _render(request, "tabs/_rows.html", job=job, report=report, name=name, of=of, page=page)
+
+
+@reading_router.get("/jobs/{job_id}/buffer/{index}", response_class=HTMLResponse)
+def buffer_view(request: Request,
+                job_id: UUID = PathParam(),
+                index: int = PathParam(ge=0, le=1 << 30),
+                identity: auth.Reader = None) -> HTMLResponse:
+    """An encrypted buffer as hex and text, opened in place under its row."""
+    job, _, report = _report_for(job_id, identity)
+    if index >= len(report.encrypted):
+        raise HTTPException(404, "no such buffer among the sample's")
+    return _render(request, "tabs/_buffer.html", job=job, report=report, buffer=report.encrypted[index])
 
 
 # --- template helpers -------------------------------------------------------------
@@ -983,6 +1085,8 @@ templates.env.filters["secs"] = _secs
 templates.env.filters["attack_url"] = _attack_url
 templates.env.globals["is_autostart"] = cape.is_autostart
 templates.env.tests["is_autostart"] = cape.is_autostart
+templates.env.globals["page_of"] = _page_of
+templates.env.globals["summary_kinds"] = SUMMARY_KINDS
 templates.env.globals["port_name"] = lambda port: PORT_NAMES.get(port, "")
 
 # A label beside a remote port, as CAPE's UI shows one. A hint for the eye,

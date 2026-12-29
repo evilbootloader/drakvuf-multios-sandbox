@@ -238,6 +238,89 @@ def test_a_long_list_shows_a_page_and_the_rest_in_place(client, job):
     assert client.get(f"/ui/jobs/{job}/list/write_files?seqid=20").status_code == 404
 
 
+def test_encrypted_buffers_are_a_page_of_rows_and_the_bytes_come_with_a_click(client, conn, put_object):
+    """Of a run with 2,000 buffers of 4 KiB, the first click on Summary was 60 MiB of hex dumps, one for each."""
+    doc = F.document()
+    mine = doc["behavior"]["encryptedbuffers"][0]
+    other = doc["behavior"]["encryptedbuffers"][1]
+    doc["behavior"]["encryptedbuffers"] = [other] + [
+        {**mine, "pid": 4100 if i % 2 else 4188, "buffer": f"buffer{i:04}." + "\x01" * 4000} for i in range(2000)]
+    assert doc["behavior"]["processes"][1]["process_id"] == 4188
+    job = _job(conn, put_object, objects=_objects(doc))
+    page = client.get(f"/ui/jobs/{job}/tabs?tab=summary").text
+    assert len(page) < 200_000 and '<pre class="hex">' not in page
+    assert page.count("encrypted buffers<b>1,000</b>") == 2 and page.count('Encrypted buffers <span class="count">1,000<') == 2
+    assert "buffer0039." in page and "buffer0041." not in page              # 20 of each process
+    assert "/list/buffers?offset=20&amp;seqid=10" in page and "980 left" in page
+    more = client.get(f"/ui/jobs/{job}/list/buffers?offset=980&seqid=10").text
+    assert "buffer1999." in more and "buffer1998." not in more and "Show more" not in more
+
+    # A row's own bytes, wherever it is in the list, and no place for the guest's
+    at = re.search(r'data-x-src="(/ui/jobs/[^"]+/buffer/\d+)"', more[more.index("buffer1999."):]).group(1)
+    assert "|".join(re.findall(r'class="txt">([^<]*)', client.get(at).text)).startswith("buffer1999.")
+    assert client.get(f"/ui/jobs/{job}/buffer/2000").status_code == 404
+    for seqid in (20, 99):
+        assert client.get(f"/ui/jobs/{job}/list/buffers?seqid={seqid}").status_code == 404
+
+
+def test_many_processes_in_summary_are_a_page_too(client, conn, put_object):
+    doc = F.document()
+    doc["trace_split"]["sample"] = list(range(10, 13)) + list(range(1000, 1400))
+    first = doc["behavior"]["processes"][0]
+    doc["behavior"]["processes"] += [{**first, "process_id": 9000 + i, "seqid": 1000 + i, "parent_seqid": 10} for i in range(400)]
+    doc["behavior"]["summary"]["by_process"] |= {str(1000 + i): {"mutexes": [f"m{i}-{n}" for n in range(30)]} for i in range(400)}
+    job = _job(conn, put_object, objects=_objects(doc))
+    seen, url = [], f"/ui/jobs/{job}/tabs?tab=summary"
+    for _ in range(40):
+        page = client.get(url).text
+        assert len(page) < 500_000
+        seen += re.findall(r'id="summary-(\d+)"', page)
+        link = re.search(r'hx-get="([^"]+/list/touched[^"]+)" hx-trigger="click" hx-target="closest div"', page)
+        if not link:
+            break
+        url = link.group(1).replace("&amp;", "&")
+    assert len(seen) == len(set(seen)) == 403 and "By process" not in page
+
+
+def test_a_page_of_long_entries_has_fewer_of_them_and_all_of_each(client, conn, put_object):
+    doc = F.document()
+    commands = [f"powershell -enc {i:02}" + "A" * 9000 for i in range(30)]
+    doc["behavior"]["summary"]["by_process"]["11"]["executed_commands"] = commands
+    job = _job(conn, put_object, objects=_objects(doc))
+    page, shown = client.get(f"/ui/jobs/{job}/tabs?tab=summary").text, []
+    page = page[page.index('id="summary-11"'):page.index('id="summary-12"')]
+    while True:
+        rows = re.findall(r"powershell -enc \d\d(?=A)A+(?=</td>)", page)
+        assert 1 <= len(rows) <= 3
+        shown += rows
+        link = re.search(r'hx-get="([^"]+/list/executed_commands[^"]+)"', page)
+        if not link:
+            break
+        page = client.get(link.group(1).replace("&amp;", "&")).text
+    assert shown == commands
+
+
+@pytest.mark.parametrize("path", ["list/write_files?seqid=10", "list/buffers?seqid=10", "list/touched", "buffer/0"])
+def test_a_page_of_a_list_is_for_who_may_read_the_job(client, conn, put_object, path):
+    from fastapi import Header
+
+    from conftest import owner_id
+    from sandbox_platform import auth
+    from sandbox_platform.app import app
+    from test_tenancy import A, B
+
+    def named(x_test_as: str | None = Header(None)) -> str | None:
+        return x_test_as
+    job = _job(conn, put_object, objects=_objects())
+    conn.execute("UPDATE jobs SET owner = %s WHERE id = %s", (owner_id(conn, B), job))
+    app.dependency_overrides[auth.access_identity] = named
+    url = f"/ui/jobs/{job}/{path}"
+    assert client.get(url, headers={"X-Test-As": B}).status_code == 200
+    assert client.get(url, headers={"X-Test-As": A}).status_code == 404
+    assert client.get(url, headers={"X-Test-As": A}).text == client.get(url.replace(str(job), "0" * 8 + str(job)[8:]), headers={"X-Test-As": A}).text
+    assert "invoice" not in client.get(url).text and "upd.exe" not in client.get(url, follow_redirects=False).text
+
+
 def test_every_process_in_summary_starts_closed(client, job):
     """A drop-down per process, opened by a click (operator, 2026-11-14),
     whose closed line still counts each of its lists."""

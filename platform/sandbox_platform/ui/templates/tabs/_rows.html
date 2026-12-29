@@ -1,0 +1,35 @@
+{#
+  One page of one of the report's lists: its rows, then the row that fetches
+  the next page in its own place. A tab draws the first page (`rows` in
+  _macros.html), /list/<name> the others; ui/__init__.py has the lists
+  (`_TABLES`) and says how much a page is.
+
+  `n` is an entry's place in the whole list, not on its page: the pages are on
+  the tab together, and a panel's id must be one on it.
+#}
+{% from "tabs/_macros.html" import toggle, xrow, more with context %}
+{% for x in page.rows %}{% set n = page.offset + loop.index0 %}
+{% if name == 'buffers' %}
+{#- `of` a process, or everybody's in a report from before the per-process lists #}
+{% set index, b = x %}{% set id = 'buf-' ~ (of if of is not none else 'all') ~ '-' ~ n %}
+<tr class="xr" data-x="{{ id }}">
+  <td><span class="chip" data-kind="{{ b.direction }}">{{ b.direction }}</span></td>
+  <td class="mono nowrap">{{ b.api_call }}</td>
+  <td class="mono nowrap">{{ b.algorithm or '' }}{% if b.key %} <span class="chip" data-kind="key" title="the key was passed in the clear">key</span>{% endif %}</td>
+  <td class="num mono">{{ b.buffer_size if b.buffer_size is not none else b.buffer | length }}</td>
+  <td class="mono break dim">{{ b.buffer[:80] | printable }}</td>
+  <td>{{ toggle(id, '▾', '/ui/jobs/' ~ job.id ~ '/buffer/' ~ index) }}</td>
+</tr>
+{{ xrow(id, 6, b.api_call ~ ' buffer') }}
+{% elif name == 'touched' %}
+{% from "tabs/_summary_process.html" import touched with context %}
+{{ touched(*x) }}
+{% else %}
+{#- One of the summary's lists #}
+<tr{% if name == 'write_keys' and is_autostart(x) %} data-alert="1"{% endif %}><td class="mono break">{{ x }}{% if name.endswith('keys') and is_autostart(x) %} <span class="chip" data-kind="autostart">autostart</span>{% endif %}</td></tr>
+{% endif %}
+{% endfor %}
+{% if page.next is not none %}
+{{ more('/ui/jobs/' ~ job.id ~ '/list/' ~ name ~ '?offset=' ~ page.next ~ ('&' ~ page.table.key ~ '=' ~ of if of is not none else ''),
+        page.table.columns, page.total - page.next, page.table.tag) }}
+{% endif %}

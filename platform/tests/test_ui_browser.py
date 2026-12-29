@@ -1138,6 +1138,33 @@ def test_panels_open_below_their_row_close_and_hide_nothing(strict_page, server,
     assert page.fired == []
 
 
+def test_a_long_list_loads_as_it_is_scrolled_and_a_buffer_when_its_row_opens(strict_page, server, seed):
+    import cape_fixture as F
+    job_id = seed("x.exe", target_os="windows")
+    doc = F.document()
+    mine = doc["behavior"]["encryptedbuffers"][0]
+    doc["behavior"]["encryptedbuffers"] = [{**mine, "buffer": f"buffer{i:02}\x00\x01" * 40} for i in range(50)]
+    _seed_report(job_id, doc)
+    page = strict_page
+    page.goto(f"{server}/ui/jobs/{job_id}?tab=summary")
+    page.locator("#summary-10 > summary").click()
+    window = page.locator("#summary-10 .window", has=page.locator("tr[data-x^='buf-10-']"))
+    rows = window.locator("tr.xr")
+    assert rows.count() == 20 and page.locator("pre.hex").count() == 0
+    for loaded in (40, 50):
+        window.locator("tr.more-row").scroll_into_view_if_needed()
+        page.locator(f"tr[data-x='buf-10-{loaded - 1}']").wait_for(state="attached")
+        assert rows.count() == loaded
+    assert window.locator("tr.more-row").count() == 0
+
+    # One out of a later page opens below its row, with its own bytes
+    page.locator("tr[data-x='buf-10-45'] .xbtn").click()
+    page.locator("#x-buf-10-45 pre.hex").wait_for()
+    assert "buffer45" in page.locator("#x-buf-10-45 pre.hex").inner_text() and page.locator("pre.hex").count() == 1
+    assert page.locator("#x-buf-10-45").is_visible() and "00112233445566778899aabbccddeeff" in page.locator("#x-buf-10-45").inner_text()
+    assert page.fired == []
+
+
 def test_timeline_view_stays_where_the_reader_scrolls(strict_page, server, seed):
     """A row number or a search brings its row to the top of the window once;
     after that the view is the reader's (operator, 2026-11-15). Rows loading
