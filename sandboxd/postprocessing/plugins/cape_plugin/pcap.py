@@ -40,6 +40,13 @@ MAX_SECONDS = 300
 MAX_ENTRIES = 50_000
 MAX_ICMP = 1000             # sender, receiver and type; and as many again of what is no ping
 MAX_ANSWERS = 256           # of one name
+# And of all names, with what an answer takes in memory beside its text: a
+# record of another type is twice its bytes. Anyone can answer a question the
+# guest never asked. An ordinary capture has some hundreds
+MAX_ANSWER_BYTES = 32 << 20
+ANSWER_BYTES = 300
+# The addresses and names a name has whatever the others had
+ANSWERS_ALWAYS = 8
 MAX_HTTP_BYTES = 32 << 20   # of all requests, as they were on the wire
 MAX_NAME = 255              # a DNS name's length, and so a TLS server's
 MORE = "there are more than are listed: the first and the latest are"
@@ -217,7 +224,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
     # What network_icmp leaves out (echo replies, unreachables) has a table of
     # its own: a thousand of them hid the ping it looks for
     icmp, icmp_other = Bounded(MAX_ICMP), Bounded(MAX_ICMP)
-    messages = ports = 0
+    messages = ports = answer_bytes = 0
     ports_left_out = False
     by_id: Dict[tuple, dict] = {}       # (DNS id, name) -> its entry in `queries`
     locals_ = Bounded(MAX_ENTRIES)      # addresses, as keys
@@ -349,6 +356,12 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
                                         note(results, "DNS answers of the capture",
                                              "a name has more than are listed", MAX_ANSWERS)
                                         break
+                                    if len(entry["answers"]) >= ANSWERS_ALWAYS or len(answer["data"]) > MAX_NAME:
+                                        answer_bytes += ANSWER_BYTES + len(answer["data"])
+                                        if answer_bytes > MAX_ANSWER_BYTES:
+                                            note(results, "DNS answers of the capture", "they are longer together than what "
+                                                 "is kept (bytes): of each name the first addresses are there", MAX_ANSWER_BYTES)
+                                            continue
                                     entry["answers"].append(answer)
                 elif proto in (1, 58) and len(l4) >= 4:
                     # ICMPv6's housekeeping is every IPv6 interface's, not a

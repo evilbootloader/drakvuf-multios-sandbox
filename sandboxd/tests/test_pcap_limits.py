@@ -132,6 +132,30 @@ def test_pings_and_answers_past_what_is_listed_are_said(tmp_path, monkeypatch):
         ("ICMP messages of the capture", 400, 15), ("DNS answers of the capture", 256, None)}
 
 
+def forged(name: str, size: int, mark: int) -> bytes:
+    """An answer nobody asked for, with one record of a type that is kept as hex."""
+    body = struct.pack("!6H", 9, 0x8180, 1, 1, 0, 0) + qname(name) + struct.pack("!HH", 1, 1)
+    return udp(C2, 53, GUEST, 5000, body + b"\xc0\x0c" + struct.pack("!HHIHL", 1, 99, 60, size, mark) + bytes(size - 4))
+
+
+def test_forged_answers_have_a_limit_together_and_leave_the_addresses(tmp_path, monkeypatch):
+    """50,000 names of 256 answers, twice as long as on the wire: more than the memory the postprocessing has (2026-12-29)."""
+    monkeypatch.setattr(pcap, "MAX_ANSWER_BYTES", 100_000, raising=False)
+    flood = [forged(f"n{n % 40}.example", 1200, n) for n in range(400)]
+    out, said = read(write(tmp_path / "a.pcap", query("c2.example"), *flood, answer("c2.example", "203.0.113.5", "203.0.113.6")))
+    kept = {q["request"]: [a["data"] for a in q["answers"]] for q in out["dns"]}
+    assert sum(len(data) for answers in kept.values() for data in answers) <= 100_000
+    assert kept["c2.example"] == ["203.0.113.5", "203.0.113.6"] and len(kept) == 41
+    [entry] = said
+    assert "DNS answers" in entry["what"] and entry["limit"] == 100_000
+
+
+def test_an_ordinary_answer_of_every_type_is_kept_whole(tmp_path):
+    out, said = read(write(tmp_path / "a.pcap", query("a.example"), answer("a.example", *(f"198.51.100.{n}" for n in range(1, 60))),
+                           forged("a.example", 4000, 1)))
+    assert said == [] and len(out["dns"][0]["answers"]) == 60 and len(out["dns"][0]["answers"][-1]["data"]) == 8000
+
+
 def test_a_message_of_endless_names_costs_nothing(tmp_path):
     """Its answers' names each point into a chain of one-byte labels, and the
     pointers at its end back to the start: 60 KB of names from two bytes."""
