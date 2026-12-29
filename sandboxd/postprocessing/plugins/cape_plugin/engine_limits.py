@@ -9,7 +9,8 @@ kinds of records say it:
   record whose `Event` is `not_tracked` or `calls_dropped`, with a `Reason`
   (trace_split sets them aside in `aux/engine_limits.log`);
 - fileextractor's own record on Linux, whose `Reason` then names a cap;
-- memdump's, whose `DumpFilename` is then `(not dumped: ...)`.
+- memdump's, whose `DumpFilename` is then `(not dumped: ...)`, or whose
+  `RegionSize` is more than its `DumpSize`.
 
 **One entry for each kind of loss, not for each record**, and only for what is
 the sample's: libmon gives up on some of the guest's own processes in every
@@ -63,6 +64,7 @@ RELEARNS = "re-learning"
 STATIC = "no AT_BASE"
 LOADER = re.compile(r"(?:^|/)ld(?:-[^/]*)?\.so[^/]*$")
 NOT_DUMPED = "(not dumped"
+PART_DUMPED = "a part of the region is dumped"
 
 
 class _Names:
@@ -219,19 +221,30 @@ class EngineLimits(_Module):
         return {pid: why for pid, why in undumped.items() if pid not in dumped}
 
     def _regions(self) -> None:
-        regions = _Names()
+        regions, parts = _Names(), _Names()
         for rec in aux_records(self.aux_path, "memdump"):
-            name = rec.get("DumpFilename")
-            if not isinstance(name, str) or not name.startswith(NOT_DUMPED):
+            name, whole = rec.get("DumpFilename"), rec.get("RegionSize")
+            if not isinstance(name, str):
+                continue
+            lost = name.startswith(NOT_DUMPED)
+            if not lost and (whole is None or whole == rec.get("DumpSize")):
                 continue
             own = rec.get("DumpPID") != 4 and self._sample_only(rec.get("PID"), rec.get("TimeStamp"))
-            self._count("memdump", name, own)
+            self._count("memdump", name if lost else PART_DUMPED, own)
             if own:
-                regions.add(f"{rec.get('DumpSize')} bytes at {rec.get('DumpAddr')} of PID {rec.get('DumpPID', rec.get('PID'))}")
+                size = rec.get("DumpSize") if lost else whole
+                (regions if lost else parts).add(
+                    f"{size} bytes at {rec.get('DumpAddr')} of PID {rec.get('DumpPID', rec.get('PID'))}")
         if regions:
             note(self.results, f"memory regions the sample used, among them {regions.first}",
-                 "not dumped, and not scanned with YARA: larger than what is dumped of one region, or past what is dumped "
-                 "of one trace. A dump of the whole process has them, where there is one", count=len(regions.seen))
+                 "not dumped, and not scanned with YARA: larger than what is dumped of one region, past what is dumped "
+                 "of one trace, or not in memory. A dump of the whole process has them, where there is one",
+                 count=len(regions.seen))
+        if parts:
+            note(self.results, f"memory regions the sample used, among them {parts.first}",
+                 "dumped, and scanned with YARA, only in part: at most 64 MiB of one, from the address of the call on, and "
+                 "less at the end of what is dumped of one trace. `region_size` in `procmemory` is the whole",
+                 count=len(parts.seen))
 
     def _note_processes(self, what: str, pids: Dict[int, str], why: str) -> None:
         if not pids:

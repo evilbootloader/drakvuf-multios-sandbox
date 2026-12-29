@@ -578,9 +578,22 @@ class MemDumps(_Module):
                 "start": hex(start), "end": hex(start + size), "size": hex(size),
                 "path": str(data), "sha256": described["sha256"], "type": described["type"],
                 "method": rec.get("Method"), "reason": rec.get("DumpReason"),
-                "target_pid": rec.get("TargetPID"), **failed,
+                "target_pid": rec.get("TargetPID"), **self._missing(rec, size), **failed,
             })
         return list(by_pid.values())
+
+    @staticmethod
+    def _missing(rec: dict, size: int) -> dict:
+        """What of the region is not in its dump: `region_size` where only a part was dumped, `absent_pages` where
+        pages were not in memory and are zeros in the file. Most were never touched, but one the program took all
+        rights from looks the same."""
+        out = {}
+        whole, absent = rec.get("RegionSize"), rec.get("AbsentPages")
+        if isinstance(whole, str) and int(whole, 16) > size:
+            out["region_size"] = whole
+        if isinstance(absent, int) and absent > 0:
+            out["absent_pages"] = absent
+        return out
 
 
 # -- network ------------------------------------------------------------------

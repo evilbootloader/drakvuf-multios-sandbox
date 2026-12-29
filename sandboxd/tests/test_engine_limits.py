@@ -72,14 +72,32 @@ def test_what_every_run_has_is_counted_and_not_called_incomplete(tmp_path):
     ("/tmp/bot", [of("memdump", BOT, DumpPID=BOT, DumpAddr=addr, DumpSize="0x5000000", DumpFilename="(not dumped: size above ceiling)")
                   for addr in ("0x1000", "0x1000", "0x9000000")], "memory regions the sample used, among them 0x5000000 bytes at 0x1000",
      "larger than what is dumped", 2),
+    # The beginning of a large one; a whole one, and one of an older engine
+    ("/tmp/bot", [of("memdump", BOT, DumpPID=BOT, DumpAddr=addr, DumpSize="0x3000", DumpFilename="1000_aa", **size)
+                  for addr, size in (("0x1000", {"RegionSize": "0x5000000", "AbsentPages": 0}),
+                                     ("0x9000", {"RegionSize": "0x3000", "AbsentPages": 2}), ("0xc000", {}))],
+     "memory regions the sample used, among them 0x5000000 bytes at 0x1000", "only in part", 1),
     ("/tmp/bot", [{"Plugin": "syscall", "Event": "calls_dropped", "Calls": 16384, "Reason": "too many calls have not returned"}] * 2,
      "calls of the guest's processes (syscall)", "in no record", 32768),
     # An engine newer than this
     ("/tmp/bot", [of("memdump_fail", BOT, Message="the disk is full")] * 3, "what memdump records of the sample", "the disk is full", 3),
-], ids=["libraries", "through-the-loader", "dump-late", "dump-failed", "region", "calls", "unknown"])
+], ids=["libraries", "through-the-loader", "dump-late", "dump-failed", "region", "region-in-part", "calls", "unknown"])
 def test_a_loss_of_the_samples_is_one_entry(tmp_path, image, records, what, why, count):
     [entry] = linux(tmp_path, *records, image=image)["incomplete"]
     assert what in entry["what"] and why in entry["why"] and entry["count"] == count
+
+
+def test_a_region_says_what_its_dump_does_not_have(tmp_path):
+    (tmp_path / "dumps").mkdir()
+    for name in ("1000_aa", "9000_bb", "c000_cc"):
+        (tmp_path / "dumps" / name).write_bytes(b"\x90" * 0x3000)
+    results = linux(tmp_path, *(
+        of("memdump", BOT, DumpPID=BOT, DumpAddr=addr, DumpSize="0x3000", DumpFilename=name, **size)
+        for addr, name, size in (("0x1000", "1000_aa", {"RegionSize": "0x5000000", "AbsentPages": 1}),
+                                 ("0x9000", "9000_bb", {"RegionSize": "0x3000", "AbsentPages": 0}), ("0xc000", "c000_cc", {}))))
+    [process] = results["procmemory"]
+    assert [(r.get("size"), r.get("region_size"), r.get("absent_pages")) for r in process["address_space"]] == [
+        ("0x3000", "0x5000000", 1), ("0x3000", None, None), ("0x3000", None, None)]
 
 
 def extracted(job, name, content=b"\x7fELF the first part"):
