@@ -296,6 +296,14 @@ limit is cut there and its sidecar says `Incomplete`; one over the others is
 left out or not extended. Each is a `fileextractor_fail` record in the trace,
 and the report's `incomplete` counts them (`engine_limits` below).
 
+**On Windows a copy is made at the first `NtWriteFile` and gets each later one's
+data** (`fileextractor/win.cpp`). A file that is written to in another way, through
+a view of a section, `NtWriteFileGather` or `NtCopyFileChunk`, is copied when its
+last handle is closed (`Reason` `CreateSection` for the first of these). What is
+written through a view that outlives that handle is not in the copy: then its
+sidecar says `Incomplete`. A program that ends without closing such a file leaves
+no copy, and a `fileextractor_fail` record that says so.
+
 **A file larger than one artifact may be is not read at all** (2026-12-29,
 `stages.MAX_ARTIFACT_BYTES`, the platform's `max_artifact_bytes`: 4 GiB less 16
 bytes). The sample sets a file's size with one call and pays nothing for it, so
