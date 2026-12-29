@@ -331,6 +331,7 @@ received → admitted → queued → cloning → preparing → executing → col
                                                  completed ← cleaning ┘
 exits
   admitted           → rejected     admission failed; no clone made
+  queued             → rejected     no time, card or capacity left for it; no clone made
   queued             → cancelled    cancelled before a clone existed
   cloning, preparing → cleaning → cancelled
   executing          → collecting → cleaning → cancelled   with what it recorded
@@ -687,6 +688,15 @@ and are recorded because the shape of each answer matters:
   (2026-12-24, `routers/jobs.py::_time_for_run`). Until then only finished jobs
   counted, and one second bought any number of 20-minute runs. An account may
   still overdraw by one job, and by what its jobs take beyond the estimate.
+  **The balance is looked at again before every claim** (2026-12-29,
+  `queries.REFUSE_STALE`): when what the owner's jobs have really used, those
+  under way included, has reached it, the ones still queued end as `rejected`
+  with `no_balance`, and the job page says so. Until then sixty one-second
+  traces were admitted on one hour and all of them ran, however long the first
+  ones took. The overdraft is now what the jobs already running take. The same
+  statement refuses a queued job whose card (`no_gpu`) or whose host large enough
+  (`no_capacity`) is gone; those waited for good, the second at the head of
+  everybody's queue.
 
 **A visitor without an account may look around** (2026-12-28, in the repository
 and not deployed). `/` leads them to the history instead of the sign-in page;

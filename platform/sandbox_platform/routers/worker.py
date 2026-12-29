@@ -415,6 +415,9 @@ def claim(req: ClaimRequest, worker_id: WorkerAuth):
         dal.set_gpu_free(conn, worker_id=worker_id, gpu_free=req.gpu_free)
 
     while True:
+        # On its own, so that these rows are not locked while the store is asked
+        with connection() as conn:
+            dal.refuse_stale(conn)
         # The lease and the check of its sample are ONE transaction (finding 31
         # of 2026-12-24). The lease used to commit first; a store that did not
         # answer then failed the request with the job leased to a host that

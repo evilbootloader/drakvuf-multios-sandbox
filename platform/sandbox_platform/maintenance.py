@@ -98,6 +98,7 @@ class SweepResult(NamedTuple):
     abandoned: list
     refresh_tokens: int
     verification_tokens: int
+    refused: list
 
 
 def sweep() -> SweepResult:
@@ -110,13 +111,16 @@ def sweep() -> SweepResult:
         abandoned = jobs.abandon(
             conn, grace_seconds=settings.upload_ttl + settings.abandon_margin
         )
+        # Every claim does this too. Here for the time in which no host asks:
+        # one that is full does not, and the owner can know already.
+        refused = jobs.refuse_stale(conn)
         # Closed rate-limit windows are unreachable but not self-removing, and
         # a credential-stuffing run mints one row per address it tries. Swept
         # here rather than in a second loop because this one already owns the
         # periodic database work and its failure handling.
         throttle.sweep_expired_windows(conn)
         refresh, verification = _sweep_dead_tokens(conn)
-    return SweepResult(reaped, abandoned, refresh, verification)
+    return SweepResult(reaped, abandoned, refresh, verification, refused)
 
 
 def _sweep_dead_tokens(conn) -> tuple[int, int]:

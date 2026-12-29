@@ -578,9 +578,10 @@ def _time_for_run(conn, owner: str) -> None:
     overdraw, by one job, as 0008 says: something has to be left for it, not
     all it may take.
 
-    This is the ONLY gate. Nothing stops a job already running from taking a
-    balance negative, which is deliberate, because refusing mid-analysis would
-    destroy host time already spent.
+    Asked again of a job that waits, before every claim, by what has really been
+    used by then (`queries.REFUSE_STALE`). Nothing stops a job already running
+    from taking a balance negative, which is deliberate, because refusing
+    mid-analysis would destroy host time already spent.
 
     Takes the tenant's row lock, held to the end of the caller's transaction,
     which must be the one that inserts the job: requests arriving together are

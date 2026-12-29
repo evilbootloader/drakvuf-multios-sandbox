@@ -25,6 +25,7 @@ sample asks.
 |---|---|
 | Submit | "Use the real graphics card", for Windows, when a host has one. The form says whether it is free. API: `use_gpu`, refused for another guest |
 | Admission | no host with a card: rejected, `no_gpu`. A card in use is not a reason to refuse |
+| Card withdrawn | the jobs still queued for it are refused with `no_gpu` at the next claim (`queries.REFUSE_STALE`, 2026-12-29); until then they waited for good |
 | Queue | Dom0 says `gpu_free` with every claim. While it is not, the job is passed over and the ones behind it run (`queries.CLAIM` has why that starves nobody). When it is, the job is the head again |
 | Clone | from `windows_gpu_sandbox`, restored paused; memory types recomputed; the card reset, its firmware compared (§6) and attached; then the first instruction |
 | Before the sample | sandboxd waits until the guest's driver runs the card. 120 s without that fails the job: a report made without the card looks the same as one made with it |

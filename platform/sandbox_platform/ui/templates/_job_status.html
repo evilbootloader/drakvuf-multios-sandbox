@@ -165,6 +165,15 @@
      session to rediscover. #}
   Failed at <span class="mono">{{ job.failure_stage or '?' }}</span> —
   <span class="mono">{{ job.failure_reason }}</span>
+  {# Refused after it had been accepted: its owner saw it wait, and nothing
+     else says why it did not run (queries.REFUSE_STALE). #}
+  {% if job.state.value == 'rejected' and job.failure_stage == 'queued' %}
+  <br>{{ {
+    'no_balance': 'It did not run: the analysis time of its account was used up by earlier jobs while it waited.',
+    'no_gpu': 'It did not run: the analysis host withdrew its graphics card while it waited. Submit it again without one.',
+    'no_capacity': 'It did not run: no analysis host is large enough for it any more.',
+  }.get(job.failure_reason, '') }}
+  {% endif %}
 </p>
 {% endif %}
 

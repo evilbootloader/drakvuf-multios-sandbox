@@ -95,6 +95,59 @@ RETURNING id, target_os, sha256, submitted_filename, required_mib,
 """
 
 # --------------------------------------------------------------------------
+# REFUSE STALE -- what admission found, asked again of the jobs that wait.
+#
+# Before every CLAIM, and in the sweep for when no host asks. A job can wait
+# for hours, and until 2026-12-29 what had changed since was not looked at:
+# sixty one-second traces were admitted on one hour and all of them ran, up to
+# half an hour each; and a job for a display card that was withdrawn waited for
+# good, its time reserved. Each is refused with the reason admission gives.
+#
+# `no_balance`: what the owner has really used -- charged, and by the runs under
+# way so far -- has reached the balance. Not what those runs MAY take, which is
+# admission's question: time they do not use comes back.
+# `no_gpu`: no host has a card for analyses. One in use is a reason to wait.
+# `no_capacity`: hosts run this guest and none is large enough any more. Such a
+# job is the head for good, and nobody's job behind it would run.
+#
+# The condition stands in the locking SELECT, so only the refused rows are
+# locked and CLAIM's own SKIP LOCKED passes over no other. A charge that lands
+# between the two statements lets one job through.
+# --------------------------------------------------------------------------
+REFUSE_STALE = """
+WITH used AS (
+    SELECT owner, sum(extract(epoch FROM now() - started_at)) AS seconds
+      FROM jobs
+     WHERE lease_expires_at IS NOT NULL
+       AND charged_seconds IS NULL
+       AND state IN ('cloning', 'preparing', 'executing', 'collecting', 'cleaning')
+     GROUP BY owner
+), stale AS (
+    SELECT j.id, why.reason
+      FROM jobs j
+      LEFT JOIN tenants t ON t.owner = j.owner
+      LEFT JOIN used u ON u.owner = j.owner
+     CROSS JOIN LATERAL (SELECT CASE
+         WHEN coalesce(t.balance_seconds, 0) - coalesce(u.seconds, 0) <= 0 THEN 'no_balance'
+         WHEN j.use_gpu AND NOT EXISTS (SELECT 1 FROM workers WHERE gpu) THEN 'no_gpu'
+         WHEN EXISTS (SELECT 1 FROM worker_pipelines WHERE os = j.target_os)
+          AND NOT EXISTS (SELECT 1 FROM worker_pipelines JOIN workers w USING (worker_id)
+                           WHERE os = j.target_os AND j.required_mib <= w.total_mib) THEN 'no_capacity'
+         END AS reason) why
+     WHERE j.state = 'queued'
+       AND why.reason IS NOT NULL
+       FOR UPDATE OF j SKIP LOCKED
+)
+UPDATE jobs
+   SET state          = 'rejected',
+       failure_stage  = 'queued',
+       failure_reason = stale.reason
+  FROM stale
+ WHERE jobs.id = stale.id
+RETURNING jobs.id, stale.reason
+"""
+
+# --------------------------------------------------------------------------
 # RESERVATION REPORT -- why CLAIM returned nothing.
 #
 # Zero rows from CLAIM is ambiguous: the queue may be empty, or the head may

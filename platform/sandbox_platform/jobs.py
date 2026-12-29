@@ -6,6 +6,7 @@ The correctness lives in queries.py, where it can be read as SQL.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -17,6 +18,8 @@ from psycopg.types.json import Jsonb
 
 from . import queries
 from .config import settings
+
+log = logging.getLogger(__name__)
 
 
 # --- claim results ---------------------------------------------------------
@@ -157,6 +160,15 @@ def claim(
             return Reserved(blocking_job_id=row["blocking_job_id"],
                             need_mib=row["need_mib"])
         return Idle()
+
+
+def refuse_stale(conn: psycopg.Connection) -> list[tuple[UUID, str]]:
+    """Refuse queued jobs that admission would not take any more, with the
+    reason. See queries.REFUSE_STALE."""
+    refused = conn.execute(queries.REFUSE_STALE).fetchall()
+    for job_id, reason in refused:
+        log.info("job %s was refused while it waited: %s", job_id, reason)
+    return refused
 
 
 CancelOutcome = Literal["cancelled", "cancel_requested", "not_cancellable"]

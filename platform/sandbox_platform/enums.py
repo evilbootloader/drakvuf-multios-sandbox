@@ -148,6 +148,10 @@ class RejectReason(StrEnum):
     # No registered host has a display card for analyses. A card that is there
     # and in use is not this: that job waits in the queue.
     NO_GPU = "no_gpu"
+    # Only of a job that was queued: its owner's earlier jobs took more time
+    # than was reserved for them, and nothing is left (queries.REFUSE_STALE).
+    # At submission the same is a 402.
+    NO_BALANCE = "no_balance"
 
 class Visibility(StrEnum):
     """Who may read a finished analysis besides its owner. Authority: 0007.

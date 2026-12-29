@@ -1173,6 +1173,7 @@ main path
 
 exits
   admitted           → rejected                 admission failed; no clone made
+  queued             → rejected                 what admission found no longer holds; no clone made
   queued             → cancelled                cancelled before a clone existed
   cloning, preparing → cleaning → cancelled     cancelled before the sample ran
   executing          → collecting → cleaning → cancelled   cancelled while it ran; what it did is kept
