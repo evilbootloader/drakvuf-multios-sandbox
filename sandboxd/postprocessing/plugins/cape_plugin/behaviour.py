@@ -1407,8 +1407,11 @@ class ParseProcessLog(list):
             pid = by_name.get("ProcessId")
             pid = int(pid["value"]) if pid is not None and str(pid["value"]).isdigit() else number("ClientID")
             handle = _parse_int(call.get("opened_handle"))
-            if handle and pid is not None and call.get("status") is not False:
-                self._process_handles[handle] = pid
+            if handle and call.get("status") is not False:
+                if pid is not None:
+                    self._process_handles[handle] = pid
+                else:       # nobody could read whose it is: not the one's it was before
+                    self._process_handles.pop(handle, None)
         elif name == "OpenProcess":
             handle, pid = _parse_int(call.get("return")), number("dwProcessId")
             if handle and pid is not None:

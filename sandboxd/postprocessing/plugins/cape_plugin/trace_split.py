@@ -653,9 +653,13 @@ class _WindowsEvidence:
             if handle:
                 self.handles.pop((pid, handle), None)
                 self.by_thread[(pid, handle)] = (rec["UniqueThread"], self.procmon_lines)
-        elif method in ("NtOpenProcess", "NtOpenThread") and isinstance(rec.get("ClientID"), int):
-            self._opened(pid, rec.get("ProcessHandle" if method == "NtOpenProcess" else "ThreadHandle"),
-                         rec["ClientID"])
+        elif method in ("NtOpenProcess", "NtOpenThread"):
+            handle = rec.get("ProcessHandle" if method == "NtOpenProcess" else "ThreadHandle")
+            if isinstance(rec.get("ClientID"), int):
+                self._opened(pid, handle, rec["ClientID"])
+            else:       # null: nobody could read whose it is, and it is not the one's it was before
+                self.handles.pop((pid, _hex(handle)), None)
+                self.by_thread.pop((pid, _hex(handle)), None)
 
     def _opened(self, pid: int, handle, target: int) -> None:
         handle = _hex(handle)

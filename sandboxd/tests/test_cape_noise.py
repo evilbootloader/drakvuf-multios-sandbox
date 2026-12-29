@@ -716,6 +716,20 @@ def test_a_call_on_a_process_handle_says_whose_process_it_is(tmp_path):
     assert [pid_of(c) for c in p["calls"] if c.get("api") == "ReadProcessMemory"] == reads
 
 
+def test_a_handle_to_a_process_the_engine_could_not_name_is_nobodys(tmp_path):
+    def opened(uid, client):
+        call = api(uid, 100, "NtOpenProcess", ProcessHandle="0xd7f947e508", DesiredAccess="0x10", ClientId="0xd7f947e4a0")
+        call["Kernel"] = [{"Plugin": "procmon", "Method": "NtOpenProcess", "ProcessHandle": "0x1c4", "ClientID": client}]
+        return call
+
+    def read(uid):
+        return api(uid, 100, "ReadProcessMemory", ret="0x1", hProcess="0x1c4", lpBaseAddress="0x1000")
+    [p] = processes(tmp_path, *BASE, opened(0x10, 100), read(0x11), opened(0x12, None), read(0x13), opened(0x14, 50), read(0x15))
+    reads = [next((a["value"] for a in c["arguments"] if a["name"] == "ProcessId"), None)
+             for c in p["calls"] if c.get("api") == "ReadProcessMemory"]
+    assert reads == ["100", None, "50"]
+
+
 # --- the community's signatures over DRAKVUF's calls ---------------------------------------
 
 COMMUNITY = ROOT / "sandboxd" / "data" / "cape-community"
