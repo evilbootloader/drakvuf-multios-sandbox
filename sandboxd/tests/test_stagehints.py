@@ -520,6 +520,45 @@ def test_a_second_run_that_fails_leaves_the_first_as_the_result(tmp_path):
     assert stages.states_of(api)[-1] == "completed"
 
 
+def _two_traces(tmp_path, monkeypatch, first: dict, second: dict) -> tuple:
+    """A job of two runs whose DRAKVUF did this: (whose files are its result, what its report is told, its notes)."""
+    r, state = two_run_runner()
+    said, seen = {1: first, 2: second}, []
+
+    def drakvuf(argv):
+        how = said[state["clones"]]
+        return Completed(argv=argv, returncode=how.get("rc", 0), stdout="x" * how.get("bytes", 1000), stderr="",
+                         duration=how.get("seconds", 120.0))
+    r.hook(("drakvuf",), drakvuf)
+
+    def look(runner, job_dir, *args, work_dir, **kw):
+        cut = work_dir / "incomplete.json"
+        seen.append((1 if (job_dir / "first-run-marker").exists() else 2,
+                     [c["what"] for c in (json.loads(cut.read_text()) if cut.is_file() else [])]))
+    monkeypatch.setattr(stages.S, "postprocess_in_child", look)
+    outcome, _ = stages.run(tmp_path, runner=r, lease=Lease(plugins=PLUGINS))
+    assert outcome.state == "completed" and state["clones"] == 2 and outcome.cleanup_status == "clean"
+    return *seen[0], outcome.manifest["notes"]
+
+
+GOES_DOWN = {"rc": 11, "seconds": 5.0}
+
+
+@pytest.mark.parametrize("first,second,result,told", [
+    ({}, {}, 2, []),
+    ({}, GOES_DOWN, 1, []), ({}, {"rc": -11, "seconds": 5.0}, 1, []),
+    (GOES_DOWN, GOES_DOWN, 2, ["the trace"]),                   # what this sample does
+    ({}, {"rc": 7, "seconds": 151.0}, 2, ["the trace"]),        # its time was over
+    ({"bytes": 9000}, {"bytes": 6000}, 2, []),                  # as two runs of one sample differ
+    ({"bytes": 9000}, {"bytes": 4000}, 2, ["what the sample did in the first of the two runs"])])
+def test_a_second_run_that_shows_less_does_not_replace_the_first_unsaid(tmp_path, monkeypatch, first, second, result, told):
+    """A sample can leave itself a mark in the first run, and end or do nothing in the second. The first run's trace, with
+    what it did, was deleted for that one."""
+    kept, cut, notes = _two_traces(tmp_path, monkeypatch, first, second)
+    assert (kept, cut) == (result, told)
+    assert ("the second run was not whole" in notes) is (result == 1)
+
+
 @pytest.mark.parametrize("asked", [False, True])
 @pytest.mark.parametrize("how,why", [("late", "the search ran out of time"), ("failed", "the search failed"),
                                      ("raised", "the search failed"), ("cancelled", None)])

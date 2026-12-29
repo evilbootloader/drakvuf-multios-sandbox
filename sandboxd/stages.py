@@ -168,6 +168,10 @@ class Cancelled(Exception):
     """The operator asked for this to stop. Not a failure."""
 
 
+class FellShort(Exception):
+    """The second of two runs shows less than the first by its own account."""
+
+
 @dataclass
 class Outcome:
     state: str
@@ -538,6 +542,8 @@ class Analysis:
         # What of the run in the job directory was cut or passed over while
         # it ran, for the report's `incomplete` list (`_write_incomplete`)
         self._incomplete: list[dict] = []
+        # Why the last trace broke off or missed the sample's start (`_trace`)
+        self._fell_short: str | None = None
         # A clone was begun: a failed build may have left some of it
         self._built = False
         # The passed-through device while this job holds it
@@ -643,6 +649,9 @@ class Analysis:
                         self._run_once(job, lease, vlan, beat, first=run_number == 1)
                         if run_number == 2:
                             self._check(beat)
+                            if self._fell_short and not first_fell_short:
+                                raise FellShort(self._fell_short)
+                            self._compare_with_first(job, sample)
                     except Exception as exc:  # noqa: BLE001 - see below
                         if run_number == 1:
                             raise
@@ -651,7 +660,11 @@ class Analysis:
                         # and leaves the job what it was without it: the
                         # first run, put back. So does a cancellation: a
                         # whole first run is worth more than part of a second.
+                        # And a trace that broke off or missed the sample's
+                        # start, where the first did not: a sample that left
+                        # itself a mark can do that.
                         why = ("was ended on request" if isinstance(exc, Cancelled)
+                               else f"was not whole ({exc})" if isinstance(exc, FellShort)
                                else f"failed ({type(exc).__name__}: {exc})"[:300])
                         log.warning("job %s: the second run %s; the "
                                     "first run is the result", lease.job_id, why)
@@ -710,6 +723,7 @@ class Analysis:
                         break
                     self._set_first_run_aside(job_dir, sample)
                     first_incomplete, first_note = self._incomplete, self._trace_note
+                    first_fell_short = self._fell_short
                     self._mark_hints(sample, applied=True)
 
                 if unread and self._second_pass_note != unread:
@@ -1291,6 +1305,23 @@ class Analysis:
         for entry in job_dir.iterdir():
             shutil.move(str(entry), str(aside / entry.name))
 
+    def _compare_with_first(self, job: Job, sample: Path) -> None:
+        """Say in the report of a second run that the first one recorded a lot
+        more: it goes with the staging directory, and a sample can find what
+        it left itself in the first run and do nothing in this one.
+
+        By the size of the two traces, which is all there is before either is
+        analysed. Two runs of a sample that does the same differ by a third,
+        and this one has the more hooks; so half is not chance. Less than that
+        is not noticed."""
+        first, second = (disk.size_of(path / TRACE_LOG)
+                         for path in (_work_dir(sample) / self.FIRST_RUN, job.result_dir))
+        if second * 2 < first:
+            self._incomplete.append({
+                "what": "what the sample did in the first of the two runs", "limit": None, "count": None,
+                "why": f"this is the second, and its trace is {second} bytes where the first one's was {first}. "
+                       "The sample may have done things there that it did not do again"})
+
     def _restore_first_run(self, job_dir: Path, sample: Path) -> None:
         """The first run's files back in the job directory, in place of
         whatever a failed second run left there. Never raises."""
@@ -1708,6 +1739,7 @@ class Analysis:
                 cut = _cut_short(result, traced, job.options.timeout)
             if cut:
                 self._incomplete.append({"what": "the trace", "why": cut, "limit": limit, "count": None})
+            self._fell_short = cut if not stopped and traced < job.options.timeout else None
             caveat = guests.launch_caveat(job)
             if caveat and job.kind is not SampleKind.APK:
                 self._incomplete.append({"what": "the sample's first seconds", "why": caveat, "limit": None, "count": None})
@@ -1717,6 +1749,7 @@ class Analysis:
                     "what": "the sample's start", "limit": None, "count": None,
                     "why": "the trace has no record of it. The sample began before the plugins were in place, or it "
                            "did not run"})
+                self._fell_short = "the trace has no record of the sample's start"
             if self._screens is not None:
                 self._screens.mark("trace_end")
             # NOT `check=True`, and the choice is deliberate rather than an
