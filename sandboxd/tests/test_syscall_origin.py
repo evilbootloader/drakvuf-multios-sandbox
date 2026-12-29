@@ -180,6 +180,7 @@ def test_linux_syscalls_the_system_makes_are_not_reported(fields):
 
 @pytest.mark.parametrize("fields, technique", [
     pytest.param(dict(Caller="0x7f0000001010", FromModule=""), "unbacked", id="shellcode"),
+    pytest.param(dict(Caller="0x401234", FromModule="/memfd:x (deleted)"), "unbacked", id="a program run from a memfd"),
     pytest.param(dict(Type="x32", Bitness=64, Caller="0x401236", FromModule="/tmp/sample"),
                  "compat_from_64bit", id="int 0x80 in a 64-bit process"),
     pytest.param(dict(Type="x32", Bitness=64, Caller="0x7f0000001010", FromModule=""),

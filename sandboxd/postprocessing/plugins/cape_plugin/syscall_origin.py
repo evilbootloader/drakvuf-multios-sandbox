@@ -59,8 +59,9 @@ memory no file backs, `[vdso]` for the vDSO -- and, for a 32-bit syscall
 `unbacked`
     the syscall was made from memory no file backs: shellcode, injected
     code, or a packer's unpacked program (UPX unpacks a static program into
-    anonymous memory). Made from a program's own file is not one: static and
-    Go programs make their syscalls themselves.
+    anonymous memory); or from a memfd (`/memfd:NAME (deleted)`; `""` in
+    traces from before DRAKVUF read its name). Made from a program's own
+    file is not one: static and Go programs make their syscalls themselves.
 `compat_from_64bit`
     a 64-bit process made a 32-bit syscall (`int 0x80`): past tools that
     trace only the 64-bit syscall table and seccomp filters written for it.
@@ -202,7 +203,8 @@ def _classify_linux(rec: dict) -> Optional[Origin]:
     if rec.get("Type") == "x32" and rec.get("Bitness") == 64:
         return Origin("compat_from_64bit", caller.address, caller.module or "", caller.address,
                       f"a 64-bit process made a 32-bit syscall, at {caller.describe()}")
-    if caller.address and caller.module == "":
+    # A memfd is a file in name only: what is mapped or run from it was never on a disk
+    if caller.address and caller.module is not None and (not caller.module or caller.module.startswith("/memfd:")):
         return Origin("unbacked", caller.address, "", caller.address,
                       f"the syscall was made at {caller.describe()}")
     return None
