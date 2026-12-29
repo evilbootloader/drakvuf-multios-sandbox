@@ -608,11 +608,11 @@ def session_identity(
 
     if not hasattr(request.state, "session"):
         try:
-            request.state.session = live_claims(sandbox_access)["sub"]
+            request.state.session = live_claims(sandbox_access)
         except credentials.CredentialsError as exc:
             log.debug("ignoring an unusable session cookie: %s", exc)
             request.state.session = None
-    return request.state.session
+    return request.state.session and request.state.session["sub"]
 
 
 def caller_identity(

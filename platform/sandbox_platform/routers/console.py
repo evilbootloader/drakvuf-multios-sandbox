@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -46,6 +47,10 @@ log = logging.getLogger(__name__)
 # refusal here: the request was well-formed and not allowed.
 POLICY = status.WS_1008_POLICY_VIOLATION
 TRY_LATER = status.WS_1013_TRY_AGAIN_LATER
+
+# How long a viewer may go on after the session they opened the console with was
+# ended. One lookup by primary key per open console and interval.
+SESSION_CHECK_SECONDS = 5.0
 
 browser_router = APIRouter(prefix="/api/v1/jobs", tags=["console"])
 worker_router = APIRouter(prefix="/api/v1/worker/jobs", tags=["console"])
@@ -275,6 +280,49 @@ async def _relay(websocket: WebSocket, job_id: UUID, side: console.Side):
             await asyncio.to_thread(_set_console_requested, job_id, False)
 
 
+async def _while_signed_in(websocket: WebSocket, job_id: UUID, viewing) -> None:
+    """`viewing`, until the session that opened it is ended.
+
+    The handshake is the one moment at which a socket says who it is, and a
+    viewing lasts as long as the clone. Without this, whoever had a copied
+    cookie kept the screen, the keyboard and the only seat after the owner had
+    signed out everywhere or set a new password.
+
+    **That the cookie's hour is over does not end it.** Nobody decided that
+    this person must go, no page renews a session, and the clone ends in
+    minutes: cutting would take the guest from under an analyst for having
+    signed in fifty minutes ago.
+
+    A database that does not answer ends nothing either, and is asked again: no
+    session can be ended in it meanwhile.
+    """
+    claims = getattr(websocket.state, "session", None)
+    task = asyncio.create_task(viewing)
+    try:
+        while not (await asyncio.wait({task}, timeout=SESSION_CHECK_SECONDS))[0]:
+            try:
+                # None: an external provider's assertion, which is not ours to end
+                if claims is None or await asyncio.to_thread(
+                        auth.still_signed_in, claims["sub"], claims.get("gen", 0)):
+                    continue
+            except Exception:  # noqa: BLE001
+                log.exception("could not ask whether the viewer of job %s is still signed in", job_id)
+                continue
+            log.info("ending a viewing of job %s: its session was ended", job_id)
+            # First the relay, which gives the seat back and tells Dom0, and
+            # only then the socket: the other direction still writes to it
+            task.cancel()
+            await asyncio.wait({task})
+            with suppress(RuntimeError):    # it went by itself in the meantime
+                await websocket.close(POLICY, "the session was ended")
+            return
+        await task      # raises what it raised
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+
+
 @browser_router.websocket("/{job_id}/console")
 async def browser_console(websocket: WebSocket, job_id: UUID):
     """The operator's end. Either credential, same precedence as everywhere.
@@ -374,7 +422,7 @@ async def browser_console(websocket: WebSocket, job_id: UUID):
     # the browser waits.
     await asyncio.to_thread(_set_console_requested, job_id, True)
     await websocket.accept()
-    await _relay(websocket, job_id, console.Side.BROWSER)
+    await _while_signed_in(websocket, job_id, _relay(websocket, job_id, console.Side.BROWSER))
 
 
 @worker_router.websocket("/{job_id}/console")

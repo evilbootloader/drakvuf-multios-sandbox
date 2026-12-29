@@ -131,7 +131,7 @@ function start(panel) {
         // `clean` distinguishes "the trace ended" from "something broke", and
         // they read very differently to an operator watching a sample.
         say(e.detail.clean
-            ? "Session ended — the analysis finished or was stopped."
+            ? "Session ended — the analysis finished or was stopped, or you were signed out."
             : "Session lost. The job is unaffected and continues to run.");
     });
 

@@ -210,6 +210,15 @@ has a session of its own and begins closed.
   immediately before `_destroy` on every path — right after the trace on
   success, in `run`'s `finally` otherwise — so there is no orphaned relay to
   reap and never a socket pointed at a domain being destroyed.
+- **Ends within five seconds of the viewer's session being ended** — by
+  signing out anywhere, a new password, or turning the second factor on
+  (`_while_signed_in` in `routers/console.py`, 2026-12-29). The socket says who
+  it is once, at the handshake; until then whoever had opened a console with a
+  copied cookie kept the screen, the input and the only seat until the clone was
+  gone. The relay stays, so the owner can open the console again. The hour of
+  the access cookie running out does **not** end a viewing: no page renews a
+  session, and it would cut off an analyst for having signed in fifty minutes
+  ago. What a viewer can gain by that is the rest of one clone.
 - **A dropped browser connection does not touch the job**, which completes
   normally. The console is an observer of the analysis, never a participant in
   its lifecycle.
