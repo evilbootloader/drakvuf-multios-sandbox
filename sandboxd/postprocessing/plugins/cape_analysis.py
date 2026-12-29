@@ -54,9 +54,6 @@ log = logging.getLogger(__name__)
 # dynamic pass all the same. It is `target.file.type` only for a job whose
 # sample file the daemon did not pass: the sample's own type otherwise
 # (FileInfo.describe: libmagic's, else filetype.sniff's).
-#: What DRAKVUF's fileextractor leaves out (guests.argv_trace)
-EXCLUSIONS = Path(__file__).resolve().parents[2] / "data" / "fileextractor-exclusions.txt"
-
 TARGET_FILE_TYPE = {
     TargetOs.WINDOWS: "PE32+ executable (GUI) x86-64, for MS Windows",
     TargetOs.UBUNTU: "ELF 64-bit LSB executable, x86-64, version 1 (SYSV), for GNU/Linux",
@@ -149,19 +146,6 @@ def _cut_during_the_run(results: dict, work_dir: Optional[Path]) -> None:
         return
     for entry in said:
         incomplete.note(results, **entry)
-
-
-def _not_extracted(results: dict) -> None:
-    """DRAKVUF copies no file whose path is in fileextractor-exclusions.txt: the
-    guest's browser updates itself there. A sample with administrator's rights
-    can write there too, and then its file is missing."""
-    rules = [re.compile(line, re.IGNORECASE) for line in EXCLUSIONS.read_text().splitlines() if line]
-    files = [f for f in results.get("behavior", {}).get("summary", {}).get("write_files", [])
-             if any(rule.fullmatch(re.sub(r"^[A-Za-z]:", "", f)) for rule in rules)]
-    if files:
-        incomplete.note(results, f"files the sample wrote, among them {files[0]}",
-                        "not copied out of the guest: files of this directory never are, the browser updates itself there",
-                        count=len(files))
 
 
 def _not_in_its_archive(results: dict, context: PostprocessContext) -> None:
@@ -582,6 +566,8 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             taken_over=split.taken_over,
             shared_pids=split.shared_pids,
             launcher=split.launcher,
+            own_processes={p.pid: (p.image or p.procname or "", p.ts_to is None)
+                           for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))},
             file_names=FileNames(split.volumes),
             yara_rules=str(context.config.yara.rules_directory),
             cape_yara_rules=str(cape_yara_rules(cfg)),
@@ -597,8 +583,6 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         RunProcessing(context=context, results=results, options=options, logs_path=logs,
                       aux_path=split.aux_dir).run()
         scans.note_on(results)
-        if windows:
-            _not_extracted(results)
 
         # Inside the `with`: evented signatures iterate the same lazy calls.
         if cfg.signatures:

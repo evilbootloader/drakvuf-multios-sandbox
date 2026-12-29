@@ -1,0 +1,145 @@
+"""What DRAKVUF says it could not do is in the report, once for each kind, and only where it is about the sample."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from sandboxd.guests import TargetOs
+from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection, PostprocessContext, PostprocessingConfig
+from sandboxd.tests.test_cape_noise import created, launched
+from sandboxd.tests.test_cape_signatures_linux import Trace
+from sandboxd.tests.test_cape_split import cape_analysis, rec, write_trace
+
+BOT = 102
+ANOTHER = 900       # a process of the guest's
+
+
+def not_tracked(pid, reason):
+    """As libmon prints it: no time, no EventUID, no program"""
+    return {"Plugin": "libmon", "Event": "not_tracked", "PID": pid, "Reason": reason}
+
+
+def of(plugin, pid, at=2000.0, **fields):
+    return {"Plugin": plugin, "TimeStamp": f"{at:.6f}", "PID": pid, "PPID": 1, "TID": pid, "ProcessName": "bot", "UserId": 0,
+            "EventUID": hex(int(at * 100)), "Method": "do_syscall_64", **fields}
+
+
+def report(job, os_, records) -> dict:
+    write_trace(job, *records)
+    cape_analysis.run_cape(PostprocessContext(job, PostprocessingConfig(), os_), CapeConfigSection(capa=False, signatures=False))
+    return json.loads((job / "cape_results.json").read_bytes())
+
+
+def linux(job, *records, image="/tmp/bot") -> dict:
+    trace = Trace()
+    trace.clone(trace.pid, BOT)
+    trace.exec(BOT, image, image)
+    return report(job, TargetOs.UBUNTU, [*trace.records, *records])
+
+
+def windows(job, *records) -> dict:
+    return report(job, TargetOs.WINDOWS, launched(*records))
+
+
+def test_what_every_run_has_is_counted_and_not_called_incomplete(tmp_path):
+    results = linux(
+        tmp_path, *(not_tracked(pid, "already-running process could not be read at startup; not monitored") for pid in range(300, 305)),
+        not_tracked(BOT, "no AT_BASE: statically linked, or saved_auxv missing from the kernel profile"),
+        not_tracked(BOT, "cached ld.so layout disagreed with r_debug.r_brk; re-learning"),
+        of("fileextractor_fail", BOT, FileName="/dev/null", Message="ZwQueryVolumeInformationFile stop processing device type 21"),
+        of("procdump_fail", ANOTHER, Message="Timeout"),
+        of("memdump", ANOTHER, DumpPID=ANOTHER, DumpAddr="0x1000", DumpSize="0x5000000",
+           DumpFilename="(not dumped: size above ceiling)"))
+    assert "incomplete" not in results
+    counted = {(e["plugin"], e["says"][:12]): (e["records"], e["of_sample"]) for e in results["engine_limits"]}
+    assert counted == {("libmon", "already-runn"): (5, 0), ("libmon", "no AT_BASE: "): (1, 1), ("libmon", "cached ld.so"): (1, 1),
+                       ("fileextractor_fail", "ZwQueryVolum"): (1, 1), ("procdump_fail", "Timeout"): (1, 0),
+                       ("memdump", "(not dumped:"): (1, 0)}
+
+
+@pytest.mark.parametrize("image,records,what,why,count", [
+    ("/tmp/bot", [not_tracked(BOT, "its list of libraries is too large to follow; what it loads is not monitored"),
+                  not_tracked(BOT, "too many hooks: libraries it loads from now on are not hooked")],
+     "library calls of processes of the sample, among them bot (PID 102)", "list of libraries is too large", 1),
+    ("/usr/lib64/ld-linux-x86-64.so.2", [not_tracked(BOT, "no AT_BASE: statically linked, or saved_auxv missing")],
+     "library calls", "no AT_BASE", 1),
+    ("/tmp/bot", [of("procdump_fail", BOT, Message="Timeout")], "memory of processes of the sample, among them s.elf (PID 100)",
+     "the time for the dumps was up", 2),
+    ("/tmp/bot", [of("procdump_fail", BOT, Message="Failed to read process memory", at=1999), of("procdump_fail", 100, Message="Timeout")],
+     "memory of processes", "could not be read; the time", 2),
+    # Said twice of one region; another
+    ("/tmp/bot", [of("memdump", BOT, DumpPID=BOT, DumpAddr=addr, DumpSize="0x5000000", DumpFilename="(not dumped: size above ceiling)")
+                  for addr in ("0x1000", "0x1000", "0x9000000")], "memory regions the sample used, among them 0x5000000 bytes at 0x1000",
+     "larger than what is dumped", 2),
+    ("/tmp/bot", [{"Plugin": "syscall", "Event": "calls_dropped", "Calls": 16384, "Reason": "too many calls have not returned"}] * 2,
+     "calls of the guest's processes (syscall)", "in no record", 32768),
+    # An engine newer than this
+    ("/tmp/bot", [of("memdump_fail", BOT, Message="the disk is full")] * 3, "what memdump records of the sample", "the disk is full", 3),
+], ids=["libraries", "through-the-loader", "dump-late", "dump-failed", "region", "calls", "unknown"])
+def test_a_loss_of_the_samples_is_one_entry(tmp_path, image, records, what, why, count):
+    [entry] = linux(tmp_path, *records, image=image)["incomplete"]
+    assert what in entry["what"] and why in entry["why"] and entry["count"] == count
+
+
+def extracted(job, name, content=b"\x7fELF the first part"):
+    (job / "extracted").mkdir(exist_ok=True)
+    (job / "extracted" / name).write_bytes(content)
+    return f"/srv/results/job/extracted/{name}"
+
+
+def test_a_file_past_the_limit_of_one_is_no_whole_file(tmp_path):
+    dump = extracted(tmp_path, "00000000__tmp_payload")
+    results = linux(tmp_path, of("fileextractor", BOT, Reason="WriteFile", FileName="/tmp/payload", Size=20, DumpFile=dump),
+                    of("fileextractor", BOT, Reason="WriteFile past the per-file cap; this file is no longer extracted",
+                       FileName="/tmp/payload", Size=134217729, DumpFile=dump, at=2001),
+                    # none of it was copied
+                    of("fileextractor", BOT, Reason="WriteFile past the per-file cap; this file is no longer extracted",
+                       FileName="/tmp/large", Size=134217729, DumpFile="/srv/results/job/extracted/00000001__tmp_large", at=2002))
+    [entry] = results["incomplete"]
+    assert "/tmp/payload" in entry["what"] and "only in part" in entry["why"] and entry["count"] == 2
+    [dropped] = results["dropped"]
+    assert "incomplete copy" in dropped["reason"]
+
+
+def test_the_limit_of_the_trace_is_said_whoever_came_to_it(tmp_path):
+    results = linux(tmp_path, of("fileextractor", ANOTHER, Reason="per-trace extraction cap reached; nothing more is extracted",
+                                 FileName="/var/log/syslog", Size=4294967297, DumpFile="/srv/results/job/extracted/00000001__x"))
+    [entry] = results["incomplete"]
+    assert "late in the trace" in entry["what"]
+
+
+def failed(uid, name, pid=130, message="ZwMapViewOfSection failed with status 0xc0000017"):
+    return rec("fileextractor_fail", uid, pid, FileName=name, Message=message)
+
+
+def test_a_file_that_could_not_be_copied_is_said_to_be_missing(tmp_path):
+    copied = rec("fileextractor", 0x60, 130, FileName="\\Users\\u\\later.exe", Size=9, SeqNum=1, Reason="WriteFile")
+    results = windows(tmp_path, failed(0x40, "\\Users\\u\\later.exe"), failed(0x41, "\\Users\\u\\payload.exe"),
+                      failed(0x42, "\\Users\\u\\payload.exe"), failed(0x43, "\\Windows\\log.etl", pid=ANOTHER), copied,
+                      failed(0x70, "\\Users\\u\\full.exe", message="Per-trace extraction cap reached; the file is not extracted"))
+    late, missing = sorted(results["incomplete"], key=lambda e: "payload" in e["what"])
+    assert "payload.exe" in missing["what"] and "a step of the copy failed" in missing["why"] and missing["count"] == 1
+    assert "full.exe" in late["what"] and "limit together" in late["why"] and late["count"] == 1
+
+
+def test_a_process_whose_dump_was_not_finished_or_not_begun(tmp_path):
+    (tmp_path / "procdumps").mkdir()
+    for n, status in enumerate(("Success", "Empty")):
+        (tmp_path / "procdumps" / f"procdump.{n}").write_bytes(b"x" * (10 if n == 0 else 0))
+        (tmp_path / "procdumps" / f"procdump.{n}.metadata").write_text(json.dumps(
+            {"DataFileName": f"procdump.{n}", "PID": 130 + n, "ProcessName": "s", "TargetPID": 130 + n, "TargetName": "s.exe",
+             "Compression": "none", "DumpSize": "0xa", "Status": status}))
+    done = rec("procdump", 0x90, 130, TargetPID=130, TargetName="s.exe", DumpReason="FinishAnalysis", DumpSize=10, Status="Success")
+    child = [created(0x20 + n, 130, pid, "C:\\Users\\u\\c.exe", "c.exe") for n, pid in enumerate((131, 132))]
+    [entry] = windows(tmp_path, *child, done)["incomplete"]
+    assert entry["count"] == 2 and "PID 131" in entry["what"]
+    assert "before it was finished" in entry["why"] and "before its turn" in entry["why"]
+
+
+def test_flooding_the_records_does_not_flood_the_report(tmp_path):
+    records = [failed(0x100 + n, f"\\Users\\u\\{n}.exe", message=f"ZwCreateSection failed with status {n:#x}{'abcdefgh'[n % 8]}{n % 97}")
+               for n in range(12_000)]
+    results = windows(tmp_path, *records)
+    [entry] = results["incomplete"]
+    assert entry["count"] == 10_000 and len(json.dumps(results["engine_limits"])) < 20_000

@@ -1,0 +1,239 @@
+"""What DRAKVUF says it could not do, or stopped doing: a few counted entries of `incomplete`.
+
+The engine has a record for each file it could not copy, each process it could
+not dump, each call it lost. They were in the trace and nothing read them, so
+a payload that was not copied looked like one that was never written. Three
+kinds of records say it:
+
+- `<plugin>_fail` and `<plugin>_skip`, with a `Message`, and any plugin's
+  record whose `Event` is `not_tracked` or `calls_dropped`, with a `Reason`
+  (trace_split sets them aside in `aux/engine_limits.log`);
+- fileextractor's own record on Linux, whose `Reason` then names a cap;
+- memdump's, whose `DumpFilename` is then `(not dumped: ...)`.
+
+**One entry for each kind of loss, not for each record**, and only for what is
+the sample's: libmon gives up on some of the guest's own processes in every
+run, and a write to a pipe or the console is "failed" with its device type.
+What is left out of `incomplete` for being ordinary is still counted, in the
+key `engine_limits`.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from typing import Dict, Tuple
+
+from ....guests import TargetOs
+from .incomplete import note
+from .modules import CAPPED, Dropped, _Module, aux_records
+from .trace_split import LIMITS_LOG
+
+# Files, regions told apart; past it they are counted no further
+MAX_NAMES = 10_000
+# Kinds of messages kept apart in `engine_limits`: a message can hold a number
+# the guest chose
+MAX_KINDS = 50
+# Failures of plugins this does not know that are said; `engine_limits` has all
+MAX_OTHERS = 3
+MAX_NAME_CHARS = 160
+
+COPY = "the copy is"
+WHY = {
+    "cut": "only in part among the dropped files: larger than what is copied of one file, or written to while they were "
+           "copied. Their hashes and YARA hits are the copy's",
+    "full": "not copied out of the guest, or only in part: the copies of one trace have a limit together, and it was reached",
+    "failed": "not copied out of the guest as they were left: a step of the copy failed, or the trace ended first",
+    "excluded": "not copied out of the guest: files of this directory never are, the browser updates itself there",
+}
+# (plugin, what its message has, the kind of WHY or None where it is no loss), the first that fits
+FILES = (
+    # A pipe, a console, NUL: nothing that could be copied
+    ("fileextractor_fail", "stop processing device type", None),
+    ("fileextractor_fail", COPY, "cut"),
+    ("fileextractor_fail", "Per-trace extraction cap", "full"),
+    ("fileextractor_fail", "", "failed"),
+    ("fileextractor_skip", "", "excluded"),
+)
+# libmon starts over, and says so
+RELEARNS = "re-learning"
+# No interpreter, so no library that could be watched: most of what is written
+# for Linux devices is like that, and its system calls are all there. It is
+# said of a program that was started as an argument of the loader, which the
+# kernel gives no interpreter either.
+STATIC = "no AT_BASE"
+LOADER = re.compile(r"(?:^|/)ld(?:-[^/]*)?\.so[^/]*$")
+NOT_DUMPED = "(not dumped"
+
+
+class _Names:
+    """Different ones: hash -> (the last time, the name)."""
+
+    def __init__(self) -> None:
+        self.seen: Dict[int, Tuple[float, str]] = {}
+
+    def add(self, name: str, ts: float = 0.0) -> None:
+        key = hash(name)
+        if key in self.seen or len(self.seen) < MAX_NAMES:
+            self.seen[key] = ts, _short(name) or "one whose name could not be read"
+
+    def __bool__(self) -> bool:
+        return bool(self.seen)
+
+    @property
+    def first(self) -> str:
+        return next(iter(self.seen.values()))[1]
+
+
+def _short(name: str) -> str:
+    return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "…"
+
+
+class EngineLimits(_Module):
+    """`engine_limits`: [{plugin, says, records, of_sample}], every such record
+    by what it says, numbers left out; and what of it is a loss, in `incomplete`."""
+
+    key = "engine_limits"
+    order = 4       # after Dropped and ProcDump, whose results it reads
+
+    def run(self):
+        self.counts: Dict[Tuple[str, str], list] = {}
+        self.own = self.options.own_processes       # without sandboxd's own launch
+        files = {kind: _Names() for kind in WHY}
+        calls, other = Counter(), Counter()
+        unwatched: Dict[int, str] = {}      # PID -> why
+        undumped: Dict[int, str] = {}
+        for rec in aux_records(self.aux_path, LIMITS_LOG):
+            plugin, says = str(rec.get("Plugin")), str(rec.get("Message") or rec.get("Reason") or rec.get("Event") or "")
+            pid = rec.get("PID")
+            if rec.get("Event") == "calls_dropped":
+                # It names no process: the calls' own are not looked up any more
+                lost = rec.get("Calls")
+                calls[plugin] += lost if isinstance(lost, int) else 1
+                self._count(plugin, says, True)
+                continue
+            own = pid is None or self._sample_only(pid, rec.get("TimeStamp"), rec.get("ProcessName"))
+            self._count(plugin, says, own)
+            if not own:
+                continue
+            if plugin.startswith("fileextractor_"):
+                kind = next((kind for name, part, kind in FILES if name == plugin and part in says), None)
+                if kind:
+                    files[kind].add(self._guest_path(rec), self._when(rec))
+            elif rec.get("Event") == "not_tracked":
+                if pid in self.own and RELEARNS not in says and (STATIC not in says or LOADER.search(self.own[pid][0])):
+                    unwatched.setdefault(pid, says)
+            elif plugin == "procdump_fail":
+                if pid in self.own:
+                    undumped.setdefault(pid, "the time for the dumps was up" if says == "Timeout" else
+                                        "its memory could not be read")
+            elif plugin.endswith("_fail") and ((plugin, says) in other or len(other) < MAX_OTHERS):
+                other[plugin, says] += 1
+        self._files(files)
+        self._note_processes("the memory", self._dumps(undumped),
+                             "no dump of it, or an empty one, and nothing of it was scanned with YARA")
+        self._regions()
+        self._note_processes("the library calls", unwatched, "not watched, or not all of them; the system calls are there")
+        if calls:
+            note(self.results, f"calls of the guest's processes ({', '.join(sorted(calls))})",
+                 "more calls had not returned than DRAKVUF keeps: the oldest are in no record, and it is not known "
+                 "which processes made them", count=sum(calls.values()))
+        for (plugin, says), n in other.items():
+            note(self.results, f"what {plugin[:-len('_fail')]} records of the sample", f"DRAKVUF says: {_short(says)}", count=n)
+        return [{"plugin": plugin, "says": says, "records": n, "of_sample": own}
+                for (plugin, says), (n, own) in sorted(self.counts.items(), key=lambda kv: -kv[1][0])]
+
+    # -- the records ----------------------------------------------------------
+
+    def _count(self, plugin: str, says: str, own: bool) -> None:
+        key = plugin, re.sub(r"0x[0-9A-Fa-f]+|\d+", "N", says)[:200]
+        if key not in self.counts and len(self.counts) >= MAX_KINDS:
+            key = plugin, "others"
+        entry = self.counts.setdefault(key, [0, 0])
+        entry[0] += 1
+        entry[1] += own
+
+    def _guest_path(self, rec: dict) -> str:
+        path = str(rec.get("FileName") or "")
+        names = getattr(self.options, "file_names", None)
+        if self.platform != TargetOs.WINDOWS or names is None:
+            return path
+        return names.by_drive(path) or names.expand(path)
+
+    @staticmethod
+    def _when(rec: dict) -> float:
+        try:
+            return float(rec.get("TimeStamp") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    # -- what is said ---------------------------------------------------------
+
+    def _files(self, files: Dict[str, _Names]) -> None:
+        full = False
+        for rec in aux_records(self.aux_path, "fileextractor"):
+            says = str(rec.get("Reason") or "")
+            if CAPPED.search(says):
+                own = self._sample_only(rec.get("PID"), rec.get("TimeStamp"))
+                self._count("fileextractor", says, own)
+                # Said once, by whichever process came to it; nobody's files are copied after it
+                full = full or "per-trace" in says
+                if own:
+                    files["cut"].add(self._guest_path(rec))
+            elif files["failed"]:
+                # A copy is of the whole file: a later one has what an earlier one failed to get
+                name = hash(self._guest_path(rec))
+                if name in files["failed"].seen and files["failed"].seen[name][0] <= self._when(rec):
+                    del files["failed"].seen[name]
+        for entry in self.results.get("dropped") or ():
+            if entry.get("reason") == Dropped.INCOMPLETE:
+                for path in entry["guest_paths"][:1]:
+                    files["cut"].add(path)
+        for name in files["cut"].seen:
+            files["failed"].seen.pop(name, None)
+        for kind, names in files.items():
+            if names:
+                note(self.results, f"files the sample wrote, among them {names.first}", WHY[kind], count=len(names.seen))
+        if full:
+            note(self.results, "files written in the guest late in the trace",
+                 "not copied out of it: the copies of one trace have a limit together, and it was reached")
+
+    def _dumps(self, undumped: Dict[int, str]) -> Dict[int, str]:
+        """PID -> why there is no dump, of the sample's processes without a whole one."""
+        dumped = set()
+        for entry in self.results.get("procdump") or ():
+            if entry.get("status") in (None, "Success"):
+                dumped.add(entry["pid"])
+            elif entry["pid"] in self.own:
+                undumped.setdefault(entry["pid"], "the trace ended before it was finished")
+        at_the_end = any(rec.get("DumpReason") == "FinishAnalysis" for rec in aux_records(self.aux_path, "procdump"))
+        if at_the_end or undumped:
+            # The processes still there are dumped at the end: known to have
+            # begun in this trace, so one without a word is one it did not come to
+            for pid, (_, running) in self.own.items():
+                if running:
+                    undumped.setdefault(pid, "the trace ended before its turn came")
+        return {pid: why for pid, why in undumped.items() if pid not in dumped}
+
+    def _regions(self) -> None:
+        regions = _Names()
+        for rec in aux_records(self.aux_path, "memdump"):
+            name = rec.get("DumpFilename")
+            if not isinstance(name, str) or not name.startswith(NOT_DUMPED):
+                continue
+            own = rec.get("DumpPID") != 4 and self._sample_only(rec.get("PID"), rec.get("TimeStamp"))
+            self._count("memdump", name, own)
+            if own:
+                regions.add(f"{rec.get('DumpSize')} bytes at {rec.get('DumpAddr')} of PID {rec.get('DumpPID', rec.get('PID'))}")
+        if regions:
+            note(self.results, f"memory regions the sample used, among them {regions.first}",
+                 "not dumped, and not scanned with YARA: larger than what is dumped of one region, or past what is dumped "
+                 "of one trace. A dump of the whole process has them, where there is one", count=len(regions.seen))
+
+    def _note_processes(self, what: str, pids: Dict[int, str], why: str) -> None:
+        if not pids:
+            return
+        first = min(pids)
+        reasons = list(dict.fromkeys(pids.values()))[:3]
+        note(self.results, f"{what} of processes of the sample, among them "
+             f"{_short(self._process_name(self.own[first][0]) or '?')} (PID {first})",
+             f"{why}: {'; '.join(reasons)}", count=len(pids))

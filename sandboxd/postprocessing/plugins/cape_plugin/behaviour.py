@@ -7,7 +7,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Set
+from typing import Dict, Optional, Set, Tuple
 
 import orjson
 
@@ -61,6 +61,10 @@ class CapeOptions:
     # Seqids of the processes of sandboxd's own launch of the sample
     # (SplitResult.launcher): left out of the behaviour by mark_launcher.
     launcher: Optional[Set[int]] = None
+    # The others of the sample: PID -> (program, whether no record has its
+    # end). Those that no record is of but their creation are among them
+    # (EngineLimits), and are not in `behavior.processes`.
+    own_processes: Dict[int, Tuple[str, bool]] = field(default_factory=dict)
     yara_rules: Optional[str] = None
     # CAPE's family rules (the community checkout's data/yara/CAPE): `cape_yara`
     cape_yara_rules: Optional[str] = None

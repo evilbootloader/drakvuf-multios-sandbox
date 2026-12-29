@@ -45,7 +45,7 @@ from typing import Iterable, Iterator, Optional
 import orjson
 
 from ...procdumps import dumped
-from .modules import aux_records
+from .modules import CAPPED, aux_records
 
 log = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ def _aux_row(plugin: str, rec: dict, owner: _Owner) -> Optional[tuple]:
     elif plugin == "fileextractor":
         name, category = "extracted", "filesystem"
         text = _join(rec.get("FileName"), f"{rec.get('Size')} bytes" if rec.get("Size") is not None else "",
-                     rec.get("Method"))
+                     rec.get("Method"), rec["Reason"] if CAPPED.search(str(rec.get("Reason"))) else "")
     elif plugin == "memdump":
         if owner(pid, ts) is None:
             pid = rec.get("DumpPID")

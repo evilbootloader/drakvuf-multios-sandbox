@@ -31,6 +31,7 @@ import ipaddress
 import json
 import logging
 import posixpath
+import re
 import tempfile
 import time
 import zlib
@@ -53,6 +54,10 @@ from .pcap import MAX_ENTRIES, MORE, Bounded, read_pcap, zone
 from . import bits_jobs, service_transfers
 
 log = logging.getLogger(__name__)
+
+# The `Reason` of fileextractor's record on Linux where it stopped copying: at
+# the limit of one file, or of the trace (fileextractor/linux.cpp)
+CAPPED = re.compile(r"per-file cap|per-trace extraction cap")
 
 try:
     import magic
@@ -297,8 +302,8 @@ class Dropped(_Module):
     order = 2
     # The sidecar's `Incomplete`: what the sample wrote while the file was
     # copied out was more than DRAKVUF holds back, or the file is larger than
-    # DRAKVUF copies of one (fileextractor/private.h). Which it was is in the
-    # trace, a `fileextractor_fail` record.
+    # DRAKVUF copies of one (fileextractor/private.h). On Linux a later record
+    # of the same copy says so (CAPPED). EngineLimits puts both in `incomplete`.
     INCOMPLETE = "incomplete copy: the file was larger than what is copied, or written to while it was copied"
     # Bytes read of all the files here, as large as they SAY they are. DRAKVUF
     # copies at most this much of a trace; a file whose end the sample set far
@@ -322,6 +327,8 @@ class Dropped(_Module):
                            "reason": self.INCOMPLETE if meta.get("Incomplete") else ""}
             return
         seen = set()
+        cut = {posixpath.basename(str(rec.get("DumpFile"))) for rec in aux_records(self.aux_path, "fileextractor")
+               if CAPPED.search(str(rec.get("Reason")))}
         for rec in aux_records(self.aux_path, "fileextractor"):
             dump = rec.get("DumpFile")
             if not isinstance(dump, str):
@@ -331,7 +338,8 @@ class Dropped(_Module):
                 continue
             seen.add(data)
             yield {"file": data, "guest_path": rec.get("FileName") or "", "pid": rec.get("PID"),
-                   "process_path": rec.get("ProcessName") or "", "reason": rec.get("Reason") or "",
+                   "process_path": rec.get("ProcessName") or "",
+                   "reason": self.INCOMPLETE if data.name in cut else rec.get("Reason") or "",
                    "ts": rec.get("TimeStamp")}
 
     def run(self):
@@ -350,9 +358,6 @@ class Dropped(_Module):
                 continue
             left -= size
             entry = info.describe(src["file"])
-            if src["reason"] == self.INCOMPLETE:
-                note(self.results, f"the dropped file {src['guest_path']}",
-                     "writes made while it was copied are missing: its hashes and YARA hits are the copy's")
             known = by_hash.get(entry["sha256"])
             if known is None:
                 guest = src["guest_path"]

@@ -182,13 +182,15 @@ def test_an_incomplete_copy_of_a_dropped_file_is_no_whole_file(tmp_path):
 # --- 35: what the extraction leaves out on purpose ------------------------------------------------
 
 def test_a_file_the_extraction_leaves_out_on_purpose_is_said_to_be_missing(tmp_path):
-    def wrote(uid, name):
-        return rec("filetracer", uid, 100, method="NtWriteFile", FileName=name, FileHandle=hex(uid))
-    edge = "\\??\\C:\\Program Files (x86)\\Microsoft\\EdgeCore\\"
-    [entry] = report_of(tmp_path / "in", *BASE, wrote(0x10, edge + "payload.exe"), wrote(0x11, edge.lower() + "b.dll"),
-                        wrote(0x12, "\\??\\C:\\Users\\u\\c.exe"))["incomplete"]
-    assert "payload.exe" in entry["what"] and entry["count"] == 2
-    assert "incomplete" not in report_of(tmp_path / "out", *BASE, wrote(0x12, "\\??\\C:\\Users\\u\\EdgeCore\\c.exe"))
+    """The engine says which, on a volume that has no drive letter too: its names are without the volume."""
+    def skipped(uid, name, pid=100):
+        return rec("fileextractor_skip", uid, pid, method="NtWriteFile", FileName=name, Message="Excluded by filter")
+    edge = "\\Program Files (x86)\\Microsoft\\EdgeCore\\"
+    [entry] = report_of(tmp_path / "in", *BASE, skipped(0x10, edge + "payload.exe"), skipped(0x11, edge.lower() + "b.dll"),
+                        skipped(0x12, edge + "payload.exe"))["incomplete"]
+    assert "payload.exe" in entry["what"] and "never are" in entry["why"] and entry["count"] == 2
+    # and the browser's own update is not the sample's
+    assert "incomplete" not in report_of(tmp_path / "out", *BASE, skipped(0x12, edge + "c.exe", pid=900))
 
 
 # --- 53: no process is its own child ---------------------------------------------------------------

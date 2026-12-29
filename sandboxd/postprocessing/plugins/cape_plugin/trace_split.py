@@ -84,6 +84,11 @@ AUX_PLUGINS = frozenset(("fileextractor", "memdump", "tlsmon", "procdump2", "pro
 # And apimon's records of the functions a program gives BITS its jobs through,
 # every process's (bits_jobs.py): `<out>/../aux/bits_jobs.log`
 _BITS_RECORD = b'"' + bits_jobs.FUNCTIONS[0].encode()
+# And what the engine says it could not do (engine_limits.py): the records of
+# `<plugin>_fail` and `<plugin>_skip`, and those that begin with an `Event`,
+# which are of no call: `<out>/../aux/engine_limits.log`
+LIMITS_LOG = "engine_limits"
+_LIMIT_EVENTS = re.compile(rb'\s*,\s*"Event":\s*"(?:not_tracked|calls_dropped)"')
 
 # 2026-11-03, job 88b44209: the worst EventUID out of place in a per-plugin
 # log was 110; `falco/events.py::TraceConfig.reorder_window` has the numbers.
@@ -2300,7 +2305,8 @@ def _records_of(trace, stats, aux_dir, aux, last_uid, last_rank, skip_pids=None)
             plugin = m.group(1).decode("ascii")
             stats.plugins[plugin] += 1
             log_name = plugin if plugin in AUX_PLUGINS else (
-                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else None)
+                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else
+                LIMITS_LOG if plugin.endswith(("_fail", "_skip")) or _LIMIT_EVENTS.match(line, m.end()) else None)
             if aux_dir is not None and log_name:
                 handle = aux.get(log_name)
                 if handle is None:
