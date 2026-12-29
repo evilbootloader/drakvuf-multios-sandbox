@@ -18,6 +18,8 @@ DRAKVUF_STRING_ARG = re.compile(r'\A(?:0x[0-9a-fA-F]+:)?"(.*)"\Z', re.S)
 # DRAKVUF's own escaping, from `printers/utils.cpp::escape_str` and pinned by
 # its tests in `printers/check.cpp`: backslash, tab, CR, LF and double quote
 # get a backslash, anything below 0x20 becomes `\xHH`, UTF-8 passes through.
+# So does a byte that is no UTF-8, which the JSON printer then makes `\xHH`
+# (output_format/jsonfmt.h, since 2026-12-29).
 # Not JSON escaping -- JSON has no `\xHH` -- so `json.loads` cannot do this.
 _UNESCAPE = {"\\\\": "\\", "\\t": "\t", "\\r": "\r", "\\n": "\n", "\\\"": "\""}
 _ESCAPE_SEQ = re.compile(r"\\\\|\\t|\\r|\\n|\\\"|\\x([0-9A-Fa-f]{2})")
@@ -66,9 +68,10 @@ _CONTROL = re.compile(r"[\x00-\x1f]")
 def read_record(line: bytes) -> Tuple[Optional[dict], str]:
     """(the record on a line of the trace, what had to be mended). None is a
     line that is no JSON object however it is read. Mended: "utf8", a raw byte
-    DRAKVUF copied out of guest memory into a string, U+FFFD here -- Linux
-    allows any byte in a file's and in a thread's name, so a reader that skips
-    such a line is one the sample can hide from; "control", a raw control
+    DRAKVUF copied out of guest memory into a string until 2026-12-29, U+FFFD
+    here (it is `\\xHH` since) -- Linux allows any byte in a file's and in a
+    thread's name, so a reader that skips such a line is one the sample can
+    hide from; "control", a raw control
     character in a string, which DRAKVUF printed until 2026-12-24 (a6ab42de):
     a file called `\x01` made ten such lines in one Windows trace."""
     mended = ""
