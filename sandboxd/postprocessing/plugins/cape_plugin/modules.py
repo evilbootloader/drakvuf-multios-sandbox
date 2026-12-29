@@ -680,10 +680,18 @@ class Network(_Module):
 
         # socketmon's DnsQuery_* records (Windows): the name asked of the
         # resolver, by the process that asked.
+        unread = 0
         for rec in aux_records(self.aux_path, "socketmon"):
-            if rec.get("DnsName") and self._in_scope(self._owner(rec), rec.get("TimeStamp")):
+            if "DnsName" in rec and self._in_scope(self._owner(rec), rec.get("TimeStamp")):
+                if rec["DnsName"] is None:
+                    unread += 1
+                    continue
                 add_dns(str(rec["DnsName"]), float(rec.get("TimeStamp") or 0), rec.get("PID"),
                         self._process_name(rec.get("ProcessName") or ""))
+        if unread:
+            note(self.results, "names the processes asked for",
+                 "the name was not in the guest's memory yet as the resolver was called: what the capture has of it "
+                 "is there without the process", count=unread)
         # Resolver API calls (getaddrinfo, gethostbyname, DnsQuery_A...).
         for item in nmap.get("dns_intents", []):
             first = (item.get("intents") or [{}])[0]

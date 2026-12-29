@@ -502,9 +502,10 @@ class JsonParser:
                 apiname = dec["Syscall"]
             self.fd.log_filetracer(context, apiname, operation, filehandle, filename, dec)
 
-        elif mtype == "socketmon" and dec.get("DnsName") is not None:
+        elif mtype == "socketmon" and "DnsName" in dec:
             # socketmon's hook on dnsapi's DnsQuery_* family: the call
             # capemon logs as DnsQuery_A / DnsQuery_W, with the name as `Name`.
+            # null, a name that could not be read, is none here (Network says it)
             method = str(dec.get("Method") or "DnsQuery_W")
             apiname = "DnsQuery_A" if method.endswith(("_A", "A")) else "DnsQuery_W"
             self.fd.log_api(context, apiname, None, None, [{"name": "Name", "value": dec["DnsName"]}])

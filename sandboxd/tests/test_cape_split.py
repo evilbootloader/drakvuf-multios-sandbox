@@ -1019,6 +1019,18 @@ def test_a_name_asked_twice_is_one_intent_and_noise_is_counted(tmp_path):
     assert nmap["filtered"] == {"dns": 1} and nmap["filtered_names"] == {"dns": ["wpad.lab.local"]}
 
 
+def test_a_name_the_engine_could_not_read_is_said(tmp_path):
+    job = write_trace(tmp_path, *BASE,
+                      rec("socketmon", 0x10, 100, method="DnsQuery_W", DnsName="evil.example"),
+                      rec("socketmon", 0x11, 100, method="DnsQueryEx", DnsName=None),
+                      rec("socketmon", 0x12, 50, method="DnsQueryEx", DnsName=None))        # not the sample's
+    results = cape_analysis.run_cape(PostprocessContext(job, PostprocessingConfig(), TargetOs.WINDOWS),
+                                     CapeConfigSection(capa=False, signatures=False))
+    assert [d["request"] for d in results["network"]["dns"]] == ["evil.example"]
+    assert [n["count"] for n in results["incomplete"] if n["what"] == "names the processes asked for"] == [1]
+    assert results["behavior"]["network_map"]["endpoint_map"] == []
+
+
 def test_the_resolvers_answer_names_the_host_it_connects_to(tmp_path):
     job = write_trace(
         tmp_path, *BASE,
