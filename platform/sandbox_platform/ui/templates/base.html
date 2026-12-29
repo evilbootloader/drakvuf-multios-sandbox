@@ -19,6 +19,10 @@
 {# No defer: the stored theme must apply before the first paint,
    or a dark-mode reader gets a white flash on every page. #}
 <script src="/ui/static/theme.js?v={{ asset_version }}"></script>
+{# htmx would keep the last ten pages in localStorage, where they are read
+   without a session and outlive it: a private report after signing out. "Back"
+   loads the page from the server instead, which asks who is reading. #}
+<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
 <script src="/ui/static/htmx.min.js" defer></script>
 <script src="/ui/static/page.js?v={{ asset_version }}" defer></script>
 {% if not anonymous %}

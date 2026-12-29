@@ -294,7 +294,9 @@ it is shaped so that a PNG is all it can ever hand over:
   - `Cross-Origin-Resource-Policy: same-origin`;
   - `Content-Disposition: inline; filename="NNN.png"`, built from the tick and
     never from the name;
-  - `Cache-Control: private, max-age=86400, immutable`.
+  - `Cache-Control: private, max-age=86400, immutable`, with `Vary: Cookie`:
+    the browser reuses a frame within the session that loaded it, and after
+    signing out it asks the server, which refuses (2026-12-29).
 - **Frames over 32 MiB are not shown inline.** sandboxd cannot write one that
   large.
 

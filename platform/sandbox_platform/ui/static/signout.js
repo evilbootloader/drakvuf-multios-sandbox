@@ -19,6 +19,10 @@
      * neither the button nor this script there -- offering "sign out" to
      * someone who is not signed in is a control that can only look broken --
      * so this guard is the second line rather than the first. */
+    /* Reports that htmx kept here until 2026-12-29 (base.html turns it off).
+     * On every signed-in page, not only at the press: most sessions just end. */
+    try { localStorage.removeItem("htmx-history-cache"); } catch (e) { /* storage is off */ }
+
     var btn = document.getElementById("sign-out");
     if (!btn) { return; }
 

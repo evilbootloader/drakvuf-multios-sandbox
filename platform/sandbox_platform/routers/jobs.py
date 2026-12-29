@@ -1479,8 +1479,11 @@ _FRAME_HEADERS = {
     # another origin has a reason to embed a malware run's screen.
     "Cross-Origin-Resource-Policy": "same-origin",
     # A frame never changes once uploaded -- a retried attempt writes a new
-    # job's results -- and most are one tenant's, so private.
+    # job's results -- and most are one tenant's, so private. And for the
+    # session that loaded it: with other cookies, or none, the browser asks
+    # again, where it showed the frame to whoever used it next for a day.
     "Cache-Control": "private, max-age=86400, immutable",
+    "Vary": "Cookie",
 }
 
 
