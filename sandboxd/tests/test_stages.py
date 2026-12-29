@@ -1517,6 +1517,18 @@ def test_no_override_leaves_the_measured_default_set(tmp_path):
     assert plugins == ["syscalls", "filetracer", "fileextractor", "memdump"]
 
 
+def test_no_sample_runs_on_a_host_whose_firewall_was_flushed(tmp_path):
+    """An offline job installs no rule, so nothing failed when the chains it relies on were gone."""
+    runner = runner_ready()
+    runner.responses.insert(0, {"prefix": ("iptables", "-w", "5", "-C", "DRAKVUF_INPUT"), "rc": 1, "stdout": "",
+                                "stderr": "No chain/target/match by that name.", "timed_out": False, "times": None})
+    outcome, _ = run(tmp_path, runner=runner)
+    assert outcome.state == "failed"
+    assert "firewall does not isolate" in outcome.failure_reason and "DRAKVUF_INPUT" in outcome.failure_reason
+    assert not runner.ran(("drakvuf",)) and not runner.ran(("injector",))
+    assert runner.ran(("xl", "destroy"))
+
+
 # --- a dead dependency: downgrade, or refuse? -------------------------------
 #
 # Both branches of the 2026-09-02 decision, at the level that implements it.

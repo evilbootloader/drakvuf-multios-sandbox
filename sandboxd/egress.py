@@ -142,7 +142,7 @@ def _waited(rules: list[list[str]]) -> list[list[str]]:
     """
     wait = str(config.IPTABLES_WAIT_SECONDS)
     for argv in rules:
-        if argv[0] != "iptables":
+        if argv[0] not in ("iptables", "ip6tables"):
             raise ValueError(
                 f"_waited() adds an xtables lock flag and only iptables takes "
                 f"one; got {argv[0]!r}. Emit it outside _waited()."
@@ -1030,6 +1030,73 @@ def argv_probe_chains(
         ["iptables", "-t", "nat", "-S", pre_chain(vlan)],
         ["iptables", "-S", in_chain(vlan)],
     ])
+
+
+def argv_isolation(*, bridge: str = config.ANALYSIS_BRIDGE, ipv6: bool = True) -> list[list[str]]:
+    """One question for each rule of `network-setup.sh` that no clone may run
+    without. **Exit 0 means PRESENT.**
+
+    The way into each chain, the rule that ends it, and the way on to the
+    chains of the jobs. Not every rule: the script loads a chain as a whole, so
+    one that has its last rule had the others too.
+    """
+    clones = f"{bridge}.+"
+    rules = [
+        ["iptables", "-C", "FORWARD", "-j", "DRAKVUF_ISOLATION"],
+        ["iptables", "-C", "DRAKVUF_ISOLATION", "-i", clones, "-j", PARENT_FILTER],
+        ["iptables", "-C", "DRAKVUF_ISOLATION", "-o", clones, "-j", "DROP"],
+        ["iptables", "-C", "DRAKVUF_ISOLATION", "-i", clones, "-j", "DROP"],
+        ["iptables", "-C", "INPUT", "-j", "DRAKVUF_INPUT"],
+        ["iptables", "-C", "DRAKVUF_INPUT", "-i", clones, "-j", PARENT_IN],
+        ["iptables", "-C", "DRAKVUF_INPUT", "-i", clones, "-j", "DROP"],
+        ["iptables", "-t", "raw", "-C", "PREROUTING", "-i", clones, "-m", "rpfilter", "--invert", "-j", "DROP"],
+        # Without these two a job with a way out has none, and its report says
+        # that the sample could not connect
+        ["iptables", "-t", "nat", "-C", "PREROUTING", "-j", PARENT_PRE],
+        ["iptables", "-t", "nat", "-C", "POSTROUTING", "-j", PARENT_NAT],
+    ]
+    if ipv6:
+        rules += [
+            ["ip6tables", "-C", "FORWARD", "-j", "DRAKVUF_ISOLATION6"],
+            ["ip6tables", "-C", "DRAKVUF_ISOLATION6", "-i", clones, "-j", "DROP"],
+            ["ip6tables", "-C", "DRAKVUF_ISOLATION6", "-o", clones, "-j", "DROP"],
+            ["ip6tables", "-C", "INPUT", "-j", "DRAKVUF_INPUT6"],
+            ["ip6tables", "-C", "DRAKVUF_INPUT6", "-i", clones, "-j", "DROP"],
+        ]
+    return _waited(rules)
+
+
+#: "1" where the kernel has IPv6 switched off. `network-setup.sh` then does
+#: without the IPv6 chains if there is no ip6tables.
+_IPV6_OFF = "/proc/sys/net/ipv6/conf/all/disable_ipv6"
+
+
+def isolation_missing(runner, *, bridge: str = config.ANALYSIS_BRIDGE) -> str | None:
+    """Why no clone may run on this host now, or None. Asked for every clone.
+
+    `network-setup.sh` runs once, when the daemon starts, and the daemon runs
+    for weeks. Whatever empties Dom0's firewall in between (`iptables -F`, `nft
+    flush ruleset`, a firewall package that starts) leaves FORWARD's and
+    INPUT's policy, ACCEPT. An `offline` job installs no rule and so met no
+    error: until 2026-12-29 it ran with the LAN and Dom0 open to the sample,
+    and nothing said so.
+
+    Not repaired from here: the rules are the script's, and what removed them
+    may do it again a minute later.
+    """
+    try:
+        with open(_IPV6_OFF) as f:
+            ipv6 = f.read().strip() != "1"
+    except OSError:
+        ipv6 = True
+    for argv in argv_isolation(bridge=bridge, ipv6=ipv6):
+        asked = runner.run(argv, timeout=4.0 * config.IPTABLES_WAIT_SECONDS, what="isolation check")
+        if not asked.ok:
+            return (f"Dom0's firewall does not isolate a clone now: `{' '.join(argv)}` "
+                    f"{'timed out' if asked.timed_out else f'exited {asked.returncode}'}"
+                    f"{': ' if asked.stderr.strip() else ''}{asked.stderr.strip()[:300]}. The sample was not "
+                    f"run. Restarting sandboxd installs the rules again; find out what removed them")
+    return None
 
 
 def argv_revoke_blanket(

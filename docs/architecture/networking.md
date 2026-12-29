@@ -109,6 +109,25 @@ start that ends there because the script fails. Until 2026-12-29 the sweep came
 after the script, and on a failed start not at all: the clones went on with
 nobody watching them.
 
+### Every clone's isolation is asked for before its network is set up
+
+The script runs once, when the daemon starts, and the daemon runs for weeks. An
+`iptables -F` in between, by hand or by a program, leaves the policy, `ACCEPT`,
+and FakeNet's default configuration does exactly that (TROUBLESHOOTING, "Every
+`DRAKVUF_*` chain vanished and clones are running unfiltered"). A job with the exit `offline` installs no rule of
+its own, so nothing failed.
+
+`egress.isolation_missing` therefore asks `iptables -C` for the jump into each
+chain, the rule that ends it, the jumps on to the per-job chains and the source
+check in `raw`, and the same for IPv6 unless the kernel has it switched off. One
+rule that is not there, or a question that gets no answer, fails the job with the
+rule's name, before the sample is in the guest. Not every rule is asked for: a
+chain is loaded as a whole, so one that has its last rule had the others too.
+
+What it does not see: a flush **during** a run, and a rule that another program
+puts in front of the jump. Nothing is repaired from there, because what removed
+the rules may do it again; a restart of `sandboxd` installs them.
+
 ### Why IPv6 is dropped outright
 
 Everything except the last row is `iptables`, and `iptables` is IPv4 only.

@@ -672,8 +672,9 @@ same reason.
 **Symptom.** `iptables -S DRAKVUF_ISOLATION` reports no such chain, on a host
 where it existed minutes ago. Clones that were mid-analysis keep running, with
 no inter-clone isolation, no LAN block and no Dom0 protection. Nothing logged
-an error, and the pipeline reports nothing wrong — the analyses complete and
-look normal.
+an error for them: they complete and look normal. Every job that starts after it
+fails with `Dom0's firewall does not isolate a clone now` and the rule that is
+missing (since 2026-12-29; before that they ran like the others).
 
 **Cause. FakeNet-NG was started with its default `LinuxFlushIptables: Yes`.**
 That option "flush[es] all `iptables` rules before adding rules for
@@ -687,9 +688,11 @@ restored, and Dom0 comes back with malware VMs on an unfiltered network.
 
 **Fix.** `LinuxFlushIptables: No` in `automation/fakenet.ini`, which is how the
 reference config ships. `sandboxd/tests/test_egress.py` asserts it, so this
-cannot regress silently. Then re-run `automation/network-setup.sh <clones>` to
-rebuild the chains, and treat any clone that was running as contaminated — it
-had unrestricted network access for an unknown interval.
+cannot regress silently. Then restart `sandboxd`, which ends every clone and
+installs the chains again, and treat any clone that was running as contaminated —
+it had unrestricted network access for an unknown interval. If the message comes
+back with FakeNet configured as shipped, something else on Dom0 empties the
+firewall: `nft monitor` shows it at work.
 
 **The related setting, same file, different failure.** `DivertTraffic: Yes`
 (also FakeNet's default) makes its diverter install a **blanket** `REDIRECT` in

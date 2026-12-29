@@ -985,6 +985,8 @@ class Analysis:
         correctness requirement, because a report showing no network activity
         means nothing without knowing whether egress existed at all.
         """
+        if open_ := egress.isolation_missing(self._runner, bridge=self._cfg.bridge):
+            raise EgressUnavailable(open_)
         exit_ = self._resolve_exit(lease)
         fallback_reason = None
 

@@ -15,6 +15,7 @@ import pytest
 
 from sandboxd import egress
 from sandboxd.egress import EgressMode, Exit
+from sandboxd.proc import Completed
 from sandboxd.tests import fake_iptables as fw
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,6 +96,48 @@ def test_a_run_that_fails_leaves_the_clones_with_nothing(host, fail):
     # and the next run that succeeds puts it right
     assert host.run().returncode == 0
     assert host.steps()[-1] == host.steps()[-1] | {"open": [], "job": "ACCEPT"}
+
+
+class OnHost:
+    """A runner whose iptables is the firewall of `host`; whatever else it is asked to run works."""
+
+    def __init__(self, rules: dict):
+        self.rules = rules
+
+    def run(self, argv, **_kw) -> Completed:
+        try:
+            if argv[0] in self.rules:
+                fw.command(self.rules, argv)
+            return Completed(argv=tuple(argv), returncode=0, stdout="", stderr="", duration=0.0)
+        except fw.Refused as exc:
+            return Completed(argv=tuple(argv), returncode=1, stdout="", stderr=str(exc), duration=0.0)
+
+
+@pytest.fixture(params=["0", "1"])
+def ipv6_off(request, monkeypatch, tmp_path):
+    (tmp_path / "disable_ipv6").write_text(request.param + "\n")
+    monkeypatch.setattr(egress, "_IPV6_OFF", str(tmp_path / "disable_ipv6"))
+    return request.param == "1"
+
+
+def test_what_the_script_installs_is_what_is_asked_for(provisioned, ipv6_off):
+    assert egress.isolation_missing(OnHost(json.loads(provisioned))) is None
+
+
+@pytest.mark.parametrize("family, table, chain", [
+    ("iptables", "filter", None), ("iptables", "filter", "FORWARD"), ("iptables", "filter", "INPUT"),
+    ("iptables", "filter", "DRAKVUF_INPUT"), ("iptables", "filter", "DRAKVUF_ISOLATION"), ("iptables", "nat", None),
+    ("iptables", "raw", None), ("ip6tables", "filter", None)])
+def test_a_firewall_that_was_flushed_is_noticed(provisioned, ipv6_off, family, table, chain):
+    """`iptables -F` with and without a chain: the chains stay, and stay empty."""
+    rules = json.loads(provisioned)
+    for name in [chain] if chain else rules[family][table]:
+        fw.command(rules, [family, "-t", table, "-F", name])
+    said = egress.isolation_missing(OnHost(rules))
+    if family == "ip6tables" and ipv6_off:
+        assert said is None, "there is no IPv6 to filter on this host"
+    else:
+        assert said and family in said and "sandboxd" in said
 
 
 def test_a_first_run_that_fails_closes_what_was_never_there(tmp_path):
