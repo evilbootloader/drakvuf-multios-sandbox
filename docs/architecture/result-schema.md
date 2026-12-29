@@ -470,3 +470,15 @@ which rules were asked.
 that produces it. This repository must be able to read a document from a
 capability it knows nothing about, and specifying capa's payload here would be
 deciding DRAFT-019's design in a document DRAFT-019 does not own.
+
+### 4.4 What the engine says of its own limits
+
+A guest decides how long its lists, names and buffers are, so DRAKVUF stops at a
+limit of its own. Each says so in `trace.log`:
+
+| Record | Said when |
+|---|---|
+| `libmon`, `apimon`, `syscall`, `Event` `not_tracked` or `calls_dropped` | `drakvuf/src/plugins/libmon/README.md`, "Limitations" |
+| `rootkitmon`, `Event` `not_tracked`, `Type` `DriverStack` or `VolumeFilterCallbacks`, `Action` `Endless` or `Unreadable` | a list of the guest's kernel has more entries than there can be, or leads out of memory: a driver that wrote it did that. What was read before is compared |
+| `memdump`, `DumpFilename` in parentheses | the region has no file: larger than 64 MiB, `no page of it is in memory` (a call on memory that is not mapped, or not touched yet), or the trace's dumps are at their ceiling: 2 GiB of memory, or 2 GiB of absent pages between it, after which a region is dumped up to its first absent page |
+| `memdump_fail`, `Message` | once, when that ceiling is reached |
