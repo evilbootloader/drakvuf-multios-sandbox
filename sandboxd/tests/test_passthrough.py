@@ -482,25 +482,48 @@ def test_a_second_job_waits_for_the_first_and_can_be_cancelled(tmp_path, device)
     with pytest.raises(S.Cancelled):
         second._take_device(GPU, TargetOs.WINDOWS, cancelled)
     # It never had the device, so its teardown must not take it from the first.
-    assert second._return_device() == []
+    second._return_device()
     assert device.lock.locked()
 
     waiting = threading.Thread(target=second._take_device, args=(GPU, TargetOs.WINDOWS, Beat()))
     waiting.start()
     time.sleep(0.05)
     assert waiting.is_alive()
-    assert first._return_device() == []
+    first._return_device()
     waiting.join(timeout=5)
     assert not waiting.is_alive() and second._device is device
 
 
-def test_a_device_that_does_not_come_back_dirties_the_teardown_and_frees_the_turn(
+def test_a_device_that_does_not_come_back_is_said_on_the_job_and_frees_the_turn(
         tmp_path, device, monkeypatch):
     monkeypatch.setattr(P, "RETURN_BUDGET", 0.0)
     a = analysis(tmp_path, assignable(FakeRunner(), AUDIO), device)
     a._take_device(GPU, TargetOs.WINDOWS, Beat())
-    assert a._return_device() == ["passthrough"]
-    assert not device.lock.locked()
+    assert a._destroy(None, 3) == [], "the clone is gone, and its VLAN was withheld for the card"
+    assert "did not come back" in a._card_note and CARD in a._card_note
+    assert not device.lock.locked() and device.withdrawn is None
+
+
+def test_a_card_that_cannot_be_reset_is_withdrawn_and_costs_no_vlan(tmp_path, device, sysfs):
+    """It stays assignable, so every later job would be given it, fail, and
+    take one more VLAN with it."""
+    runner = assignable(FakeRunner(), CARD, AUDIO)
+    d = daemon(tmp_path, runner, device)
+    assert d._offer_gpu() is True and d._gpu_free() is True
+    a = analysis(tmp_path, runner, device)
+    a._take_device(GPU, TargetOs.WINDOWS, Beat())
+    device.attach(runner, 42)
+    sysfs.reset.unlink()
+    sysfs.reset.mkdir()             # there, and a write to it fails
+
+    assert a._destroy(None, 3) == []
+    assert "reset" in a._card_note and not device.lock.locked()
+    assert d._gpu_free() is False and "reset" in device.withdrawn
+    with pytest.raises(P.PassthroughError, match="reset"):
+        device.attach(runner, 43)
+    # A restart does not offer it again either
+    device.withdrawn = None
+    assert d._offer_gpu() is False
 
 
 def test_a_job_that_changed_the_firmware_says_so_and_leaves_a_clean_vlan(
@@ -512,8 +535,8 @@ def test_a_job_that_changed_the_firmware_says_so_and_leaves_a_clean_vlan(
     device.attach(runner, 42)
     sysfs.flash = REWRITTEN
 
-    assert a._return_device() == []
-    assert "CHANGED" in a._firmware_note
+    assert a._destroy(None, 3) == []
+    assert "CHANGED" in a._card_note
     assert GPU.job_id in caplog.text
     assert not device.lock.locked()
 
@@ -527,8 +550,8 @@ def test_a_job_that_was_refused_the_card_is_not_said_to_have_changed_it(
     with pytest.raises(P.FirmwareError):
         device.attach(runner, 42)
 
-    assert a._return_device() == []
-    assert a._firmware_note is None and GPU.job_id not in caplog.text
+    a._return_device()
+    assert a._card_note is None and GPU.job_id not in caplog.text
     assert not device.lock.locked()
 
 
@@ -537,7 +560,8 @@ def test_a_job_that_did_not_ask_is_as_it_was(tmp_path, device):
     a = S.Analysis(None, runner, config(tmp_path, device))
     a._take_device(SimpleNamespace(use_gpu=False), TargetOs.WINDOWS, Beat())
     a._await_device(SimpleNamespace(clone_domain=CLONE, job_id="j"), Beat())
-    assert a._return_device() == [] and runner.calls == [] and not device.lock.locked()
+    a._return_device()
+    assert runner.calls == [] and not device.lock.locked()
 
 
 # --- the daemon --------------------------------------------------------------

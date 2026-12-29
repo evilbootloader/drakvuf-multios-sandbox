@@ -136,6 +136,11 @@ through its registers. When one differs, cannot be read, or has no copy:
 - the job that had the card says so in its notes, and what was read is kept
   beside the copy, as `….changed-<sha256>.rom` or `.flash`.
 
+**A card that cannot be reset** is withdrawn in the same way (2026-12-29): it is
+still assignable, so every later job would get it and fail. Neither that nor a
+card that does not come back takes the VLAN with it (`stages._return_device`):
+the job's notes say what is wrong with the card, and jobs without it go on.
+
 After the reset and not before, because a guest can make the card show something
 else: with bit 0 of NVIDIA's config register 0x50 set, the ROM window shows video
 memory. Dom0, 2026-12-28: set, the ROM could not be read; after the reset it was

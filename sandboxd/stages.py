@@ -58,7 +58,7 @@ from .api import TooLarge
 from .clone import CloneBuilder, CloneError, CloneSpec
 from .egress import EgressUnavailable, Exit
 from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
-from .passthrough import FirmwareError, Passthrough, configured
+from .passthrough import Passthrough, WithdrawnError, configured
 from .proc import CommandError
 from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
                                    EXTRACTED_ZIP, IPT_DIR, IPT_ZIP, PROCDUMPS_DIR,
@@ -528,8 +528,8 @@ class Analysis:
         self._second_pass_note: str | None = None
         # The files of a submitted archive the guest did not get (`_unpack`)
         self._unpack_note: str | None = None
-        # The display card's firmware is not what it was (`_return_device`)
-        self._firmware_note: str | None = None
+        # The display card is not what it was, or not back (`_return_device`)
+        self._card_note: str | None = None
         # What of the run in the job directory was cut or passed over while
         # it ran, for the report's `incomplete` list (`_write_incomplete`)
         self._incomplete: list[dict] = []
@@ -932,26 +932,28 @@ class Analysis:
         log.info("job %s: the guest's driver has %s after %.0f s", job.job_id,
                  self._device, time.monotonic() - began)
 
-    def _return_device(self) -> list[str]:
-        """Take the device back from a destroyed clone. Never raises."""
+    def _return_device(self) -> None:
+        """Take the device back from a destroyed clone. Never raises.
+
+        What is wrong with the card is said on the job, which had it since it
+        was last looked at, and is never a dirty teardown: that is about the
+        VLAN, which jobs without the card want as well, and whether the domain
+        is gone from it is `_remove_clone`'s to say."""
         device, self._device = self._device, None
         if device is None:
-            return []
+            return
         try:
             device.give_back(self._runner)
-        except FirmwareError as exc:
-            # Said on the job, which had the card since it was last compared.
-            # Not a dirty teardown: the clone is gone and its VLAN is clean.
-            # The daemon withdraws the card (`_withdraw_gpu`).
+        except WithdrawnError as exc:
+            # The daemon takes it out of the form (`_withdraw_gpu`)
             log.error("after job %s: %s", self._device_job, exc)
-            self._firmware_note = f"display card: {exc}"
+            self._card_note = f"display card: {exc}"
         except Exception as exc:  # noqa: BLE001 - teardown never raises
-            # The next job's attach checks it again and fails with the reason.
-            log.error("%s did not come back: %s", device, exc)
-            return ["passthrough"]
+            # Not free until it is back: `_gpu_free` looks at every claim
+            log.error("after job %s: %s did not come back: %s", self._device_job, device, exc)
+            self._card_note = f"display card: it did not come back from this job's clone: {exc}"
         finally:
             device.lock.release()
-        return []
 
     def _resolve_exit(self, lease) -> Exit:
         """Match the name the job asked for against what this host declares.
@@ -1920,7 +1922,7 @@ class Analysis:
         # The platform bounds `notes` at 4096 characters (result-schema.md
         # 4.2); every part is a short sentence, the postprocessing one at
         # most a list of plugins with a line of error each.
-        notes = [n for n in (self._firmware_note, self._unpack_note, self._trace_note,
+        notes = [n for n in (self._card_note, self._unpack_note, self._trace_note,
                              self._second_pass_note,
                              self._postprocess_note, procdump_note, upload_note,
                              *(f"not complete: {cut['what']} ({cut['why']})"
@@ -2029,7 +2031,8 @@ class Analysis:
         if cut := self._cfg.tor.give_back(self._runner, vlan):
             self._incomplete.append(cut)
 
-        return problems + self._return_device()
+        self._return_device()
+        return problems
 
     def _remove_clone(self, name: str) -> list[str]:
         """Destroy the domain and remove its volume: what of the two failed.

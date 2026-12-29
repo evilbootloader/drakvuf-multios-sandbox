@@ -52,7 +52,7 @@ from pathlib import Path
 from . import config, disk, egress, guests, proc, resources, sweep
 from .api import Idle, Lease, ProtocolError, Reserved, Unusable, WorkerAPI
 from .guests import TargetOs
-from .passthrough import FirmwareError, PassthroughError
+from .passthrough import PassthroughError, WithdrawnError
 from .resources import Exhausted, ResourceTable, required_mib
 from .runner import Runner
 from .stages import Analysis, Config
@@ -618,7 +618,7 @@ class Daemon:
             return False
         try:
             device.give_back(self._runner)
-        except FirmwareError as exc:
+        except WithdrawnError as exc:
             log.error("not offering the display card: %s", exc)
             return False
         except PassthroughError as exc:
@@ -642,7 +642,8 @@ class Daemon:
 
     def _withdraw_gpu(self) -> None:
         """Take the card out of the submit form once its firmware is not what
-        it was. `_gpu_free` alone would leave jobs waiting for it for ever.
+        it was, or it cannot be reset. `_gpu_free` alone would leave jobs
+        waiting for it for ever.
 
         By registering again, which changes nothing for the jobs that run. A
         refusal is tried again at the next turn and holds up no claim."""

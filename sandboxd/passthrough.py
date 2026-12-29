@@ -74,9 +74,13 @@ class PassthroughError(RuntimeError):
     """The device cannot be given to a clone, or did not come back from one."""
 
 
-class FirmwareError(PassthroughError):
-    """The device's firmware is not the copy kept of it, or cannot be compared.
-    No clone gets the device again until the daemon is restarted and it is."""
+class WithdrawnError(PassthroughError):
+    """No clone gets the device again until the daemon is restarted and finds
+    it in order: it is assignable, as it was before, and cannot be used."""
+
+
+class FirmwareError(WithdrawnError):
+    """The device's firmware is not the copy kept of it, or cannot be compared."""
 
 
 @dataclass(frozen=True)
@@ -137,7 +141,7 @@ class Passthrough:
             raise ValueError("a passed-through device needs at least one function")
         self.functions = functions
         self.lock = threading.Lock()
-        # Why no clone may have the device any more (`FirmwareError`)
+        # Why no clone may have the device any more (`WithdrawnError`)
         self.withdrawn: str | None = None
         self._firmware = firmware
         self._sysfs = sysfs
@@ -248,9 +252,9 @@ class Passthrough:
                            f"Do not reboot Dom0 with the card in it "
                            f"(docs/TROUBLESHOOTING.md, \"The display card's firmware changed\")")
 
-    def _withdraw(self, reason: str) -> NoReturn:
+    def _withdraw(self, reason: str, error: type[WithdrawnError] = FirmwareError) -> NoReturn:
         self.withdrawn = reason
-        raise FirmwareError(reason)
+        raise error(reason)
 
     # -- sysfs ---------------------------------------------------------------
 
@@ -270,10 +274,13 @@ class Passthrough:
                       if (p / "config").exists())
 
     def reset(self) -> None:
+        """One that fails withdraws the device. `problem` finds nothing wrong
+        with it, so every later job would be given it and fail here."""
         try:
             self._reset_file().write_text("1")
         except OSError as exc:
-            raise PassthroughError(f"reset of {self._port().name}: {exc}") from exc
+            self._withdraw(f"the reset of {self._port().name} above the card failed: {exc}",
+                           WithdrawnError)
 
 
 def copies(directory: Path, bdf: str) -> tuple[Path, Path]:
