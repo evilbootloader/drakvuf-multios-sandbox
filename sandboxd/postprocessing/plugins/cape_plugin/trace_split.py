@@ -639,8 +639,9 @@ class _WindowsEvidence:
                 self.starting[child] = (rec, pid, ts, self._ran(rec))
             self._created(rec, pid, ts)
         elif method == START:
-            # Kept while it could not be read: a later record may have it
-            made = self.starting.pop(pid, None) if isinstance(rec.get("CommandLine"), str) else None
+            # Kept: a later record may have it where this one could not be
+            # read, or another one (process_tree.parse_process_start_entry)
+            made = self.starting.get(pid) if isinstance(rec.get("CommandLine"), str) else None
             if made is not None:
                 # The program is the kernel's here, and the command line the
                 # one it runs with: another than it was created with, maybe

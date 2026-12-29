@@ -139,6 +139,16 @@ def test_a_command_line_replaced_before_the_process_ran_is_the_new_one_and_the_o
     assert (call["CommandLine"], call["CreatedCommandLine"]) == ("cmd.exe /c exit 7", "cmd.exe /c exit 3")
 
 
+def test_a_thread_that_ran_before_the_main_one_does_not_decide(tmp_path):
+    trace = the_sample()
+    trace.create(SAMPLE, CHILD, SHELL, "cmd.exe /c exit 3", ran="cmd.exe /c exit 3")
+    trace.starts(CHILD, "cmd.exe /c exit 7", SHELL)
+    trace.starts(CHILD, None)
+    results = trace.run(tmp_path)
+    assert line(results) == "cmd.exe /c exit 7" and process(results)["created_command_line"] == "cmd.exe /c exit 3"
+    assert not said(results) and "command_line_unread" not in process(results)
+
+
 def test_all_three_can_be_different(tmp_path):
     trace = the_sample()
     trace.create(SAMPLE, CHILD, SHELL, "cmd.exe /c exit 1", own="cmd.exe /c exit 3", ran="cmd.exe /c exit 7")
@@ -186,7 +196,7 @@ def test_the_child_is_the_one_the_kernel_made_whatever_the_handle_says(tmp_path)
     assert USER_EXPLORER not in reported(results) and not results["trace_split"]["transfers_unresolved"]
 
 
-@pytest.mark.parametrize("hidden", ("wiped", "replaced", "read late", "another name"))
+@pytest.mark.parametrize("hidden", ("wiped", "replaced", "read late", "behind another thread", "another name"))
 def test_a_task_asked_for_with_a_hidden_command_line_is_the_samples(tmp_path, hidden):
     schtasks, task = "C:\\Windows\\System32\\schtasks.exe", 8200
     asks = f"schtasks.exe /create /tn t /tr {DESKTOP}\\job.exe /sc once"
@@ -196,8 +206,8 @@ def test_a_task_asked_for_with_a_hidden_command_line_is_the_samples(tmp_path, hi
     elif hidden == "another name":
         trace.create(SAMPLE, CHILD, SVCHOST, asks, runs=schtasks)
     else:
-        trace.create(SAMPLE, CHILD, schtasks, "schtasks.exe /query", ran=asks if hidden == "replaced" else None)
-    if hidden == "read late":
+        trace.create(SAMPLE, CHILD, schtasks, "schtasks.exe /query", ran={"replaced": asks, "read late": None}.get(hidden, SAME))
+    if hidden in ("read late", "behind another thread"):
         trace.starts(CHILD, asks, schtasks)
     trace.running(900, SERVICES_PID, SVCHOST)
     trace.create(900, task, DESKTOP + "\\job.exe", DESKTOP + "\\job.exe")

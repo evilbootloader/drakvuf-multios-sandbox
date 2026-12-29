@@ -413,11 +413,13 @@ def parse_process_start_entry(pstree: ProcessTree, entry: Dict[str, Any]) -> Non
     run, `CommandLine` null where it could not be read; a later record then has
     it, if a later try could. For a process made suspended this is after all
     its creator did to it, and for one made from a section (NtCreateProcessEx)
-    it is the only one there is."""
+    it is the only one there is. The last one that has it counts: there is
+    another only where some other thread ran before the main one, for which the
+    creator can have put a command line there that is not the program's."""
     process = pstree.get_process(entry["PID"])
-    if process is None or process.command_run is not None:
-        return
     run = _text(entry.get("CommandLine"))
+    if process is None or (run is None and process.command_run is not None):
+        return
     # The text it was made with stays: it is in every trace of before, and
     # signatures know a console host by its 0xffffffff (lolbas.py)
     process.command_run = process.command_given if _console_handle(process, run) else run
