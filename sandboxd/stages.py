@@ -51,6 +51,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from . import (config, disk, egress, guests, samplehooks, screenshots, stagehooks, sweep, timing,
@@ -1664,6 +1665,7 @@ class Analysis:
                     result, started = self._await_trace(
                         child, job.result_dir / TRACE_LOG, marker, job.options.timeout, budgets.trace, beat,
                         unless=guests.NOT_THE_START if job.command else (),
+                        is_start=None if job.command else partial(guests.starts_sample, job),
                         on_start=self._console.allow_input if self._console is not None else None)
             finally:
                 # The sample stops with its trace. What follows can take two
@@ -2201,7 +2203,7 @@ class Analysis:
     @staticmethod
     def _await_trace(child, trace_log: Path, marker: tuple[bytes, ...], timeout: int,
                      budget: float, beat: Heartbeat, *, poll: float = 0.5,
-                     unless: tuple[bytes, ...] = (), on_start=None):
+                     unless: tuple[bytes, ...] = (), is_start=None, on_start=None):
         """Wait for DRAKVUF, ending the trace `timeout` seconds after the
         sample started: (its result, seconds from DRAKVUF's start to the
         sample's, or None when it was never seen).
@@ -2217,8 +2219,8 @@ class Analysis:
         was made, which only lengthens the window. `budget` guards the phase
         as before: past it the group is killed.
 
-        A line that holds any of `unless` is not that record. `on_start` is
-        called when it was read.
+        A line that holds any of `unless`, or that `is_start` says no to, is
+        not that record. `on_start` is called when it was read.
 
         A cancellation ends the trace in the same way, with less time to
         finish: the caller looks at `beat` for it."""
@@ -2234,7 +2236,7 @@ class Analysis:
             now = time.monotonic()
             if end_at is None:
                 if any(all(part in line for part in marker) and not any(part in line for part in unless)
-                       for line in trace.lines()):
+                       and (is_start is None or is_start(line)) for line in trace.lines()):
                     started = now - began
                     end_at = now + timeout
                     if on_start is not None:

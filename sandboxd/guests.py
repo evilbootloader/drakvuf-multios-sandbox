@@ -1601,12 +1601,10 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
     None where the clock is DRAKVUF's own (`launch_slack` 0, or an OS
     without a `_SAMPLE_START` row).
 
-    The procmon record of the creation, and the sample's file NAME: an
-    executable is its image, a script an argument of its host's command line
-    (`wscript.exe "C:\\...\\x.js"`), and the name is in both whatever DRAKVUF
-    did to the backslashes around it. A creation that fails (elevation
-    required, then UAC) starts the clock too: the sample was run. A name
-    JSON would escape is not looked for -- the trace then runs to `-t`."""
+    The procmon record of a creation; which of them is the sample's,
+    `starts_sample` says. A creation that fails (elevation required, then UAC)
+    starts the clock too: the sample was run. A name JSON would escape is not
+    looked for -- the trace then runs to `-t`."""
     record = _SAMPLE_START.get(job.target_os)
     name = PurePosixPath(job.guest_sample.replace("\\", "/")).name
     if not job.options.launch_slack or record is None:
@@ -1618,7 +1616,33 @@ def sample_start_marker(job) -> tuple[bytes, ...] | None:
         return (f'"Plugin":"{plugin}"'.encode(), f'\\\\cmd.exe","Method":"{method}"'.encode())
     if not name or json.dumps(name) != f'"{name}"':
         return None
-    return (f'"Plugin":"{plugin}"'.encode(), f'"Method":"{method}"'.encode(), name.encode())
+    return f'"Plugin":"{plugin}"'.encode(), f'"Method":"{method}"'.encode()
+
+
+def starts_sample(job, line: bytes) -> bool:
+    """Whether a `sample_start_marker` record is the sample's own start: its
+    file is the image, or an argument on the command line (a script's host,
+    the explorer.exe a launch hands it to).
+
+    The whole path, not the name. Whoever made the sample chose its name, and
+    `d.exe` is in the `cmd.exe` of the record of the launch's own wait: the
+    analysis clock then ran out before the sample had begun."""
+    try:
+        record = json.loads(line.decode(errors="replace"))
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(record, dict):
+        return False
+
+    def plain(text) -> str:     # DRAKVUF escapes a command line once more than JSON does
+        return re.sub(r"\\+", r"\\", text).casefold() if isinstance(text, str) else ""
+
+    command = plain(record.get("CommandLine"))
+    # Without its drive, which an image path may give as a device
+    path = plain(re.sub(r"^[A-Za-z]:", "", job.guest_sample))
+    return _WINDOWS_WAIT not in command and any(
+        re.search(re.escape(path) + r"""(?![^\s"'\\])""", text)
+        for text in (plain(record.get("ImagePathName")), command))
 
 
 #: In the records of what the launch's shell starts for itself: its wait, and

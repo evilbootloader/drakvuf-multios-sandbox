@@ -554,9 +554,12 @@ it"; on Windows the trade had become most of the window.
    phase guard by the same amount.
 2. **sandboxd reads `trace.log` as it is written** (`Analysis._await_trace`,
    every 0.5 s) for the record that says the sample started
-   (`guests.sample_start_marker`): **procmon's `NtCreateUserProcess` line
-   naming the sample's file**. An executable is the image; a script is an
-   argument of its host's command line; the file *name* is in both.
+   (`guests.sample_start_marker`, `guests.starts_sample`): **procmon's
+   `NtCreateUserProcess` line with the sample's whole path**. An executable is
+   the image; a script is an argument of its host's command line, and so is the
+   file `explorer.exe` is handed. Not the file *name*, which was looked for
+   anywhere in the line until 2026-12-29: whoever made the sample chose it, and
+   `d.exe` is in the `cmd.exe` that starts the launch's own wait.
 3. **`timeout` seconds after that record is read, sandboxd sends DRAKVUF
    SIGINT** (`proc.Child.interrupt`). **SIGINT and not SIGTERM**: on SIGINT
    DRAKVUF leaves its loop and stops its plugins as it does when `-t` runs
@@ -587,9 +590,9 @@ the row. The comment above `LAUNCH_DELAY` in `sandboxd/guests.py` still
 argues the old position and is stale for Windows.
 
 **Unverified, all of it.** `_await_trace` has run against a fake child in
-`test_analysis_clock.py` and against no DRAKVUF. In particular: that the
-marker's three byte strings appear on one line of a real `trace.log` as
-`"Plugin":"procmon"`, `"Method":"NtCreateUserProcess"` and the name; that
+`test_analysis_clock.py` and against no DRAKVUF. In particular: that a line of
+a real `trace.log` has `"Plugin":"procmon"`, `"Method":"NtCreateUserProcess"`
+and the path as the launch wrote it; that
 DRAKVUF flushes that line within seconds rather than a buffer later; and that
 a SIGINT'd DRAKVUF exits 0 with its plugins stopped.
 
