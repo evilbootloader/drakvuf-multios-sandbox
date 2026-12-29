@@ -492,7 +492,9 @@ outside the sample is the sample's from the exec of
 
 A script handed to an interpreter counts as the file run. Since 2026-12-27 a
 process that **maps** a file the sample wrote with `PROT_EXEC` is the sample's
-too, from that mapping on: that is how the dynamic linker and `dlopen` load a
+too, from that mapping on, and since 2026-12-29 one that maps it with
+`MAP_DENYWRITE`, as glibc's loader does every library: its code can be written
+into other memory by its relocations. That is how the dynamic linker and `dlopen` load a
 library, and a library named in `/etc/ld.so.preload`, a PAM or NSS module or a
 shared object replaced on disk runs in processes that never exec anything of
 the sample's. The record is filetracer's `mmap`, which an older engine does
@@ -730,7 +732,7 @@ built privately on Dom0 and run in clones, not installed — runbook 21)
 | Linux: ptracemon printed the number ptrace was given as `TargetPID`, a thread's too, and did not see a call through the 32-bit entry | `TargetTID` always, `TargetPID` and `TargetProcessName` only where the number is a process's first thread; the compat entry is hooked. The number is the low 32 bits of the register, as the kernel takes it |
 | Linux: filetracer printed no `readv`, `writev`, `preadv`, `pwritev`, their second versions, `fallocate`, `splice` or `copy_file_range`, and of `sendfile` only the file read, so a file overwritten in place that way was in no list (2026-12-29) | printed, with the file by its descriptor; `in_path` is the other end of a `splice` or `copy_file_range`, `out_path` of a `sendfile` |
 | Linux: a file name in memory that was not in RAM at the entry of its call (a page never touched, or dropped with `madvise`) was missing from filetracer's record without a word, and one across the end of what was there was cut to another name (2026-12-29) | the record has `name_unread`, and the call another record at its return, when the kernel has read the name. `io_uring_setup` is printed, and that what goes through the ring is not traced |
-| Linux: nothing recorded a library being loaded | filetracer prints `mmap` (and i386 `mmap2`) of a file with `PROT_EXEC` |
+| Linux: nothing recorded a library being loaded | filetracer prints `mmap` (and i386 `mmap2`, and since 2026-12-29 the old `mmap`, call 90) of a file with `PROT_EXEC`, and since then the first one glibc's loader makes of a library |
 | Linux: an exec by a thread that is not its process's first left no procmon record: the return was matched by the number the thread came in with, and it returns under the process's | matched by the process's number; the record carries `CallerTID` |
 
 **What a call's record says, 2026-12-29** (from an audit of our own code;
@@ -913,7 +915,7 @@ nothing).
 | **Linux: a number given out again** to a process whose `exec` by a thread that is not its first is printed before its `clone` is taken for the process that ended, within a quarter of a second of that end, or later where both ran the same program under the same parent (`process_tree._ended_for_this_exec`; 1.8 to 4.3 ms lay between a first thread's exit and such an exec on clones). It takes a guest whose `pid_max` the sample lowered | the threads each process has, from `kernel_clone` with `CLONE_THREAD`: the thread that calls is one of them or is not |
 | **`linux_process_injection` looks at the last 64 processes that had a number**: a sample's own child pushed out by as many later ones is reported as a target | the processes of a number searched by time |
 | **A Windows file is known by its path without the volume** outside Windows' own directories: `D:\x\y.dll` written and `C:\x\y.dll` loaded are one file to the file rule, and so are a file and its alternate stream. A file reached by an 8.3 name of a folder outside those the report knows is not matched | the volume kept in the file's identity (`winpaths.FileNames` has it), and the short names of the image (the row below) |
-| **Linux: a library a 32-bit process maps with the old `mmap` (i386 call 90, through `int 0x80`)** is not seen: the engine's compat table has `mmap2` only | the entry in `filetracer/linux.cpp`, and a 32-bit test program |
+| **Linux: a library without executable segments in its file, loaded by musl's or bionic's loader**, is not seen: neither sets `MAP_DENYWRITE` | the file mappings of a process that has the loader's code at the call (`FromModule`) |
 | **More than 32 thread numbers to look up in one trace** (ptrace or a memory file aimed at threads that are not their process's first) resolve none; `incomplete` says so | a second pass over procmon's records keyed by number |
 | **A record with a field of the wrong type still ends the report in two places this change did not touch**: a thread number that is no number on a `syscall` record (pass 2), and a creation whose `ImagePathName` is a number (`cape_analysis.py`). The engine prints neither; the readers of §4.2's evidence leave such a record out and `incomplete` counts it | the same guard in pass 2 and in `hosts_of` |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |

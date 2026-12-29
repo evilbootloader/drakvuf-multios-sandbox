@@ -489,8 +489,18 @@ def test_a_library_the_sample_wrote_makes_the_daemon_that_loads_it_the_samples(t
     assert LIBC not in files
 
 
+def test_a_library_without_code_in_its_file_is_loaded_all_the_same(tmp_path):
+    """Its relocations write the code into memory of no file. The loader's first mapping of it is PROT_READ, with
+    MAP_PRIVATE|MAP_DENYWRITE."""
+    results = report_of(tmp_path, *linux_job(
+        ftrace(0x20, 100, 1, "openat", MODULE, flags="577"),
+        ftrace(0x21, 60, 1, "mmap", MODULE, image=CRON, prot="1", flags="2050"),
+        touched(0x22, 60, CRON, "/tmp/by-the-module-in-cron")), os_=TargetOs.UBUNTU)
+    assert transfers(results) == [(100, 60, f"cron loaded a library it wrote ({MODULE})")]
+
+
 def test_a_file_mapped_to_be_read_is_not_one_loaded(tmp_path):
-    """The engine reports the mappings with PROT_EXEC; a record that says another protection is none of them."""
+    """The engine reports the mappings to run from; a record that says another protection is none of them."""
     data = "/var/lib/x/data.bin"
     results = report_of(tmp_path, *linux_job(
         ftrace(0x20, 100, 1, "openat", data, flags="577"),

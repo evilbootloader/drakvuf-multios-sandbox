@@ -1180,7 +1180,8 @@ class _LinuxEvidence:
 
     **A library the sample wrote, loaded by a process outside it**
     (`started_from`, 2026-12-27): filetracer's `mmap` of a file with
-    PROT_EXEC is how the dynamic linker and dlopen load one. A library named
+    PROT_EXEC, or by glibc's loader (MAP_DENYWRITE), is how the dynamic linker
+    and dlopen load one. A library named
     in /etc/ld.so.preload, a module of PAM or NSS, a shared object replaced
     on disk run in processes that never exec'd anything of the sample's. The
     process is the sample's from that mapping on. A trace of an engine from
@@ -1459,10 +1460,11 @@ class _LinuxEvidence:
 
     @staticmethod
     def _to_run(rec: dict) -> bool:
-        """Whether a mapping's record says PROT_EXEC, or says nothing of
-        what the memory may do (the engine reports no other mapping)."""
+        """Whether a mapping's record says PROT_EXEC, or MAP_DENYWRITE, which
+        glibc's loader alone sets, on a library whose code need not be in the
+        file; or says nothing of what the memory may do."""
         prot = number(rec.get("prot"), 64)
-        return prot is None or bool(prot & 4)
+        return prot is None or bool(prot & 4) or bool((number(rec.get("flags"), 64) or 0) & 0x800)
 
     def _vm_write(self, rec: dict, pid: int, ts: float, returned: bool) -> None:
         thread = (pid, rec.get("TID"))
