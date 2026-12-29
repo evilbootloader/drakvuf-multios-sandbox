@@ -271,10 +271,16 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                                 row["totp_secret"], payload.totp,
                                 row["totp_last_step"],
                             )
-                            conn.execute(
-                                "UPDATE tenant_credentials SET totp_last_step"
-                                " = %s WHERE owner = %s", (step, owner),
-                            )
+                            # The condition again, in the statement that spends
+                            # it: `row` is as old as the password hash took, and
+                            # a second login with this code may have been
+                            # quicker.
+                            if conn.execute(
+                                    "UPDATE tenant_credentials SET totp_last_step = %s"
+                                    " WHERE owner = %s AND totp_secret = %s"
+                                    " AND (totp_last_step IS NULL OR totp_last_step < %s)",
+                                    (step, owner, row["totp_secret"], step)).rowcount == 0:
+                                raise credentials.TotpReplayed("that code has already been used")
                         except credentials.InvalidCredentials:
                             # **A recovery code is offered in the same field.**
                             # One box on the form, and no shape-sniffing to

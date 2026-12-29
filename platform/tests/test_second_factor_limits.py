@@ -45,3 +45,17 @@ def test_a_login_that_began_before_it_was_on_is_asked_for_it(client, account, mo
     gate.set()
     r = intruder()
     assert r.status_code == 401 and "second-factor" in r.json()["detail"]
+
+
+def test_two_logins_at_once_do_not_both_spend_one_code(client, conn, account, monkeypatch):  # noqa: F811
+    """They usually take turns at the row of the address's limit. Not across the end of a window."""
+    email, owner, secret = _enrolled(client, conn, account)
+    _fresh_step(conn, owner)
+    monkeypatch.setattr(throttle, "enforce_limit", lambda *a, **k: None)
+    code = pyotp.TOTP(secret).now()
+    entered, gate = held(monkeypatch, credentials, "verify_totp")
+    first = running(lambda: _login(client, email, totp=code))
+    assert entered.wait(10)
+    second = _login(client, email, totp=code).status_code
+    gate.set()
+    assert sorted((first().status_code, second)) == [204, 401]
