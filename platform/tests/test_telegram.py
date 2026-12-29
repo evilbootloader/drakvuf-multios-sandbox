@@ -55,6 +55,13 @@ def sent(monkeypatch):
     return outbox
 
 
+def say(conn, tg, text="/start"):
+    """One message to the bot, and its answer, as `telegram.poll_once` does it."""
+    answer = telegram.handle_update(conn, {"message": {"from": {"id": tg}, "text": text}})
+    if answer is not None:
+        telegram.send_message(*answer)
+
+
 def _tg_id():
     return int(uuid.uuid4().int % 10**9)
 
@@ -79,8 +86,7 @@ def test_start_creates_an_identity_that_cannot_log_in(conn, sent):
     be a way to acquire anything.
     """
     tg = _tg_id()
-    telegram.handle_update(conn, {"message": {"from": {"id": tg},
-                                              "text": "/start"}})
+    say(conn, tg)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -99,8 +105,7 @@ def test_start_creates_an_identity_that_cannot_log_in(conn, sent):
 
 def test_start_replies_with_a_code(conn, sent):
     tg = _tg_id()
-    telegram.handle_update(conn, {"message": {"from": {"id": tg},
-                                              "text": "/start"}})
+    say(conn, tg)
     assert len(sent) == 1
     chat_id, text = sent[0]
     assert chat_id == tg
@@ -115,8 +120,7 @@ def test_pressing_start_twice_does_not_make_a_second_account(conn, sent):
     """
     tg = _tg_id()
     for _ in range(2):
-        telegram.handle_update(conn, {"message": {"from": {"id": tg},
-                                                  "text": "/start"}})
+        say(conn, tg)
 
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM identities WHERE telegram_user_id = %s",
@@ -128,8 +132,7 @@ def test_pressing_start_twice_does_not_make_a_second_account(conn, sent):
 def test_anything_that_is_not_start_is_ignored(conn, sent):
     """A bot that answers arbitrary text is a bot that can be made to send
     messages. This one exists to deliver codes to people who asked."""
-    telegram.handle_update(conn, {"message": {"from": {"id": _tg_id()},
-                                              "text": "hello?"}})
+    say(conn, _tg_id(), "hello?")
     assert sent == []
 
 
@@ -183,8 +186,7 @@ def test_an_expired_code_is_refused(conn):
 def _start(client, conn, sent):
     """Press /start and return (telegram id, code)."""
     tg = _tg_id()
-    telegram.handle_update(conn, {"message": {"from": {"id": tg},
-                                              "text": "/start"}})
+    say(conn, tg)
     return tg, sent[-1][1].split("\n")[2].strip()
 
 
@@ -460,8 +462,7 @@ def test_start_creates_nothing_when_registration_is_closed(conn, sent,
     _closed(monkeypatch)
     tg = _tg_id()
 
-    telegram.handle_update(conn, {"message": {"from": {"id": tg},
-                                              "text": "/start"}})
+    say(conn, tg)
 
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM identities WHERE telegram_user_id = %s",

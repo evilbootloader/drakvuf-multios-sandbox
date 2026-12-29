@@ -9,14 +9,14 @@ from __future__ import annotations
 import threading
 
 import pytest
-from test_telegram import PASSWORD, _addr, _post, _start, _tg_id, configured, sent  # noqa: F401 - fixtures
+from test_telegram import PASSWORD, _addr, _post, _start, _tg_id, configured, say, sent  # noqa: F401 - fixtures
 
 from sandbox_platform import credentials, telegram
 
 
 def start(conn, sent, tg) -> str | None:
     """Press /start as `tg`: the code, or None when the bot sent none."""
-    telegram.handle_update(conn, {"message": {"from": {"id": tg}, "text": "/start"}})
+    say(conn, tg)
     text = sent[-1][1]
     return text.split("\n")[2].strip() if "signup code" in text else None
 

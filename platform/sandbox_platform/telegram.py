@@ -34,6 +34,7 @@ import httpx
 from .config import settings
 from .credentials import CredentialsUnconfigured
 from .db import connection
+from .throttle import Throttled, enforce_limit
 
 log = logging.getLogger(__name__)
 
@@ -230,19 +231,30 @@ def handle_start(conn, telegram_user_id: int) -> str | None:
     return None if used else mint_code(conn, str(owner), "telegram_linking", telegram_user_id)
 
 
-def handle_update(conn, update: dict) -> None:
-    """Act on one update from `getUpdates`.
+def handle_update(conn, update: dict) -> tuple[int, str] | None:
+    """Act on one update from `getUpdates`. Returns the answer, as whom to send
+    it to and what, or None: sending waits for Telegram, and the caller does it
+    when the transaction is over.
 
     Only `/start` is understood. Anything else is ignored rather than answered:
     a bot that replies to arbitrary text is a bot that can be used to send
     messages, and this one exists to deliver codes to people who asked for them.
+
+    **And no more than `ATTEMPTS_PER_WINDOW` of them from one sender.** One loop
+    serves everybody in turn, so each answer is everybody else's wait, and each
+    code is a row that is kept for a day.
     """
     message = update.get("message") or {}
     text = (message.get("text") or "").strip()
     sender = (message.get("from") or {}).get("id")
 
     if sender is None or not text.startswith("/start"):
-        return
+        return None
+    try:
+        enforce_limit(conn, f"telegram:{int(sender)}")
+    except Throttled:
+        log.info("Telegram user %s sends /start faster than it is answered", sender)
+        return None
 
     # **Nothing is created when registration is closed**, not even the empty
     # identity. Minting a code nobody can redeem would be a row per Telegram
@@ -250,29 +262,18 @@ def handle_update(conn, update: dict) -> None:
     # refuses -- and it would tell the sender to go and try something that
     # cannot work.
     if not settings.registration_open:
-        send_message(
-            int(sender),
-            "Registration is closed on this deployment. Ask the operator for "
-            "an account.",
-        )
-        return
+        return (int(sender), "Registration is closed on this deployment. Ask the operator for "
+                             "an account.")
 
     code = handle_start(conn, int(sender))
     if code is None:
         # The same words whether that signup worked or not: "it was refused"
         # would answer what the route's refusal leaves open
-        send_message(
-            int(sender),
-            "This Telegram account has already been used to sign up. If you have "
-            "no account from it, ask the operator.",
-        )
-        return
-    send_message(
-        int(sender),
-        "Your sandbox signup code:\n\n"
-        f"{code}\n\n"
-        f"It is valid for {_CODE_TTL_MINUTES} minutes and can be used once.",
-    )
+        return (int(sender), "This Telegram account has already been used to sign up. If you have "
+                             "no account from it, ask the operator.")
+    return (int(sender), "Your sandbox signup code:\n\n"
+                         f"{code}\n\n"
+                         f"It is valid for {_CODE_TTL_MINUTES} minutes and can be used once.")
 
 
 def poll_once(offset: int) -> tuple[int, int]:
@@ -292,7 +293,9 @@ def poll_once(offset: int) -> tuple[int, int]:
     for update in updates:
         try:
             with connection() as conn:
-                handle_update(conn, update)
+                answer = handle_update(conn, update)
+            if answer is not None:
+                send_message(*answer)
             handled += 1
         except Exception:
             # One malformed update must not stop the rest of the batch, and
