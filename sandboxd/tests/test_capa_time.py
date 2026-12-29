@@ -67,6 +67,8 @@ def test_a_text_that_keeps_a_pattern_busy_costs_that_pattern_only(monkeypatch, r
     monkeypatch.setattr(ci._CapaWatch, "TICK", 0.05)
     real = ci._rules(str(ci.DEFAULT_RULES))
     status: dict = {}
+    # Four texts: the lightest of these patterns takes 0.3 s for one, and the timer has to come twice in one evaluation
+    calls = [(api, [f"{v}x{n}" if len(v) > 1000 else v for v in values]) for n in range(4) for api, values in calls]
     began = time.thread_time()
     # An ordinary call after it, in another span of calls, is still looked at
     found = ci.flare_capa_details(results_of(guest, *calls, *[("Sleep", [str(i)]) for i in range(25)], *ORDINARY[guest]),

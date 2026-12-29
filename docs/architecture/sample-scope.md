@@ -734,7 +734,7 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
 - **capa has one too** (2026-12-29, `capa_integration.py`): 400 s for the calls,
   with what it found by then as the result, and 5 s of processor time for one
   text pattern of its rules, by the same timer. The rules are third-party, and
-  one text of 128 KiB keeps thirteen of them busy for between 2 s and longer
+  one text of 128 KiB keeps thirteen of them busy for between 0.3 s and longer
   than a job has (`test_capa_time.py` has each); such a pattern goes over short texts only from
   then on. All of it is in `incomplete` and `statistics.capa`.
 - **The command patterns of the Linux signatures take a time that grows with
