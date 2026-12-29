@@ -819,9 +819,9 @@ Candidate. Names and shapes are the design's, not an implementation's.
 | `POST /api/v1/jobs/{id}/uploaded` | Admission checks; `queued` or `rejected`. 429 while this job or `MAX_ADMISSIONS_PER_TENANT` (2) others of its owner are being admitted, 503 past `MAX_ADMISSIONS` (6) over all tenants, both with `Retry-After`: the job is as it was, ask again |
 | `GET /api/v1/jobs` | History, filter and search |
 | `GET /api/v1/jobs/{id}` | Status, manifest, artifact download links |
-| `GET /api/v1/jobs/{id}/artifacts.zip` | Every artifact, one encrypted archive |
-| `GET /api/v1/jobs/{id}/artifact.zip?name=` | One artifact, encrypted |
-| `GET /api/v1/jobs/{id}/screenshot?name=` | One screenshot frame, as `image/png` — the one artifact served raw, see below |
+| `GET /api/v1/jobs/{id}/artifacts.zip` | Every artifact, one encrypted archive. 429 past `MAX_DOWNLOADS_PER_TENANT` (8) of one caller under way at once, 503 past `MAX_DOWNLOADS` (24) over all, both with `Retry-After` |
+| `GET /api/v1/jobs/{id}/artifact.zip?name=` | One artifact, encrypted. The same limits, counted together |
+| `GET /api/v1/jobs/{id}/screenshot?name=` | One screenshot frame, as `image/png` — the one artifact served raw, see below. `MAX_FRAMES_PER_TENANT` (128) and `MAX_FRAMES` (384) |
 | `GET /api/v1/jobs/{id}/events` | SSE, backed by `LISTEN`/`NOTIFY`. 429 past `MAX_EVENT_STREAMS_PER_TENANT` (32) open at once, 503 past `MAX_EVENT_STREAMS` (256) over all tenants; the job page then asks every 15 s instead |
 | `POST /api/v1/jobs/{id}/cancel` | Cancel: at once while no VM exists, else a request the host takes with its next heartbeat. The job page's Terminate button |
 

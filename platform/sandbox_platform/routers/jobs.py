@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 
 import magic
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StrictBool, model_validator
@@ -1349,6 +1350,46 @@ def get_job(job_id: Annotated[UUID, Path()],
 # the store serves what it stores. Nothing is buffered -- `packaging.stream` and
 # `objects.chunks` are both generators, so an abandoned download stops pulling
 # from the store rather than running to completion.
+#
+# **And few at a time** (audit finding of 2026-12). A client that reads slowly
+# keeps an answer open for as long as it likes, each with what was read of the
+# store for it and a turn in the pool that also serves the heartbeats. One
+# caller could have as many as there are connections.
+
+#: Archives being packed, and frames being sent, of all callers and of one
+_downloads = loading.Gate(settings.max_downloads, settings.max_downloads_per_tenant)
+_frames = loading.Gate(settings.max_frames, settings.max_frames_per_tenant)
+
+#: What is read of a frame at a time: a page shows dozens, and each has one
+_FRAME_CHUNK = 64 * 1024
+
+
+class _FromStore(StreamingResponse):
+    """What is read out of the store as it is sent, in a place of `gate`.
+
+    The place is taken here for `_EventStream`'s reason: a body nobody started
+    never gives it back. `ready` runs once there is a place and before anything
+    is sent, so it can still refuse."""
+
+    def __init__(self, gate: loading.Gate, identity: Caller, content: Iterator[bytes],
+                 ready: Callable[[], None] | None = None, **how):
+        super().__init__(content, **how)
+        self._gate, self._who, self._ready = gate, auth.counted_as(identity), ready
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            with self._gate.place(self._who):       # never waits: neither gate lets anybody
+                if self._ready:
+                    await run_in_threadpool(self._ready)
+                await super().__call__(scope, receive, send)
+        except loading.Busy as exc:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS if exc.mine else status.HTTP_503_SERVICE_UNAVAILABLE,
+                "this account has too many downloads under way; ask again when one has ended" if exc.mine
+                else "too many downloads are under way; try again in a moment",
+                headers={"Retry-After": "15"},
+            ) from exc
+
 
 def _for_download(job_id: UUID, identity: Caller):
     """The artifacts a download route may serve, or the reason it may not.
@@ -1408,12 +1449,15 @@ def _attachment(stem: str) -> dict[str, str]:
 @router.get("/{job_id}/artifacts.zip")
 def download_all_artifacts(job_id: Annotated[UUID, Path()],
                            identity: auth.Identity = None) -> StreamingResponse:
-    """Every artifact of one run, in a single password-protected ZIP."""
+    """Every artifact of one run, in a single password-protected ZIP.
+
+    429 past MAX_DOWNLOADS_PER_TENANT, 503 past MAX_DOWNLOADS, as for one."""
     artifacts, key_prefix = _for_download(job_id, identity)
 
     key = objects.result_prefix(job_id, key_prefix)
 
-    return StreamingResponse(
+    return _FromStore(
+        _downloads, identity,
         packaging.stream(
             (a.name, objects.chunks(f"{key}{a.name}")) for a in artifacts
         ),
@@ -1443,7 +1487,8 @@ def download_one_artifact(
                             "no such artifact for this job")
 
     key = objects.result_prefix(job_id, key_prefix)
-    return StreamingResponse(
+    return _FromStore(
+        _downloads, identity,
         packaging.stream([(match.name, objects.chunks(f"{key}{match.name}"))]),
         media_type="application/zip",
         headers=_attachment(match.name.rsplit("/", 1)[-1]),
@@ -1510,26 +1555,29 @@ def screenshot_frame(
                             "frame too large to show inline; download it")
 
     chunks = objects.chunks(objects.result_prefix(job_id, key_prefix)
-                            + match.name)
+                            + match.name, _FRAME_CHUNK)
     head = b""
-    for chunk in chunks:
-        head += chunk
-        if len(head) >= len(screenshot_store.PNG_SIGNATURE):
-            break
-    if not head.startswith(screenshot_store.PNG_SIGNATURE):
-        chunks.close()
-        # Not a frame sandboxd wrote. Worth a line in the log: either the
-        # worker is broken or it is not ours.
-        log.warning("job %s: %s is not a PNG; refused inline", job_id, name)
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                            "this artifact is not a PNG")
+
+    def is_a_png():
+        nonlocal head
+        for chunk in chunks:
+            head += chunk
+            if len(head) >= len(screenshot_store.PNG_SIGNATURE):
+                break
+        if not head.startswith(screenshot_store.PNG_SIGNATURE):
+            chunks.close()
+            # Not a frame sandboxd wrote. Worth a line in the log: either the
+            # worker is broken or it is not ours.
+            log.warning("job %s: %s is not a PNG; refused inline", job_id, name)
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                                "this artifact is not a PNG")
 
     def body():
         yield head
         yield from chunks
 
-    return StreamingResponse(
-        body(), media_type="image/png",
+    return _FromStore(
+        _frames, identity, body(), is_a_png, media_type="image/png",
         headers={**_FRAME_HEADERS,
                  "Content-Disposition": f'inline; filename="{tick:03d}.png"'},
     )

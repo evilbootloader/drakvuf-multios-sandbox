@@ -163,6 +163,16 @@ class Settings:
     # of `max_connections`, so three quarters are left for everything else.
     max_event_streams_per_tenant: int = _int("MAX_EVENT_STREAMS_PER_TENANT", 32)
     max_event_streams: int = _int("MAX_EVENT_STREAMS", 256)
+    # Downloads being packed: each reads the store, compresses and encrypts for
+    # as long as its client takes to read it, with a few MiB in memory. 429 past
+    # the first number, 503 past the second (`routers.jobs._FromStore`).
+    max_downloads_per_tenant: int = _int("MAX_DOWNLOADS_PER_TENANT", 8)
+    max_downloads: int = _int("MAX_DOWNLOADS", 24)
+    # The same for the frames of the Screenshots tab, 64 KiB of each at a time.
+    # A browser asks for the two dozen or so in sight at once, and all visitors
+    # without an account are one caller.
+    max_frames_per_tenant: int = _int("MAX_FRAMES_PER_TENANT", 128)
+    max_frames: int = _int("MAX_FRAMES", 384)
     # Bytes of one request's body (app.BodyLimit). FastAPI reads it whole
     # before it runs a dependency, so before anybody has logged in; there was
     # no limit, and a few connections could fill the DomU's memory. The largest
