@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 
 import pytest
 
@@ -104,6 +105,40 @@ ORDINARY["add value to global atom table"] = [
           ("GlobalAddAtomA", dict(lpString="x"))),
 ]
 
+SEEN["capture screenshot via keybd event"] = [
+    calls(("keybd_event", dict(bVk=0x2C)), ("keybd_event", dict(bVk=0x2C, dwFlags=2)), ("Sleep", dict(dwMilliseconds=100)),
+          ("OpenClipboard", {}), ("GetClipboardData", dict(uFormat=2))),
+]
+ORDINARY["capture screenshot via keybd event"] = [
+    calls(("keybd_event", dict(bVk=0x11)), ("keybd_event", dict(bVk=0x43)), ("keybd_event", dict(bVk=0x43, dwFlags=2)),
+          ("OpenClipboard", {}), ("GetClipboardData", dict(uFormat=0xD))),
+    calls(("keybd_event", dict(bVk=0x2C)), ("keybd_event", dict(bVk=0x2C, dwFlags=2))),
+]
+DELETE_PENDING = [("NtOpenFile", dict(DesiredAccess=0xC0110000, OpenOptions=0x20), dict(FileHandle=0x1F4)),
+                  ("NtSetInformationFile", dict(FileHandle=0x1F4, Length=1, FileInformationClass=0xD)),
+                  ("NtWriteFile", dict(FileHandle=0x1F4, Buffer="MZ", Length=2)),
+                  ("NtCreateSection", dict(DesiredAccess=0xF001F, SectionPageProtection=2, AllocationAttributes=SEC_IMAGE,
+                                           FileHandle=0x1F4), dict(SectionHandle=0x1F8))]
+OTHERS = [("GetTickCount", {})] * 30
+SEEN["process ghostly hollowing"] = [
+    calls(*DELETE_PENDING, ("NtCreateProcessEx", dict(ParentProcess=SELF, SectionHandle=0x1F8), dict(ProcessHandle=CHILD))),
+    # Another process is made in between, and that is many calls
+    calls(*DELETE_PENDING, *OTHERS, ("NtMapViewOfSection", dict(SectionHandle=0x1F8, ProcessHandle=CHILD, PageProtection=2))),
+]
+ORDINARY["process ghostly hollowing"] = [
+    # An installer: a temporary file goes, a DLL is unpacked and loaded, a program started
+    calls(*DELETE_PENDING, ("NtMapViewOfSection", dict(SectionHandle=0x1F8, ProcessHandle=SELF, PageProtection=4)), SUSPENDED, RESUME),
+]
+SEEN["decode PE stored as UUID"] = [
+    calls(("UuidFromStringA", dict(StringUuid="00905A4D-0003-0000-0400-0000FFFF0000"))),
+    calls(("UuidFromStringA", dict(StringUuid="00785a4d-0001-0000-0400-000000000000"))),
+]
+ORDINARY["decode PE stored as UUID"] = [
+    calls(*(("UuidFromStringA", dict(StringUuid=u)) for u in (
+        "00000000-0000-0000-C000-000000000046", "12345A4D-B5A3-F393-E0A9-E50E24DCCA9E", "6B29FC40-CA47-1067-B31D-00DD010662DA",
+        "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "90909090-0000-0000-4D5A-000000000000"))),
+]
+
 
 # --- the two tables --------------------------------------------------------------------------------------------------------
 
@@ -122,3 +157,17 @@ def test_an_ordinary_program_is_not_named(tmp_path, name, records):
 def test_every_rule_of_this_directory_is_in_both_tables():
     names = {rule_name(path) for path in ci.LOCAL_RULES.rglob("*.yml")}
     assert names == set(SEEN) == set(ORDINARY)
+
+
+def test_the_patterns_do_not_go_back_over_a_text():
+    """A sample chooses the text, of up to 128 KiB (test_capa_time.py)."""
+    patterns = {m for path in ci.LOCAL_RULES.rglob("*.yml") for m in re.findall(r"^\s*- string: (/.*/i?)$", path.read_text(), re.M)}
+    assert patterns
+    texts = [(part * (131072 // len(part)))[:131072] for part in (
+        "\\", "/", "ntoskrnl.exe", "\\ntoskrnl.exe\\", ".aws\\", ".aws\\\\config", "\\.docker", ".s3ql/", "0", "00005a4d-0000-0000",
+        "Software\\", "Software\\WOW6432Node\\", "Software\\Microsoft\\Active Setup\\", "StubPath", "\\StubPath")]
+    for pattern in patterns:
+        for text in texts:
+            began = time.thread_time()
+            ci.capa.features.common.Regex(pattern).evaluate({ci.capa.features.common.String(text): {1}})
+            assert time.thread_time() - began < 0.5, (pattern, text[:30])

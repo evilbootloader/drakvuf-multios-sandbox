@@ -30,8 +30,6 @@ SLOW = [
     ("reference SQL statements", "windows", [("OutputDebugStringA", ["SELECT" * 6000 + "FROM" * 6000 + times("x")])],
      "/SELECT.*FROM"),
     ("delete volume shadow copies", "windows", [("OutputDebugStringA", [times("vssadmin ")])], "/vssadmin.* "),
-    ("decode PE stored as UUID", "windows",
-     [("UuidFromStringA", [times("90909090 00000000 -0000- ffffffff -ffff- ")])], "/.*4d-?5a"),
     ("get MAC address on Linux", "linux", [("openat", [times("/sys/class/net/")]), ("read", ["3"])], r"/\/sys\/class\/net"),
     ("persist via Filter Handlers registry key", "windows", [("NtSetValueKey", [times("\\.")])], r"/\\\..*"),
     ("persist via iphlpapi.dll hijack", "windows", [("CopyFileA", [times("\\Appdata\\Local\\Microsoft\\")])],

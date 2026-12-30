@@ -1,0 +1,45 @@
+# Instead of capa-rules' own, sha256 a8a4a2414971706ba161963a642fa509a16b9156ab7bab7f0c4aeb9f7c502029.
+# Which looks for three different calls, or for operands of instructions, inside
+# one call. An installer too deletes a file, writes one and loads a DLL. It does
+# not make a process of a section, with itself as the parent, nor map one into
+# another process, and in between a whole process can be made: hence the thread.
+rule:
+  meta:
+    name: process ghostly hollowing
+    namespace: host-interaction/process/inject
+    authors:
+      - sara.rincon@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: thread
+    references:
+      - https://github.com/hasherezade/transacted_hollowing/tree/main#ghostly-hollowing
+  features:
+    - and:
+      - call:
+        - and:
+          - api: ntdll.NtSetInformationFile
+          - or:
+            - number: 0xD = FileDispositionInformation
+            - number: 0x40 = FileDispositionInformationEx
+      - api: ntdll.NtWriteFile
+      - call:
+        - and:
+          - api: ntdll.NtCreateSection
+          - number: 0x1000000 = SEC_IMAGE
+      - or:
+        - call:
+          - and:
+            - or:
+              - api: ntdll.NtCreateProcess
+              - api: ntdll.NtCreateProcessEx
+            - or:
+              - number: 0xFFFFFFFFFFFFFFFF = NtCurrentProcess()
+              - number: 0xFFFFFFFF = NtCurrentProcess(), of a 32-bit process
+        - call:
+          - and:
+            - api: ntdll.NtMapViewOfSection
+            - not:
+              - or:
+                - number: 0xFFFFFFFFFFFFFFFF = NtCurrentProcess()
+                - number: 0xFFFFFFFF = NtCurrentProcess(), of a 32-bit process

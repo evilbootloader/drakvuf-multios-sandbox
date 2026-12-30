@@ -1,0 +1,19 @@
+# Instead of capa-rules' own, sha256 04a47da12abf417c79724ca7fdc88ae65954b0b8749864272b46717265990e3b.
+# Which wants pieces of a whole file, some of eight digits, in the one UUID of
+# one call. The first 16 bytes of a PE file are enough: a UUID has its first two
+# fields in the byte order of the machine, so "MZ" is the end of the first one,
+# and e_crlc, the third, is 0.
+rule:
+  meta:
+    name: decode PE stored as UUID
+    namespace: load-code/pe
+    authors:
+      - corkami@google.com
+    scopes:
+      static: unsupported
+      dynamic: call
+  features:
+    - and:
+      - api: rpcrt4.UuidFromString
+      - string: /^[0-9a-f]{4}5a4d-[0-9a-f]{4}-0000-/i
+        description: IMAGE_DOS_HEADER

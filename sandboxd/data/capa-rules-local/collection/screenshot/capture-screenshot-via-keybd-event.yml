@@ -1,0 +1,23 @@
+# Instead of capa-rules' own, sha256 a914433917342b4d9356522b864afef59f05ca538eca9aab0c3256a550d14936.
+# Which counts two calls of keybd_event inside one call.
+rule:
+  meta:
+    name: capture screenshot via keybd event
+    namespace: collection/screenshot
+    authors:
+      - "@_re_fox"
+    scopes:
+      static: unsupported
+      dynamic: span of calls
+    att&ck:
+      - Collection::Screen Capture [T1113]
+    mbc:
+      - Collection::Screen Capture [E1113]
+  features:
+    - and:
+      - call:
+        - and:
+          - api: user32.keybd_event
+          - number: 0x2C = VK_SNAPSHOT
+      - match: read clipboard data
+      - match: open clipboard
