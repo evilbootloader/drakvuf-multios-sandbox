@@ -45,6 +45,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .forkmap import ForkMap
+from .process_tree import cloned_pid
 
 AT_FDCWD = -100
 AT_EMPTY_PATH = 0x1000
@@ -642,8 +643,9 @@ class Paths:
     def procmon(self, rec: dict) -> None:
         method, pid, tid = rec.get("Method"), rec.get("PID"), rec.get("TID")
         if method == "kernel_clone":
-            if isinstance(rec.get("NewPid"), int):
-                self._clone(self._task(pid, tid), rec["NewPid"], str(rec.get("Flags") or ""))
+            child = cloned_pid(rec)
+            if child is not None:
+                self._clone(self._task(pid, tid), child, str(rec.get("Flags") or ""))
         elif method == "do_execveat_common":
             task = self._task(pid, tid)
             task.fds, task.execed = task.fds.fork(), True

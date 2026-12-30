@@ -43,7 +43,7 @@ from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_ADDRESSED_STRING, DRAKVUF_STRING_ARG, read_record, unescape_drakvuf, unescape_glib
 from ...linux_paths import MOUNT_CALLS, OPENS, Paths, named_by, number, open_flags
 from ...process_tree import (
-    Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
+    Process, ProcessTree, confirmed, on_disk, split_commandline, split_linux_commandline, tree_from_log,
 )
 from . import bits_jobs
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
@@ -2514,6 +2514,13 @@ class _Attributor:
             if child is not None:
                 rec["PID"] = child.pid
                 return child
+        elif pid in self.tree.unconfirmed:
+            child = confirmed(self.tree, rec)
+            if child is not None:       # a child that never exec'd: procmon had no record of it
+                self.by_pid[pid] = sorted((*self.by_pid.get(pid, ()), child), key=lambda p: p.evtid_from or 0)
+                self.cache.pop(pid, None)
+                if child.parent is not None and child.parent.seqid in self.sample:
+                    self.sample.add(child.seqid)
         cached = self.cache.get(pid)
         if cached is not None:
             proc, valid_until = cached
@@ -3177,7 +3184,7 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
         skip_pids = frozenset(
             pid for pid, nodes in attribute.by_pid.items()
             if pid not in pending_roots and not any(p.seqid in sample for p in nodes)
-            and (pid != 0 or not prelude.tree.creations))
+            and (pid != 0 or not prelude.tree.creations) and pid not in prelude.tree.unconfirmed)
 
     try:
         aux_dir = out_dir.parent / "aux"

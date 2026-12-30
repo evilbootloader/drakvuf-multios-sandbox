@@ -153,6 +153,9 @@ class ProcessTree:
         # A thread that created processes, by TID -> {the creation's EventUID:
         # the process, None for one that failed or names none (Windows)}
         self.creations: Dict[Any, Dict[int, Optional[Process]]] = {}
+        # PID -> the record of a clone that returned it while another process
+        # had it (`parse_kernel_clone`)
+        self.unconfirmed: Dict[int, Dict[str, Any]] = {}
         # procmon records no parser here could apply: left out, and said
         self.unread = 0
 
@@ -654,17 +657,56 @@ def parse_do_execveat_common(pstree: ProcessTree, entry: Dict[str, Any]) -> None
     )
 
 
+# The largest PID Linux gives out (PID_MAX_LIMIT)
+_PID_MAX = 1 << 22
+
+
+def cloned_pid(entry: Dict[str, Any]) -> Optional[int]:
+    """The number a clone returned; None for one that made nobody. procmon
+    prints the register, so an error is a number near 2^64."""
+    pid = entry.get("NewPid")
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid <= _PID_MAX else None
+
+
 def parse_kernel_clone(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
+    """A new process. The number is the one the caller's PID namespace has for
+    it: a sample in one of its own chooses it (clone3's set_tid), and one that
+    is a running daemon's outside ended the daemon here and made all it did
+    from then on the sample's (until 2026-12-29). So where a process of that
+    number runs, under another parent, the clone waits for a record of its
+    child: that has the guest's own number for it, and its parent. In the
+    trace of such a sample it never comes; its child is known by its own
+    records, under the number it has."""
     if "CLONE_THREAD" in entry.get("Flags", ""):
         return
+    process_pid = cloned_pid(entry)
+    if process_pid is None:
+        return
+    process = pstree.get_process(process_pid)
+    if process is not None and process.ts_to is None:
+        # vfork: the child's execve was logged first and made the node.
+        if process.ppid != entry["PID"]:
+            pstree.unconfirmed[process_pid] = entry
+        return
+    _add_clone(pstree, entry)
+
+
+def confirmed(pstree: ProcessTree, entry: Dict[str, Any]) -> Optional[Process]:
+    """The process of a clone that waited, when `entry` is a record of it: the
+    one that had the number before has ended, and nobody saw it."""
+    pid = entry.get("PID")
+    clone = pstree.unconfirmed.get(pid)
+    if clone is None:
+        return None
+    if entry.get("PPID") != clone.get("PPID" if "CLONE_PARENT" in clone.get("Flags", "") else "PID"):
+        return None
+    del pstree.unconfirmed[pid]
+    return _add_clone(pstree, clone)
+
+
+def _add_clone(pstree: ProcessTree, entry: Dict[str, Any]) -> Process:
     process_pid = entry["NewPid"]
     process_ppid = entry["PID"]
-
-    process = pstree.get_process(process_pid)
-    if process is not None and process.ts_to is None and process.ppid == process_ppid:
-        # vfork: the child's execve was logged first and made the node.
-        return
-
     evtid = int(entry["EventUID"], 16)
     parent = pstree.get_process(process_ppid)
     if parent is None:
@@ -672,7 +714,7 @@ def parse_kernel_clone(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
         logger.warning(
             f"Parent process not found at the process creation time (PID: {process_pid}, PPID: {process_ppid})"
         )
-    pstree.add_process(
+    return pstree.add_process(
         pid=process_pid,
         ppid=process_ppid,
         ts_from=float(entry["TimeStamp"]),
@@ -697,6 +739,8 @@ def parse_do_exit(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
         logger.warning(f"Process not found at the process exit time (PID: {pid})")
         return
     # Linux has no MmCleanProcessAddressSpace; this is where the process ends.
+    # It ran until now: a clone that returned its number did not mean this one
+    pstree.unconfirmed.pop(pid, None)
     p.ts_to = float(entry["TimeStamp"])
     p.evtid_to = int(entry["EventUID"], 16)
     p.ended_as = entry.get("ProcessName"), entry.get("PPID")
@@ -769,6 +813,8 @@ def tree_from_log(file: TextIO, os_: TargetOs) -> ProcessTree:
             elif "Method" in entry:
                 if pstree.unidentified:
                     identified(pstree, entry)
+                if pstree.unconfirmed:
+                    confirmed(pstree, entry)
                 created = pstree.unnamed.pop(entry.get("PID"), None)
                 if created is not None:
                     name_by_kernel(created, entry)
