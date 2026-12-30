@@ -230,9 +230,8 @@ def test_the_password_file_by_another_name(tmp_path, name):
     g.openat(name, READ)
     results = g.report(tmp_path)
     assert files_of(results, "linux_shadow_access") == [SHADOW]
-    # Falco's rule asks for the program's ancestors too, which this trace does not have: undetermined, as for the plain name,
-    # where it was a definite no
-    assert [r["undetermined"] for r in results["falco"]["coverage"]["rules"] if r["rule"] == SENSITIVE] == [1]
+    # As for the plain name; it was a definite no
+    assert SENSITIVE in alerts(results)
 
 
 @needs_tree

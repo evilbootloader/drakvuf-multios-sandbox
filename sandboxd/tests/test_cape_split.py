@@ -191,8 +191,9 @@ def test_a_process_the_sample_makes_run_code_is_the_samples(tmp_path):
               create(0x30, 50, 70),
               rec("syscall", 0x40, 50, method="NtClose", Syscall=15, PreviousMode="User"))
     assert r.sample_pids == {100, 50, 70}
-    assert r.followed == [{"pid": 100, "target_pid": 50, "time": 1000.032,
-                           "how": "memdump CreateRemoteThread heuristic"}]
+    seqids = {p.pid: p.seqid for p in r.tree.processes}
+    assert r.followed == [{"pid": 100, "target_pid": 50, "time": 1000.032, "how": "memdump CreateRemoteThread heuristic",
+                           "seqid": seqids[100], "target_seqid": seqids[50]}]
     assert 50 in by_pid(r)
 
 
