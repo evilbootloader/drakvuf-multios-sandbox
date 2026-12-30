@@ -194,3 +194,19 @@ def test_evidence_says_what_it_does_not_list(tmp_path, fresh_loader, count, more
     for signature in ("linux_persistence_cron", "drops_files", "writes_files", "reads_files", "deletes_files"):
         assert [d["not_listed"] for d in found[signature]["data"] if "not_listed" in d] == more, signature
     assert "last" not in json.dumps(found["drops_files"]["data"]) or not more
+
+
+# --- the file systems in memory --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("path, drops, deletes", [
+    ("/dev/shm/payload", True, True), ("/run/user/1000/x", True, True), ("/run/user/1000/dconf/x", True, True),
+    ("/dev/shm/sem.Xy12", True, False),                         # sem_open: made under one name, linked, unlinked
+    ("/run/user/1000/dconf/user", False, False), ("/dev/null", False, False), ("/proc/self/oom_score_adj", False, False),
+])
+def test_files_kept_in_memory_are_files(tmp_path, fresh_loader, path, drops, deletes):
+    trace = Trace()
+    writes(trace, path)
+    trace.syscall("write", fd="0x4", buf="0x1", count="0x5", ret="0x5")
+    trace.syscall("unlink", pathname=path, filetracer={"FileName": path})
+    found = matched(trace.run(tmp_path))
+    assert [name in found for name in ("drops_files", "writes_files", "deletes_files")] == [drops, drops, deletes]
