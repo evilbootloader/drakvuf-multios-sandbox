@@ -678,7 +678,8 @@ sandboxd:
 	fi; \
 	install -m 600 /etc/sandboxd/sandboxd.env.new /etc/sandboxd/sandboxd.env; \
 	rm -f /etc/sandboxd/sandboxd.env.new; \
-	ovs-vsctl add-br xenbr; \
+	# The analysis bridge, once: sandboxd refuses to run without it \
+	ovs-vsctl --may-exist add-br xenbr1; \
 	# Nothing is sed-edited into sandboxd/config.py any more (2026-11-03): the
 	# checkout path and the analysis user travel in sandboxd.env above, which
 	# config.py reads. The two seds that used to be here dirtied Dom0's
