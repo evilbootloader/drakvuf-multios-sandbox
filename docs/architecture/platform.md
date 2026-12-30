@@ -857,8 +857,10 @@ is what somebody has whom the factor is there to stop. Both use the login's own
 check, so a code is good once over all three and a wrong one counts in the same
 30 days. A new password removes no factor, neither from the reset route nor from
 `create_user.py`. For somebody who has lost the authenticator and the codes there
-is the operator, and no page: `docs/TROUBLESHOOTING.md`, "An account's
-authenticator and recovery codes are both gone".
+is the operator, and no page: `create_user.py --remove-second-factor` (since
+2026-12-30), which also ends the account's sessions. `docs/TROUBLESHOOTING.md`,
+"An account's authenticator and recovery codes are both gone", has what to make
+sure of first.
 
 **Turning it on takes the owner's word from Telegram, where that can be had**
 (since 2026-12-29): when `TELEGRAM_BOT_TOKEN` is set and the account has a

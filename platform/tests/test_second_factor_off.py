@@ -7,12 +7,15 @@ the factor is there to stop. "Taking" below is either of the two.
 from __future__ import annotations
 
 import dataclasses
-import re
-from pathlib import Path
+import os
+import sys
+import uuid
 from types import SimpleNamespace
 
+import create_user
 import pyotp
 import pytest
+from conftest import DSN
 from test_second_factor_limits import minutes_later
 from test_session_races import cookies, finished_or_waiting, held, running
 from test_totp import PASSWORD, _fresh_step, _login, _post, account, configured  # noqa: F401
@@ -149,13 +152,52 @@ def test_a_sign_in_with_a_recovery_code_and_turning_it_off_do_not_wait_for_each_
     assert (signing_in().status_code, turning_off().status_code) == (204, 204)
 
 
-def test_the_operators_statement_removes_it_from_the_one_account(client, conn, on):
-    """For whoever has lost the authenticator and the codes. Read from the document, so that what is pasted is what was run."""
-    text = (Path(__file__).resolve().parents[2] / "docs" / "TROUBLESHOOTING.md").read_text()
-    statement = re.search(r"### An account's authenticator and recovery codes are both gone.*?-c \\\n  \"(.*?;)\"\n", text, re.S).group(1)
-    assert conn.execute(statement.replace("<their address>", "nobody@example.test")).rowcount == 0 and on.state()[0]
-    assert conn.execute(statement.replace("<their address>", on.email.upper())).rowcount == credentials.RECOVERY_CODE_COUNT
-    assert on.state() == (False, set()) and _login(client, on.email).status_code == 204
+@pytest.fixture
+def operator(monkeypatch, capsys):
+    """operator(*argv): (exit code or message, what it printed). Without a password on stdin: it must ask for none."""
+    def script(*argv):
+        assert os.environ["DATABASE_URL"] == DSN and "sandbox_platform_test" in DSN
+        monkeypatch.setattr(sys, "argv", ["create_user.py", *argv])
+        monkeypatch.setattr(create_user, "_read_password", lambda *_: pytest.fail("asked for a password"))
+        capsys.readouterr()
+        try:
+            code = create_user.main()
+        except SystemExit as exc:
+            code = exc.code
+        return code, capsys.readouterr().out
+    return script
+
+
+def test_the_operator_removes_it_from_the_one_account(client, conn, on, operator):
+    """For whoever has lost the authenticator and the codes. The session that turned it on may be a thief's, so it ends too."""
+    other = str(uuid.uuid4())
+    conn.execute("INSERT INTO identities (id, email) VALUES (%s, %s)", (other, f"{other}@example.test"))
+    conn.execute("INSERT INTO tenant_credentials (owner, hashed_password, totp_secret, totp_confirmed_at) VALUES (%s, 'x', 'y', now())", (other,))
+    conn.execute("INSERT INTO mfa_recovery_codes (code_hash, owner) VALUES (%s, %s)", (other, other))
+    assert on.take("totp/disable", "000000").status_code == 401 and on.counted()[0] == 1
+
+    code, out = operator(on.email.upper(), "--remove-second-factor")
+    assert code == 0 and f"second factor removed from {on.email}" in out and f"{credentials.RECOVERY_CODE_COUNT} deleted" in out
+    assert on.state() == (False, set()) and on.counted()[0] == 0
+    assert on.take("totp/recovery").json()["detail"] != "incorrect code" and on.take("totp/recovery").status_code == 401     # no session any more
+    assert _login(client, on.email).status_code == 204
+    assert conn.execute("SELECT count(*) FROM tenant_credentials c JOIN mfa_recovery_codes r USING (owner)"
+                        " WHERE c.owner = %s AND c.totp_confirmed_at IS NOT NULL", (other,)).fetchone()[0] == 1
+
+
+def test_the_operator_is_told_where_there_was_none(client, conn, account, operator):  # noqa: F811
+    email, owner = account
+    session = {"sandbox_access": cookies(_login(client, email))["sandbox_access"]}
+    for address in ("nobody@example.test", email):
+        said, _ = operator(address, "--remove-second-factor")
+        assert "nothing changed" in said and address in said
+    assert _post(client, "totp/enrol", cookies=session).status_code == 200      # and the session is still one
+
+
+@pytest.mark.parametrize("more", [("--set-password",), ("--password-stdin",), ("--telegram-id", "5"), ("--balance", "0"), ("--access-subject", "x"),
+                                  ("--unlink-telegram",)], ids=lambda more: more[0])
+def test_removing_it_is_no_part_of_another_change(on, operator, more):
+    assert operator(on.email, "--remove-second-factor", *more)[0] == 2 and on.state()[0]
 
 
 # --- the page --------------------------------------------------------------------------------------------------------

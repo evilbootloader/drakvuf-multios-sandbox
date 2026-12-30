@@ -8,8 +8,9 @@ configured yet.
 
     cd platform && .venv/bin/python create_user.py alice@example.com
     cd platform && .venv/bin/python create_user.py alice@example.com --set-password
+    cd platform && .venv/bin/python create_user.py alice@example.com --remove-second-factor
 
-**Two verbs, and the second exists because of the cut-over.** Migration 0009
+**The second verb exists because of the cut-over.** Migration 0009
 seeded `identities` from the owners already in `jobs` and `tenants`, so a
 deployment that ran behind Cloudflare Access came out of it holding identities
 with an address, an `access_subject`, a prepaid balance and a history of
@@ -17,6 +18,10 @@ jobs -- and **no password**, because there was never anything to set one
 with. Those accounts cannot be created (the address is taken, and rightly)
 and cannot reset (reset needs a linked Telegram account they do not have).
 `--set-password` is the way in for them.
+
+**The third is for somebody who has lost the authenticator and the recovery
+codes** (the owner's decision of 2026-12-30). No page removes a factor without
+one of the two, and no new password does, so the operator is the only way.
 
 **It never creates an identity, and creating never sets a password on one that
 exists.** Those two guards are the same guard from opposite sides, and what
@@ -207,6 +212,49 @@ def _set_password(conn, cur, args, email: str, existing, hashed: str) -> int:
     return 0
 
 
+def _remove_second_factor(conn, cur, email: str, existing) -> int:
+    """Turn the second factor of an account off, without the code that
+    `/auth/totp/disable` asks for: the operator's word stands in for it.
+
+    **Nothing here can tell who is asking the operator.** Whoever has stolen the
+    password asks the same, so that is said before anything else is.
+
+    A verb of its own, which `--set-password` does not take with it: see there.
+
+    Every session ends. The authenticator may be a stranger's, turned on with a
+    stolen session, and that session would be left with an account that the
+    password alone opens.
+    """
+    if existing is None:
+        sys.exit(f"nothing changed: no identity for {email}")
+    owner = existing[0]
+
+    # The credentials row first, then the codes, the order of the routes. The
+    # wrong codes counted so far were tries at the factor that goes.
+    cur.execute(
+        "UPDATE tenant_credentials"
+        "   SET totp_secret = NULL, totp_confirmed_at = NULL,"
+        "       totp_last_step = NULL, totp_failures = 0"
+        " WHERE owner = %s AND totp_confirmed_at IS NOT NULL",
+        (owner,),
+    )
+    if cur.rowcount == 0:
+        sys.exit(f"nothing changed: {email} has no second factor that is on")
+    # Left behind, they would be good again for the next one
+    cur.execute("DELETE FROM mfa_recovery_codes WHERE owner = %s", (owner,))
+    codes = cur.rowcount
+    revoked = sessions.revoke_all_for_owner(conn, owner)
+
+    print(f"second factor removed from {email}")
+    print(f"  tenant id       {owner}")
+    print(f"  recovery codes  {codes} deleted")
+    print(f"  sessions ended  {revoked}")
+    print("  now             the password alone signs in. If somebody else may"
+          " have it, set a new one now with --set-password; the owner turns the"
+          " factor on again on the account page")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("email")
@@ -227,6 +275,12 @@ def main() -> int:
         help="set the password on an identity that ALREADY exists, instead of "
              "creating one; for the accounts migration 0009 seeded from the "
              "Access era, which have no credentials row and cannot reset",
+    )
+    parser.add_argument(
+        "--remove-second-factor", action="store_true",
+        help="turn two-factor login off for an account whose owner has lost the "
+             "authenticator and the recovery codes, and end its sessions; make "
+             "sure first that it is the owner who asks",
     )
     link = parser.add_mutually_exclusive_group()
     link.add_argument(
@@ -260,6 +314,10 @@ def main() -> int:
         parser.error("--keep-telegram and --unlink-telegram go with --set-password")
     if args.telegram_id is not None and (args.keep_telegram or args.unlink_telegram):
         parser.error("--telegram-id already says which account is linked")
+    if args.remove_second_factor and (
+            args.set_password or args.password_stdin or args.telegram_id is not None
+            or args.balance is not None or args.access_subject is not None):
+        parser.error("--remove-second-factor goes alone: it changes nothing else")
 
     # The same predicate `SignupRequest` applies, imported rather than repeated:
     # an operator-made account that could not have been made through the route
@@ -270,6 +328,11 @@ def main() -> int:
 
     dsn = os.environ.get("DATABASE_URL", settings.database_url)
     print(f"database: {dsn}")
+
+    if args.remove_second_factor:
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM identities WHERE lower(email) = %s", (email,))
+            return _remove_second_factor(conn, cur, email, cur.fetchone())
 
     password = _read_password(args.password_stdin)
     # Hashed before the connection is opened, so the ~100ms of argon2 is not

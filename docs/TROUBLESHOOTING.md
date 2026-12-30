@@ -2782,22 +2782,19 @@ stolen that turned it off.
 
 **Fix.** Make sure that it is them, by something other than the account: whoever
 has their password asks the same. If somebody else had the password, set a new
-one first (`create_user.py <their address> --set-password`), which also ends
-every session. Then remove the factor and its codes:
+one first (`create_user.py <their address> --set-password`). Then remove the
+factor and its codes, which also ends every session:
 
-```sh
-# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
-sudo -u postgres psql sandbox_platform -c \
-  "WITH off AS (
-     UPDATE tenant_credentials c
-        SET totp_secret = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, totp_failures = 0
-       FROM identities i WHERE i.id = c.owner AND lower(i.email) = lower('<their address>')
-     RETURNING c.owner)
-   DELETE FROM mfa_recovery_codes r USING off WHERE r.owner = off.owner;"
+```bash
+# PLATFORM DOMU -- Candidate, not run on the deployment yet
+cd /opt/platform/src/platform
+sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
+  .venv/bin/python create_user.py <their address> --remove-second-factor
 ```
 
-It answers `DELETE 10`, the codes of one account. `DELETE 0` means that there is
-no such address, or that its factor was not on.
+It says `second factor removed from <their address>` and how many codes and
+sessions went. `nothing changed` means that there is no such address, or that its
+factor was not on.
 
 ### The upload is blocked by CORS on a platform without the Cloudflare tunnel
 
