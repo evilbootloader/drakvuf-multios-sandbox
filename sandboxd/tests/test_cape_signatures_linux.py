@@ -271,8 +271,9 @@ def test_an_ordinary_program_is_clean(tmp_path, fresh_loader):
     results = t.run(tmp_path)
     loud = [s["name"] for s in results["signatures"] if s["name"].startswith("linux_") and s["severity"] >= 2]
     assert loud == []
-    # "Clean" was stealth_network (0.5) taking unixsocketmon's connects for traffic no API call made
-    assert results["malstatus"] == "Undetected"
+    # drops_files alone, for curl's cache: a match, so not "Undetected", and as little as one is worth
+    assert set(matched(results)) == {"drops_files"}
+    assert (results["malscore"], results["malstatus"]) == (1.0, "Clean")
     assert "deletes_files" not in matched(results)     # O_CREAT|O_TRUNC is a new file, not a deletion
 
 

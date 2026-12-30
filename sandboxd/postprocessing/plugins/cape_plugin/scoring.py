@@ -1,6 +1,10 @@
-# Vendored verbatim from CAPEv2 lib/cuckoo/common/scoring.py at
+# Vendored from CAPEv2 lib/cuckoo/common/scoring.py at
 # c7f57d042b3679b2943e8b0a2191c2b619b5fd9a (2026-11-10). Stdlib only.
-# Re-vendor rather than edit.
+# One change of our own, to keep when it is vendored again: `uncounted`. Of the
+# signatures an executable can match here, a third are in none of the two lists
+# of categories (evasion, exploit, privilege_escalation, credential_access...),
+# or in a malicious one and not sure enough for it, and CAPE counted them as
+# nothing: a program that only escapes a container was "Undetected".
 
 # =============================================================================
 # Helper function to prevent code duplication for generic scoring.
@@ -60,7 +64,8 @@ def calc_scoring(results: dict, matched: list):
         - Score: 7-9/10 (Malicious)
     3. Suspicious-Unknown: The file triggers signatures with specific suspicious categories.
         - Categories: ["network", "encryption", "anti-vm", "anti-analysis", "anti-av", "anti-debug", "anti-emulation", "persistence", "stealth", "discovery", "injection", "generic", "account", "bot", "browser", "allocation", "command", "execution"]
-        - Score: 4-6/10 (Suspicious)
+        - Score: 4-6/10 (Suspicious), under 4 Clean
+        - The same for signatures of any other category, and of a malicious one with a confidence of 70 or less
     4. Benign: The file is likely trusted and digitally signed.
         - Score: 0-3/10 (Benign)
     5. Undetected/Failed: The file does not trigger any signatures.
@@ -138,10 +143,12 @@ def calc_scoring(results: dict, matched: list):
             if any("Yara" in detail for detail in detection.get("details", [])):
                 is_detected = True
 
+        uncounted = []
         for matchedSig in matched:
+            counted = False
             if set(matchedSig.get("categories", [])) & set(maliciousCategories):
                 if matchedSig["confidence"] > 70:
-                    is_maliciousCategoryHit = True
+                    counted = is_maliciousCategoryHit = True
                     matchedSig["weight"] = 4
                     if matchedSig["severity"] == 1:
                         tempScore1 += matchedSig["weight"] * 0.5 * (matchedSig["confidence"] / 100.0)
@@ -149,11 +156,24 @@ def calc_scoring(results: dict, matched: list):
                         tempScore1 += matchedSig["weight"] * (matchedSig["severity"] - 1) * (matchedSig["confidence"] / 100.0)
 
             if set(matchedSig.get("categories", [])) & set(suspiciousCategories):
-                is_suspiciousCategoryHit = True
+                counted = is_suspiciousCategoryHit = True
                 if matchedSig["severity"] == 1:
                     tempScore2 += matchedSig["weight"] * 0.5 * (matchedSig["confidence"] / 100.0)
                 else:
                     tempScore2 += matchedSig["weight"] * (matchedSig["severity"] - 1) * (matchedSig["confidence"] / 100.0)
+
+            if not counted:
+                uncounted.append(matchedSig)
+
+        # As much as a suspicious category's, by the same sum, and never Malicious.
+        # The larger of the two sums, not both together: an ordinary Windows
+        # program has a few of each (it reads the locale, the memory size and a
+        # tick count), 3.7 and 2.0 in one recorded run, and is no more suspicious
+        # for that
+        uncountedScore = _calculate_generic_score(uncounted)
+        if uncountedScore > tempScore2:
+            is_suspiciousCategoryHit = True
+            tempScore2 = uncountedScore
 
         # 1. Malicious-Known
         if is_detected:
