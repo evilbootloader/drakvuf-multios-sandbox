@@ -1,0 +1,22 @@
+# Instead of capa-rules' own, sha256 319dee3ad110aa75386460bf9ace90460f7cfeb2b23d0b3943a95c164ff6cf19.
+# Which looks for the class as the bytes of a program. A trace has the text of it.
+rule:
+  meta:
+    name: access firewall settings via INetFwMgr
+    namespace: host-interaction/firewall/modify
+    authors:
+      - moritz.raabe@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: call
+    att&ck:
+      - Discovery::Software Discovery::Security Software Discovery [T1518.001]
+      - Defense Evasion::Impair Defenses::Disable or Modify System Firewall [T1562.004]
+  features:
+    - and:
+      - or:
+        - api: ole32.CoCreateInstance
+        - api: ole32.CoCreateInstanceEx
+        - api: ole32.CoGetClassObject
+      - string: /304CE942-6E39-40D8-943A-B913C40C9CD4/i
+        description: CLSID_NetFwMgr

@@ -1,0 +1,23 @@
+# Instead of capa-rules' own, sha256 8d4b8457efde97c28bca6ccbaf4334db08cc11a796d8a0897853f7f4f67179d6.
+# Which looks for the class as the bytes of a program. A trace has the text of it.
+rule:
+  meta:
+    name: access firewall policy via INetFwPolicy2
+    namespace: host-interaction/firewall/modify
+    authors:
+      - jakub.jozwiak@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: call
+    att&ck:
+      - Discovery::Software Discovery::Security Software Discovery [T1518.001]
+    references:
+      - https://learn.microsoft.com/en-us/windows/win32/api/netfw/nn-netfw-inetfwpolicy2
+  features:
+    - and:
+      - or:
+        - api: ole32.CoCreateInstance
+        - api: ole32.CoCreateInstanceEx
+        - api: ole32.CoGetClassObject
+      - string: /E2B3C97F-6AE1-41AC-817A-F6F92166D7DD/i
+        description: CLSID_FwPolicy2

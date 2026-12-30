@@ -140,6 +140,20 @@ ORDINARY["decode PE stored as UUID"] = [
 ]
 
 
+def activated(api, clsid) -> list:
+    """As GuidPrinter prints an interface or a class (drakvuf, libusermode/printers): the text in quotes, and no address."""
+    return [rec("apimon", 0x20, 130, method=api, Event="api_called", ReturnValue="0x0", Arguments=[
+        f'rclsid="{clsid}"', "pUnkOuter=0x0", "dwClsContext=0x17", 'riid="00000000-0000-0000-C000-000000000046"', "ppv=0x5ffd20"])]
+
+
+SEEN["access firewall policy via INetFwPolicy2"] = [activated("CoCreateInstance", "E2B3C97F-6AE1-41AC-817A-F6F92166D7DD"),
+                                                    activated("CoCreateInstanceEx", "E2B3C97F-6AE1-41AC-817A-F6F92166D7DD")]
+SEEN["access firewall rule properties via INetFwRule"] = [activated("CoCreateInstance", "2C5BC43E-3369-4C33-AB0C-BE9469677AF4")]
+SEEN["access firewall settings via INetFwMgr"] = [activated("CoGetClassObject", "304CE942-6E39-40D8-943A-B913C40C9CD4")]
+for _name in list(SEEN)[-3:]:
+    ORDINARY[_name] = [activated("CoCreateInstance", "8BC3F05E-D86B-11D0-A075-00C04FB68820")]
+
+
 # --- the two tables --------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name,records", [(name, records) for name, each in SEEN.items() for records in each],
