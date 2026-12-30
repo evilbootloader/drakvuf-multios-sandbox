@@ -255,7 +255,11 @@ calls as CAPE parsed them, one gzip member per 200 calls of one process, and
 `calls_index.json` names each member's offset, length, first call and
 categories. The page reads one member per page of calls with a ranged GET
 (`platform/sandbox_platform/calls.py`), so a process with a million calls
-costs the bytes of the page shown. A call's position is CAPE's `cid`, which
+costs the bytes of the page shown. A member over 8 MiB, or over 32 MiB of text,
+is not read whole, and long arguments can make one: in the place of its calls the
+table says how many are not shown and not searched, and a mark of one of them
+says that it is recorded. A member may hold fewer than 200 calls: the page finds
+one by the members' first calls. A call's position is CAPE's `cid`, which
 is what a signature's `mark_call` names, with the `seqid` of its process (since
 2026-12-29; a PID can have been several processes). The guest's other processes'
 calls are not written, whatever the postprocessing scope. A call's `status` is

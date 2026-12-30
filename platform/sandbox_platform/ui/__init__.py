@@ -767,10 +767,15 @@ def call_view(request: Request,
     available = _calls_for(job, key_prefix, identity)
     if len(them) > 1:       # one that made fewer calls is not meant
         them = [p for p in them if (made := available.process(p.seqid)) and made.count > cid]
-    found = [(p, c) for p in them[:SAME_PID] if (c := calls_store.call(available, p.seqid, cid)) is not None]
+    read = [(p, calls_store.call(available, p.seqid, cid)) for p in them[:SAME_PID]]
+    found = [(p, c) for p, c in read if isinstance(c, calls_store.Call)]
     if not found:
-        raise HTTPException(404, available.error or "no such call")
-    return _render(request, "tabs/_call.html", job=job, report=report, found=found, more=len(them[SAME_PID:]))
+        lost = next((c for _, c in read if c is not None), None)
+        if lost is None:
+            raise HTTPException(404, available.error or "no such call")
+        raise HTTPException(404, f"call #{cid} is recorded, but {lost.why}"
+                                 + (f"; {calls_store.LOG_NAME} has it" if lost.in_log else ""))
+    return _render(request, "tabs/_call.html", job=job, report=report, found=found, more=len(them) - len(found))
 
 
 @reading_router.get("/jobs/{job_id}/signature/{index}", response_class=HTMLResponse)

@@ -6,7 +6,7 @@
 {% from "tabs/_macros.html" import proc, hexview with context %}
 {% if found | length > 1 or more %}
 <p class="note">Several processes of the sample had PID {{ found[0][0].process_id }}, one after the other, and the report does not say which of them this call is of. Call #{{ found[0][1].cid }} of each
-  {%- if more %}, the first {{ found | length }} of {{ '{:,}'.format(found | length + more) }}{% endif %}:</p>
+  {%- if more %}; {{ '{:,}'.format(more) }} more are not shown{% endif %}:</p>
 {% endif %}
 {% for process, call in found %}
 <div class="onecall">

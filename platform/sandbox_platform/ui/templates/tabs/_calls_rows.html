@@ -5,7 +5,11 @@
   the line each one needs.
 #}
 {% from "tabs/_macros.html" import toggle, xrow with context %}
-{% for c in page.calls %}
+{% for c in page.rows %}
+{% if c.why is defined %}
+<tr><td colspan="5"><p class="note danger incomplete">{{ '{:,}'.format(c.count) }} recorded call{{ 's' if c.count != 1 }} from #{{ c.cid }} on {{ 'are' if c.count != 1 else 'is' }} not shown here and not searched: {{ c.why }}.
+  {%- if 'calls.jsonl.gz' in job.artifacts %} <a href="{{ job.artifacts['calls.jsonl.gz'] }}" rel="noopener nofollow">Download calls.jsonl.gz</a>{% if c.in_log %}, which has them{% endif %}.{% endif %}</p></td></tr>
+{% else %}
 {% set id = 'call-' ~ seqid ~ '-' ~ c.cid %}
 <tr class="call xr" data-x="{{ id }}"{% if c.failed %} data-failed="1"{% endif %}>
   <td class="mono nowrap dim">{{ report.t(c.ts) | secs }}</td>
@@ -23,6 +27,7 @@
   </td>
 </tr>
 {{ xrow(id, 5, c.api) }}
+{% endif %}
 {% else %}
 {% if not page.next %}<tr><td colspan="5"><p class="none">No call matches.</p></td></tr>{% endif %}
 {% endfor %}

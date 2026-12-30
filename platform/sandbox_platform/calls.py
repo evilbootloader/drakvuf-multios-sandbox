@@ -12,7 +12,12 @@ report, for the sample's processes only:
   first_cid, {category: n}]`.
 
 A call's position in its process is CAPE's `cid` -- what a signature's
-`mark_call` names -- so the chunk holding a call is `cid // chunk`.
+`mark_call` names -- so the chunk holding a call is the last one whose
+`first_cid` is not above it.
+
+The sample chooses how long the arguments of its calls are, and so how large a
+chunk is. Calls that are in the log and past a limit here are never left out
+without a word: the page has an `Unread` in their place.
 
 A page costs one ranged read of one member and its inflation; a filtered
 page reads members until it has a page or has read MAX_MEMBERS_PER_PAGE,
@@ -28,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import zlib
+from bisect import bisect_right
 from collections.abc import Hashable
 from dataclasses import dataclass, field
 from typing import Any
@@ -257,26 +263,55 @@ def for_job(job_id: UUID, manifest: object, key_prefix: str, expired: bool = Fal
     return Available(error=index) if isinstance(index, str) else Available(index, prefix + LOG_NAME, who=who)
 
 
-def _read_member(available: Available, chunk: Chunk, reader=None) -> list[Any]:
-    """One chunk's calls, as parsed JSON lines; [] for a member that is not
-    one, too large, or unreadable."""
+#: Why calls that are in the log are not on the page
+TOO_LONG = "the arguments there are longer than this page reads"
+UNREADABLE = "that part of the log could not be read"
+
+
+@dataclass(frozen=True)
+class Unread:
+    """`count` calls, the first of them `cid`, that are recorded and not here."""
+    cid: int
+    count: int
+    why: str
+
+    @property
+    def in_log(self) -> bool:
+        """Whoever downloads the log can read them: not where it is damaged."""
+        return self.why == TOO_LONG
+
+
+def _unread(proc: ProcessCalls, ci: int, rows: list[Any], why: str, category: str = "") -> Unread | None:
+    """What of a chunk is not among the `rows` read of it: of one category, the
+    calls of that one, which the index has counted."""
+    chunk = proc.chunks[ci]
+    end = proc.chunks[ci + 1].first if ci + 1 < len(proc.chunks) else proc.count
+    size = chunk.categories.get(category, 0) if category else end - chunk.first
+    missing = size - sum(isinstance(r, dict) and (not category or r.get("category") == category) for r in rows)
+    first = next((li for li, r in enumerate(rows) if not isinstance(r, dict)), len(rows))
+    return Unread(chunk.first + first, missing, why or UNREADABLE) if missing > 0 else None
+
+
+def _read_member(available: Available, chunk: Chunk, reader=None) -> tuple[list[Any], str]:
+    """One chunk's calls, as parsed JSON lines, and why they are not all of
+    them, "" when they are."""
     if chunk.length > MAX_MEMBER_BYTES:
-        return []
+        return [], TOO_LONG
     read = reader or objects.range_bytes
     try:
         data = read(available.log_key, chunk.offset, chunk.offset + chunk.length)
         inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
         text = inflater.decompress(data, MAX_INFLATED)
-    except Exception as exc:  # noqa: BLE001 - one bad member is one empty page
+    except Exception as exc:  # noqa: BLE001 - one bad member costs its own calls
         log.warning("calls member at %d unreadable: %s", chunk.offset, exc)
-        return []
+        return [], UNREADABLE
     rows = []
     for line in text.splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
             rows.append(None)
-    return rows
+    return rows, "" if inflater.eof else TOO_LONG if len(text) == MAX_INFLATED else UNREADABLE
 
 
 @dataclass
@@ -285,6 +320,12 @@ class Page:
     next: str | None = None         # cursor of the next page, if any
     matching: int = 0               # calls the filter can match, for "x of y"
     stopped: bool = False           # stopped at the member budget, not the end
+    unread: list[Unread] = field(default_factory=list)
+
+    @property
+    def rows(self) -> list[Call | Unread]:
+        """The calls, and in its place what is missing between them."""
+        return sorted([*self.calls, *self.unread], key=lambda row: row.cid)
 
 
 def _cursor(text: str) -> tuple[int, int]:
@@ -314,7 +355,7 @@ def page(available: Available, seqid: int, cursor: str = "", category: str = "",
             out.next, out.stopped = f"{ci}.0", True
             return out
         members += 1
-        rows = _read_member(available, chunk, reader)
+        rows, why = _read_member(available, chunk, reader)
         first_line = start_line if ci == start_chunk else 0
         for li in range(first_line, len(rows)):
             call = _call(rows[li], chunk.first + li)
@@ -327,21 +368,21 @@ def page(available: Available, seqid: int, cursor: str = "", category: str = "",
                 out.next = f"{ci}.{li}"
                 return out
             out.calls.append(call)
+        if gap := _unread(proc, ci, rows, why, category):
+            out.unread.append(gap)
     return out
 
 
 @loading.reads_members
-def call(available: Available, seqid: int, cid: int, reader=None) -> Call | None:
-    """One call by its cid, for a signature's mark."""
+def call(available: Available, seqid: int, cid: int, reader=None) -> Call | Unread | None:
+    """One call by its cid, for a signature's mark; None when there is none."""
     proc = available.process(seqid)
-    if proc is None or cid < 0 or available.index is None:
+    if proc is None or not 0 <= cid < proc.count:
         return None
-    ci = cid // available.index.chunk
-    if ci >= len(proc.chunks):
+    ci = bisect_right(proc.chunks, cid, key=lambda c: c.first) - 1
+    if ci < 0:
         return None
-    chunk = proc.chunks[ci]
-    rows = _read_member(available, chunk, reader)
-    line = cid - chunk.first
-    if not 0 <= line < len(rows):
-        return None
-    return _call(rows[line], cid)
+    rows, why = _read_member(available, proc.chunks[ci], reader)
+    line = cid - proc.chunks[ci].first
+    found = _call(rows[line], cid) if line < len(rows) else None
+    return found or Unread(cid, 1, why or UNREADABLE)
