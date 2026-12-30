@@ -611,14 +611,16 @@ class MemDumps(_Module):
     @staticmethod
     def _missing(rec: dict, size: int) -> dict:
         """What of the region is not in its dump: `region_size` where only a part was dumped, `absent_pages` where
-        pages were not in memory and are zeros in the file. Most were never touched, but one the program took all
-        rights from looks the same."""
+        pages were not in memory and are zeros in the file. Most were never touched; on Windows one the program took
+        all rights from looks the same. On Linux it is in the dump, and `protected_pages` says how many are."""
         out = {}
         whole, absent = rec.get("RegionSize"), rec.get("AbsentPages")
         if isinstance(whole, str) and int(whole, 16) > size:
             out["region_size"] = whole
         if isinstance(absent, int) and absent > 0:
             out["absent_pages"] = absent
+        if isinstance(rec.get("ProtectedPages"), int):
+            out["protected_pages"] = rec["ProtectedPages"]
         return out
 
 

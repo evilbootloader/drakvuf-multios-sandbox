@@ -94,10 +94,10 @@ def test_a_region_says_what_its_dump_does_not_have(tmp_path):
     results = linux(tmp_path, *(
         of("memdump", BOT, DumpPID=BOT, DumpAddr=addr, DumpSize="0x3000", DumpFilename=name, **size)
         for addr, name, size in (("0x1000", "1000_aa", {"RegionSize": "0x5000000", "AbsentPages": 1}),
-                                 ("0x9000", "9000_bb", {"RegionSize": "0x3000", "AbsentPages": 0}), ("0xc000", "c000_cc", {}))))
+                                 ("0x9000", "9000_bb", {"RegionSize": "0x3000", "AbsentPages": 0, "ProtectedPages": 2}), ("0xc000", "c000_cc", {}))))
     [process] = results["procmemory"]
-    assert [(r.get("size"), r.get("region_size"), r.get("absent_pages")) for r in process["address_space"]] == [
-        ("0x3000", "0x5000000", 1), ("0x3000", None, None), ("0x3000", None, None)]
+    assert [(r.get("size"), r.get("region_size"), r.get("absent_pages"), r.get("protected_pages")) for r in process["address_space"]] == [
+        ("0x3000", "0x5000000", 1, None), ("0x3000", None, None, 2), ("0x3000", None, None, None)]
 
 
 def extracted(job, name, content=b"\x7fELF the first part"):
