@@ -136,3 +136,14 @@ def test_control_programs_that_write_hundreds_of_files(tmp_path):
         wrote(touched(trace, f"C:\\Program Files\\App\\{n}.dll"), f"C:\\Program Files\\App\\{n}.dll")
         wrote(touched(trace, f"C:\\Users\\user\\AppData\\Local\\App\\{n}.db"), f"C:\\Users\\user\\AppData\\Local\\App\\{n}.db")
     assert tags(trace, tmp_path) is None
+
+
+@pytest.mark.parametrize("size, found, hit", [("0x0", True, True), ("0x2000", True, False), ("0x0", False, False)])
+def test_files_that_are_emptied(tmp_path, size, found, hit):
+    """An editor sets the size it writes, and a program empties the file it has just made."""
+    trace = running(OWN)
+    for n in range(12):
+        path = f"{DOCUMENTS}\\{n}.docx"
+        touched(trace, path, found)
+        trace.add("filetracer", SAMPLE, "NtSetInformationFile", Operation="FileEndOfFileInformation", FileHandle="0x2c0", FileName=device(path), FileSize=int(size, 16))
+    assert ("wiper_file_eof_truncation" in matched(report(trace, tmp_path))) is hit
