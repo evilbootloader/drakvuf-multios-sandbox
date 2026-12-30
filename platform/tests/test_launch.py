@@ -139,9 +139,17 @@ def test_whose_rights_the_sample_has_is_stored_leased_and_shown(client, conn, wo
 
 @pytest.mark.parametrize("target_os,asked", [
     ("android", {"run_as": "user"}), ("ubuntu", {"run_as": "root"}), ("windows", {"run_as": "system"}), ("ubuntu", {"run_as": ""}),
-    ("windows", {"run_as": "admin", "filename": "50%.js"}), ("windows", {"run_as": "admin", "archive_member": "a&b/x.js"})])
+    ("windows", {"run_as": "admin", "archive_member": "a&b/x.js", "launch_command": "dir"})])
 def test_rights_no_guest_can_give_are_refused(client, target_os, asked):
     assert create(client, target_os, **asked).status_code == 422
+
+
+@pytest.mark.parametrize("asked", [{"filename": "50%.js"}, {"archive_member": "a&b/x.js"}, {"filename": "x.js", "arguments": "50% & y"},
+                                   {"archive_member": "a b/x.js", "launch_command": "dir"}])
+def test_an_administrators_script_may_have_any_name(client, asked):
+    """Refused until 2026-12-30: nothing could start it but cmd.exe, which was not given such a name."""
+    r = create(client, "windows", run_as="admin", **asked)
+    assert r.status_code == 201, r.text
 
 
 def test_the_form_offers_the_rights_each_guest_has(client):

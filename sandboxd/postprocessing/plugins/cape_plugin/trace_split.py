@@ -3293,8 +3293,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     if not prelude.injected:
         log.warning("%s has no successful inject record: no sample processes", trace)
     # The injected processes that are the launch's shell, by what DRAKVUF was
-    # told to start. A sample started directly (guests._CMD_UNSAFE) is not one,
-    # whatever it is called.
+    # told to start. A sample started directly, as some were until 2026-12-30,
+    # is not one, whatever it is called.
     shells = {s for s in found if launch and launch[0]
               and on_disk(prelude.injected_files.get(prelude.tree.processes[s].pid, "")) == on_disk(launch[0])}
     launcher = launch_seqids(
