@@ -49,6 +49,7 @@ from .. import auth, catalogue, egress, launch
 from .. import jobs as dal
 from .. import calls as calls_store
 from .. import cape
+from .. import host_text
 from .. import loading
 from .. import screenshots as screenshot_store
 from .. import timeline as timeline_store
@@ -1165,6 +1166,8 @@ def _printable(text, oneline: bool = True) -> str:
     return _CONTROL.sub(lambda m: f"\\x{ord(m.group(0)):02x}", text)
 
 
+#: `reason | host_error(job)`: whole for the job's owner
+templates.env.filters["host_error"] = lambda text, job: host_text.error(text) if job.owner == "REDACTED" else text
 templates.env.filters["printable"] = _printable
 templates.env.filters["hexdump"] = _hexdump
 templates.env.filters["short"] = _short

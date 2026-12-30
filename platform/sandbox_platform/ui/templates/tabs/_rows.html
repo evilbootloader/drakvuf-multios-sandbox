@@ -130,7 +130,7 @@
   <dt>File</dt><dd><span class="mono">{{ r.stored_name }}</span>{% if r.unpacked %}{{ unpacked('dumps/' ~ r.stored_name, 'dumps.zip') }}{% endif %}</dd>
 </dl>
 {% endcall %}
-{% else %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}{{ unscanned(m) }}{% if m.scan_error %} <span class="dim">{{ m.scan_error }}</span>{% endif %}</td></tr>{% endif %}
+{% else %}<tr><td></td><td colspan="5">{{ hits(m.yara) }}{{ unscanned(m) }}{% if m.scan_error %} <span class="dim">{{ m.scan_error | host_error(job) }}</span>{% endif %}</td></tr>{% endif %}
 
 {#- Network #}
 {% elif name == 'endpoints' %}

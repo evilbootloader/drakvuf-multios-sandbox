@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, StrictBool, model_validator
 from .. import auth
 from ..auth import Caller
 from .. import events
+from .. import host_text
 from .. import jobs as dal
 from .. import launch
 from .. import loading
@@ -1037,8 +1038,9 @@ def _visible_or_404(conn, job_id: UUID, identity: Caller) -> None:
         raise _no_such_job(identity)
 
 
-def _redact_foreign_owner(job: JobSummary, identity: Caller) -> None:
-    """Blank both identifying fields on a published job, for a stranger.
+def _redact_foreign_owner(job: JobSummary, identity: Caller) -> bool:
+    """Blank both identifying fields on a published job, for a stranger; True
+    when the caller is one.
 
     **Publishing the RESULT is not publishing the SUBMITTER** (#40, decision 6).
     An analysis is shared; who ran it is not part of what is shared.
@@ -1069,11 +1071,11 @@ def _redact_foreign_owner(job: JobSummary, identity: Caller) -> None:
     Mutates in place: `JobDetail` extends `JobSummary`, so one signature covers
     the detail view and every row of the listing.
     """
-    if identity is auth.EVERYTHING:
-        return
-    if job.visibility == "public" and job.owner != identity:
-        job.owner = "REDACTED"
-        job.owner_email = "REDACTED"
+    if identity is auth.EVERYTHING or job.visibility != "public" or job.owner == identity:
+        return False
+    job.owner = "REDACTED"
+    job.owner_email = "REDACTED"
+    return True
 
 
 def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
@@ -1181,7 +1183,8 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
         artifacts_expired=expired,
     )
 
-    _redact_foreign_owner(job_detail, identity)
+    if _redact_foreign_owner(job_detail, identity):
+        host_text.withhold(job_detail)
     return job_detail
 
 

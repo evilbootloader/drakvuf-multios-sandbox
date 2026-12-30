@@ -145,12 +145,12 @@
 {#- An entry YARA did not look at: beside `hits`, whose silence would read as
     "nothing found". The host's text, bounded in cape.py. -#}
 {% macro unscanned(entry) -%}
-{%- if entry.scan_error %}<span class="chip" data-kind="unscanned" title="{{ entry.scan_error }}">not scanned</span>{% endif -%}
+{%- if entry.scan_error %}<span class="chip" data-kind="unscanned" title="{{ entry.scan_error | host_error(job) }}">not scanned</span>{% endif -%}
 {%- endmacro %}
 
 {#- The same, in the entry's own panel, with the reason. -#}
 {% macro unscanned_row(entry) -%}
-{%- if entry.scan_error %}<dt>Not scanned</dt><dd class="break">{{ entry.scan_error }}</dd>{% endif -%}
+{%- if entry.scan_error %}<dt>Not scanned</dt><dd class="break">{{ entry.scan_error | host_error(job) }}</dd>{% endif -%}
 {%- endmacro %}
 
 {#- Where a file is that its archive had no room for (`unpacked`): on its own

@@ -737,6 +737,18 @@ in. Three limits:
 - **A job they may not see asks them to sign in**, whether it is private, too old
   or never existed. A session lasts an hour, so it may be their own.
 
+**What the analysis host says in its own words is for the job's owner**
+(2026-12-29, `sandbox_platform/host_text.py`). A failure of Dom0 is reported with
+the command, its arguments and its output, which name paths, volumes and
+interfaces. Any other reader of a published job, with an account or without, gets
+a sentence for the kind of failure in `failure_reason`, no `queue_reason`, no
+`interface` in `egress_applied`, no `notes` in the manifest, and of an exception
+in the report's `incomplete` or `scan_error` its name. What is let through is
+listed there; an unknown text is not. The codes the platform writes itself
+(`no_gpu`, `lease_expired`) are for everybody. **Not covered: the artifacts.**
+`cape_results.json` and `trace.stderr` are downloaded as the run left them, by
+every account.
+
 Until then publishing meant "readable by every account", so whatever is public
 when this is deployed becomes readable by everybody who reaches the site. All
 visitors together count as one tenant for the event streams, and as one caller

@@ -5,7 +5,7 @@
   a finding. The texts can come from the sample: escaped like everything here,
   their length and number bounded in cape.py.
 #}
-{% macro line(e) %}<li><span class="filename">{{ e.what }}</span>{% if e.why %}: {{ e.why }}{% endif %}
+{% macro line(e) %}<li><span class="filename">{{ e.what }}</span>{% if e.why %}: {{ e.why | host_error(job) }}{% endif %}
   {%- if e.limit is not none or e.count is not none %} <span class="dim">({% if e.limit is not none %}limit {{ '{:,}'.format(e.limit) }}{% endif %}
   {%- if e.limit is not none and e.count is not none %}, {% endif %}{% if e.count is not none %}count {{ '{:,}'.format(e.count) }}{% endif %})</span>{% endif %}</li>{% endmacro %}
 {% set total = report.incomplete | length + report.incomplete_more %}

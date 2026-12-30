@@ -161,8 +161,8 @@
 
 {% if job.failure_reason %}
 <p class="note danger">
-  {# Verbatim: a reason the operator cannot see is a reason that costs a Dom0
-     session to rediscover. #}
+  {# Verbatim for the owner: a reason nobody can see is one that costs a Dom0
+     session to rediscover. Anybody else has the kind of failure (host_text.py). #}
   Failed at <span class="mono">{{ job.failure_stage or '?' }}</span> —
   <span class="mono">{{ job.failure_reason }}</span>
   {# Refused after it had been accepted: its owner saw it wait, and nothing
