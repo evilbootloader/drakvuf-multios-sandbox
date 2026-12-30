@@ -24,7 +24,7 @@ sample's). Each hands in its own view of the processes.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Mapping, Optional, Set
+from typing import AbstractSet, Iterable, Mapping, Optional, Set
 
 from ...process_tree import on_disk
 
@@ -69,14 +69,16 @@ def _is(process: Mapping, image: str) -> bool:
 
 
 def launch_seqids(processes: Iterable[Mapping], shell: Optional[str], delay: Optional[str],
-                  sample_name: Optional[str], shells: Set[int]) -> Set[int]:
+                  sample_name: Optional[str], shells: Set[int], scripted: AbstractSet[int] = frozenset()) -> Set[int]:
     """Seqids of the launch's processes among `processes` (mappings with
     `seqid`, `parent_seqid`, `module_path`, `process_name`, `command_line`).
 
     One of `shells` -- the seqids of the processes DRAKVUF was told to start
     `shell` in -- is a launcher when it started the wait; then so are the wait
     and the shell's console host. A script the shell runs in itself (.bat,
-    .cmd) is the sample in that same process, which then is not one.
+    .cmd) is the sample in that same process, which then is not one: the
+    sample by its name, or one a launch command named, for which `scripted`
+    has the shells that opened a script to read it (2026-12-29).
 
     **By the whole path, and by the place in the launch.** The staged sample is
     the shell's child too, under the name it was submitted with, and so is
@@ -101,7 +103,7 @@ def launch_seqids(processes: Iterable[Mapping], shell: Optional[str], delay: Opt
             continue
         found.add(children[at]["seqid"])
         found.update(p["seqid"] for p in [p for p in children[:at] if _is(p, CONSOLE_HOST)][:1])
-        if str(sample_name or "").lower().endswith(SHELL_SCRIPTS):
+        if root["seqid"] in scripted or str(sample_name or "").lower().endswith(SHELL_SCRIPTS):
             continue        # the shell is the sample, and all it starts from here on
         found.add(root["seqid"])
         found.update(p["seqid"] for p in children[at + 1:at + 2] if _is(p, HANDOFF_IMAGE)

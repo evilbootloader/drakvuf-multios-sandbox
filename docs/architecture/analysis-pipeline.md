@@ -440,7 +440,8 @@ A row has a launch command or a command line, never both.
 8. **What is the sample then?** What the command starts. On Windows the
    `cmd.exe` in front of it is still `launcher` (`sample-scope.md` §3), so what a
    command does with `cmd.exe`'s own `copy` or `del` is in the call log and not
-   scored. On Linux the shell is the injected process and counts.
+   scored. A batch file it names runs in that same `cmd.exe`, which then is the
+   sample (2026-12-29). On Linux the shell is the injected process and counts.
 
 ### Whose rights the sample starts with (2026-12-26)
 

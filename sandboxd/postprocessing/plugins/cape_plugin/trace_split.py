@@ -49,7 +49,7 @@ from . import bits_jobs
 from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
-from .launch import is_handoff, launch_seqids
+from .launch import SHELL_SCRIPTS, is_handoff, launch_seqids
 from .winpaths import FileNames, Volumes
 
 log = logging.getLogger(__name__)
@@ -228,6 +228,9 @@ class TracePrelude:
     package: Optional[str] = None
     # Injected PID -> the file DRAKVUF was told to start there (`-e`)
     injected_files: Dict[int, str] = field(default_factory=dict)
+    # PID -> when it first opened a script of the shell's (.bat, .cmd) to read
+    # it (Windows): cmd.exe runs one in itself
+    scripts: Dict[int, float] = field(default_factory=dict)
     # `how` of a `started_from` or `started_for` that is a library loaded ->
     # (the file, the program that loaded it): for who reads the report by
     # its fields (follow_transfers), not by the words of `how`
@@ -527,8 +530,10 @@ class _WindowsEvidence:
     _MADE = frozenset((2, 3))
     # A word of a command line that names a file by its whole path
     _WHOLE_PATH = re.compile(r'\A"?(?:[a-z]:\\|\\\\\?\\|\\\?\?\\)', re.I)
+    # A file name that ends as a script of the shell's does, in the spellings people type
+    SCRIPTS = tuple(form.encode() + b'"' for end in SHELL_SCRIPTS for form in (end, end.upper()))
     HINTS = (b"NtCreateThread", b"NtQueueApcThread", b"NtSetContextThread", b"NtSetInformationThread",
-             b'"NtClose"', b"CreateService", b"ChangeServiceConfig", _BITS_RECORD) + QUIET
+             b'"NtClose"', b"CreateService", b"ChangeServiceConfig", _BITS_RECORD) + QUIET + SCRIPTS
     # What every line with one of HINTS (or _TRANSFER_HINTS) has: most
     # lines fail these five tests and are spared the eleven
     COARSE = (b"Thread", b"Nt", b"Service", b"ptracemon", b"heuristic", _BITS_RECORD)
@@ -570,6 +575,7 @@ class _WindowsEvidence:
         # (source PID, target PID) -> {what: [first TimeStamp, last, call]}
         self.remote: Dict[Tuple[int, int], Dict[str, list]] = {}
         self.remote_writes: List[Tuple[int, float, int, str]] = []
+        self.scripts: Dict[int, float] = {}         # TracePrelude.scripts
         # file -> {PID: [(TimeStamp, how, the program where it loaded it)]}: a
         # process started with the file, or mapping it as an image; the PID is
         # the one that then runs it. The first and the last time of each: a
@@ -601,6 +607,8 @@ class _WindowsEvidence:
             if plugin == b"sysret":
                 return bool(self.entered)
             return plugin == b"memdump"     # apimon's record of the same call says nothing more
+        if plugin == b"filetracer":
+            return method in (b"NtCreateFile", b"NtOpenFile")
         return plugin in (b"syscall", b"sysret", b"apimon", b"memdump")
 
     def feed(self, plugin: bytes, line: bytes) -> None:
@@ -664,6 +672,13 @@ class _WindowsEvidence:
             else:       # null: nobody could read whose it is, and it is not the one's it was before
                 self.handles.pop((pid, _hex(handle)), None)
                 self.by_thread.pop((pid, _hex(handle)), None)
+
+    def _filetracer(self, rec: dict, pid: int, ts: float) -> None:
+        """A script the shell opened to read it."""
+        name, access = rec.get("FileName"), rec.get("DesiredAccess")
+        if isinstance(name, str) and isinstance(access, str) and name.lower().endswith(SHELL_SCRIPTS) and (
+                "GENERIC_READ" in access or "FILE_READ_DATA" in access) and _nt_success(rec.get("Status")):
+            self.scripts.setdefault(pid, ts)
 
     def _opened(self, pid: int, handle, target: int) -> None:
         handle = _hex(handle)
@@ -1087,7 +1102,7 @@ class _WindowsEvidence:
             for ts in sorted(set(times)):
                 then = next((what for when, what in started if when >= ts), None) if ts <= after else None
                 self.transfers.append((source, ts, target, then or f"{how}: {NO_TRIGGER}"))
-        prelude.remote_writes = self.remote_writes
+        prelude.remote_writes, prelude.scripts = self.remote_writes, self.scripts
 
         # The process a creation made is the tree's to say: NewPid is another
         # process's where the creator changed what the call returned
@@ -3110,7 +3125,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
           "command_line": h["CommandLine"] or h["CommandLineUnread"] and h["ClaimedCommandLine"] or ""}
          for p, h in ((p, _header(p, os_, _parent_in(sample, p)))
                       for p in (prelude.tree.processes[s] for s in sorted(sample)))),
-        *launch, shells) if shells else set()
+        *launch, shells, {s for s in shells if prelude.scripts.get(prelude.tree.processes[s].pid, -1.0)
+                          >= prelude.tree.processes[s].ts_from}) if shells else set()
     launch_processes = set(launcher)
     unresolved: List[Tuple[int, float, str]] = []
     remote_writes: List[Tuple[int, float, int, str]] = []

@@ -216,7 +216,9 @@ The rules, in `cape_plugin/launch.py` (one definition, read by
    2026-12-24).
 3. **The root `cmd.exe` stays the sample for a `.bat` or `.cmd`** — the shell
    runs those in itself, so that process *is* the sample. Its wait and its
-   console host are still marked.
+   console host are still marked. The submitted file is told by its name; a
+   script that a launch command names, out of an archive, by the shell opening
+   it to read it (filetracer's `NtCreateFile` with `GENERIC_READ`, 2026-12-29).
 4. **A launcher process a sample process injects into stops being one.** It
    runs the sample's code from then on and is scored whole — the split is by
    process, not by time. `trace_split.launcher_followed` lists them.
