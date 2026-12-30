@@ -170,3 +170,27 @@ def test_a_file_emptied_with_creat(tmp_path, fresh_loader, path, signature):
     trace.syscall("creat", ret="0x3", pathname=path, mode="0x1a4", filetracer={"FileName": path, "mode": "420"})
     [entry] = [d for d in run(trace, tmp_path)[signature]["data"] if "file" in d]
     assert (entry["file"], entry["operation"]) == (path, "truncate")
+
+
+# --- evidence ------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("count, more", [(50, []), (51, [1]), (180, [130])])
+def test_evidence_says_what_it_does_not_list(tmp_path, fresh_loader, count, more):
+    """A list of fifty decoys looked like all there was."""
+    trace = Trace()
+    for i in range(count - 1):
+        writes(trace, f"/etc/cron.d/a{i}")
+        trace.open(f"/etc/cron.d/a{i}", ret="0x5")
+        trace.syscall("read", fd="0x5", buf="0x1", count="0x5", ret="0x5")
+        trace.syscall("write", fd="0x4", buf="0x1", count="0x5", ret="0x5")
+        trace.syscall("unlink", pathname=f"/etc/cron.d/a{i}", filetracer={"FileName": f"/etc/cron.d/a{i}"})
+    writes(trace, "/etc/cron.d/last")
+    trace.open("/etc/cron.d/last", ret="0x5")
+    trace.syscall("read", fd="0x5", buf="0x1", count="0x5", ret="0x5")
+    trace.syscall("write", fd="0x4", buf="0x1", count="0x5", ret="0x5")
+    trace.syscall("unlink", pathname="/etc/cron.d/last", filetracer={"FileName": "/etc/cron.d/last"})
+    results = trace.run(tmp_path)
+    found = matched(results)
+    for signature in ("linux_persistence_cron", "drops_files", "writes_files", "reads_files", "deletes_files"):
+        assert [d["not_listed"] for d in found[signature]["data"] if "not_listed" in d] == more, signature
+    assert "last" not in json.dumps(found["drops_files"]["data"]) or not more
