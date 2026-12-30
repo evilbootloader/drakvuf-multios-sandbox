@@ -101,6 +101,10 @@ patches and a stricter unit, replaces the LVM filter's block, rotates this host'
 worker token and writes `sandboxd.env` from its template (`docs/DEVELOPING.md`
 section 6). A line added to that file by hand is in the copy of step 2 only.
 
+**Run it once.** It makes a bridge `xenbr`, which Dom0 did not have on 2026-12-30. A
+second run stops at that line, before it builds anything, because the bridge
+exists: `ovs-vsctl del-br xenbr` first, while no domain is on it.
+
 ```bash
 # DOM0 (Xen), as root. Read-only
 /usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'            # v1.1-95dbddc...
