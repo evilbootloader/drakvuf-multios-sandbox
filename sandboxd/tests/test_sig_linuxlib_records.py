@@ -160,3 +160,13 @@ def test_control_an_mv_that_did(tmp_path, fresh_loader, traced):
         renames(trace, "/tmp/a", "/tmp/b")
     execs(trace, trace.pid, "/tmp/b", "/tmp/b")
     assert [d["executed"] for d in run(trace, tmp_path)["linux_chmod_then_exec"]["data"] if "executed" in d] == ["/tmp/b"]
+
+
+# --- emptied files -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("path, signature", [("/var/log/auth.log", "linux_log_tampering"), ("/root/.bash_history", "linux_shell_history_tampering")])
+def test_a_file_emptied_with_creat(tmp_path, fresh_loader, path, signature):
+    trace = Trace()
+    trace.syscall("creat", ret="0x3", pathname=path, mode="0x1a4", filetracer={"FileName": path, "mode": "420"})
+    [entry] = [d for d in run(trace, tmp_path)[signature]["data"] if "file" in d]
+    assert (entry["file"], entry["operation"]) == (path, "truncate")
