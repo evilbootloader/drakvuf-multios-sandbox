@@ -138,17 +138,25 @@ class Image:
     relocated: set = field(default_factory=set)
     #: How far from `base` a running PE image reaches (its SizeOfImage)
     extent: int = 0
-    #: What of the program was not read, and so may have functions that were
-    #: not looked for; "" for all of it
+    #: What of the program was not read, and which of its functions were not
+    #: looked for or not hooked (leave_out); "" for none
     cut: str = ""
     _held: int = field(default=0, repr=False)       # bytes of `code` from add_code
+
+    def leave_out(self, why: str) -> None:
+        """Say `why` the program has functions with no hook that the hook list
+        knows, or may have. The one way it reaches the report (`cut`, which
+        cape_analysis makes a line of `incomplete`). Written here, never the
+        sample's words, and each reason once."""
+        if why not in self.cut.split("; "):
+            self.cut = f"{self.cut}; {why}" if self.cut else why
 
     def add_code(self, address: int, start: int, size: int, data: bytes) -> None:
         """An executable range of the file `data`. Headers that name the same
         bytes again and again are no program's, and each would be a copy."""
         size = max(0, min(size, len(data) - start))
         if len(self.code) >= MAX_CODE_RANGES or self._held + size > 2 * len(data):
-            self.cut = "more or larger executable ranges than a program has"
+            self.leave_out("more or larger executable ranges than a program has")
             return
         self._held += size
         self.code.append((address, start, data[start:start + size]))
@@ -186,7 +194,7 @@ def read_elf(path: Path, data: bytes) -> Optional[Image]:
         phoff = elf["e_phoff"]
         for n, segment in enumerate(elf.iter_segments()):
             if n > 0xFFFF:
-                image.cut = "more program headers than are read"
+                image.leave_out("more program headers than are read")
                 break
             kind = segment["p_type"]
             # As load_elf_binary() works AT_PHDR out
@@ -201,7 +209,7 @@ def read_elf(path: Path, data: bytes) -> Optional[Image]:
         try:
             _read_symbols(elf, image)
         except Exception as exc:  # noqa: BLE001 - the program runs without its section headers
-            image.cut = f"its symbol table could not be read ({type(exc).__name__})"
+            image.leave_out(f"its symbol table could not be read ({type(exc).__name__})")
     return image
 
 
@@ -214,7 +222,7 @@ def _read_symbols(elf, image: Image) -> None:
         nonlocal steps
         steps -= 1 + len(name) // 64
         if steps < 0 or time.process_time() > until:
-            image.cut = f"more section headers and symbols than are read ({MAX_SYMBOLS} symbols)"
+            image.leave_out(f"more section headers and symbols than are read ({MAX_SYMBOLS} symbols)")
             return False
         return True
 
@@ -232,7 +240,7 @@ def _read_symbols(elf, image: Image) -> None:
         for symbol in section.iter_symbols():
             left -= 1
             if left < 0:
-                image.cut = f"more than {MAX_SYMBOLS} symbols"
+                image.leave_out(f"more than {MAX_SYMBOLS} symbols")
                 return
             if not spend(symbol.name):
                 return
@@ -414,7 +422,7 @@ def from_gopclntab(image: Image, data: bytes) -> list:
                 found = None
                 torn += 1
             if torn >= MAX_GO_TABLES:
-                image.cut = "more torn Go function tables than are read"
+                image.leave_out("more torn Go function tables than are read")
                 return []
             if found:
                 image.go_table = layout
@@ -982,8 +990,9 @@ def static_hooks(text: str) -> dict:
 
 
 #: A module pattern the grammar and both loaders can carry: fields are cut at
-#: commas, and a line is a line, to whoever reads the list.
-_MODULE_OK = re.compile(r"[^,#\x00-\x1f\x7f]+")
+#: commas, a line is a line to whoever reads the list, and one that begins with
+#: `#` is a comment.
+_MODULE_OK = re.compile(r"[^,#\s\x00-\x1f\x7f][^,\x00-\x1f\x7f]*")
 
 
 def go_hooks(text: str) -> dict:
@@ -1113,7 +1122,7 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     function's address, it gives the line's `when:<hex>` marker -- the bytes
     the tracer waits to see there before it places the hook -- or "" for a
     function that gets no line."""
-    if base is None or not _MODULE_OK.fullmatch(module) or module != module.strip():
+    if base is None or not _MODULE_OK.fullmatch(module):
         return []
     lines, seen = [], set()
     rust_names = _rust_paths(located, rust) if rust else {}
@@ -1177,13 +1186,21 @@ def module_name(image: Image, guest_path: str) -> str:
 
 def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Optional[dict] = None,
               rust: Optional[dict] = None, when=None) -> list:
-    """sample_lines() for the program at `guest_path`. [] when that is not its
-    whole path -- the extractor names a file by what it could read of it --
-    because a part of one is other files' as well."""
-    module = module_name(image, guest_path)
+    """sample_lines() for the program at `guest_path`. What it has none for is
+    said (Image.leave_out)."""
+    module, why = module_name(image, guest_path), ""
     if not module.startswith(("/", "\\")):
-        return []
-    return sample_lines(located, known, module, image.base, go, go_abi(image), when, rust)
+        # The extractor names a file by what it could read of its path, and a
+        # part of a path is other files' as well
+        why = "its whole path is not known"
+    elif not _MODULE_OK.fullmatch(module):
+        why = "its path has a comma or a control character, which no line of the hook list can hold"
+    elif image.base is None:
+        why = "its headers do not say where it is loaded"
+    lines = sample_lines(located, known, "/" if why else module, image.base or 0, go, go_abi(image), when, rust)
+    if why and lines:
+        image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lines)}")
+    return [] if why else lines
 
 
 def append_list(lines: list, out: Path, what: str) -> list:
@@ -1298,7 +1315,7 @@ def main(argv: Optional[list] = None) -> int:
         if isinstance(exc, MemoryError):        # a parser's own refusal is "not analysed"
             failed = f"reading the program took more than {args.max_mib} MiB"
     if args.append_to:
-        # no `#` or line end reaches the comment: a name with either got no lines
+        # no line end reaches the comment: a name with one got no lines
         lines = append_list(lines, args.append_to, f"Dropped during the run: {args.guest_path}") if lines else []
     elif args.out:
         hints = args.hints.read_text(**LIST_TEXT) if args.hints and args.hints.is_file() else ""

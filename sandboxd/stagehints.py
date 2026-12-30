@@ -581,6 +581,8 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                if int(line.split(",")[2], 16) not in offsets]
         offsets.update(int(line.split(",")[2], 16) for line in new)
         lines += new
+        if image.cut:
+            said(image.cut)
         by_how: dict = {}
         for found in located:
             by_how[found.how.split(":", 1)[0]] = by_how.get(found.how.split(":", 1)[0], 0) + 1

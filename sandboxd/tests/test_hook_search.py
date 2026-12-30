@@ -120,6 +120,15 @@ def connects(path: Path) -> Path:
     return E.elf(path, [E.symtab(0, len(table))], tail=table)
 
 
+def located(sample: Path, guest_path: str, tmp_path: Path, *more: str) -> tuple:
+    """(the job's list, what the report gets) of the locator's child for one program."""
+    (tmp_path / "static.txt").write_text(STATIC)
+    assert sh.main([str(sample), "--guest-path", guest_path, "--static", str(tmp_path / "static.txt"), "--out", str(tmp_path / "out.txt"),
+                    "--json", str(tmp_path / "located.json"), "--max-mib", "0", *more]) == 0
+    return (tmp_path / "out.txt").read_text(**{"encoding": "utf-8", "errors": "surrogateescape"}), \
+        json.loads((tmp_path / "located.json").read_text())
+
+
 def job(tmp_path: Path, trace: bytes, run) -> st.StageWatcher:
     (tmp_path / "extracted").mkdir(exist_ok=True)
     (tmp_path / "trace.log").write_bytes(trace)
@@ -173,3 +182,32 @@ def test_a_program_in_memory_is_searched_whatever_bytes_its_name_has(tmp_path, n
     assert sh.main([str(sample), "--guest-path", "/root/sample", "--static", str(tmp_path / "list"), "--out", str(tmp_path / "second"),
                     "--hints", str(tmp_path / "hints.txt"), "--max-mib", "0"]) == 0
     assert (tmp_path / "second").read_bytes().endswith(line)
+
+
+# --- what gets no line is said ----------------------------------------------------
+
+def test_a_program_whose_path_no_line_can_hold_is_said_and_a_hash_is_no_such(tmp_path):
+    sample = connects(tmp_path / "s")
+    for path, why in (("/tmp/a,b", "comma"), ("/tmp/a\x1bb", "control character"), ("unknown_fd_4", "whole path is not known")):
+        text, told = located(sample, path, tmp_path)
+        assert text == STATIC and why in told["cut"] and told["cut"].endswith(": 1") and told["hooked"] == 0
+        assert path not in told["cut"]
+    for path in ("/tmp/C#/a", "/tmp/a "):
+        text, told = located(sample, path, tmp_path)
+        assert f"\n{path},connect,1,log,Fd:int\n" in text and told["cut"] is None
+    # a program with nothing to hook has lost nothing by its name
+    text, told = located(E.elf(tmp_path / "none", []), "/tmp/a,b", tmp_path)
+    assert text == STATIC and told["cut"] is None
+
+
+def test_a_program_that_hides_where_it_is_loaded_is_said(tmp_path):
+    """No segment has the program headers: the kernel says no address of them,
+    and an offset counts from nothing."""
+    sample = connects(tmp_path / "s")
+    data = bytearray(sample.read_bytes())
+    # p_offset and p_vaddr of the one segment, past the headers, and its size
+    data[64 + 8:64 + 16] = data[64 + 40:64 + 48] = (0x80).to_bytes(8, "little")
+    data[64 + 32:64 + 40] = (len(data) - 0x80).to_bytes(8, "little")
+    sample.write_bytes(data)
+    text, told = located(sample, "/tmp/a", tmp_path)
+    assert text == STATIC and "do not say where it is loaded" in told["cut"]
