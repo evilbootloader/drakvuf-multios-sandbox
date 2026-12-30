@@ -551,11 +551,11 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             calls = len(split.unresolved) - unnamed
             incomplete.note(results, "processes the sample may have taken over",
                             f"{calls} time{'s' if calls > 1 else ''} it made a thread run, or wrote memory, through a "
-                            "handle or a number that nothing in the trace says whose it is: if that was another "
-                            "process, what it did from then on is not here. trace_split.transfers_unresolved has the calls")
+                            "handle or a number that nothing in the trace says whose it is, or by a call the trace does "
+                            "not have the end of: if that was another process, what it did from then on is not here. trace_split.transfers_unresolved has the calls")
         if split.remote_writes:
             incomplete.note(results, "what processes the sample wrote into did afterwards",
-                            "it wrote into the memory of a process outside it and nothing made those bytes executable: "
+                            "it wrote into the memory of a process outside it, or mapped a section there, and nothing made those bytes executable: "
                             "taken for data, and the process was not followed. A return address or a pointer written "
                             "this way runs code that was there already. trace_split.remote_writes has the processes",
                             count=len({target for _, _, target, _ in split.remote_writes}))
