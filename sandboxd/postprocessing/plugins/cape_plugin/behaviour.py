@@ -327,6 +327,21 @@ def _cape_value(value):
     return str(value)
 
 
+# Where Windows' own name is another than the constant procmon prints
+_PRIVILEGE_NAMES = {"SE_PROF_SINGLE_PROCESS_PRIVILEGE": "SeProfileSingleProcessPrivilege",
+                    "SE_INC_BASE_PRIORITY_PRIVILEGE": "SeIncreaseBasePriorityPrivilege",
+                    "SE_INC_WORKING_SET_PRIVILEGE": "SeIncreaseWorkingSetPrivilege"}
+
+
+def _privileges(state):
+    """procmon's `NewState` ([{"SE_DEBUG_PRIVILEGE": "SE_PRIVILEGE_ENABLED"}]) by
+    the names Windows has, for which signatures look: `SeDebugPrivilege
+    (SE_PRIVILEGE_ENABLED)`."""
+    return ", ".join(
+        f"{_PRIVILEGE_NAMES.get(name) or name.title().replace('_', '') if name.startswith('SE_') else name} ({what})"
+        for entry in state if isinstance(entry, dict) for name, what in entry.items())
+
+
 def _epoch_datetime(ts):
     try:
         return datetime.datetime.fromtimestamp(float(ts or 0), tz=datetime.timezone.utc)
@@ -1642,6 +1657,8 @@ class ParseProcessLog(list):
                 if rec.get("OwnCommandLine") and (
                         api == "NtCreateUserProcess" or not _COMMAND_LINES.isdisjoint(set(rec) - {"CommandLine"})):
                     returned("CommandLine", unescape_glib(rec["CommandLine"]))
+            if isinstance(rec.get("NewState"), list):
+                returned("NewState", _privileges(rec["NewState"]))
             for arg in self._record_arguments(rec):
                 value = arg["value"]
                 if (arg["name"] in _COMMAND_LINES and isinstance(value, str)
@@ -1692,6 +1709,8 @@ class ParseProcessLog(list):
         for arg in arguments:
             if arg["name"] == "Environment":
                 arg["value"] = ",".join(extra["environment"])
+            elif arg["name"] == "NewState" and isinstance(arg["value"], list):
+                arg["value"] = _privileges(arg["value"])
             if (arg["name"] in _COMMAND_LINES and isinstance(arg["value"], str)
                     and self.platform == TargetOs.WINDOWS):
                 # Windows procmon g_strescape's it (drakvuf_records.unescape_glib);

@@ -91,6 +91,7 @@ KERNEL_SERVICES = {
     "OpenProcess": ("NtOpenProcess",),
     "TerminateProcess": ("NtTerminateProcess",),
     "OpenThread": ("NtOpenThread",),
+    "AdjustTokenPrivileges": ("NtAdjustPrivilegesToken",),
 }
 
 # glibc function -> the Linux syscalls it issues that filetracer resolves a
