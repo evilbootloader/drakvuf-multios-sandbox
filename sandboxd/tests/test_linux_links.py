@@ -45,10 +45,10 @@ def test_a_link_that_failed_wrote_nothing(tmp_path):
     assert summary(g.report(tmp_path), "write_files") == []
 
 
-def test_an_excluded_place_stays_out(tmp_path):
+def test_a_link_made_where_everybody_only_reads_is_written_too(tmp_path):
     g = Guest()
     link(g, "/run/x")
-    assert summary(g.report(tmp_path), "write_files") == []
+    assert summary(g.report(tmp_path), "write_files") == ["/run/x"]
 
 
 # --- a symbolic link's name ---------------------------------------------------------------------------------------------

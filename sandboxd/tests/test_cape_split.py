@@ -734,8 +734,7 @@ def test_summary_has_linux_renames_services_and_resolved_symbols(tmp_path):
             ImagePathName="/tmp/s", CommandLine="/tmp/s"),
         ftrace(0x10, "renameat2", "/home/u/.x/run", old_name="/tmp/dl.bin"),
         ftrace(0x11, "linkat", "/usr/bin/id", link_name="/home/u/.x/id"),
-        # A unit file is a service; one under /run is one too, though /run
-        # is no file list's
+        # A unit file is a service, one under /run too
         ftrace(0x12, "write", "/etc/systemd/system/evil.service"),
         ftrace(0x13, "write", "/run/systemd/system/evil2.service"),
         # systemctl enable's link: a service that exists, not a new one
@@ -756,6 +755,7 @@ def test_summary_has_linux_renames_services_and_resolved_symbols(tmp_path):
             Arguments=["Handle=0x5555b000", 'Symbol=0x4030:"nope"']),
         os_=TargetOs.UBUNTU)["summary"]
     assert s["write_files"] == ["/home/u/.x/run", "/home/u/.x/id", "/etc/systemd/system/evil.service",
+                                "/run/systemd/system/evil2.service",
                                 "/etc/systemd/system/multi-user.target.wants/ssh.service"]
     assert s["delete_files"] == ["/tmp/dl.bin"]
     assert s["created_services"] == ["evil", "evil2"]

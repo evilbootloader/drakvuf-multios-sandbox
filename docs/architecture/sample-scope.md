@@ -787,7 +787,15 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
 - **`status` is real** for `Nt*`/`Zw*`/`Ldr*` API calls, nt syscalls and
   libc's `-1`.
 - **Linux summary and enhanced events**: rename's shape; failed calls; deleted
-  logs under `/var/log`. A relative name is made absolute by one rule,
+  logs under `/var/log`. A file is written that was opened for writing, for
+  what changes it through a shared mapping is in no record. What is changed is
+  listed wherever it is, `/dev/shm`, `/run`, `/var/cache`, `/proc/sys` and
+  `/dev/sda` included. Left out: what is read, opened or looked for under
+  `/proc`, `/sys`, `/dev` (not `/dev/shm`), `/run`, `/var/cache` and `/var/log`, as
+  every process does; what is written to the terminal or `/dev/null`; a
+  device opened for writing and not written, as for its ioctls; and the files
+  written under `/var/log`, as by every service, which the "not complete" box
+  counts. A relative name is made absolute by one rule,
   `sandboxd/postprocessing/linux_paths.py`, for the Summary, the signatures and
   the Falco rules: the directory the kernel had at that call (filetracer's
   `Cwd`), else the one followed through `chdir`, `fchdir`, the descriptors and

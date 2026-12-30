@@ -2073,6 +2073,7 @@ class Summary:
         # the renames whose values were not looked for any more
         self._filled_keys = {}
         self._unnamed_moves = Counter()
+        self._logs_written = set()      # not listed (_linux_listed): `gaps` says so
         self._renames_cut = 0
         self._rename_lookups = 0
         self._moved_keys = set()        # written under a name that was renamed since
@@ -2297,6 +2298,10 @@ class Summary:
                         self.MAX_FILLED_KEYS, more))
         out += [(f"registry keys changed by {service}", "the trace has the key's handle and not its name", None, count)
                 for service, count in self._unnamed_moves.items() if count > 0]
+        if self._logs_written:
+            out.append((f"the files written under {_LINUX_LOGS}, such as {min(self._logs_written)}",
+                        "the lists of files and the events leave them out, for every service writes its log there; "
+                        "the calls have them", None, len(self._logs_written)))
         if self._renames_cut:
             out.append(("the values of renamed registry keys", "too many renames to look for the values each key had",
                         self.MAX_RENAME_LOOKUPS, self._renames_cut))
@@ -2466,8 +2471,6 @@ class Summary:
         "access", "faccessat", "faccessat2", "stat", "lstat", "newfstatat", "stat64", "lstat64",
         "fstatat64", "statx", "readlink", "readlinkat"))
     _WIN_FILE_PROBE = frozenset(("NtQueryAttributesFile", "NtQueryFullAttributesFile"))
-    # Pseudo-filesystems and caches every process touches; not behaviour.
-    _LINUX_EXCLUDED = ("/proc", "/sys", "/dev", "/run", "/var/cache", "/var/log")
 
     _LINUX_FILE_RENAME = frozenset(("rename", "renameat", "renameat2"))
     _LINUX_FILE_LINK = frozenset(("link", "linkat"))
@@ -2540,7 +2543,7 @@ class Summary:
             kinds = ("read_files",)
         elif api in self._LINUX_FILE_OPEN:
             flags = call.get("open_flags") or 0
-            if _linux_opened_to_write(call) or flags & (os.O_CREAT | os.O_TRUNC):
+            if _linux_opened_to_write(call, filename) or flags & (os.O_CREAT | os.O_TRUNC):
                 kinds = ("write_files",)
             else:
                 # opened and read is the read's record; not opened is this one
@@ -2588,11 +2591,10 @@ class Summary:
                     m = self._LINUX_SERVICE_FILE.match(path)
                     if m:
                         self._add_service(self.created_services, m.group(1) or m.group(2))
-                # A log removed is the one thing under /var/log that is
-                # behaviour: every daemon writes there
-                if not path.startswith(self._LINUX_EXCLUDED) or (
-                        "delete_files" in kinds and path.startswith("/var/log/")):
+                if _linux_listed(path, kinds):
                     self._note_file(process, path, kinds)
+                elif "write_files" in kinds and path.startswith(_LINUX_LOGS):
+                    self._logs_written.add(path)
             return
         elif not isinstance(filename, str) or not filename:
             return
@@ -3220,6 +3222,7 @@ class Enhanced:
         **dict.fromkeys(("mkdir", "mkdirat"), ("create", "dir")),
     }
     _LINUX_RENAMES = frozenset(("rename", "renameat", "renameat2"))
+    _LIST_OF = {"read": "read_files", "delete": "delete_files"}     # and the rest are changes: `write_files`
     _FILE_CREATED = 2       # IO_STATUS_BLOCK.Information of an NtCreateFile that created
     _WINDOWS_DIR = re.compile(
         r"\A(?:\\\?\?\\)?(?:(?:[a-z]:|\\device\\harddiskvolume\d+)?\\windows|\\systemroot)\\", re.I)
@@ -3297,16 +3300,13 @@ class Enhanced:
                 # where filetracer hooked
                 old, new = _call_argument(call, "old_name"), call.get("newname")
                 old, new = (old, filename) if old else (filename, new)
-                if failed or not new or new.startswith(Summary._LINUX_EXCLUDED):
+                if failed or not new or not (_linux_listed(new, ("write_files",)) or _linux_listed(old, ("delete_files",))):
                     return []
                 return [("move", "file", {"from": old, "to": new})]
             found = self._LINUX_FILE_EVENTS.get(service)
-            if service in Summary._LINUX_FILE_OPEN and _linux_opened_to_write(call):
+            if service in Summary._LINUX_FILE_OPEN and _linux_opened_to_write(call, filename):
                 found = ("write", "file")
-            if failed or not found:
-                return []
-            if filename.startswith(Summary._LINUX_EXCLUDED) and not (
-                    found[0] == "delete" and filename.startswith("/var/log/")):
+            if failed or not found or not _linux_listed(filename, (self._LIST_OF.get(found[0], "write_files"),)):
                 return []
             return [(found[0], found[1], {"file": filename})]
         filename = self._names.listed(filename)
@@ -3860,18 +3860,42 @@ def _call_failed(call):
     return call.get("status") is False or (status is not None and (status & 0xFFFFFFFF) >= 0x80000000)
 
 
-def _linux_opened_to_write(call):
+# Linux: the kernel's own files. A device is opened for writing to be talked to,
+# and has been written when a write says so. /dev/shm is memory anyone keeps
+# files in
+_LINUX_KERNEL_FILES = re.compile(r"/(?:proc|sys|dev(?!/shm(?:/|\Z)))(?:/|\Z)")
+# Where every process reads, opens and looks for things in passing: those, and
+# what the system's services keep there. What a process changes there is its own doing
+_LINUX_PASSING = re.compile(_LINUX_KERNEL_FILES.pattern + r"|/(?:run|var/cache|var/log)(?:/|\Z)")
+# What is written there goes to the screen or nowhere
+_LINUX_SINKS = re.compile(r"/dev/(?:null|zero|full|u?random|console|tty\d*|ptmx|pts/\d+|std(?:in|out|err)|fd/\d+)\Z")
+_LINUX_LOGS = "/var/log/"
+
+
+def _linux_listed(path, kinds):
+    """Whether a file that a process did `kinds` to belongs in the lists of
+    files and the events. Of the logs only one that was removed does: every
+    service writes there (`Summary.gaps` counts them)."""
+    if path.startswith(_LINUX_LOGS):
+        return "delete_files" in kinds
+    if _LINUX_SINKS.match(path):
+        return False
+    return "write_files" in kinds or "delete_files" in kinds or not _LINUX_PASSING.match(path)
+
+
+def _linux_opened_to_write(call, path):
     """Whether a Linux open that succeeded made or emptied its file, or gave a
     descriptor to write to. O_PATH gives none, whatever else is asked, and the
     name given with O_TMPFILE is the directory of a file that has none."""
     if call.get("status") is False:
         return False
     flags = call.get("open_flags")      # linux_paths.open_flags
+    kernel = _LINUX_KERNEL_FILES.match(path) is not None
     if flags is None:                   # not known: may have been to write
-        return True
+        return not kernel
     if flags & os.O_PATH or flags & os.O_TMPFILE == os.O_TMPFILE:
         return False
-    return bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC))
+    return bool(flags & (os.O_CREAT | os.O_TRUNC | (0 if kernel else os.O_WRONLY | os.O_RDWR)))
 
 
 def _opens_to_delete(call):
