@@ -120,3 +120,13 @@ def test_control_an_administrators_batch_file(tmp_path):
     found = batch(tmp_path, "net use Z: \\\\srv\\share", "xcopy C:\\a Z:\\a /s /y", "sc query spooler", "ipconfig /all", "reg query HKLM\\Software\\App", "ping -n 4 srv", "findstr /n shipping C:\\a\\orders.txt")
     assert all("findstr" not in line for line in found["suspicious_ping_use"][1])
     assert {name: s[0] for name, s in found.items() if s[1] and s[0] > 1} == {"system_network_discovery_cmd": 2}
+
+
+@pytest.mark.parametrize("share", ("https://files.example/x", "\\\\files.example@SSL\\DavWWWRoot\\x", "\\\\files.example@8080\\x", "\\\\files.example\\davwwwroot"))
+def test_a_share_over_the_web_is_not_a_share_of_the_office(tmp_path, share):
+    assert batch(tmp_path, f"net use Z: {share}")["mount_copy_to_webdav_share"][0] == 2
+
+
+def test_control_other_uses_of_net(tmp_path):
+    found = batch(tmp_path, "net use Z: \\\\srv\\share /user:corp\\u", "net user", "net start spooler", "net use Z: /delete")
+    assert "mount_copy_to_webdav_share" not in found
