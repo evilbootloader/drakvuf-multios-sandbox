@@ -991,7 +991,8 @@ def locate_in(image: Image, data: bytes, flirt_dir: Path = FLIRT_DIR,
     in_go = {found.offset for found in go}
     sets = load_signatures(flirt_dir, image, data, listing=listing)
     image.sets = [one.name for one in sets] + go_tried
-    located = _with(located, [f for f in from_flirt(image, sets) if f.offset not in in_go])
+    starts = [at for at in call_targets(image) if at not in in_go] if sets else []
+    located = _with(located, from_flirt(image, sets, starts))
     located += from_yara(image, data, yara_dir)
     return located
 

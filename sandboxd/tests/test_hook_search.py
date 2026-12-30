@@ -563,3 +563,19 @@ def test_a_core_that_ends_early_and_a_large_windows_image_are_said(tmp_path, mon
     dumps, sample = H.windows_job(tmp_path / "w", BASE)
     lines, told = searched(tmp_path / "w", "minidump", dumps, H.windows_trace(tmp_path / "w", BASE), sample, EXE)
     assert len(lines) == 1 and told["cut"].startswith("memory of one process past ")
+
+
+def test_c_signatures_are_tried_only_where_gos_table_has_no_function(tmp_path, monkeypatch):
+    """A large Go program is not matched at its hundred thousand functions,
+    and C code linked into it is."""
+    tried = []
+    real = sh.from_flirt
+    monkeypatch.setattr(sh, "from_flirt", lambda image, sets, starts=None, calls=None: tried.extend(starts) or real(image, sets, starts, calls))
+    calls = b"".join(b"\xe8" + struct.pack("<i", to - (at + 5)) for at, to in ((0, 0x40), (5, 0x3000)))
+    data = (calls + b"runtime.gopanic\0").ljust(0x2000, b"\x90") + S.go_table("1.20", text=E.TEXT)
+    (tmp_path / "s").write_bytes(data)
+    image = sh.Image("elf", 64, base=0x400000, toolchain="go", code=[(E.TEXT, 0, data.ljust(0x3000, b"\x90") + H.BODY + bytes(64))])
+    options = patterns(tmp_path, ubuntu_libc6_dev_amd64="connect")
+    found = sh.locate_in(image, data, Path(options[1]), tmp_path / "none")
+    assert tried == [E.TEXT + 0x3000] and image.go_table == "1.20"
+    assert [(f.name, f.offset) for f in found if f.how.startswith("flirt")] == [("connect", E.TEXT + 0x3000)]
