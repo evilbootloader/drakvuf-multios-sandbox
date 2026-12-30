@@ -36,8 +36,11 @@ class Files(Asks):
         before = len(self.records)
         self.create(name)
         for record in self.records[before:]:
+            number = {HIDDEN: "0x2", SYSTEM: "0x4"}[attributes]
             if record["Plugin"] == "syscall":
-                record["FileAttributes"] = {HIDDEN: "0x2", SYSTEM: "0x4"}[attributes]
+                record["FileAttributes"] = number
+            elif record["Plugin"] == "apimon":
+                record["Arguments"] = [f"FileAttributes={number}" if a.startswith("FileAttributes=") else a for a in record["Arguments"]]
             elif record["Plugin"] == "filetracer":
                 record["FileAttributes"] = attributes
         return self
