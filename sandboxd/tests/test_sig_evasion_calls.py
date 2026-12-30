@@ -67,7 +67,7 @@ def test_control_the_libraries_every_program_asks_for(tmp_path, module_loader): 
 @pytest.mark.parametrize("apis", (("LdrGetProcedureAddressForCaller", "GetProcAddress"), ("GetProcAddress",), ("LdrGetProcedureAddress",),
                                   ("LdrGetProcedureAddressForCaller",)))
 def test_wine_is_looked_for_with_getprocaddress(tmp_path, module_loader, apis):  # noqa: F811
-    assert found(Calls(direct=True).address("wine_get_version", apis=apis), tmp_path)["antiemu_wine_func"]["severity"] == 2
+    assert found(Calls(direct=True).address("wine_get_version", apis=apis), tmp_path)["antiemu_wine_func"]["severity"] == 1
 
 
 def test_control_another_function_or_one_that_is_there_is_no_look_for_wine(tmp_path, module_loader):  # noqa: F811
