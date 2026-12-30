@@ -1,0 +1,119 @@
+"""The signatures on what a sample deletes: its own file, what it ran, many files, the history of PowerShell."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from sandboxd.guests import TargetOs
+from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection, PostprocessContext, PostprocessingConfig
+from sandboxd.tests.windows_records import cape_analysis, fresh_loader, matched  # noqa: F401 - a fixture
+from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, SHELL, TEMP, Trace, device
+
+pytestmark = pytest.mark.usefixtures("fresh_loader")
+
+PROGRAM = b"MZ" + bytes(100)
+WORD = "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE"
+
+
+def api(trace, pid, method, *arguments, ret="0x1", module="KernelBase.dll"):
+    """apimon's record of a call: `name=value`, by the names in hooks.txt."""
+    trace.add("apimon", pid, method, Event="api_called", CLSID=None, Caller="0x7ff6a0001234", CallerKnown="no", ReturnValue=ret,
+              FromModule=module, Arguments=list(arguments))
+    return trace
+
+
+def disposed(trace, pid, path, operation="FileDispositionInformationEx"):
+    """A deletion through a handle, without an API: filetracer's record."""
+    trace.add("filetracer", pid, "NtSetInformationFile", Operation=operation, FileName=device(path), FileHandle="0x2c0",
+              Flags="FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS", DeleteFile="0x1")
+    return trace
+
+
+def renamed(trace, pid, old, new):
+    trace.add("filetracer", pid, "NtSetInformationFile", Operation="FileRenameInformationEx", FileSrc=device(old), FileDst="\\??\\" + new,
+              FileHandle="0x2c0")
+    return trace
+
+
+def report(trace, tmp_path, name="sample.exe", content=PROGRAM, extracted=()):
+    """The report of the trace, with the submitted file beside it. `extracted`: (path in the guest, content) of files the sample wrote."""
+    job = tmp_path / f"job{len(list(tmp_path.iterdir()))}"
+    (job / "extracted").mkdir(parents=True)
+    (job / "trace.log").write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in trace.records))
+    for n, (path, data) in enumerate(extracted, 1):
+        (job / "extracted" / f"file.{n:06}.mm").write_bytes(data)
+        (job / "extracted" / f"file.{n:06}.metadata").write_text(json.dumps(
+            {"FileName": path, "PID": SAMPLE, "ProcessName": trace.name[SAMPLE], "SequenceNumber": n}))
+    (tmp_path / name).write_bytes(content)
+    return cape_analysis.run_cape(PostprocessContext(job, PostprocessingConfig(), TargetOs.WINDOWS),
+                                  CapeConfigSection(capa=False, signatures=True, compress_trace=False), tmp_path / name)
+
+
+# --- its own file ----------------------------------------------------------------------------------------------------------
+
+OWN = DESKTOP + "\\sample.exe"
+
+
+@pytest.mark.parametrize("how", ["DeleteFileW", "MoveFileWithProgressW", "by its handle", "renamed by its handle"])
+def test_a_sample_that_deletes_itself_on_an_ordinary_job(tmp_path, how):
+    """The first process of the trace is the shell of the launch, and the sample's file was compared with that."""
+    trace = Trace().launched(OWN, "x")
+    if how == "DeleteFileW":
+        api(trace, SAMPLE, how, "lpFileName=c:\\users\\user\\desktop\\SAMPLE.EXE")
+    elif how == "MoveFileWithProgressW":
+        api(trace, SAMPLE, how, f"lpExistingFileName={OWN}", f"lpNewFileName={TEMP}\\x.tmp", "lpProgressRoutine=0x0", "lpData=0x0", "dwFlags=0x0")
+    elif how == "by its handle":
+        disposed(trace, SAMPLE, OWN)
+    else:
+        renamed(trace, SAMPLE, OWN, TEMP + "\\x.tmp")
+    assert "deletes_self" in matched(report(trace, tmp_path))
+
+
+@pytest.mark.parametrize("name", ["sample.bat", "sample.docx"])
+def test_a_script_or_a_document_that_is_deleted(tmp_path, name):
+    trace = Trace()
+    if name.endswith(".bat"):
+        trace.waits()
+        disposed(trace, CMD, f"{DESKTOP}\\{name}")
+    else:
+        trace.waits()
+        trace.create(CMD, SAMPLE, WORD, f'"{WORD}" /n "{DESKTOP}\\{name}"')
+        trace.loads(SAMPLE)
+        disposed(trace, SAMPLE, f"{DESKTOP}\\{name}")
+    assert "deletes_self" in matched(report(trace, tmp_path, name, b"PK\x03\x04" + bytes(60)))
+
+
+def test_control_ordinary_deletions_are_not_of_itself(tmp_path):
+    """An installer that clears its temporary files, one of them called as itself is."""
+    trace = Trace().launched(OWN, "x")
+    for n in range(4):
+        disposed(trace, SAMPLE, f"{TEMP}\\is-{n}.tmp")
+    disposed(trace, SAMPLE, TEMP + "\\sample.exe")
+    assert "deletes_self" not in matched(report(trace, tmp_path))
+
+
+def test_control_word_saving_a_document(tmp_path):
+    """The old file is renamed away and the new one put in its place."""
+    name = "letter.docx"
+    trace = Trace().waits()
+    trace.create(CMD, SAMPLE, WORD, f'"{WORD}" /n "{DESKTOP}\\{name}"')
+    trace.loads(SAMPLE)
+    renamed(trace, SAMPLE, f"{DESKTOP}\\{name}", f"{DESKTOP}\\~WRL0001.tmp")
+    renamed(trace, SAMPLE, f"{DESKTOP}\\~WRD0000.tmp", f"{DESKTOP}\\{name}")
+    disposed(trace, SAMPLE, f"{DESKTOP}\\~WRL0001.tmp")
+    found = matched(report(trace, tmp_path, name, b"PK\x03\x04" + bytes(60)))
+    assert not {"deletes_self", "decoy_document"} & set(found)
+
+
+def test_a_document_opened_by_a_program_is_a_decoy_and_the_submitted_one_is_none(tmp_path):
+    trace = Trace().waits()
+    trace.create(CMD, SAMPLE, WORD, f'"{WORD}" /n "{DESKTOP}\\a.docx"')
+    trace.loads(SAMPLE)
+    api(trace, SAMPLE, "GetTickCount")
+    assert "decoy_document" not in matched(report(trace, tmp_path, "a.docx", b"PK\x03\x04" + bytes(60)))
+    trace = Trace().launched(OWN, "x")
+    trace.create(SAMPLE, 7500, WORD, f'"{WORD}" /n "{TEMP}\\invoice.docx"')
+    trace.loads(7500)
+    api(trace, 7500, "GetTickCount")
+    assert "decoy_document" in matched(report(trace, tmp_path))
