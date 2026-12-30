@@ -28,3 +28,15 @@ def test_a_call_from_a_file_without_a_name_is_undecided(fields, linux):
     ids=("the-stub", "only-its-caller-not-named", "a-drivers", "no-frames", "told-by-something-else", "no-file", "linux"))
 def test_one_that_was_judged_is_not(fields, linux):
     assert not undecided(syscall(**fields), linux)
+
+
+@pytest.mark.parametrize("pid, counts", ((130, [3]), (50, []), (100, [])), ids=("the-samples", "explorers", "the-launch"))
+def test_the_report_says_how_many_of_the_samples_could_not_be_judged(tmp_path, pid, counts):
+    """And once, though the calls of a process are read for the summary, for the signatures and for capa."""
+    from sandboxd.tests.test_cape_noise import launched, rec, run
+
+    def called(uid, who, fields):
+        return rec("syscall", uid, who, method="NtAllocateVirtualMemory", Syscall=24, PreviousMode="User", **fields)
+
+    results = run(tmp_path, *launched(*(called(0x20 + n, pid, NOT_NAMED) for n in range(3)), called(0x30, 130, ORDINARY)))
+    assert [e["count"] for e in results.get("incomplete", []) if e["what"] == "where some system calls were made from"] == counts

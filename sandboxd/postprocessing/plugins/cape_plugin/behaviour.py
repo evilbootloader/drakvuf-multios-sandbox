@@ -28,6 +28,7 @@ from .api_tables import category as api_category
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
 from .syscall_origin import classify as syscall_origin
+from .syscall_origin import undecided as origin_undecided
 from .winpaths import FileNames
 
 log = logging.getLogger(__name__)
@@ -650,6 +651,9 @@ class ParseProcessLog(list):
         self.lastcall = None
         # Calls one record makes beside `lastcall`, taken after it (log_syscall)
         self.queued = deque()
+        # Syscalls that syscall_origin could not judge: in a whole reading of the
+        # log, and so far in this one
+        self.origins_undecided = self._undecided = 0
         self.environdict = {}
         self.api_count = 0
         self.call_id = 0
@@ -780,6 +784,8 @@ class ParseProcessLog(list):
         self.api_count = 0
         self.lastcall = None
         self.queued.clear()
+        # The end of a reading comes here too, and the calls are read several times
+        self.origins_undecided, self._undecided = max(self.origins_undecided, self._undecided), 0
         self.call_id = 0
         self.api_pointer = 0
         self._service_handles = {}
@@ -961,8 +967,11 @@ class ParseProcessLog(list):
         side."""
         index, repeated, returnval, tid, time, pid, ppid, mtype = context
         self.lastcall = self._parse_syscall(time, tid, mtype, dec)
-        origin = syscall_origin(dec, linux=self.platform != TargetOs.WINDOWS)
-        if origin is not None:
+        linux = self.platform != TargetOs.WINDOWS
+        origin = syscall_origin(dec, linux=linux)
+        if origin is None:
+            self._undecided += origin_undecided(dec, linux)
+        else:
             call = self._origin_call(time, tid, dec, origin)
             self.finish_call(call)
             self.queued.append(call)
@@ -4200,6 +4209,7 @@ class BehaviorAnalysis(Processing):
         # fails on every such call, and upstream's per-call log.exception
         # turned that into one traceback per call.
         failures, first = Counter(), {}
+        undecided = 0
         if enabled_instances:
             # Iterate calls and tell interested signatures about them
             for process in behavior["processes"]:
@@ -4223,6 +4233,12 @@ class BehaviorAnalysis(Processing):
                 # Reset the iterator so reporting modules can read the calls again
                 with suppress(AttributeError):
                     process["calls"].reset()
+                if readers and not process.get("launcher") and (
+                        self.options.capa_seqids is None or process.get("seqid") in self.options.capa_seqids):
+                    undecided += getattr(process["calls"], "origins_undecided", 0)
+        if undecided:
+            note(self.results, "where some system calls were made from", "the engine could not name the file their code is in, "
+                 "so no signature for direct system calls judged them", count=undecided)
         for (key, exc), count in failures.items():
             log.warning('Partial behavior "%s" raised %s on %d calls', key, exc, count)
             module_failed(self.results, f"behavior.{key}", first[key, exc], calls=count)
