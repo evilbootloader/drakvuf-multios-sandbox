@@ -121,28 +121,29 @@ def _instance(data: bytes) -> Optional[Tuple[str, List[Tuple[str, str]]]]:
     if not flags & 2:
         return None
 
-    # The class of the instance: what its values are
-    block.number("<I")
-    block.number("<B")
-    name_at, table_size = block.number("<I"), block.number("<I")
-    block.sized()       # the classes it is derived from
-    block.sized()       # its qualifiers
-    count = block.number("<I")
+    # The class of the instance: what its values are. A part goes by its own length: Windows leaves
+    # room behind what a heap holds (500 bytes in the parameters of Win32_Process.Create, 2026-12-30)
+    part = _Bytes(block.sized())
+    part.number("<B")
+    name_at, table_size = part.number("<I"), part.number("<I")
+    part.sized()        # the classes it is derived from
+    part.sized()        # its qualifiers
+    count = part.number("<I")
     if count > MAX_PROPERTIES:
         return None
-    lookup = [(block.number("<I"), block.number("<I")) for _ in range(count)]
-    block.take(table_size)
-    heap = block.heap()
+    lookup = [(part.number("<I"), part.number("<I")) for _ in range(count)]
+    part.take(table_size)
+    heap = part.heap()
 
-    block.number("<I")
-    block.number("<B")
-    block.number("<I")
-    table = block.take(table_size)
-    block.sized()       # the instance's qualifiers, and those of its properties
-    if block.number("<B") == 2:
+    part = _Bytes(block.sized())
+    part.number("<B")
+    part.number("<I")
+    table = part.take(table_size)
+    part.sized()        # the instance's qualifiers, and those of its properties
+    if part.number("<B") == 2:
         for _ in range(count):
-            block.sized()
-    values_heap = block.heap()
+            part.sized()
+    values_heap = part.heap()
 
     found = []
     states = (count + 3) // 4       # two bits for each: no value, the class's own

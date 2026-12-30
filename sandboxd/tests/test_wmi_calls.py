@@ -1,13 +1,15 @@
 """What a program asked WMI for, from the RPC message of its call, and the process that WMI starts for it.
 
-The records are the engine's (libusermode/printers, RpcMessagePrinter::wmi). The objects are built here as MS-WMIO 2.2 lays them out; one out
-of a guest has not been read yet.
+The records are the engine's (libusermode/printers, RpcMessagePrinter::wmi). The objects are built here as MS-WMIO 2.2 lays
+them out, but for the last one, which a guest sent.
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import struct
+import zlib
 
 import pytest
 
@@ -181,3 +183,20 @@ def test_a_method_whose_values_could_not_be_read_is_said(tmp_path):
     broken = instance("__PARAMETERS", CREATE)[:-9]
     results = run(tmp_path, *launched(asked(0x20, 130, METHOD, "Win32_Process", "Create", value=broken)))
     assert "win32_process_create" in matched(results) and about_wmi(results) == ["what the sample gave to methods it called through WMI"]
+
+
+# What Windows 11 23H2 sent for Win32_Process.Create of a program of our own (Dom0, 2026-12-30): the class has 500 bytes
+# behind its heap that nothing in it names
+SENT = (
+    "c-rliK}#D!6vyA}iikxef}V1iYbv!+rGgY8Bnklo!PrV6G;B7b+2YQI*@;HT!Hc)v+K-`!Ui%Sx?y1LKdi3NueY3l|JL4MkY#+R3cjo=y{NHccWcXoy@$WQ%)x=8_bC^?@"
+    "3z+k2;RWV+Y~%GM<`Mx2F;6UjUzp!<V`-d;#VI(4cDqsDE7!O8xA&R=PA8PYaV5+^Hq<Fl34Gt--Cd6}Y%GPxkBqVc<}ARut(G^`N{t&OMYH4+rWG4UukcM39e8~0O}SAU"
+    "HALXDFr;`a-R}wJbm`83yV47II6CfU98rL})9<6FX5=h1&Mi$i_oup@!46*{%T+`AHY@!|VkzWE3%FOXZ)F)mBnEf~av%ibvg!%u%0QewP^;0rASunXq-d605{>2`@@SeB"
+    "e3mRJQEUy9`G8X^r3qG6tc22Uk^)Yp8sHyREQK7YuoA!|16X|p*4-<MdL~mer6c5^U*m^?@EtWKK+yS&^B5wH^tBa})=P?J$+E4H-c_~^>a|fsyRAF8hfeQZn$Y{uPUf%L"
+    "F*;qUp}VnTDdb46>;#>fE}^iQ@AZE?yZCy0^KRbw)h9b}?@z+@yQ^%-=xdiUw-->>dv)r2bc<FtTkk_A!d7F@IriKZ>$N&(YHw8z<r6La1A$=O0{"
+)
+
+
+def test_the_object_that_windows_sends_is_read_whole():
+    name, values = wmi_calls.decode(zlib.decompress(base64.b85decode(SENT)))
+    assert name == "__PARAMETERS"
+    assert values == [("CommandLine", r"cmd.exe /c echo eh-wmi > C:\Users\Public\eh\by-wmi.txt")]
