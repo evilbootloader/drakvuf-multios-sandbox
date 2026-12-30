@@ -6,10 +6,10 @@ The PE part follows CAPEv2 lib/cuckoo/common/integrations/parse_pe.py
 (c7f57d04) in the names and formats of what it emits, with pefile alone:
 `sections` (the most-read field: the packer signatures), `imports`,
 `exports`, `versioninfo`, `overlay`, `imphash`, `timestamp`, `entrypoint`,
-`imagebase`, `osversion`, `pdbpath`. Not ported: the Authenticode signers
+`imagebase`, `osversion`, `pdbpath`, `icon_fuzzy` (icon.py). Not ported: the Authenticode signers
 (`digital_signers` is an empty list, which reads as "unsigned" -- KNOWN GAP,
 which `incomplete` says of a file that has a signature),
-PEiD signatures, resources, the icon fields, the two checksums, and the data
+PEiD signatures, resources, the other icon fields, the two checksums, and the data
 directories (`dirents`): without them `pe_deep_entrypoint` cannot tell a .NET
 program, whose entry point is always at the end of its code, and
 `pe_tls_callbacks` never matches -- KNOWN GAP.
@@ -47,6 +47,7 @@ from pathlib import Path
 
 from ....guests import zip_directory
 from .deadline import TimeUp, Watch
+from .icon import GROUP_ICON, icon_fuzzy
 from .incomplete import note
 
 log = logging.getLogger(__name__)
@@ -137,6 +138,12 @@ def pe_info(path: Path, results: dict | None = None) -> dict:
             pe = watch.run(MAX_PE_SECONDS, lambda: pefile.PE(str(path), fast_load=False))
             info = watch.run(MAX_PE_SECONDS, _pe, pe)
         _section_entropy(pe, info["sections"], results)
+        icon = watch.run(MAX_PE_SECONDS, icon_fuzzy, pe)
+        if icon:
+            info["icon_fuzzy"] = icon
+        elif any(entry.id == GROUP_ICON for entry in getattr(getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None), "entries", ())):
+            note(results, "what the icon of the sample's PE looks like, and the signature that asks for it",
+                 "it has one that is not whole, or of a kind that is not read here")
         # The certificate table: `digital_signers` is empty for this file as
         # for one without a signature
         if any(d.Size for d in pe.OPTIONAL_HEADER.DATA_DIRECTORY[4:5]):
