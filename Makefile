@@ -558,7 +558,7 @@ sandboxd:
 	# runs pdbconv.py out of this checkout with PYTHONPATH set to it, and a \
 	# system-wide install of a pull-request branch was what it had to work \
 	# around. pdbconv's own imports come from the distribution instead. \
-	sudo apt-get install -y python3-pefile python3-construct meson openvswitch-switch tcpdump; \
+	sudo apt-get install -y python3-pefile python3-construct meson openvswitch-switch tcpdump 7zip; \
 	# hidsim's --hid-monitor-gui reads buttons off the guest's screen with \
 	# tesseract (drakvuf/src/plugins/hidsim/gui/screen_buttons.cpp). Without \
 	# the library DRAKVUF builds, says so when asked, and presses nothing. \
