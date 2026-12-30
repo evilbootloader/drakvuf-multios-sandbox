@@ -156,6 +156,15 @@ def test_the_command_bits_is_to_run_is_among_the_commands(tmp_path):
     assert results["behavior"]["summary"]["executed_commands"] == [line]
 
 
+def test_the_file_a_servers_reply_is_written_to_is_among_the_files(tmp_path):
+    results = report_of(tmp_path, *launched(
+        *SERVICES, gave(0x21, 130, CREATE_JOB, "up", interface=MANAGER, more=["Type=2"]),
+        gave(0x22, 130, ADD_FILE, "http://up.example/put", "C:\\Users\\u\\a.txt"),
+        gave(0x23, 130, SET_REPLY_FILE_NAME, "C:\\Users\\Public\\stage2.exe")))
+    assert "C:\\Users\\Public\\stage2.exe" in results["behavior"]["summary"]["files"]
+    assert [h["uri"] for h in results["network"]["http"]] == ["http://up.example/put"]
+
+
 @pytest.mark.parametrize("program, line, shown", (
     # as it should be, in every spelling
     ("C:\\Program Files\\p\\p.exe", "C:\\Program Files\\p\\p.exe -q", None), ("c:/Users/u/P.exe", "\"C:\\Users\\u\\p.exe\" -q", None),

@@ -86,13 +86,16 @@ def read(function: str, arguments: List[dict]) -> Optional[Tuple[str, List[dict]
 
 
 def files(arguments: Iterable[dict]) -> List[Tuple[str, str]]:
-    """The (URL, local file) pairs of a method's arguments."""
+    """The (URL, local file) pairs of a method's arguments; ("", file) for the
+    one that the server's reply to an upload is written to."""
     out: List[Tuple[str, str]] = []
     for a in arguments:
         if a.get("name") == "RemoteUrl":
             out.append((a["value"], ""))
         elif a.get("name") == "LocalName" and out:
             out[-1] = (out[-1][0], a["value"])
+        elif a.get("name") == "ReplyFileName":
+            out.append(("", a["value"]))
     return out
 
 
