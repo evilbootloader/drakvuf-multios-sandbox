@@ -87,6 +87,9 @@ class Index:
     processes: dict[int, int]
     chunks: tuple[Chunk, ...]
     firsts: tuple[int, ...]
+    # seqid -> rows whose text is only its beginning; None: a run from before
+    # sandboxd counted them
+    cut: dict[int, int] | None = None
 
     def chunk_of(self, row: int) -> int:
         return max(0, bisect.bisect_right(self.firsts, row) - 1)
@@ -134,7 +137,8 @@ def parse_index(raw: bytes | bytearray) -> Index:
     if (parsed and parsed[-1].first >= count) or (not parsed and count):
         raise IndexError_("row numbers do not match the count")
     return Index(count, _counts(doc.get("plugins", {})), _counts(doc.get("processes", {}), int),
-                 tuple(parsed), tuple(c.first for c in parsed))
+                 tuple(parsed), tuple(c.first for c in parsed),
+                 _counts(doc["cut"], int) if "cut" in doc else None)
 
 
 # --- a row --------------------------------------------------------------------------
@@ -227,6 +231,11 @@ class Store:
         self.count = index.count
         self.plugins = index.plugins
         self.processes = index.processes
+
+    def cut_rows(self, seqid: int | None = None) -> int:
+        """Rows, of one process or of all, that a search sees the beginning of."""
+        cut = self.index.cut or {}
+        return sum(cut.values()) if seqid is None else cut.get(seqid, 0)
 
     def _members(self, first: int, last: int, probe: bytes | None = None,
                  backwards: bool = False) -> Iterable[tuple[int, list[Any]]]:

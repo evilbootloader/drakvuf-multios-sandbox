@@ -204,3 +204,20 @@ def test_visitors_together_have_a_share_of_the_reads_and_not_all(client, conn, p
         t.join(20)
     assert [r.status_code for r in got] == [200] * 3
     assert client.get(f"/ui/jobs/{shared}{path}").status_code == 200
+
+
+@pytest.mark.parametrize("seqid, cut, said", ((None, {1: 2, 2: 5}, "7 rows have only the beginning"), (2, {1: 2, 2: 5}, "5 rows have only the beginning"),
+                                              (3, {1: 2}, None), (None, {}, None), (None, None, None)),
+                         ids=("all", "one-process", "not-this-one", "none-cut", "an-older-run"))
+def test_a_search_that_found_nothing_says_what_it_could_not_see(seqid, cut, said):
+    """A row holds the beginning of a long text only: "no row holds it" was not true of the run (until 2026-12-29)."""
+    import json
+    from types import SimpleNamespace
+
+    from sandbox_platform.ui import templates
+
+    index = {"version": 1, "count": 0, "chunks": [], **({} if cut is None else {"cut": {str(k): v for k, v in cut.items()}})}
+    source = timeline.Store(timeline.parse_index(json.dumps(index).encode()), "k", reader=None)
+    html = templates.get_template("tabs/_timeline_status.html").render(
+        job=SimpleNamespace(id="j"), tl=source, tl_q="needle", tl_seqid=seqid, dir="next", found=timeline.Found(None, None, 0))
+    assert "holds" in html and ((said in html) if said else "beginning" not in html)

@@ -12,7 +12,7 @@
   <thead><tr><th class="num">#</th><th>At</th><th>Process</th><th>Source</th><th>Event</th><th class="fill">Detail</th><th></th></tr></thead>
   <tbody>
   {% include "tabs/_timeline_rows.html" %}
-  {% if not rows and later is none %}<tr><td colspan="7"><p class="none">No row of the timeline names it.</p></td></tr>{% endif %}
+  {% if not rows and later is none %}<tr><td colspan="7"><p class="none">No row of the timeline names it.{% set cut = tl.cut_rows() if tl is defined and tl.cut_rows is defined else 0 %}{% if cut %} {{ '{:,}'.format(cut) }} {{ 'row has' if cut == 1 else 'rows have' }} only the beginning of {{ 'its' if cut == 1 else 'their' }} text here: the rest was not searched.{% endif %}</p></td></tr>{% endif %}
   </tbody>
 </table>
 </div>

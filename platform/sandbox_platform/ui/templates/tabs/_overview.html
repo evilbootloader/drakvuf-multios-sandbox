@@ -24,7 +24,7 @@
 {# The two ways CAPE makes a score, each told where it was used: its scorer
    asks the same of the type (scoring.py), and only an executable's follows
    the categories. #}
-{% set how = "a malware family recognised by YARA is 10, a signature of a malicious category (ransomware, RAT, rootkit, anti-sandbox) 7 to 9, only suspicious ones (network, injection, persistence, anti-debug) up to 6."
+{% set how = "a malware family recognised by YARA is 10, a signature of a malicious category (ransomware, RAT, rootkit, anti-sandbox) 7 to 9, only suspicious ones (network, injection, persistence, anti-debug) or ones of any other category up to 6."
    if 'executable' in (report.target.file.type or '') else
    "for a file that is not an executable CAPE adds up every match, by severity and confidence, to at most 10. Many minor ones can score high, so read what matched before the word." %}
 {{ head('Findings', report.signatures | length,
