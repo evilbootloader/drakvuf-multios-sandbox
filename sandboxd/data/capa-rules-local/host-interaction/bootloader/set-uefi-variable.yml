@@ -1,0 +1,21 @@
+# Instead of capa-rules' own, sha256 c045240c5b504053720098f17bc2085573a54003def8f4d63185b684de0952ac.
+# Which has not the system calls, as "get UEFI variable" has them.
+rule:
+  meta:
+    name: set UEFI variable
+    namespace: host-interaction/bootloader
+    authors:
+      - jakub.jozwiak@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: call
+    att&ck:
+      - Persistence::Pre-OS Boot::System Firmware [T1542.001]
+    references:
+      - https://learn.microsoft.com/en-us/windows/win32/sysinfo/access-uefi-firmware-variables-from-a-universal-windows-app
+  features:
+    - or:
+      - api: ntdll.NtSetSystemEnvironmentValue
+      - api: ntdll.NtSetSystemEnvironmentValueEx
+      - api: kernel32.SetFirmwareEnvironmentVariable
+      - api: kernel32.SetFirmwareEnvironmentVariableEx

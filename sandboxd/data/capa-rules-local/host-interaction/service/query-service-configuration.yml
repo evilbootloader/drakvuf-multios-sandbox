@@ -1,0 +1,17 @@
+# Instead of capa-rules' own, sha256 0308cd1fa6710493c939aa9b458dd18234a7ac5d6e16661e9610620a9f08f536.
+# Which has the calls for ANSI text only.
+rule:
+  meta:
+    name: query service configuration
+    namespace: host-interaction/service
+    authors:
+      - "@mr-tz"
+    scopes:
+      static: unsupported
+      dynamic: call
+    att&ck:
+      - Discovery::System Service Discovery [T1007]
+  features:
+    - or:
+      - api: advapi32.QueryServiceConfig
+      - api: advapi32.QueryServiceConfig2

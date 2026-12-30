@@ -153,6 +153,26 @@ SEEN["access firewall settings via INetFwMgr"] = [activated("CoGetClassObject", 
 for _name in list(SEEN)[-3:]:
     ORDINARY[_name] = [activated("CoCreateInstance", "8BC3F05E-D86B-11D0-A075-00C04FB68820")]
 
+SEEN["make suspicious NtQuerySystemInformation call"] = [
+    calls(("NtQuerySystemInformation", dict(SystemInformationClass=0x4D, SystemInformationLength=0x20000)))]
+ORDINARY["make suspicious NtQuerySystemInformation call"] = [
+    calls(("NtQuerySystemInformation", dict(SystemInformationClass=5, SystemInformationLength=0x20000)))]
+SEEN["resolve ntoskrnl gadgets"] = [
+    calls((api, dict(ProcedureName="PsInitialSystemProcess")))
+    for api in ("LdrGetProcedureAddress", "LdrGetProcedureAddressEx", "LdrGetProcedureAddressForCaller")]
+ORDINARY["resolve ntoskrnl gadgets"] = [calls(("LdrGetProcedureAddressForCaller", dict(ProcedureName="RtlDisownModuleHeapAllocation")))]
+SEEN["set UEFI variable"] = [[service("NtSetSystemEnvironmentValueEx", VariableName="0x5ffd10", VendorGuid="0x5ffd20", ValueLength="0x10")],
+                             [service("NtSetSystemEnvironmentValue", VariableName="0x5ffd10", VariableValue="0x5ffd20")]]
+ORDINARY["set UEFI variable"] = [[service("NtQuerySystemEnvironmentValueEx", VariableName="0x5ffd10", VendorGuid="0x5ffd20")]]
+SEEN["query service configuration"] = [
+    [rec("apimon", 0x20, 130, method=api, Event="api_called", ReturnValue="0x1", Arguments=["hService=0x5a0"])]
+    for api in ("QueryServiceConfigW", "QueryServiceConfig2W", "QueryServiceConfigA")]
+ORDINARY["query service configuration"] = [calls(("QueryServiceStatus", dict(hService=0x5A0)))]
+SEEN["get disk information via IOCTL"] = [calls(("DeviceIoControl", dict(hDevice=0x1F4, dwIoControlCode=code)))
+                                          for code in (0x700A0, 0x70000)]
+ORDINARY["get disk information via IOCTL"] = [calls(*(("DeviceIoControl", dict(hDevice=0x1F4, dwIoControlCode=code))
+                                                      for code in (0x900A8, 0x4D0008, 0x6D0008, 0x500006, 0x390008, 0x2D1400)))]
+
 
 # --- the two tables --------------------------------------------------------------------------------------------------------
 
