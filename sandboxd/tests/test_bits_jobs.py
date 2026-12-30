@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from sandboxd.postprocessing.plugins.cape_analysis import CALLS_LOG  # noqa: E402
-from sandboxd.postprocessing.plugins.cape_plugin import modules  # noqa: E402
+from sandboxd.postprocessing.plugins.cape_plugin import bits_jobs, modules  # noqa: E402
 from sandboxd.tests.apimon_records import escaped  # noqa: E402
 from sandboxd.tests.test_cape_noise import SAMPLE, SHELL, created, launched  # noqa: E402
 from sandboxd.tests.test_cape_split import rec, running  # noqa: E402
@@ -154,6 +154,20 @@ def test_the_command_bits_is_to_run_is_among_the_commands(tmp_path):
     results = report_of(tmp_path, *launched(*SERVICES, gave(
         0x21, 130, SET_NOTIFY_CMD_LINE, "C:\\Users\\u\\p.exe", line, interface="IBackgroundCopyJob2")))
     assert results["behavior"]["summary"]["executed_commands"] == [line]
+
+
+@pytest.mark.parametrize("program, line, shown", (
+    # as it should be, in every spelling
+    ("C:\\Program Files\\p\\p.exe", "C:\\Program Files\\p\\p.exe -q", None), ("c:/Users/u/P.exe", "\"C:\\Users\\u\\p.exe\" -q", None),
+    ("p.exe", "p.exe -q", None), ("", "p.exe -q", None), ("C:\\p.exe", "", "C:\\p.exe"),
+    # the line names another program than the one that is run
+    ("C:\\Users\\Public\\svchost.exe", "C:\\Windows\\System32\\svchost.exe -k netsvcs", "C:\\Users\\Public\\svchost.exe -k netsvcs"),
+    ("C:\\Users\\Public\\svchost.exe", "svchost -k netsvcs", "C:\\Users\\Public\\svchost.exe -k netsvcs"),
+    ("C:\\Users\\A B\\cmd.exe", "\"cmd.exe\" /c x", "\"C:\\Users\\A B\\cmd.exe\" /c x"),
+    ("C:\\p.exe", "C:\\p.exe.exe -q", "C:\\p.exe C:\\p.exe.exe -q"), ("C:\\p.exe", "-q", "C:\\p.exe -q")))
+def test_the_command_has_the_program_that_is_run(program, line, shown):
+    given = [{"name": "Program", "value": program}, {"name": "Parameters", "value": line}]
+    assert bits_jobs.command(given) == (shown or line)
 
 
 # --- when and where it is transferred ---------------------------------------------------------------

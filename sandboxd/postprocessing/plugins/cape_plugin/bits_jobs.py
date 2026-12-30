@@ -101,17 +101,26 @@ def is_web(url: str) -> bool:
     return bool(_WEB.match(url or ""))
 
 
+def _same_path(a: str, b: str) -> bool:
+    return a.replace("/", "\\").lower() == b.replace("/", "\\").lower()
+
+
 def command(arguments: Iterable[dict]) -> str:
-    """SetNotifyCmdLine's: what BITS runs when the job is done. `Parameters`
-    is the whole command line, the program its first word, by convention."""
+    """SetNotifyCmdLine's: what BITS runs when the job is done, `Program`.
+    `Parameters` is its command line, of which the first word is the program
+    by convention: the caller can write another one of the same name there."""
     given = {a.get("name"): str(a.get("value") or "").strip() for a in arguments}
-    program, line = given.get("Program", ""), given.get("Parameters", "")
+    program, line = given.get("Program", "").strip('"'), given.get("Parameters", "")
     if not line or not program:
         return line or program
-    first = line[1:].split('"', 1)[0] if line.startswith('"') else line.split(None, 1)[0]
-    base = re.split(r"[\\/]", program.strip('"'))[-1].lower()
+    begun = line.lstrip('"')
+    if _same_path(begun[:len(program)], program) and begun[len(program):][:1] in ("", '"', " ", "\t"):
+        return line
+    first, _, rest = line[1:].partition('"') if line.startswith('"') else line.partition(" ")
+    base = re.split(r"[\\/]", program)[-1].lower()
+    shown = f'"{program}"' if " " in program else program
     same = re.split(r"[\\/]", first)[-1].lower() in (base, base.rsplit(".", 1)[0])
-    return line if same else f"{program} {line}"
+    return f"{shown} {rest.strip() if same else line}".rstrip()
 
 
 class Asked(NamedTuple):
