@@ -69,7 +69,7 @@ def test_the_number_of_a_closed_handle_of_the_disk_is_not_the_disk(tmp_path, mod
 
 FOLDERS = {"SHGetFolderPathW": ["hwnd=0x0", "csidl=0x8", "hToken=0x0", "dwFlags=0x0", "pszPath=0x5ffd60"],
            "SHGetFolderPathA": ["hwnd=0x0", "csidl=0x8008", "hToken=0x0", "dwFlags=0x0", "pszPath=0x5ffd60"],
-           "SHGetKnownFolderPath": ['rfid=0x5ffd30:"AE50C081-EBD2-438A-8655-8A092E34987A"', "dwFlags=0x0", "hToken=0x0", "ppszPath=0x5ffd60"]}
+           "SHGetKnownFolderPath": ['rfid="AE50C081-EBD2-438A-8655-8A092E34987A"', "dwFlags=0x0", "hToken=0x0", "ppszPath=0x5ffd60"]}
 
 
 @pytest.mark.parametrize("asks, lists", (("SHGetFolderPathW", "FindFirstFileExW"), ("SHGetFolderPathA", "FindFirstFileA"),
