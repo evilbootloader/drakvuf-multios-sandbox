@@ -3,6 +3,7 @@
 # `make sandboxd` installs it on Dom0 with automation/torrc. By hand:
 #
 #     install -m 0644 automation/torrc /etc/tor/drakvuf.torrc
+#     install -m 0644 automation/tor-ports.sh /etc/tor/drakvuf-ports.sh
 #     install -m 0644 automation/drakvuf-tor@.service /etc/systemd/system/
 #     systemctl daemon-reload
 #
@@ -36,9 +37,14 @@ StartLimitBurst=5
 Type=notify
 User=debian-tor
 
+# The ports are closed to the LAN before they open, whoever starts this. `+`: as
+# root and outside the confinement below, which iptables needs and tor does not
+# get. A tor whose ports could not be closed is not started.
+ExecStartPre=+/bin/sh /etc/tor/drakvuf-ports.sh
+
 # The shell adds the VLAN to the two port numbers, which are also
 # TOR_TRANS_BASE and TOR_DNS_BASE in sandboxd/config.py and in the DROP rules of
-# network-setup.sh. /dev/null: the distribution's defaults file is about the
+# network-setup.sh and tor-ports.sh. /dev/null: the distribution's defaults file is about the
 # distribution's instance (its DataDirectory, its control socket).
 ExecStart=/bin/sh -c 'exec /usr/bin/tor --defaults-torrc /dev/null -f /etc/tor/drakvuf.torrc --DataDirectory /var/lib/drakvuf-tor/%i --TransPort 0.0.0.0:$$((19000 + %i)) --DNSPort 0.0.0.0:$$((19500 + %i))'
 

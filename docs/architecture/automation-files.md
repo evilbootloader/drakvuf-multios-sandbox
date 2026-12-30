@@ -48,10 +48,10 @@ Three files in `automation/` were **not** deleted and are live:
 - **`platform.env`** — sourced by `network-setup.sh`, and read and rewritten by
   `scripts/gen-xen-configs.py` from `sandboxd/config.py`. Its header describes
   the current contract.
-- The egress assets — `torrc`, `drakvuf-tor@.service`, `fakenet.ini`,
+- The egress assets — `torrc`, `tor-ports.sh`, `drakvuf-tor@.service`, `fakenet.ini`,
   `fakenet.service`, `fakenet-requirements.txt`, `fakenet-divert-no.patch`,
   `drakvuf-egress.target`. `sandboxd/egress.py` names `drakvuf-tor@.service` and
-  `fakenet.ini` as operator config hints, and `make sandboxd` installs all seven.
+  `fakenet.ini` as operator config hints, and `make sandboxd` installs all eight.
 
 Added since, 2026-10-21, and not part of the old pipeline: the Xen install
 assets **`xen-altp2m-pause-vcpu.patch`**, the 4.20.1 backport of the altp2m

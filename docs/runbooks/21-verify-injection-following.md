@@ -850,7 +850,7 @@ ninja -C build && ninja -C build install
 (`misc/xen-vms/*.cfg`, §1). Never `git checkout .` there (`docs/DEVELOPING.md`
 §6). `make sandboxd` does all of the above too, and more that this change does
 not need: it rotates the worker's token, writes `sandboxd.env` again, installs
-FakeNet again and restarts `drakvuf-tor@1`; copy `/etc/sandboxd/sandboxd.env`
+FakeNet again and starts `drakvuf-tor@1` if it does not run; copy `/etc/sandboxd/sandboxd.env`
 aside before it.
 
 **3. The platform VM: nothing.** No file under `platform/` changed, and the VM

@@ -602,6 +602,7 @@ sandboxd:
 	# conntrack (2026-12-24) for the end of a job's network, sandboxd/egress.py argv_revoke \
 	apt-get install -y tor python3-pip python3-venv psmisc conntrack; \
 	install -m 0644 $(REPO_ROOT)/automation/torrc /etc/tor/drakvuf.torrc; \
+	install -m 0644 $(REPO_ROOT)/automation/tor-ports.sh /etc/tor/drakvuf-ports.sh; \
 	install -m 0644 $(REPO_ROOT)/automation/drakvuf-tor@.service /etc/systemd/system/; \
 	# The package's own tor, which served every clone until 2026-12-25. Nothing uses it any more \
 	systemctl disable --now tor.service; \
@@ -637,8 +638,12 @@ sandboxd:
 	install -m 0644 $(REPO_ROOT)/automation/drakvuf-egress.target /etc/systemd/system/; \
 	systemctl daemon-reload; \
 	systemctl enable --now drakvuf-egress.target; \
-	# VLAN 1's tor, to see that it starts with these files: sandboxd starts one for each VLAN \
-	systemctl restart drakvuf-tor@1 fakenet; \
+	# VLAN 1's tor, to see that it starts with these files: sandboxd starts one for each VLAN. \
+	# Its ports are closed to the LAN first, one that runs already included. That one is not \
+	# restarted: it can be a running job's, and sandboxd restarts it after the job. \
+	sh /etc/tor/drakvuf-ports.sh; \
+	systemctl start drakvuf-tor@1; \
+	systemctl restart fakenet; \
 	systemctl is-active drakvuf-tor@1 fakenet; \
 	mkdir /etc/sandboxd/tls -p; \
 	# Each by its own name: into a directory, the other side could name the file \

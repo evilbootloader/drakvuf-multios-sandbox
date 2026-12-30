@@ -282,11 +282,13 @@ output at the end of this step is from 2026-08-31, with one tor on 9040 and 9053
 ```sh
 apt-get install -y tor
 install -m 0644 automation/torrc /etc/tor/drakvuf.torrc
+install -m 0644 automation/tor-ports.sh /etc/tor/drakvuf-ports.sh
 install -m 0644 automation/drakvuf-tor@.service /etc/systemd/system/
 systemctl disable --now tor.service && systemctl stop tor@default.service
 systemctl daemon-reload
-systemctl restart drakvuf-tor@1      # to see that it starts
+systemctl start drakvuf-tor@1        # to see that it starts
 ss -ltunp | grep -E ':19[05]'        # expect: tor on tcp 19001 and udp 19501
+iptables -S DRAKVUF_TOR_PORTS        # expect: RETURN for lo and xenbr1.+, then four DROPs
 ```
 
 `sandboxd` starts one for each VLAN when it starts, so nothing is enabled here.

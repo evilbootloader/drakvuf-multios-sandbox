@@ -313,6 +313,7 @@ def test_the_makefile_installs_the_unit_and_stops_the_one_tor(tmp_path):
     subprocess.run(["bash", "-c", stub + "set -e; \\\n" + text + "\ntrue\n"], check=True, timeout=60)
     assert (tmp_path / "etc/tor/drakvuf.torrc").read_text() == (AUTOMATION / "torrc").read_text()
     assert (tmp_path / "etc/systemd/system/drakvuf-tor@.service").is_file() and not old.exists()
+    assert (tmp_path / "etc/tor/drakvuf-ports.sh").read_text() == (AUTOMATION / "tor-ports.sh").read_text()
     ran = (tmp_path / "systemctl.log").read_text().splitlines()
     assert ran == ["disable --now tor.service", "stop tor@default.service", "daemon-reload"]
 

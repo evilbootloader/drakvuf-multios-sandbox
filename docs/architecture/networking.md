@@ -25,6 +25,7 @@ The filtering lives in **five dedicated chains**, replaced on every run:
 |---|---|---|
 | `DRAKVUF_NAT` | `nat`, from `POSTROUTING` | `-o xenbr0 -j MASQUERADE` |
 | `DRAKVUF_ISOLATION` | `filter`, inserted at head of `FORWARD` | clone-to-clone DROP, RFC1918 and link-local destination DROPs, then the terminal pair: uplink ACCEPT + `ESTABLISHED,RELATED` return ACCEPT, closed by DROPs in both directions |
+| `DRAKVUF_TOR_PORTS` | `filter`, inserted at head of `INPUT` | DROPs of the tors' ports from anywhere but a clone or Dom0 itself, by each tor's unit before it starts (`automation/tor-ports.sh`) |
 | `DRAKVUF_INPUT` | `filter`, inserted at head of `INPUT` | DROPs that keep the responders' ports from the LAN, the jump to the per-job chains, `ESTABLISHED,RELATED` ACCEPT, then DROP everything from `xenbr1.+` |
 | `DRAKVUF_ISOLATION6` | `filter6`, head of `FORWARD` | DROP everything to or from `xenbr1.+` |
 | `DRAKVUF_INPUT6` | `filter6`, head of `INPUT` | DROP everything from `xenbr1.+` |
@@ -556,6 +557,14 @@ sooner. How long that takes with the kept directory is **not measured**; tor
 gives a held connection 120 seconds. The half hour is because tor gives up its
 circuits after an hour without traffic, and a clone then waited two minutes
 (TROUBLESHOOTING, "A `tor` clone's first connections hang").
+
+**Its ports are closed to the LAN before they open** (2026-12-30, CANDIDATE on
+Dom0). Each tor listens on 0.0.0.0, and `network-setup.sh`, which drops what
+comes to those ports from anywhere but a clone, is run by `sandboxd` only: a tor
+that `make sandboxd` or an operator started first was an open proxy until then.
+The unit now runs `automation/tor-ports.sh` before each start. It keeps the same
+rules in a chain of its own, `DRAKVUF_TOR_PORTS`, at the head of `INPUT`, and a
+clone's packets pass through it untouched. If it fails, the tor does not start.
 
 **When a restart fails**, the VLAN has no tor until one works. The process may
 still run and listen, with the last job's names in it, so that it answers is

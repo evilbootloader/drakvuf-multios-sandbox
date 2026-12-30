@@ -37,7 +37,8 @@
 # network-setup.sh has run, and a tor that cannot bind does not start.
 #
 # The exposure that creates -- these ports also listening on the uplink -- is
-# closed in `automation/network-setup.sh`, which DROPs them on every interface
+# closed by `automation/tor-ports.sh`, which the unit runs before each start, and
+# again in `automation/network-setup.sh`, which DROPs them on every interface
 # that is no analysis VLAN, as the FIRST rules in DRAKVUF_INPUT. Without those
 # rules this host is an open proxy for anyone who can reach it. They are not
 # optional. A clone gets to its own VLAN's two ports and no others by the rules
