@@ -1041,6 +1041,31 @@ class Signature:
         there = [p for p in found if (p.get("exited_ts") or now) >= now] or found
         return ([p for p in there if (p.get("started_ts") or 0) <= now] or there[:1])[-1]["process_name"]
 
+    # Where a Windows guest's own programs are, by the kernel's name of the file
+    INSTALLED = ("c:\\windows\\", "c:\\program files\\", "c:\\program files (x86)\\")
+    _written = (None, frozenset())
+
+    def is_installed_program(self, process, names):
+        """Whether `process` is a program of the guest's own that is called
+        one of `names` (in lower case): for a signature that leaves some
+        programs out. By its name alone a sample called winword.exe was left
+        out as Office. So the file has to be where programs are installed, none
+        that this run wrote, and the process none the sample's code got into.
+        @param process: the process, as `on_call` is given it.
+        @param names: names of files, in lower case.
+        """
+        path = (process.get("module_path") or "").lower()
+        if path.rpartition("\\")[2] not in names or not path.startswith(self.INSTALLED):
+            return False
+        taken = (self.results.get("trace_split") or {}).get("followed") or ()
+        if any(f.get("target_seqid") == process.get("seqid") if f.get("target_seqid") is not None
+               else f.get("target_pid") == process.get("process_id") for f in taken):
+            return False
+        files = self.results.get("behavior", {}).get("summary", {}).get("write_files") or []
+        if Signature._written[0] is not files:      # once for all signatures of a report
+            Signature._written = (files, frozenset(f.lower() for f in files))
+        return path not in Signature._written[1]
+
     def get_raw_argument(self, call, name):
         """Retrieves the raw value of a specific argument from an API call.
         @param call: API call object.
