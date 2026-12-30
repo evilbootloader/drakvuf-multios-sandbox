@@ -16,6 +16,7 @@ from packaging.version import Version
 from . import cape_compat
 from .cape_compat import CUCKOO_VERSION, add_family_detection, mapTTP
 from .deadline import TimeUp, Watch
+from .evidence import MAX_BYTES as EVIDENCE_BYTES
 from .incomplete import module_failed, note, raised
 from .scoring import calc_scoring
 from .abstracts import Signature
@@ -777,6 +778,11 @@ class RunSignatures:
             log.debug('Analysis matched signature "%s"', signature.name)
             signature.matched = True
             matched.append(signature.as_result())
+
+        left_out = sum(m.get("left_out", 0) for m in matched)
+        if left_out:
+            note(self.results, "what some signatures matched", "of one signature no more is written than this (bytes); that it matched counts",
+                 EVIDENCE_BYTES, left_out)
 
         # Sort the matched signatures by their severity level.
         matched.sort(key=lambda key: key["severity"])

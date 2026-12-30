@@ -22,7 +22,7 @@ class Names(Signature):
     filter_apinames = {"OpenProcess"}
 
     def on_call(self, call, process):
-        self.data.append({"then": self.get_name_from_pid("7500")})
+        self.data.append({"then": self.get_name_from_pid("7500"), "cid": self.cid, "of": self.pid})
         self.mark_call()
 
     def on_complete(self):

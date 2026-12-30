@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 from . import cape_compat  # noqa: E402
 from .api_kernel import other_control_sets  # noqa: E402
 from .cape_compat import path_exists  # noqa: E402
+from .evidence import bounded  # noqa: E402
 
 # CAPE reads these from its config and optional libraries; none is here.
 machinery_conf = None
@@ -1156,6 +1157,7 @@ class Signature:
         """Properties as a dict (for results).
         @return: result dictionary.
         """
+        (data, new_data), left_out = bounded(self.data, self.new_data)
         return dict(
             name=self.name,
             description=self.description,
@@ -1164,10 +1166,12 @@ class Signature:
             weight=self.weight,
             confidence=self.confidence,
             references=self.references,
-            data=self.data,
-            new_data=self.new_data,
+            data=data,
+            new_data=new_data,
             alert=self.alert,
             families=self.families,
             # Calls marked in all; `data` holds the first MAX_CALL_MARKS
             call_marks=getattr(self, "call_marks", 0),
+            # Entries of `data` and `new_data` that are not here (evidence.py)
+            **({"left_out": left_out} if left_out else {}),
         )
