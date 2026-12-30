@@ -237,6 +237,7 @@ _SERVICE_OPEN_APIS = frozenset(("OpenService", "CreateService"))
 # The caller's own process as a handle: NtCurrentProcess (-1), as a 64-bit
 # and as a 32-bit process passes it.
 _OWN_PROCESS_HANDLES = frozenset((0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF))
+_DUPLICATE_CLOSE_SOURCE = 0x1
 # Calls whose `ProcessHandle` is where the new handle is written, not a
 # handle to a process: the PID they are of is their own argument.
 _PROCESS_HANDLE_OUT_APIS = frozenset(("NtOpenProcess", "NtCreateUserProcess", "NtCreateProcess",
@@ -1425,8 +1426,9 @@ class ParseProcessLog(list):
         process` 31 times (2026-11-12). Known: the caller's own pseudo
         handle, and a handle this process was seen to be given, by
         NtOpenProcess / OpenProcess or by creating the process, until it
-        closes it. A handle that was duplicated or inherited is not, and
-        the call then gets no ProcessId, as before."""
+        closes it or has it closed by NtDuplicateObject: the number is given
+        out again. A handle that was duplicated or inherited is not, for its
+        number is seldom in the trace, and the call then gets no ProcessId."""
         def number(*names):
             for n in names:
                 value = _parse_int(by_name[n]["value"]) if n in by_name else None
@@ -1434,8 +1436,28 @@ class ParseProcessLog(list):
                     return value
             return None
 
+        def handle_in(*names):
+            """A handle argument as the table has it: the kernel reads none of its two lowest bits."""
+            value = number(*names)
+            return value if value is None or value in _OWN_PROCESS_HANDLES else value & ~3
+
+        def owner(handle):
+            return own if handle in _OWN_PROCESS_HANDLES else self._process_handles.get(handle)
+
+        own = _parse_int(self.process_id)
         if name == "NtClose":
-            self._process_handles.pop(number("Handle"), None)
+            self._process_handles.pop(handle_in("Handle"), None)
+        elif name == "NtDuplicateObject":
+            source, of = handle_in("SourceHandle"), None
+            if owner(handle_in("SourceProcessHandle")) == own:
+                of = owner(source)
+                if (number("Options") or 0) & _DUPLICATE_CLOSE_SOURCE:      # whether the duplication works or not
+                    self._process_handles.pop(source, None)
+            new = handle_in("TargetHandle")     # where the trace has what was written there
+            if new and owner(handle_in("TargetProcessHandle")) == own and call.get("status") is not False:
+                self._process_handles.pop(new, None)
+                if of is not None:
+                    self._process_handles[new] = of
         elif name == "NtOpenProcess":
             # ProcessId is the ClientId's, in decimal; ClientID procmon's, in hex
             pid = by_name.get("ProcessId")
@@ -1457,12 +1479,11 @@ class ParseProcessLog(list):
             if handle and pid is not None:
                 self._process_handles[handle] = pid
         elif "ProcessId" not in by_name and name not in _PROCESS_HANDLE_OUT_APIS:
-            handle = number("ProcessHandle", "hProcess")
+            handle = handle_in("ProcessHandle", "hProcess")
             if handle is None:
                 return
             # NtTerminateProcess(NULL) is the caller too
-            own = handle in _OWN_PROCESS_HANDLES or (handle == 0 and name == "NtTerminateProcess")
-            pid = _parse_int(self.process_id) if own else self._process_handles.get(handle)
+            pid = own if handle == 0 and name == "NtTerminateProcess" else owner(handle)
             if pid is not None:
                 put("ProcessId", str(pid))
 
