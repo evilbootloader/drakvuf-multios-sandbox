@@ -216,6 +216,12 @@ still true.
 | Only `platform/sandbox_platform/`, `platform/migrations/` or `platform/requirements.txt` | 5.1 to 5.4, by hand |
 | What `make web_sandbox` installs: the `sandbox-api` unit, nginx (`automation/web-front.conf`, `platform/garage/objects.conf`), Garage, the certificates | `make web_sandbox`, on Dom0 |
 
+**By hand never across 2026-12-30's upload ticket**, in either direction: the API
+puts it into every upload URL and `objects.conf` asks for it, and before that
+`objects.conf` refused any query there. With one side new and the other old,
+nginx answers 403 to every upload, Dom0's too
+(`platform/garage/README.md`, "A form needs a ticket").
+
 `make web_sandbox` checks out **Dom0's own `HEAD`** on the platform, detached, so
 that commit has to be pushed first. It then installs the requirements, applies
 the pending migrations and restarts Garage, the API and nginx. Three things it

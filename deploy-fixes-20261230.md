@@ -8,6 +8,11 @@ evidence blocks are empty. What the hosts run today was read from them on
 623d146..`), in four repositories: libvmi, DRAKVUF, the signatures
 (`cape-community`) and this one. The platform and Dom0 both change. No request
 between them has another form, so the order below is only what the Makefile needs.
+Upload URLs are longer now, with a ticket for nginx in them, but Dom0 and the
+browser post to the URL the API gives them: Dom0 works with the new platform
+before its own update and after it. **On the platform itself the API and nginx
+change together**: with one of them new and the other old, every upload is
+refused with 403.
 
 | | Runs on 2026-12-30 | After this |
 |---|---|---|
@@ -52,6 +57,7 @@ B=/root/before-20261230; mkdir -p $B && cp -a /usr/local/bin/drakvuf /usr/local/
 # PLATFORM DOMU, as root. The dump is the only way back past a migration
 sudo -u postgres pg_dump -Fc sandbox_platform > /var/backups/sandbox_platform-pre-0022-$(date +%F).dump && ls -la /var/backups/*pre-0022*
 cp -a /etc/sandbox_platform/api.env /root/api.env.before-20261230
+mkdir -p /root/before-20261230 && cp -a /etc/nginx/conf.d/objects.conf /etc/nginx/conf.d/web-front.conf /root/before-20261230/ && ls -la /root/before-20261230
 ```
 
 ```
@@ -72,6 +78,11 @@ git status --short          # the four .cfg of misc/xen-vms are still modified: 
 ssh root@192.168.1.12 'systemctl stop sandbox-api' ; make web_sandbox 2>&1 | tee /root/make-web-$(date +%Y%m%d-%H%M).log | tail -40
 ```
 
+Between the API's restart and nginx's, some seconds of the same run, uploads are
+refused; no job is running then. `conformance.py`, near the end of the output,
+has a new section, `an upload's ticket`, with five times `ok`, and no `FAIL`
+anywhere. If the target stops before that, run it again before anybody submits.
+
 The three migrations only add columns, an index and one more allowed value.
 No setting has to be added to `api.env`: each new one has a default. **Leave
 `TELEGRAM_BOT_TOKEN` empty and `REGISTRATION_OPEN=0`**: a token also starts the
@@ -80,10 +91,11 @@ bot, password resets by Telegram, and a Telegram code for turning two-factor on.
 ```bash
 # PLATFORM DOMU, as root. Read-only
 sudo -u platform git -C /opt/platform/src log --oneline -1; systemctl is-active sandbox-api nginx garage; sudo -u postgres psql -At sandbox_platform -c 'select max(filename) from schema_migrations'; journalctl -u sandbox-api -n 20 --no-pager; grep -E '^REGISTRATION_OPEN=' /etc/sandbox_platform/api.env
+stat -c '%a %U %n' /etc/nginx/upload-ticket.conf
 ```
 
 It should say the commit, three times `active`, `0024_totp_enrolment_codes.sql`,
-and `REGISTRATION_OPEN=0`.
+`REGISTRATION_OPEN=0`, and `640 root /etc/nginx/upload-ticket.conf`.
 
 ```
 EVIDENCE 3
@@ -144,11 +156,13 @@ one by its score. A finished job keeps the report it has.
 ## 6. Back
 
 **The platform** goes back with its dump, because the code of `623d146` was not
-tried on the new schema. Jobs submitted after the dump are lost.
+tried on the new schema. Jobs submitted after the dump are lost. nginx goes back
+with it: the older API gives out URLs without a ticket, which the new
+`objects.conf` refuses.
 
 ```bash
 # PLATFORM DOMU, as root
-systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 623d146 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform /var/backups/sandbox_platform-pre-0022-<date>.dump && systemctl start sandbox-api
+systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 623d146 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform /var/backups/sandbox_platform-pre-0022-<date>.dump && cp -a /root/before-20261230/objects.conf /root/before-20261230/web-front.conf /etc/nginx/conf.d/ && nginx -t && systemctl reload nginx && systemctl start sandbox-api
 ```
 
 **Dom0's** engine goes back with the copies, and the Python and the signatures with

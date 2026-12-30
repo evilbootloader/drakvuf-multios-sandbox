@@ -51,7 +51,13 @@ import argparse
 import os
 import ssl
 import sys
+import time
 import uuid
+from pathlib import Path
+
+# The platform's own module, so that what is tried here is what the API sends
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sandbox_platform import upload_ticket  # noqa: E402
 
 try:
     import boto3
@@ -145,6 +151,16 @@ def outcome(fn, *args, **kwargs) -> str:
                 f'{exc.response["Error"]["Code"]}')
 
 
+def ticket(secret: str, seconds: int = 300) -> str:
+    """An upload's ticket, for a job there is not. The front takes no form without one."""
+    return upload_ticket.query(secret, uuid.uuid4(), int(time.time()) + seconds)
+
+
+def answered_by(r) -> str:
+    """`403 from the front`: the store's own refusals have a <Code>, nginx's have none."""
+    return f"{r.status_code} from the {'store' if '<Code>' in r.text else 'front'}"
+
+
 def store_posture(w: Walk, direct, bucket: str, retention_days: int) -> None:
     """provision.sh's assertion half. Bucket-level GETs, so --direct only."""
     w.section("the store's posture (provision.sh's assertions)")
@@ -199,12 +215,12 @@ def anonymous(w: Walk, base: str, bucket: str, key: str, ca: str | None) -> None
 
 
 def cors(w: Walk, base: str, bucket: str, origin: str, get_url: str,
-         ca: str | None) -> None:
+         secret: str, ca: str | None) -> None:
     w.section("CORS", "asserted behaviourally: GetBucketCors needs `owner`, "
                       "and behaviour is the better evidence anyway")
 
     def preflight(from_origin: str):
-        return httpx.options(f"{base}/{bucket}", verify=httpx_verify(ca), headers={
+        return httpx.options(f"{base}/{bucket}?{ticket(secret)}", verify=httpx_verify(ca), headers={
             "Origin": from_origin, "Access-Control-Request-Method": "POST"})
 
     good = preflight(origin)
@@ -247,7 +263,7 @@ def region(w: Walk, endpoint: str, bucket: str, key: str, access: str,
             (r.status_code, "AuthorizationHeaderMalformed" in r.text))
 
 
-def grants(w: Walk, front, bucket: str, key: str, ca: str | None) -> bool:
+def grants(w: Walk, front, bucket: str, key: str, secret: str, ca: str | None) -> bool:
     """What api-policy.json GRANTED: GetObject and PutObject, and no more."""
     w.section("what the API key may do through the front "
               "(api-policy.json's grants)")
@@ -261,17 +277,22 @@ def grants(w: Walk, front, bucket: str, key: str, ca: str | None) -> bool:
         Conditions=[["content-length-range", 0, 2048], {"key": key}],
         ExpiresIn=300)
     body = b"B" * 1024
-    up = httpx.post(post["url"], data=post["fields"],
+    url = f"{post['url']}?{ticket(secret)}"
+    up = httpx.post(url, data=post["fields"],
                     files={"file": ("probe.bin", body)}, verify=httpx_verify(ca))
     if not w.check("PutObject, via a presigned POST", 204, up.status_code):
         print("        the probe could not be written, so the reads below "
               "would all fail for the same reason. Stopping.")
         print(f"        body: {up.text[:300]}")
+        if answered_by(up) == "403 from the front":
+            print("        The front did not take the upload's ticket: is "
+                  "/etc/nginx/upload-ticket.conf\n        made from this S3_SECRET_KEY? "
+                  "(README.md, \"A form needs a ticket\")")
         return False
 
     # The size cap is the store's control, not the API's, and it is the one
     # the whole POST-rather-than-PUT decision exists for.
-    over = httpx.post(post["url"], data=post["fields"],
+    over = httpx.post(url, data=post["fields"],
                       files={"file": ("probe.bin", b"C" * 4096)}, verify=httpx_verify(ca))
     w.check("  ...and content-length-range is enforced", 400, over.status_code)
 
@@ -294,6 +315,33 @@ def grants(w: Walk, front, bucket: str, key: str, ca: str | None) -> bool:
             outcome(front.get_object, Bucket=bucket, Key=key,
                     Range="bytes=99999-100000"))
     return True
+
+
+def tickets(w: Walk, front, bucket: str, key: str, origin: str, secret: str, ca: str | None) -> None:
+    """Nobody the platform gave no upload to gets a form as far as the store."""
+    w.section("an upload's ticket -- checked by the front",
+              "the store reads a form before it can check who signed it, and a "
+              "small one with very many fields ends it")
+    # A form the store would take, so that what is refused is the ticket. NOT
+    # the form that ends the store: a front that let it through would be found
+    # out by taking the store down.
+    post = front.generate_presigned_post(
+        Bucket=bucket, Key=key, Conditions=[["content-length-range", 0, 2048], {"key": key}],
+        ExpiresIn=300)
+
+    def send(query: str) -> str:
+        return answered_by(httpx.post(f"{post['url']}{query}", data=post["fields"], verify=httpx_verify(ca),
+                                      files={"file": ("probe.bin", b"B" * 1024)}))
+
+    w.check("a signed form with no ticket", "403 from the front", send(""))
+    w.check("  ...with one that is over", "403 from the front", send(f"?{ticket(secret, -1)}"))
+    w.check("  ...with one made with another key", "403 from the front", send(f"?{ticket(secret + 'x')}"))
+    w.check("  ...with a good one, and ?%64elete= beside it", "403 from the front",
+            send(f"?{ticket(secret)}&%64elete="))
+    # From the origin the store would answer with 200
+    w.check("a preflight with no ticket", "403 from the front",
+            answered_by(httpx.options(post["url"], verify=httpx_verify(ca), headers={
+                "Origin": origin, "Access-Control-Request-Method": "POST"})))
 
 
 def withheld(w: Walk, front, bucket: str, key: str, base: str,
@@ -337,8 +385,7 @@ def withheld(w: Walk, front, bucket: str, key: str, base: str,
     # An S3-coded 403 here is the STORE's: the front let the spelling through,
     # and a request signed with the API's key would have deleted
     r = httpx.post(f"{base}/{bucket}?%64elete=", verify=httpx_verify(ca))
-    w.check("POST ?%64elete= (the same, percent-encoded)", "403 from the front",
-            f"{r.status_code} from the {'store' if '<Code>' in r.text else 'front'}")
+    w.check("POST ?%64elete= (the same, percent-encoded)", "403 from the front", answered_by(r))
     w.check("POST ?uploads (multipart init)", 403,
             raw("POST", f"/{bucket}/probe-mpu?uploads"))
     w.check("GET / (ListBuckets, unsigned)", 403, raw("GET", "/"))
@@ -424,7 +471,7 @@ def main() -> int:
           f"bucket: {args.bucket}   region: {args.region}")
 
     try:
-        if not grants(w, front, args.bucket, key, ca):
+        if not grants(w, front, args.bucket, key, secret, ca):
             return w.summary() or 1
         # Everything below reads the probe the grants section just wrote.
         store_posture(w, direct, args.bucket, args.retention_days)
@@ -432,8 +479,9 @@ def main() -> int:
         cors(w, args.front, args.bucket, args.origin,
              front.generate_presigned_url(
                  "get_object", Params={"Bucket": args.bucket, "Key": key},
-                 ExpiresIn=120), ca)
+                 ExpiresIn=120), secret, ca)
         region(w, args.front, args.bucket, key, access, secret, ca)
+        tickets(w, front, args.bucket, key, args.origin, secret, ca)
         withheld(w, front, args.bucket, key, args.front, ca)
         bypass(w, direct, args.bucket, key)
     finally:

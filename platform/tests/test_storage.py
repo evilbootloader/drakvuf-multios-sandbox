@@ -206,8 +206,8 @@ def test_a_key_the_store_refuses_holds_up_no_other_upload(client, conn, put_obje
     real = objects.presigned_artifact_upload
 
     def ticket(key, size, **how):       # for another key than the one of the row, as a name with a template in it was
-        return dataclasses.replace(real(key, size, **how), url=real(key, size, **how).url + "-no-such-bucket") \
-            if stuck["job_id"] in key else real(key, size, **how)
+        given = real(key, size, **how)
+        return dataclasses.replace(given, url=given.url.replace("?", "-no-such-bucket?")) if stuck["job_id"] in key else given
     monkeypatch.setattr(objects, "presigned_artifact_upload", ticket)
     assert maintenance.expire_uploads() == 1
     assert objects.head(other["upload_fields"]["key"])[0] == 0

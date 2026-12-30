@@ -455,6 +455,12 @@ web_sandbox:
 	# operator puts their own in /etc/nginx/tls/web.crt and web.key: a pair the
 	# internal CA did not issue is kept. The three requests at the end are its
 	# three routes.
+	#
+	# upload-ticket.conf is what nginx checks an upload's ticket with (2026-12-30,
+	# platform/sandbox_platform/upload_ticket.py), made from the S3 key in api.env.
+	# On every run, because provision.sh may have changed that key; in one move,
+	# because nginx does not start without the file. The key goes from api.env to
+	# the program in the environment, never in an argument.
 	ssh root@$(VMIP) 'set -e; ! grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || { echo "api.env: unrendered placeholder" >&2; exit 1; }; \
 	sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER=$$/&CF-Connecting-IP/" -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://$(SANDBOX_WEB)|" /etc/sandbox_platform/api.env; \
 	chmod 600 /etc/sandbox_platform/api.env; \
@@ -517,9 +523,12 @@ web_sandbox:
 	install -m 600 -o root -g root /etc/sandbox_platform/tls/sandbox_web.crt /etc/nginx/tls/web.crt; \
 	install -m 600 -o root -g root /etc/sandbox_platform/tls/sandbox_web.key /etc/nginx/tls/web.key; fi; \
 	sed -e "s|@VMIP@|$(VMIP)|g" -e "s|@SANDBOX_WEB@|$(SANDBOX_WEB)|g" /opt/platform/src/automation/web-front.conf > /etc/nginx/conf.d/web-front.conf; \
+	set -a; . /etc/sandbox_platform/api.env; set +a; \
+	install -m 640 -o root -g root /dev/null /etc/nginx/upload-ticket.conf.new; \
+	PYTHONPATH=/opt/platform/src/platform /opt/platform/src/platform/.venv/bin/python -m sandbox_platform.upload_ticket > /etc/nginx/upload-ticket.conf.new; \
+	mv /etc/nginx/upload-ticket.conf.new /etc/nginx/upload-ticket.conf; \
 	nginx -t; \
 	systemctl reload nginx && systemctl restart nginx; \
-	set -a; . /etc/sandbox_platform/api.env; set +a; \
 	/opt/platform/src/platform/.venv/bin/python \
 	  /opt/platform/src/platform/garage/conformance.py \
 	    --front  https://$(VMIP):9000 \

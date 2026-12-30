@@ -357,4 +357,7 @@ else
   printf 'S3_ACCESS_KEY=%s\nS3_SECRET_KEY=%s\n' "$api_id" "$api_secret" > "$api_env"
   chmod 600 "$api_env"
 fi
+# nginx checks every upload with a key made from this secret, and `make
+# web_sandbox` writes that one after this script. By hand it is one more step.
+printf 'If that is a new key: README.md, "A form needs a ticket", or nginx refuses every upload.\n'
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
@@ -39,6 +40,7 @@ import httpx
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from . import upload_ticket
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -143,6 +145,18 @@ class UploadTicket:
     expires_in: int
 
 
+def _ticket(signed: dict, job_id: UUID, ttl: int) -> UploadTicket:
+    """What `generate_presigned_post` made, with nginx's ticket in the URL.
+
+    The policy is in the form, where only the store can check it, and it reads
+    the whole form first. The query is what nginx can check before that
+    (`upload_ticket`), and it ends with the policy. nginx takes it off; to a
+    store with no front before it, it means nothing (the suite uploads to one).
+    """
+    query = upload_ticket.query(settings.s3_secret_key, job_id, int(time.time()) + ttl)
+    return UploadTicket(url=f"{signed['url']}?{query}", fields=signed["fields"], expires_in=ttl)
+
+
 def presigned_upload(job_id: UUID, filename: str, max_bytes: int, key_prefix: str) -> UploadTicket:
     """A browser-usable upload capability, with the size cap enforced by the store.
 
@@ -178,9 +192,7 @@ def presigned_upload(job_id: UUID, filename: str, max_bytes: int, key_prefix: st
         Conditions=conditions,
         ExpiresIn=settings.upload_ttl,
     )
-    return UploadTicket(
-        url=signed["url"], fields=signed["fields"], expires_in=settings.upload_ttl
-    )
+    return _ticket(signed, job_id, settings.upload_ttl)
 
 
 def job_sample_key(job_id: UUID, filename: str, key_prefix: str, stored: str | None) -> str:
@@ -203,9 +215,9 @@ def presigned_get(key: str, audience: Audience, ttl: int | None = None) -> str:
     )
 
 
-def presigned_artifact_upload(key: str, max_bytes: int,
-                              ttl: int | None = None) -> UploadTicket:
-    """Write one artifact, size-capped. Worker audience only.
+def presigned_artifact_upload(key: str, max_bytes: int, ttl: int | None = None, *,
+                              job_id: UUID) -> UploadTicket:
+    """Write one artifact of this job, size-capped. Worker audience only.
 
     **POST rather than PUT, and this reverses DRAFT-044's original call.** That
     draft kept artifacts on a presigned PUT because "the size is not knowable in
@@ -228,12 +240,11 @@ def presigned_artifact_upload(key: str, max_bytes: int,
         Conditions=[["content-length-range", 0, max_bytes], {"key": key}],
         ExpiresIn=ttl or settings.upload_ttl,
     )
-    return UploadTicket(url=signed["url"], fields=signed["fields"],
-                        expires_in=ttl or settings.upload_ttl)
+    return _ticket(signed, job_id, ttl or settings.upload_ttl)
 
 
-def empty(key: str) -> bool:
-    """Replace one object with nothing, if it is there. True when it was.
+def empty(key: str, job_id: UUID) -> bool:
+    """Replace one object of this job with nothing, if it is there. True when it was.
 
     Not a delete: this service cannot delete, by design (garage/README.md,
     decision A2), and the object front refuses it. Writing over a key is what
@@ -245,7 +256,7 @@ def empty(key: str) -> bool:
     stored = head(key)
     if stored is None or stored[0] == 0:
         return False
-    ticket = presigned_artifact_upload(key, 0, ttl=60)
+    ticket = presigned_artifact_upload(key, 0, ttl=60, job_id=job_id)
     try:
         r = httpx.post(ticket.url, data=ticket.fields, files={"file": ("empty", b"")},
                        verify=settings.s3_ca_bundle or True, timeout=15)

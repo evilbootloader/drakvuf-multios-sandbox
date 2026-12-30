@@ -532,6 +532,17 @@ take, is FINDING D-2 in `platform/garage/README.md`;
 `platform/garage/conformance.py` asserts the front's half at the end of every
 `make web_sandbox`, and `platform/tests/test_object_front.py` in CI.
 
+**Nobody sends the store a form without a ticket** (2026-12-30). Garage reads a
+form before it can check who signed it, and one of 1.7 MB with 30,000 tiny fields
+ends the process, so anybody who reached the front could stop the store. Every
+upload URL now carries a hash over its job and its end that nginx checks before
+it passes anything on (`sandbox_platform/upload_ticket.py`, `objects.conf`), made
+with a key both derive from `S3_SECRET_KEY`. It is not the authorisation: the
+signed policy in the form still says which key and how many bytes. What is left:
+an account gets tickets, and can send such a form with one. The store is back
+after a few seconds, and nginx's log names the job. The API and `objects.conf`
+have to be deployed together.
+
 **What one client can hold open is limited in nginx** (2026-12-29), because the
 pages, the store and Dom0's uploads share it, and the store reads an upload
 before it can check a signature: eight uploads at a time for one client and 64
@@ -540,8 +551,8 @@ requests of any kind for one address (`automation/web-front.conf`), 429 past
 them; and no body larger than the largest thing that is stored. Dom0 comes to
 the store's own port and has 64 uploads of its own, of which it uses one for
 each job it is collecting. What is left: nginx has no limit for how long one
-upload may take, so eight clients that send slowly can keep others from
-uploading, though not from the pages or Dom0 from its work. Raising
+upload may take, so eight clients with a ticket that send slowly can keep others
+from uploading, though not from the pages or Dom0 from its work. Raising
 `MAX_SAMPLE_BYTES` or `MAX_ARTIFACT_BYTES` means raising `client_max_body_size`
 in the two files.
 

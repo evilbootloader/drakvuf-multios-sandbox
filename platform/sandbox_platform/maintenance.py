@@ -215,7 +215,7 @@ def expire_uploads() -> int:
         key = objects.sample_key(job_id, filename, key_prefix)
         there = objects.head(key) is not None
         try:
-            emptied += there and objects.empty(key)
+            emptied += there and objects.empty(key, job_id)
         except objects.Refused as exc:
             # Asked again tomorrow, and still counted. Ending the pass here
             # would leave every other tenant's uploads behind this one key.

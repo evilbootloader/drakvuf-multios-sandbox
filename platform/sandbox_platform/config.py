@@ -76,6 +76,11 @@ class Settings:
     )
     s3_bucket: str = os.environ.get("S3_BUCKET", "analysis")
     s3_access_key: str = os.environ.get("S3_ACCESS_KEY", "")
+    # Also what the ticket in every upload URL is made with (`upload_ticket`).
+    # nginx has a copy of that key, so a new secret here means writing
+    # /etc/nginx/upload-ticket.conf again: `make web_sandbox`, or
+    # platform/garage/README.md. No setting turns the ticket off: to a store
+    # with no front before it, it is a query that means nothing.
     s3_secret_key: str = os.environ.get("S3_SECRET_KEY", "")
 
     # MUST match the store's own configured region -- `MINIO_SITE_REGION` for

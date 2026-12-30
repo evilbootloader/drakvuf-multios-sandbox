@@ -300,7 +300,7 @@ def main() -> int:
     print(f"created {job_id} for {args.file.name} ({real} bytes)")
 
     s.upload(created, args.file)
-    print(f"uploaded to {created['upload_url']}")
+    print(f"uploaded to {created['upload_url'].partition('?')[0]}")
 
     job = s.admit(job_id)
     print(f"admitted: state={job['state']} sha256={job['sha256']} "

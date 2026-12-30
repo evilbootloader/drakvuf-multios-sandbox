@@ -16,9 +16,11 @@ import shutil
 import socket
 import ssl
 import subprocess
+import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -26,6 +28,8 @@ import httpx
 import pytest
 from conftest import S3_BUCKET
 from test_server_limits import A, B, certificate, dial, running, world  # noqa: F401
+
+from sandbox_platform import objects, upload_ticket
 
 ROOT = Path(__file__).resolve().parents[2]
 NGINX = os.environ.get("NGINX_BIN") or shutil.which("nginx") or shutil.which("nginx", path="/usr/sbin")
@@ -61,10 +65,13 @@ def _replace(text: str, *pairs: tuple[str, str]) -> str:
 
 
 class Front:
-    def __init__(self, where: Path, certificate: Path, **env):
+    def __init__(self, where: Path, certificate: Path, garage: str | None = None, **env):
         self.plain, self.port, self.store = _free_ports(3)
         self.origin, self.where = f"https://localhost:{self.port}", where
+        self.garage = garage or urlsplit(os.environ["S3_INTERNAL_ENDPOINT"]).netloc
         self.certificate, self.env = certificate, env
+        self.context = ssl.create_default_context()         # the certificate has no name a client would take
+        self.context.check_hostname, self.context.verify_mode = False, ssl.CERT_NONE
 
     def _render(self, api: int) -> None:
         pair = {"crt": str(self.certificate / "t.crt"), "key": str(self.certificate / "t.pem")}
@@ -77,14 +84,15 @@ class Front:
         assert "@" not in re.sub(r"#.*", "", web)
         if not _http2():
             web = web.replace("http2 on;", "")
-        objects = _replace((ROOT / "platform/garage/objects.conf").read_text(),
-                           ("listen 192.168.1.10:9000 ssl;", ""), ("127.0.0.1:9000", f"127.0.0.1:{self.store}"),
-                           ("127.0.0.1:3900", urlsplit(os.environ["S3_INTERNAL_ENDPOINT"]).netloc),
-                           ("/etc/nginx/tls/objects.crt", pair["crt"]), ("/etc/nginx/tls/objects.key", pair["key"]),
-                           ("/var/log/nginx", str(self.where)))
+        store = _replace((ROOT / "platform/garage/objects.conf").read_text(),
+                         ("listen 192.168.1.10:9000 ssl;", ""), ("127.0.0.1:9000", f"127.0.0.1:{self.store}"),
+                         ("127.0.0.1:3900", self.garage), ("/etc/nginx/upload-ticket.conf", f"{self.where}/upload-ticket.conf"),
+                         ("/etc/nginx/tls/objects.crt", pair["crt"]), ("/etc/nginx/tls/objects.key", pair["key"]),
+                         ("/var/log/nginx", str(self.where)))
         (self.where / "conf.d").mkdir()
         (self.where / "conf.d/web-front.conf").write_text(web)
-        (self.where / "conf.d/objects.conf").write_text(objects)
+        (self.where / "conf.d/objects.conf").write_text(store)
+        (self.where / "upload-ticket.conf").write_text(upload_ticket.nginx(os.environ["S3_SECRET_KEY"]))
         temp = "".join(f"{kind}_temp_path {self.where}/{kind};\n"
                        for kind in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
         (self.where / "nginx.conf").write_text(
@@ -93,10 +101,11 @@ class Front:
               f"http {{\naccess_log off;\n{temp}include {self.where}/conf.d/*.conf;\n}}\n")
 
     @contextmanager
-    def running(self):
+    def running(self, api: bool = True):
+        """nginx, and the API behind it unless what is asked is nginx's own to answer."""
         env = {"S3_PUBLIC_ENDPOINT": self.origin, "TRUSTED_CLIENT_IP_HEADER": HEADER, "CONSOLE_ENABLED": "1", **self.env}
-        with running(self.certificate, **env) as self.api:
-            self._render(self.api.port)
+        with running(self.certificate, **env) if api else nullcontext() as self.api:
+            self._render(self.api.port if api else _free_ports(1)[0])
             nginx = subprocess.Popen([NGINX, "-e", self.where / "error.log", "-c", self.where / "nginx.conf"],
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             try:
@@ -114,7 +123,7 @@ class Front:
                 nginx.wait(10)
 
     def ask(self, method: str, path: str, **kw) -> httpx.Response:
-        return httpx.request(method, self.origin + path, verify=self.api.context, timeout=20, **kw)
+        return httpx.request(method, self.origin + path, verify=self.context, timeout=20, **kw)
 
     def raw(self, method: str, path: str) -> tuple[int, str]:
         """The path as it is spelled here: httpx would tidy it."""
@@ -147,7 +156,7 @@ def test_a_sample_is_reserved_uploaded_and_admitted_on_one_origin(front, analysi
         "target_os": "ubuntu", "filename": "front.bin", "size_bytes": len(sample), "plugins": ["procmon"], "timeout": 60})
     assert made.status_code == 201, made.text
     made = made.json()
-    assert made["upload_url"] == f"{front.origin}/{S3_BUCKET}"
+    assert made["upload_url"].partition("?")[0] == f"{front.origin}/{S3_BUCKET}"
     up = httpx.post(made["upload_url"], data=made["upload_fields"], files={"file": ("front.bin", sample)},
                     verify=front.api.context, timeout=30)
     assert up.status_code in (200, 204), up.text
@@ -212,6 +221,133 @@ def test_only_the_bucket_goes_to_the_store(front):
     assert front.ask("GET", f"/{S3_BUCKET}x").json() == {"detail": "Not Found"}      # the API's own 404
 
 
+# --- the upload's ticket -----------------------------------------------------------------------------------------------
+
+JOB = uuid.UUID("0193f2c1-7a5e-4c1d-9b1e-3f6a2d9c8b70")
+
+
+def ticket(job=JOB, seconds=300, secret=None) -> str:
+    return upload_ticket.query(secret or os.environ["S3_SECRET_KEY"], job, int(time.time()) + seconds)
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory, certificate):  # noqa: F811
+    """The fronts before a store that takes anything and writes down what reached it, and no API: none is asked."""
+    class Store(BaseHTTPRequestHandler):
+        protocol_version, reached = "HTTP/1.1", []
+
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.reached.append((self.requestline, len(body)))
+            self.send_response(204)
+            self.end_headers()
+        do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = answer
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Store)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with Front(tmp_path_factory.mktemp("recorded"), certificate, f"127.0.0.1:{server.server_port}").running(api=False) as f:
+        f.reached = Store.reached
+        yield f
+    server.shutdown()
+
+
+@pytest.fixture(params=["port", "store"], ids=["the page's origin", "the store's own port"])
+def door(request, recorded):
+    """`door(method, query, ...)` is the status and what of it reached the store."""
+    def knock(method, query, **kw):
+        before = len(recorded.reached)
+        r = httpx.request(method, f"https://localhost:{getattr(recorded, request.param)}/{S3_BUCKET}{query}",
+                          verify=recorded.context, timeout=20, **kw)
+        return r.status_code, recorded.reached[before:]
+    return knock
+
+
+#: What Garage ends on has 30,000 of them. Nobody signed this one either, and it is enough to see where it goes
+FORM = {"files": {f"f{i}": (None, "x") for i in range(200)}}
+
+
+def test_a_form_without_a_ticket_never_reaches_the_store(door):
+    """The store reads a form before it checks who signed it, and one of 1.7 MB made of tiny fields ends it."""
+    assert door("POST", "", **FORM) == (403, [])
+
+
+@pytest.mark.parametrize("query", [
+    lambda: ticket(seconds=-1),
+    lambda: ticket(secret="another secret"),
+    lambda: ticket().replace(str(JOB), str(uuid.UUID(int=JOB.int + 1))),
+    lambda: re.sub(r"until=(\d+)", lambda m: f"until={int(m[1]) + 9000}", ticket()),
+    lambda: ticket()[:-1],
+    lambda: ticket().partition("&ticket=")[0],
+    lambda: ticket().upper(),
+    lambda: f"ticket=&until=&job={JOB}",
+], ids=["over", "another key", "another job", "made longer", "cut", "unsigned", "upper case", "empty"])
+def test_a_ticket_that_is_wrong_or_over_is_none(door, query):
+    assert door("POST", f"?{query()}", **FORM) == (403, [])
+    assert door("OPTIONS", f"?{query()}") == (403, [])
+
+
+def test_a_ticket_opens_the_store_and_is_not_seen_there(door):
+    status, reached = door("POST", f"?{ticket()}", **FORM)
+    assert (status, [line for line, _ in reached]) == (204, [f"POST /{S3_BUCKET} HTTP/1.1"])
+    assert reached[0][1] > 200 * 50          # the form, whole
+    # The browser asks first, at the same URL, when the page is on another origin
+    assert door("OPTIONS", f"?{ticket()}") == (204, [(f"OPTIONS /{S3_BUCKET} HTTP/1.1", 0)])
+
+
+@pytest.mark.parametrize("more", ["delete", "delete=", "%64elete=", "%64%65%6C%65%74%65", "uploads", "x=1", "job=1", ""])
+def test_nothing_else_comes_in_with_a_ticket(door, more):
+    """Garage decodes a parameter's name and nginx does not, so no other is let past, whatever it is called."""
+    for query in (f"?{ticket()}&{more}", f"?{more}&{ticket()}"):
+        assert door("POST", query, **FORM) == (403, []), query
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "PUT", "DELETE"])
+def test_a_ticket_is_for_a_form_only(door, method):
+    assert door(method, f"?{ticket()}") == (403, [])
+
+
+def test_every_upload_the_platform_gives_out_has_a_ticket_that_ends_with_its_policy(recorded):
+    """Both audiences, against nginx itself: what one side makes the other has to take."""
+    for given, seconds in ((objects.presigned_upload(JOB, "a.bin", 10, ""), objects.settings.upload_ttl),
+                           (objects.presigned_artifact_upload("results/x/a", 10, 60, job_id=JOB), 60)):
+        url = urlsplit(given.url)
+        assert abs(int(re.search(r"&until=(\d+)&", url.query)[1]) - time.time() - seconds) < 5
+        assert httpx.post(f"https://localhost:{recorded.store}{url.path}?{url.query}", verify=recorded.context,
+                          data=given.fields, files={"file": b"x"}).status_code == 204
+
+
+@pytest.mark.parametrize("path", [f"/{S3_BUCKET}", f"/%{ord(S3_BUCKET[0]):x}{S3_BUCKET[1:]}", f"/x/../{S3_BUCKET}"])
+def test_the_log_says_whose_form_it_was_and_not_the_ticket(recorded, path):
+    """However the path is spelled: it is the bucket root to nginx, and so to the store."""
+    job = uuid.uuid4()
+    c = http.client.HTTPSConnection("localhost", recorded.store, context=recorded.context, timeout=20)
+    c.request("POST", f"{path}?{ticket(job)}", b"x")
+    assert c.getresponse().status == 204
+    text = _logged(recorded.where / "objects.log", f" {job}\n")
+    assert f" 204 POST {path} " in text.splitlines()[-1]
+    assert "ticket=" not in text
+
+
+def test_the_log_of_the_pages_names_an_uploads_job_too_and_nothing_for_the_rest(recorded):
+    job = uuid.uuid4()
+    recorded.ask("POST", f"/{S3_BUCKET}?{ticket(job)}", **FORM)
+    recorded.ask("GET", "/healthz?job=1")
+    lines = _logged(recorded.where / "web.log", "/healthz").splitlines()
+    assert lines[-2].endswith(f" {job}") and lines[-1].endswith(" -")
+
+
+def _logged(log: Path, until: str) -> str:
+    """nginx writes a line after it has answered."""
+    for _ in range(100):
+        if until in (text := log.read_text()):
+            return text
+        time.sleep(0.05)
+    pytest.fail(f"{until!r} is not in {log.name}: {text[-500:]}")
+
+
 # --- how much of it one address can have -----------------------------------------------------------------------------
 
 @contextmanager
@@ -242,7 +378,7 @@ def answered(s) -> int | None:
         return None
 
 
-UPLOAD = (f"POST /{S3_BUCKET} HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\n"
+UPLOAD = (f"POST /{S3_BUCKET}?{ticket(seconds=3600)} HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\n"
           "Content-Length: 100000\r\n\r\n--x\r\n").encode()
 
 

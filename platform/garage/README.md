@@ -16,8 +16,8 @@ anything:
 | | |
 |---|---|
 | [`provision.sh`](provision.sh) | creates the bucket, the quota, the API's key, CORS and the retention rule. Idempotent |
-| [`conformance.py`](conformance.py) | asserts the posture. 31 controls, and it fails if the front is missing |
-| [`objects.conf`](objects.conf) | the nginx front: TLS, **and the capabilities Garage cannot withhold** |
+| [`conformance.py`](conformance.py) | asserts the posture. 38 controls, and it fails if the front is missing |
+| [`objects.conf`](objects.conf) | the nginx front: TLS, **the capabilities Garage cannot withhold**, and who may send a form |
 
 This file holds the reasoning that none of those three can: why there is a
 reverse proxy at all, what moved when the policy language went away, and what
@@ -72,14 +72,14 @@ unexpressible as a credential here.**
 | Refused | Restores |
 |---|---|
 | `GET`/`HEAD` on the bucket root, and `?list-type=2` | no `ListBucket` |
-| any `DELETE`, and any `POST` to the bucket root with a query, so `?delete` in every spelling | no `DeleteObject` |
+| any `DELETE`, and any `POST` to the bucket root with a query that is not exactly an upload's ticket, so `?delete` in every spelling | no `DeleteObject` |
 | any `PUT` on an object path, and `POST …?uploads` | no `CopyObject`, `UploadPartCopy`, no multipart |
 | any request carrying `x-amz-copy-source` | CVE-2026-97731's shape, independently of the server |
 | everything outside `/analysis` | the admin API and `ListBuckets` stop existing from the LAN's point of view |
 
 What the platform needs is exactly what is left: a presigned `POST` to the
-bucket root, and `GET`/`HEAD` with ranges on object paths. `../sandbox_platform/objects.py`
-makes no other call.
+bucket root with a ticket, and `GET`/`HEAD` with ranges on object paths.
+`../sandbox_platform/objects.py` makes no other call.
 
 **Weaker than an IAM policy in one way, stronger in another.** Not enforced by
 the store, so it binds the path rather than the credential — see below. But it
@@ -87,6 +87,47 @@ also binds any *future* credential, it is one file you can read in full, and
 it is assertable with no credential at all, which `api-policy.json`'s absences
 never were: `../tests/test_objects.py` could only check those with `mc` and
 therefore skipped them more often than it ran them.
+
+### A form needs a ticket
+
+Garage reads a form before it can check who signed it. Measured on v2.4.1 on
+2026-12-30, with forms nobody had signed:
+
+| Sent | Result |
+|---|---|
+| 30,000 fields of one byte, 1.7 MB | Garage panics (`http-1.4.0/src/header/map.rs`: a header map holds 24,576 entries) and the process ends |
+| 20,000 fields of one byte | answered |
+| eight forms at once, each 20,000 fields of 16 KiB | 1 GiB of memory, and the kernel ended it |
+
+So no limit on the size helps: a small request from anybody stopped the store.
+Since then every upload URL the API gives out ends in
+`?job=…&until=…&ticket=…`, a hash that nginx checks (`secure_link`) before it
+passes anything on. No ticket, a wrong one, one that is over, or anything
+beside it: `403` from nginx. The query is taken off, and the ticket ends with
+the form's own policy. `../sandbox_platform/upload_ticket.py` makes both sides.
+
+**What it does not do.** It binds neither the key nor the size; the signed policy
+does. And whoever has an account gets tickets, so an account can still stop the
+store for the seconds systemd needs to start it: nginx cannot count the fields
+of a form. The last column of `/var/log/nginx/objects.log` is the job whose
+ticket it was, however the path was spelled.
+
+**The key** is made from `S3_SECRET_KEY`, so there is no second secret to rotate.
+nginx has it in `/etc/nginx/upload-ticket.conf` (0640, root), which
+`make web_sandbox` writes on every run. After a new S3 key by hand, write it
+again, or every upload is refused:
+
+```sh
+# PLATFORM DOMU, as root
+( set -e; umask 027; set -a; . /etc/sandbox_platform/api.env; set +a
+  cd /opt/platform/src/platform
+  .venv/bin/python -m sandbox_platform.upload_ticket > /etc/nginx/upload-ticket.conf ) \
+  && nginx -t && systemctl reload nginx
+```
+
+There is no setting for this. A store with no front before it, as in
+development, gets the query itself, which means nothing to it; the platform's
+suite uploads straight to one, so it would show if a store minded.
 
 ### FINDING D-2 — the residual risk, written down
 
@@ -146,8 +187,8 @@ the bypass measurement **skip loudly** rather than passing. A skipped control
 is an unverified control.
 
 Run it after any change to `objects.conf`. Pointed at a store with no front in
-front of it, six checks go red and the exit status is 1 — which is how we know
-they are checking something.
+front of it, six checks and the five of the ticket go red and the exit status is
+1 — which is how we know they are checking something.
 
 `objects.conf` is installed by copying it to `/etc/nginx/conf.d/objects.conf`.
 Three lines are host-specific and are marked in the file: the `listen`
@@ -182,7 +223,8 @@ front did not, which is a weaker posture — so `conformance.py` reports it
 rather than accepting it.
 
 **An expired or malformed presigned URL is a `400` here, not MinIO's `403`.**
-`InvalidRequest`, with `Date is too old` for an expired one. The capability
+`InvalidRequest`, with `Date is too old` for an expired one. (An expired upload
+does not get that far: the front answers `403` to its ticket.) The capability
 still expires; only the shape differs, and `sandboxd` treats every 4xx as a
 permanent refusal either way. Likewise an over-range upload is
 `400 InvalidRequest, "File size does not match policy"` where MinIO said

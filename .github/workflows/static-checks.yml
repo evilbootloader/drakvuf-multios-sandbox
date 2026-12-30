@@ -508,7 +508,8 @@ jobs:
         # HOST-SPECIFIC lines are rewritten: the listen address (9443, because
         # Garage has 9000 here), and the upstream port. The certificate paths
         # are not rewritten -- the cert is created where the file already looks
-        # for it.
+        # for it. So is the key of the upload tickets, by the module that makes
+        # them, from the secret the tests have (conftest.py's default).
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends nginx-light
@@ -533,6 +534,8 @@ jobs:
               -e '/listen 127.0.0.1:9000 ssl;/d' \
               -e 's|server 127.0.0.1:3900;|server 127.0.0.1:9000;|' \
               platform/garage/objects.conf | sudo tee /etc/nginx/conf.d/objects.conf >/dev/null
+          (cd platform && S3_SECRET_KEY=devrootpassphrase python -m sandbox_platform.upload_ticket) \
+            | sudo tee /etc/nginx/upload-ticket.conf >/dev/null
 
           sudo nginx -t
           sudo nginx

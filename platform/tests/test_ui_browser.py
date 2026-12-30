@@ -387,7 +387,7 @@ def test_a_full_submission_reaches_the_job_view(strict_page, server):
 def test_an_upload_blocked_as_cross_origin_says_where_to_go(strict_page, server):
     """A page opened on the API's own port. The browser says only "Failed to
     fetch"; the address that works is the one the upload was signed for."""
-    strict_page.route("**/analysis", lambda route: route.abort())
+    strict_page.route("**/analysis?*", lambda route: route.abort())
     _upload(strict_page, server, "hello.bin")
 
     strict_page.wait_for_selector("#result .note.danger", timeout=20000)

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import ssl
+import time
 import uuid
 
 import boto3
@@ -39,6 +40,8 @@ import pytest
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from conftest import S3_BUCKET
+
+from sandbox_platform import upload_ticket
 
 FRONT = os.environ.get("S3_FRONT_ENDPOINT")
 _CA = os.environ.get("S3_FRONT_CA")
@@ -70,9 +73,24 @@ def front():
     )
 
 
+def _ticket(seconds: int = 300, secret: str | None = None) -> str:
+    """nginx has the key it was given for this S3_SECRET_KEY (`python -m sandbox_platform.upload_ticket`)."""
+    return upload_ticket.query(secret or os.environ["S3_SECRET_KEY"], uuid.uuid4(), int(time.time()) + seconds)
+
+
+def _post(front, key: str, query: str) -> httpx.Response:
+    post = front.generate_presigned_post(
+        Bucket=S3_BUCKET, Key=key,
+        Conditions=[["content-length-range", 0, 2048], {"key": key}],
+        ExpiresIn=300)
+    return httpx.post(f"{post['url']}{query}", data=post["fields"],
+                      files={"file": ("probe.bin", b"B" * 64)}, verify=FRONT_CA)
+
+
 @pytest.fixture(scope="module")
 def probe(front):
-    """One object, written the only way the front allows: a presigned POST.
+    """One object, written the only way the front allows: a presigned POST
+    to a URL with a ticket.
 
     Not `put_object` -- a PUT is refused, which is one of the assertions below.
     So the fixture doubles as proof that the allowed path works, and the
@@ -80,12 +98,7 @@ def probe(front):
     lifecycle rule collects `probe/` objects.
     """
     key = f"probe/front-{uuid.uuid4()}.bin"
-    post = front.generate_presigned_post(
-        Bucket=S3_BUCKET, Key=key,
-        Conditions=[["content-length-range", 0, 2048], {"key": key}],
-        ExpiresIn=300)
-    r = httpx.post(post["url"], data=post["fields"],
-                   files={"file": ("probe.bin", b"B" * 64)}, verify=FRONT_CA)
+    r = _post(front, key, f"?{_ticket()}")
     assert r.status_code in (200, 204), r.text
     return key
 
@@ -114,6 +127,16 @@ def test_the_allowed_path_still_works(front, probe):
     assert front.head_object(Bucket=S3_BUCKET, Key=probe)["ContentLength"] == 64
     ranged = front.get_object(Bucket=S3_BUCKET, Key=probe, Range="bytes=0-9")
     assert ranged["ContentLength"] == 10
+
+
+@pytest.mark.parametrize("query", [
+    lambda: "", lambda: f"?{_ticket(-1)}", lambda: f"?{_ticket(secret='another')}", lambda: f"?{_ticket()}&%64elete=",
+], ids=["none", "over", "another key", "delete beside it"])
+def test_a_form_needs_a_ticket(front, query):
+    """Garage reads a form before it checks who signed it, and one with very many
+    fields ends it. This one is signed and small, so only the ticket is wrong."""
+    r = _post(front, f"probe/front-{uuid.uuid4()}.bin", query())
+    assert r.status_code == 403 and "<Code>" not in r.text, "it reached the store"
 
 
 # --- what api-policy.json withheld, and the front now withholds -------------

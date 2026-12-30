@@ -777,6 +777,7 @@ def artifact_urls(job: LeasedJob,
             # batch of a 20-minute run's artifacts takes longer to push than
             # a sample takes to arrive.
             ttl=settings.artifact_upload_ttl,
+            job_id=job["id"],
         )
         tickets[name] = ArtifactTicket(url=ticket.url, fields=ticket.fields,
                                        expires_in=ticket.expires_in)

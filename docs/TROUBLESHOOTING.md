@@ -4774,9 +4774,23 @@ the `map`, `log_format` and `upstream` blocks that only work because Debian
 includes `conf.d/` inside `http {}`. A bind error is the only error to accept
 there, and `nginx -t` must come back fully clean after MinIO stops.
 
+### Every upload is refused with `403`, the browser's and Dom0's
+
+**Symptom.** Submitting says the store refused the upload, jobs fail while they
+collect, and `/var/log/nginx/objects.log` has `403 POST /analysis` for each.
+Downloads work. The body is nginx's HTML page, with no `<Code>`.
+
+**Cause.** nginx did not take the ticket in the upload's URL
+(`platform/garage/README.md`, "A form needs a ticket"). Either the API and
+`/etc/nginx/conf.d/objects.conf` are from different sides of 2026-12-30, or
+`S3_SECRET_KEY` changed and `/etc/nginx/upload-ticket.conf` was not made again.
+
+**Fix.** `make web_sandbox` on Dom0 puts both right. For the key alone, the
+command is in that section of the README.
+
 ### The store refuses a presigned URL with `400`, not `403`
 
-**Symptom.** An expired upload ticket, a tampered POST policy, or an
+**Symptom.** An expired download, a tampered POST policy, or an
 over-range upload is refused with `400 InvalidRequest` where MinIO answered
 `403` or `EntityTooLarge`. A test asserting the old shape fails while the
 control plainly works.

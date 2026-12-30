@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,35 @@ def test_an_api_env_from_before_the_front_is_brought_up_to_date(tmp_path, header
     line = lines('sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER', "api.env; \\", tmp_path).replace("$(SANDBOX_WEB)", "sandbox.test")
     subprocess.run(["bash", "-c", line], check=True, timeout=60)
     assert env.read_text() == f"{rest}S3_PUBLIC_ENDPOINT=https://sandbox.test\nTRUSTED_CLIENT_IP_HEADER={after}\n"
+
+
+# --- the key of the upload tickets (platform/sandbox_platform/upload_ticket.py) ----------------
+
+def test_nginx_has_the_key_of_the_upload_tickets_before_it_starts_and_after_every_run(tmp_path):
+    """Without the file nginx does not start, and with an old key it refuses every upload. provision.sh may have
+    written another S3 key, so the file is made again; a run that cannot make it leaves the one that is there."""
+    (tmp_path / "sandbox_platform").mkdir(), (tmp_path / "nginx").mkdir()
+    env, ours = tmp_path / "sandbox_platform/api.env", tmp_path / "nginx/upload-ticket.conf"
+    text = lines("set -a; . /etc/sandbox_platform/api.env", "nginx -t; \\", tmp_path)
+    text = text.replace("/opt/platform/src/platform/.venv/bin/python", sys.executable).replace("/opt/platform/src", str(ROOT))
+    text = f"nginx() {{ cp {ours} {tmp_path}/started-with; }}\numask 022\n{text}"
+
+    def run() -> int:
+        return subprocess.run(["bash", "-c", text], timeout=60, capture_output=True,
+                              env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"}).returncode
+
+    def made_from(secret: str) -> str:
+        return subprocess.run([sys.executable, "-m", "sandbox_platform.upload_ticket"], cwd=ROOT / "platform", check=True,
+                              env={"S3_SECRET_KEY": secret, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True).stdout
+
+    for secret in ("the-stores-secret-key", "another-secret-key"):
+        env.write_text(f"S3_ACCESS_KEY=GK1\nS3_SECRET_KEY={secret}\n")
+        assert run() == 0
+        assert ours.read_text() == (tmp_path / "started-with").read_text() == made_from(secret)
+        assert ours.stat().st_mode & 0o777 == 0o640
+        assert secret not in ours.read_text()
+    assert made_from("the-stores-secret-key") != made_from("another-secret-key")
+
+    env.write_text("S3_ACCESS_KEY=GK1\n")
+    assert run() != 0
+    assert ours.read_text() == made_from("another-secret-key")

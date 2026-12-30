@@ -197,7 +197,7 @@ def test_the_ttls_are_the_ones_that_were_decided():
     # start of a slow batch cannot expire inside it.
     assert settings.artifact_upload_ttl == 1800  # worker artifact POST, 30 min
     ticket = objects.presigned_artifact_upload("results/x/a.bin", 10,
-                                               ttl=settings.artifact_upload_ttl)
+                                               ttl=settings.artifact_upload_ttl, job_id=uuid.uuid4())
     assert ticket.expires_in == settings.artifact_upload_ttl
 
     # A worker's sample URL is useless once its lease lapses, so it is signed
