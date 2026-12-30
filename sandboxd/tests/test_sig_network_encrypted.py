@@ -56,14 +56,13 @@ def test_many_requests_leave_little_evidence(tmp_path):
     assert len(texts) <= 200 and max(map(len, texts)) <= 512 and len(json.dumps(found)) < 300_000
 
 
-def test_one_page_fetched_by_curl_is_nothing(tmp_path):
-    trace = sends(Sample().process(300, "C:\\Windows\\System32\\curl.exe", "curl https://www.example.com/"), request("www.example.com"))
-    assert not {n for n in trace.matched(tmp_path) if n.startswith("network_cnc")}
-
-
-def test_one_fetched_by_the_sample_is_said_with_the_request(tmp_path):
-    found = sends(Sample(), request("www.example.com")).matched(tmp_path)[GENERIC]
-    assert found["severity"] == 1 and "www.example.com" in found["data"][0]["http_request"]
+@pytest.mark.parametrize("program", (None, "C:\\Windows\\System32\\curl.exe", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                                     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"))
+def test_a_request_is_said_whoever_sent_it(tmp_path, program):
+    """The sample itself, or a program of the guest's that it sends with. From 2026-12-30 04:00 to 09:00 an installed one was left out."""
+    trace = Sample().process(300, program, "x") if program else Sample()
+    found = sends(trace, request("www.example.com")).matched(tmp_path)[GENERIC]
+    assert found["severity"] == 2 and "www.example.com" in found["data"][0]["http_request"]
 
 
 @pytest.mark.parametrize("text, found", [
