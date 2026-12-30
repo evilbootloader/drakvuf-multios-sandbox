@@ -297,3 +297,92 @@ def test_the_next_install_after_one_whose_package_brought_a_source(tmp_path, fre
     unpacks(trace, 102, CRON)
     found = run(trace, tmp_path)
     assert says(found, CRON) == [STEERED] and because(found) == ["it wrote /tmp/vendor.deb"]
+
+
+# --- what came with the sample: unpacked beside it before the trace began, so nobody is seen writing it -----------------------
+
+DROP = "/home/user/Desktop"
+
+
+@pytest.mark.parametrize("program, cmdline, what", [
+    ("dpkg", "dpkg -i ./evil.deb", f"{DROP}/evil.deb"),
+    ("dpkg", "dpkg -i payload", f"{DROP}/payload"),
+    ("dpkg", "dpkg --status-fd 3 -iR debs", f"{DROP}/debs"),
+    ("dpkg", "dpkg -i /proc/self/fd/3", "/proc/self/fd/3"),     # a memfd
+    ("dpkg", "dpkg -i /dev/fd/3", "/dev/fd/3"),
+    ("apt-get", "apt-get install -y ./evil.deb", f"{DROP}/evil.deb"),
+    ("apt", "apt install -y ../Desktop/evil.deb", f"{DROP}/evil.deb"),
+    ("apt-get", f"apt-get -o Dir::Etc::sourcelist={DROP}/x.list install -y x", f"{DROP}/x.list"),
+    ("apt-get", "apt-get -c evil.conf install -y x", f"{DROP}/evil.conf"),
+    ("apt-get", f"apt-get -c{DROP}/evil.conf install -y x", f"{DROP}/evil.conf"),
+    ("apt-get", "apt-get --config-file=evil.conf install -y x", f"{DROP}/evil.conf"),
+])
+def test_a_package_or_a_configuration_that_came_with_the_sample(tmp_path, fresh_loader, program, cmdline, what):
+    trace = Trace(image=f"{DROP}/run.sh")
+    unpacks(trace, runs(trace, 101, f"/usr/bin/{program}", cmdline, cwd=DROP), CRON, SSHD)
+    found = run(trace, tmp_path)
+    assert says(found, CRON) == [STEERED] == says(found, SSHD) and because(found) == ["it brought " + what]
+    assert found[STEERED]["severity"] == 3      # sshd
+
+
+def test_a_configuration_by_the_environment_and_a_relative_name(tmp_path, fresh_loader):
+    trace = Trace(image=f"{DROP}/run.sh")
+    writes(trace, f"{DROP}/a.conf")
+    unpacks(trace, runs(trace, 101, "/usr/bin/apt-get", "apt-get install -y x", env="APT_CONFIG=a.conf,PWD=/", cwd=DROP), CRON)
+    assert because(run(trace, tmp_path)) == [f"it wrote {DROP}/a.conf"]
+
+
+def test_a_package_that_dpkg_built_from_what_came_with_the_sample(tmp_path, fresh_loader):
+    """The package has a writer then, and it is dpkg."""
+    trace = Trace(image=f"{DROP}/run.sh")
+    runs(trace, 101, DPKG, "dpkg -b evil evil.deb", cwd=DROP)
+    execs(trace, 101, "/usr/bin/dpkg-deb", "dpkg-deb -b evil evil.deb", cwd=DROP)
+    writes(trace, f"{DROP}/evil.deb", on=101)
+    unpacks(trace, runs(trace, 102, DPKG, "dpkg -i evil.deb", cwd=DROP), CRON)
+    assert says(run(trace, tmp_path), CRON) == [STEERED]
+
+
+@pytest.mark.parametrize("program, cmdline", [
+    ("dpkg", "dpkg -i /var/cache/apt/archives/foo_1_amd64.deb"),
+    ("dpkg", "dpkg --status-fd 20 --unpack /usr/share/vendor/foo.deb"),
+    ("apt-get", "apt-get install -y nginx/stable linux-image-generic/noble-updates"),
+    ("apt-get", "apt-get -o Dir::Etc::sourceparts=/dev/null -o Dpkg::Options::=--force-confold install -y foo"),
+    ("apt-get", "apt-get -o Acquire::http::Proxy=http://10.0.0.1:3128/ -c /etc/apt/apt.conf install -y foo"),
+    ("apt-get", "apt-get install -qqy --no-install-recommends foo=1.2-3/stable"),
+])
+def test_control_words_that_name_nothing_of_the_samples(tmp_path, fresh_loader, program, cmdline):
+    trace = Trace(image=SAMPLE)
+    unpacks(trace, runs(trace, 101, f"/usr/bin/{program}", cmdline, cwd="/home/user"), CRON, SSHD)
+    found = run(trace, tmp_path)
+    assert says(found, CRON) == [] == says(found, SSHD)
+
+
+def test_control_apts_own_directory_for_dpkg(tmp_path, fresh_loader):
+    """apt hands dpkg many packages by a directory of links in /tmp: its own words, and not the sample's."""
+    trace = Trace(image=SAMPLE)
+    runs(trace, 101, "/usr/bin/apt-get", "apt-get install -y foo")
+    unpacks(trace, runs(trace, 102, DPKG, f"{DPKG} --unpack --recursive /tmp/apt-dpkg-install-a1B2c3", by=101), CRON)
+    postinst = runs(trace, 103, "/var/lib/dpkg/info/foo.postinst", "/bin/sh /var/lib/dpkg/info/foo.postinst configure", "/usr/bin/dash", by=102)
+    unpacks(trace, runs(trace, 104, DPKG, "dpkg -i /tmp/of-the-package.deb", by=postinst), SSHD)
+    found = run(trace, tmp_path)
+    assert says(found, CRON) == [] == says(found, SSHD)
+
+
+@pytest.mark.parametrize("by_method", [False, True])
+def test_control_a_package_apt_downloaded_for_dpkg(tmp_path, fresh_loader, by_method):
+    """`apt-get download foo && dpkg -i foo_1_amd64.deb`: the repository's."""
+    trace = Trace(image=SAMPLE)
+    runs(trace, 101, "/usr/bin/apt-get", "apt-get download foo", cwd="/home/user")
+    who = runs(trace, 102, "/usr/lib/apt/methods/http", "/usr/lib/apt/methods/http", by=101) if by_method else 101
+    writes(trace, "/home/user/foo_1_amd64.deb", on=who)
+    unpacks(trace, runs(trace, 103, DPKG, "dpkg -i foo_1_amd64.deb", cwd="/home/user"), CRON)
+    assert says(run(trace, tmp_path), CRON) == []
+
+
+def test_control_a_vendors_package_that_brings_a_newer_dpkg_does_not_replace_it(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    writes(trace, "/etc/apt/sources.list.d/vendor.list")
+    unpacks(trace, runs(trace, 101, "/usr/bin/apt-get", "apt-get dist-upgrade -y"), DPKG, "/usr/bin/apt-get", CRON)
+    unpacks(trace, runs(trace, 102, "/usr/bin/apt-get", "apt-get install -y more"), "/etc/cron.d/more")
+    found = run(trace, tmp_path)
+    assert set(because(found)) == {"it wrote /etc/apt/sources.list.d/vendor.list"} and found[STEERED]["severity"] == 2
