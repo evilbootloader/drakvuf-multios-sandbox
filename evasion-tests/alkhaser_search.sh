@@ -32,7 +32,8 @@
 #   TESTS=3 ONLY="baseline" ./alkhaser_search.sh
 # Results: <RESULTS_BASE>/alkhaser-search/<timestamp>/ (results.csv per configuration run,
 # tests.csv, variants.csv, codes.tsv with the name of every check al-khaser started, ranking.txt,
-# one directory per variant). The full DRAKVUF logs stay gzipped on dom0 under REMOTE_OUT. When
+# one directory per variant). The full DRAKVUF logs move there too, 7-zipped, after each test
+# (MOVE_LOGS=0 leaves them gzipped on dom0 under REMOTE_OUT). When
 # the search ends, however it ends, dom0 is put back as make xen left it: sources, package, Xen
 # as the GRUB default (search_common.sh, search_end).
 set -Eeuo pipefail
@@ -55,7 +56,8 @@ START_AT=${START_AT-}
 ONLY=${ONLY-}
 STAMP=$(date +%Y%m%d-%H%M%S)
 RESULTS=${RESULTS:-$RESULTS_BASE/alkhaser-search/$STAMP}
-# dom0: benchmark output, tens of GB per run: put REMOTE_OUT_BASE on a disk with room
+# dom0: benchmark output, tens of GB per run until it is moved here: put REMOTE_OUT_BASE on a disk
+# with room
 REMOTE_OUT=${REMOTE_OUT:-$REMOTE_OUT_BASE/alkhaser-search/$STAMP}
 # al-khaser: the local build, its copy on dom0, where it goes in the guest and its arguments.
 # The timing checks sleep --sleep seconds each (9 of them), accelerated_sleep 60 s.
@@ -246,7 +248,7 @@ judge_config() {
 # xl debug-keys d first. Sets VERDICT to the worst verdict of its configurations (none,
 # crashed, unfinished, detected, clean) and TEST_DIRS to the output directories on dom0.
 run_test() {
-    local name=$1 test=$2 vdir=$3 tag out config dir verdicts=() job_rc=0 first second press=
+    local name=$1 test=$2 vdir=$3 tag out config verdicts=() job_rc=0 first second press=
     local -A config_dir=()
     TEST_DIRS=()
     tag=$(printf 't%02d' "$test")
@@ -285,14 +287,7 @@ env $BENCH_ENV $VM1_ENV CONFIGS='$(join_by ' ' "${CONFIG_LIST[@]}")' OUT_DIR=$ou
         fi
         verdicts+=("$VERDICT")
     done
-    # Keep the small files, gzip the DRAKVUF logs on dom0
-    mkdir -p "$vdir/$tag"
-    for dir in "${TEST_DIRS[@]}"; do
-        mkdir -p "$vdir/$tag/$(basename "$dir")"
-        rsh "cd $dir && tar cf - --exclude='*.log' --exclude='*.gz' --exclude=dumps ." \
-            | tar xf - -C "$vdir/$tag/$(basename "$dir")" || true
-        rsh "gzip -f1 $dir/*.log" || true
-    done
+    collect_test "$vdir/$tag" "${TEST_DIRS[@]}"
     for VERDICT in none crashed unfinished detected clean; do
         [[ " $(join_by ' ' "${verdicts[@]}") " != *" $VERDICT "* ]] || break
     done
@@ -333,6 +328,7 @@ test_variant() {
 [[ "$HIDSIM" == 0 || "$HIDSIM" == 1 ]] || die 'HIDSIM must be 0 or 1.'
 [[ "$ALKHASER_ARGS" != *\'* ]] || die 'ALKHASER_ARGS must not contain single quotes.'
 [[ -n "$VM1_ENV" ]] || die 'Set WINDOWS_VM1 (CFG=... CLONE_NAME=...) in site.conf, see README.md "Test VMs".'
+find_7zip
 rsh true || die "Cannot reach $DOM0"
 # The benchmark on dom0 must know WORKLOAD_CMD_ARGS and DISABLE_PLUGINS (REMOTE_BENCH_DIR may hold an older copy)
 rsh "grep -q WORKLOAD_CMD_ARGS $REMOTE_BENCH_DIR/benchmark_drakvuf.sh && grep -q 'DISABLE_PLUGINS=' $REMOTE_BENCH_DIR/benchmark_drakvuf.sh" \

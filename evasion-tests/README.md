@@ -108,7 +108,8 @@ configurations run at the same time, one per VM, and swap VMs every test.
   refuses to start while `sandboxd` holds `/run/lock/sandboxd.lock`, because
   every reboot would kill its clones. Each reboot also takes down the platform
   DomU.
-- On your machine: `bash`, `ssh`/`scp`, `git`, `python3`. For the al-khaser
+- On your machine: `bash`, `ssh`/`scp`, `git`, `python3`, and 7-Zip (`apt install
+  7zip`) for the DRAKVUF logs, which move there (§6.2). For the al-khaser
   build also LLVM (`clang-cl`, `lld-link`, `llvm-ml`; Debian's packages leave
   two of them out of `PATH`, so put `/usr/lib/llvm-<version>/bin` first) and
   [xwin](https://github.com/Jake-Shadle/xwin), whose `splat` unpacks
@@ -413,9 +414,20 @@ The ones that matter (`rdtsc-poc.md` §1 and §4 explain them):
 | `WINNERS.txt` | RDTSC: variants with no detection in `TESTS` consecutive tests, with their diff |
 | `codes.tsv` | al-khaser: the name of every check code seen |
 | `<variant>/` | `variant.diff`, `build.log`, `xen-info.txt`, each test's job log and small files |
+| `<variant>/t01/.../*.log.7z` | the full DRAKVUF logs of a test, one archive each |
 
-**On Dom0**, the full DRAKVUF logs, gzipped, are under
-`<REMOTE_OUT_BASE>/<search>/<timestamp>/`.
+**The DRAKVUF logs do not stay on Dom0.** After each test the search moves them
+to your machine. Dom0 only gzips a log into the ssh connection; your machine
+packs it with 7-Zip, tests the archive, and then deletes the log on Dom0. In
+numbers: a 2.0 GB trace crossed as 153 MB and was a 77 MB archive.
+`7z x -so <log>.7z | grep ...` reads one without unpacking it to disk.
+
+- **A log that could not be moved** (the connection broke, your disk is full)
+  stays on Dom0 as `<log>.gz` under
+  `<REMOTE_OUT_BASE>/<search>/<timestamp>/`. The search says so and goes on.
+- **The small files stay there too**, as copies. So do the logs of a search that
+  was killed and of a benchmark run by hand (§3.5).
+- **`MOVE_LOGS=0`** leaves every log on Dom0, gzipped, as until 2026-12-30.
 
 **Each RDTSC test log** ends with Xen's `RDTSC_POC` dump: per vCPU the
 program timeline (`prog_reads`, `prog_compressed`, `prog_max_hidden`, ...) and
@@ -528,8 +540,10 @@ the guest again.
 - **Output.** `REMOTE_OUT_BASE` takes every DRAKVUF log. An al-khaser test
   writes tens of GB, even with `memdump` and `fileextractor` disabled, and
   this lab's root filesystem filled once. Give it a disk of its own; the lab
-  uses a thin LV mounted at `/srv/drakvuf-out`. Logs are gzipped after each
-  test.
+  uses a thin LV mounted at `/srv/drakvuf-out`. The logs leave Dom0 after each
+  test (§6.2), so it needs room for **one test, not for the search**: the logs
+  of both configurations, and once more the same while the benchmark counts
+  their records in a temporary copy.
 
 ### 7.6 Network and VNC
 

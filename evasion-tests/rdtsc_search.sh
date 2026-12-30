@@ -34,7 +34,8 @@
 #   ONLY="baseline pure" ./rdtsc_search.sh         only those variants
 # Results: <RESULTS_BASE>/rdtsc-search/<timestamp>/ (results.csv per configuration run, tests.csv
 # per test, variants.csv, one directory per variant, WINNERS.txt, ranking.txt from rdtsc_rank.py).
-# The full DRAKVUF logs stay gzipped on dom0 under REMOTE_OUT. When the search ends, however it
+# The full DRAKVUF logs move there too, 7-zipped, after each test (MOVE_LOGS=0 leaves them gzipped
+# on dom0 under REMOTE_OUT). When the search ends, however it
 # ends, dom0 is put back as make xen left it: sources, package, Xen as the GRUB default
 # (search_common.sh, search_end).
 set -Eeuo pipefail
@@ -177,7 +178,7 @@ judge_config() {
 # xl debug-keys d first. Sets VERDICT to the worst verdict of its configurations (fail,
 # unstable, none, pass) and TEST_DIRS to the output directories on dom0.
 run_test() {
-    local name=$1 test=$2 vdir=$3 tag out config dir verdicts=() job_rc=0 first second press=
+    local name=$1 test=$2 vdir=$3 tag out config verdicts=() job_rc=0 first second press=
     local -A config_dir=()
     TEST_DIRS=()
     tag=$(printf 't%02d' "$test")
@@ -218,14 +219,7 @@ exit \$rc" || job_rc=$?
         fi
         verdicts+=("$VERDICT")
     done
-    # Keep the small files, gzip the DRAKVUF logs on dom0
-    mkdir -p "$vdir/$tag"
-    for dir in "${TEST_DIRS[@]}"; do
-        mkdir -p "$vdir/$tag/$(basename "$dir")"
-        rsh "cd $dir && tar cf - --exclude='*.log' --exclude='*.gz' --exclude=dumps ." \
-            | tar xf - -C "$vdir/$tag/$(basename "$dir")" || true
-        rsh "gzip -f1 $dir/*.log" || true
-    done
+    collect_test "$vdir/$tag" "${TEST_DIRS[@]}"
     for VERDICT in fail unstable none pass; do
         [[ " $(join_by ' ' "${verdicts[@]}") " != *" $VERDICT "* ]] || break
     done
@@ -293,6 +287,7 @@ test_variant() {
 [[ "$REMOTE_DETECTOR" == */detector && "$DETECTOR_DST" == */detector ]] \
     || die 'REMOTE_DETECTOR and DETECTOR_DST must end in /detector: the parser looks for that process name.'
 [[ -n "$VM1_ENV" ]] || die 'Set LINUX_VM1 (CFG=... CLONE_NAME=...) in site.conf, see README.md "Test VMs".'
+find_7zip
 rsh true || die "Cannot reach $DOM0"
 mkdir -p "$RESULTS"
 prepare_xen_sources

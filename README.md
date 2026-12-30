@@ -525,7 +525,7 @@ Each guest has its own search. Set up the one you want, or both:
   and `setup_hooks_ubuntu` or `setup_hooks_windows` with its `xl save` for each
   guest you test.
 - **A second machine** to run the searches from, because they reboot Dom0. It
-  needs root ssh to Dom0 by key, `tmux`, and this repository cloned with
+  needs root ssh to Dom0 by key, `tmux`, 7-Zip, and this repository cloned with
   `--recursive` **at Dom0's commit**: the search compares the Xen patch and the
   `drakvuf` submodule and refuses to run on a difference.
 - **`/boot` on a plain partition**: `grub-probe --target=abstraction
@@ -589,7 +589,8 @@ cp site.conf.example site.conf && $EDITOR site.conf
 - Fill in `DOM0` and `SSH_KEY`, and `BUILD_CPUS` if the CPU crashes under a full
   build.
 - Point `REMOTE_OUT_BASE` at a disk with room: one al-khaser test writes tens of
-  GB.
+  GB on Dom0. After each test the DRAKVUF logs move to `RESULTS_BASE` on your
+  machine, 7-zipped.
 - The VM entries already have the names used above. Each search reads only its
   own guest's, so leave the other's alone.
 - Two test VMs need 16 GiB beside Dom0. With less, empty the second one
@@ -669,8 +670,9 @@ back, the next refuses to start until you run `./restore_dom0.sh`. Without
 They land in `<RESULTS_BASE>/rdtsc-search/<timestamp>/` or
 `alkhaser-search/<timestamp>/`: `ranking.txt`, and `results.csv` with one row per
 run. Linux: `pass`, `fail`, `unstable` or `none`. Windows: `clean`, `detected`,
-`unfinished`, `crashed` or `none`. The full DRAKVUF logs stay on Dom0 under
-`REMOTE_OUT_BASE`. `evasion-tests/README.md` §6.2 explains each verdict.
+`unfinished`, `crashed` or `none`. The full DRAKVUF logs are beside them as
+`<variant>/t01/.../*.log.7z` and not on Dom0 any more; `MOVE_LOGS=0` leaves them
+there. `evasion-tests/README.md` §6.2 explains each verdict.
 
 **The limits are in TSC cycles.** `RDTSC_USER_CLOSE` and
 `RDTSC_USER_LAG_MAX` were measured at about 3 GHz. On a CPU with a clearly

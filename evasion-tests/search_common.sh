@@ -29,6 +29,9 @@ REMOTE_STATE=${REMOTE_STATE:-/root/evasion-tests}
 REMOTE_OUT_BASE=${REMOTE_OUT_BASE:-$REMOTE_STATE/out}
 # Here: the results of each search, <base>/rdtsc-search/<timestamp> and alkhaser-search/...
 RESULTS_BASE=${RESULTS_BASE:-$SCRIPT_DIR/results}
+# 1: after each test its DRAKVUF logs move here, 7-zipped, and are deleted on dom0. 0: they stay
+# on dom0, gzipped
+MOVE_LOGS=${MOVE_LOGS:-1}
 # The DRAKVUF the benchmarks run: built in dom0's checkout of this repository's drakvuf submodule
 # (make sandboxd configured it), with the libvmi built beside it, not the one installed in
 # /usr/local/lib. Each search checks that its source is this checkout's drakvuf and builds it there.
@@ -142,6 +145,61 @@ ninja -C $REMOTE_DRAKVUF/build -j\$(nproc)" \
         || die "Building drakvuf on dom0 failed, see $RESULTS/drakvuf-build.log"
     BENCH_ENV+=" DEV_BIN=$REMOTE_DRAKVUF/build/drakvuf DEV_LIBVMI=$REMOTE_DRAKVUF/libvmi/libvmi/.libs"
     [[ -z "$BENCH_EXTRA_ENV" ]] || BENCH_ENV+=" $BENCH_EXTRA_ENV"
+}
+
+# Sets SEVENZIP to 7-Zip's command here, which MOVE_LOGS needs. Called before the search touches
+# dom0, so that a missing one does not show after the first test.
+find_7zip() {
+    local name
+    [[ "$MOVE_LOGS" == 0 || "$MOVE_LOGS" == 1 ]] || die 'MOVE_LOGS must be 0 or 1.'
+    (( MOVE_LOGS )) || return 0
+    for name in 7z 7zz 7za 7zr; do
+        if command -v "$name" >/dev/null; then
+            SEVENZIP=$name
+            return 0
+        fi
+    done
+    die "No 7-Zip on this machine to pack the DRAKVUF logs with: install it (apt install 7zip, or p7zip-full), or set MOVE_LOGS=0 to leave them on dom0"
+}
+
+# Moves one log from dom0 into a 7z archive here. dom0 only gzips it into the connection (2 GB of
+# trace are 150 MB then) and writes nothing; 7-Zip's work is this machine's. The log is deleted
+# on dom0 last, after gzip's checksum has covered the way here and 7-Zip's own test the archive.
+# Arguments: log on dom0, archive here. Fails with the log still on dom0 and no archive.
+move_log() {
+    local log=$1 archive=$2
+    rm -f "$archive"
+    if ! rsh "gzip -c1 $log" | gzip -dc |
+            "$SEVENZIP" a -t7z -mx=1 -bd -bso0 -bsp0 -si"$(basename "$log")" "$archive" ||
+        ! "$SEVENZIP" t -bd -bso0 -bsp0 "$archive"; then
+        rm -f "$archive"
+        return 1
+    fi
+    # The archive is good: whatever happens to this command, it stays
+    rsh "rm -f $log" || say "Could not delete $DOM0:$log, which is in $archive"
+    say "Moved $(basename "$log") here: $archive ($(du -h "$archive" | cut -f1))"
+}
+
+# After a test was judged: copies its small files here and moves its DRAKVUF logs (MOVE_LOGS).
+# A log that stays on dom0, with MOVE_LOGS=0 or because it could not be moved, is gzipped there.
+# Arguments: the test's directory here, its output directories on dom0...
+collect_test() {
+    local here=$1 dir dest log logs
+    shift
+    for dir in "$@"; do
+        dest=$here/$(basename "$dir")
+        mkdir -p "$dest"
+        rsh "cd $dir && tar cf - --exclude='*.log' --exclude='*.gz' --exclude=dumps ." \
+            | tar xf - -C "$dest" || true
+        if (( MOVE_LOGS )); then
+            logs=$(rsh "cd $dir && for f in *.log; do [ ! -e \"\$f\" ] || echo \"\$f\"; done") || logs=
+            for log in $logs; do
+                move_log "$dir/$log" "$dest/$log.7z" \
+                    || say "Could not move $log here: it stays on dom0 as $dir/$log.gz"
+            done
+        fi
+        rsh "cd $dir && for f in *.log; do [ ! -e \"\$f\" ] || gzip -f1 \"\$f\"; done" || true
+    done
 }
 
 # Runs a command on dom0 detached from this connection and waits for it. The job is a session

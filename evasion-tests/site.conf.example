@@ -15,7 +15,8 @@ SSH_KEY=${SSH_KEY:-$HOME/.ssh/id_ed25519}
 REMOTE_REPO=${REMOTE_REPO:-/root/drakvuf-multios-sandbox}
 # Where the search keeps its state on dom0 (installed variant, job logs, detector, al-khaser)
 REMOTE_STATE=${REMOTE_STATE:-/root/evasion-tests}
-# Where the benchmarks write on dom0. An al-khaser test writes tens of GB: a disk with room
+# Where the benchmarks write on dom0. An al-khaser test writes tens of GB: a disk with room, also
+# with MOVE_LOGS=1, which moves them after the test
 REMOTE_OUT_BASE=${REMOTE_OUT_BASE:-/root/evasion-tests/out}
 
 # --- Test VMs (README.md, "Test VMs") --------------------------------------------------------
@@ -42,6 +43,9 @@ VNC=${VNC:-0}
 #VNC_PORTS=${VNC_PORTS:-5900 5901}
 # Where the results go here: <RESULTS_BASE>/rdtsc-search/<timestamp>, .../alkhaser-search/...
 #RESULTS_BASE=${RESULTS_BASE:-/path/to/results}
+# 1 moves each test's DRAKVUF logs there too, as <log>.7z, and deletes them on dom0: this machine
+# needs 7-Zip. 0 leaves them on dom0, gzipped
+MOVE_LOGS=${MOVE_LOGS:-1}
 # A Xen tree of your own instead of dom0's make xen tree, e.g. while developing the patch: every
 # file it changed from XEN_BASE is uploaded to REMOTE_XEN. Its hvmloader and libacpi lack the
 # guest identity (scripts/xen-identity.py patch-xen): run make xen again after such a search.
