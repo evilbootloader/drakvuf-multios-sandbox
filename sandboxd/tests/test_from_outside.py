@@ -9,14 +9,19 @@ against a made-up service. The "samples" are ELF headers written by hand.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import random
 import runpy
 import stat
 import struct
 import sys
+import tarfile
+import tracemalloc
 import zlib
 from pathlib import Path
 
@@ -256,9 +261,140 @@ def test_the_report_has_no_terminal_sequence_of_a_samples_name(tmp_path, capsys)
     (tmp_path / "reports" / "j1.json").write_text(json.dumps({"state": "completed", "report": de.summarize(results)}))
     (tmp_path / "state.json").write_text(json.dumps(
         {"s": {"job_id": "j1", "label": "benign", "target_os": "ubuntu", "name": HOSTILE, "state": "completed"}}))
-    assert de.main(["report", "--workdir", str(tmp_path), "--os", "ubuntu"]) == 0
+    assert de.main(["report", "--workdir", str(tmp_path), "--os", "ubuntu", "--signatures-dir", str(tmp_path / "no")]) == 0
     captured = capsys.readouterr()
     assert "| Mirai" in captured.out and shown(captured) == []
     for name in ("report.md", "runs.csv"):
         text = (tmp_path / "report" / name).read_text()
         assert "Mirai" in text and [c for line in text.split("\n") for c in line if not c.isprintable()] == []
+
+
+# --- tars ---------------------------------------------------------------------------
+
+BLOCK = gzip.compress(bytes(16 << 20))          # 16 MiB in 16 kB, and gzip files can be laid end to end
+
+
+def member(name: str, size: int, kind: bytes = tarfile.REGTYPE) -> bytes:
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.type = size, 0o755, kind
+    return info.tobuf(tarfile.GNU_FORMAT)
+
+
+def tar_gz(filler: int, kind: bytes = tarfile.REGTYPE, name: str = "usr/share/filler") -> bytes:
+    """A tar.gz of `filler` times 16 MiB under one header, then the program /usr/bin/tool."""
+    return (gzip.compress(member(name, filler * (16 << 20), kind)) + BLOCK * filler
+            + gzip.compress(member("usr/bin/tool", len(ELF)) + ELF.ljust(512, b"\0") + bytes(1024)))
+
+
+def one_gz(*parts) -> bytes:
+    """The parts, bytes or a number of times 16 MiB, in the one gzip stream a download is read as."""
+    def piece(data: bytes, flush: int) -> bytes:
+        deflate = zlib.compressobj(wbits=-15)
+        return deflate.compress(data) + deflate.flush(flush)
+    zeros = piece(bytes(16 << 20), zlib.Z_FULL_FLUSH)
+    return (b"\x1f\x8b\x08" + bytes(6) + b"\x03"
+            + b"".join(zeros * p if isinstance(p, int) else piece(p, zlib.Z_FULL_FLUSH) for p in parts)
+            + piece(bytes(1024), zlib.Z_FINISH) + bytes(8))
+
+
+def deb(data: bytes) -> bytes:
+    return b"!<arch>\n" + f"{'data.tar.gz':<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(data):<10}`\n".encode() + data
+
+
+def out_of_a_release(archive: bytes, tmp_path: Path):
+    (tmp_path / "x.tar.gz").write_bytes(archive)
+    return de.extract_member(tmp_path / "x.tar.gz", "x.tar.gz", "tool", tmp_path / "out", 1000)
+
+
+def out_of_a_package(archive: bytes, tmp_path: Path):
+    return de.deb_program(deb(archive), "tool", random.Random(1), tmp_path / "out", 1000)
+
+
+TARS = pytest.mark.parametrize("take", [out_of_a_release, out_of_a_package])
+
+
+@TARS
+def test_a_program_behind_other_files_is_taken_out(tmp_path, take):
+    assert take(tar_gz(2), tmp_path) == "usr/bin/tool"
+    assert (tmp_path / "out").read_bytes() == ELF
+
+
+@TARS
+def test_a_tar_is_unpacked_no_further_than_the_limit(tmp_path, take):
+    """5 GiB in 5 MB."""
+    with pytest.raises(de.TooBig):
+        take(tar_gz(320), tmp_path)
+    assert not (tmp_path / "out").exists()
+
+
+@TARS
+@pytest.mark.parametrize("kind", [tarfile.GNUTYPE_LONGNAME, tarfile.XHDTYPE])
+def test_a_tar_header_does_not_fill_the_memory(tmp_path, take, kind):
+    """tarfile reads one of 320 MiB at once, or by the megabyte in its later versions."""
+    archive = tar_gz(20, kind, "././@LongLink")
+    tracemalloc.start()
+    try:
+        with pytest.raises(de.TooBig):
+            take(archive, tmp_path)
+        assert tracemalloc.get_traced_memory()[1] < 160 << 20
+    finally:
+        tracemalloc.stop()
+
+
+@TARS
+def test_the_headers_of_a_tar_do_not_fill_the_memory_together(tmp_path, take):
+    name = member("././@LongLink", 1 << 20, tarfile.GNUTYPE_LONGNAME) + b"n" * (1 << 20) + member("x", 0)
+    with pytest.raises(de.TooBig, match="of headers"):
+        take(gzip.compress(name * 100, 1) + tar_gz(0), tmp_path)
+
+
+@TARS
+def test_attributes_for_every_file_of_a_tar_are_few(tmp_path, take):
+    """Each file gets a copy of them: 1 MB of them and 3 MB of files are gigabytes."""
+    def archive(count):
+        records = b"".join(b"%d k%05d=\n" % (len("10 k00000=\n"), i) for i in range(count))
+        return gzip.compress(member("g", len(records), tarfile.XGLTYPE) + records.ljust(-(-len(records) // 512) * 512, b"\0")
+                             + member("usr/bin/tool", len(ELF)) + ELF.ljust(512, b"\0") + bytes(1024))
+    assert take(archive(1), tmp_path) == "usr/bin/tool"
+    (tmp_path / "out").unlink()
+    with pytest.raises(de.TooBig, match="attributes"):
+        take(archive(1000), tmp_path)
+
+
+def test_a_toolchain_is_unpacked_no_further_than_the_limit(monkeypatch, tmp_path):
+    archive = one_gz(member("t/filler", 320 * (16 << 20)), 320)
+    monkeypatch.setattr(fetch, "get", lambda url, timeout=0: io.BytesIO(archive))
+    with pytest.raises(de.TooBig):
+        fetch.libraries("x86-64", "x.tar.gz", tmp_path)
+    with pytest.raises(de.TooBig):
+        fetch.rust_libraries("1.75.0", "x86_64-unknown-linux-gnu", tmp_path)
+
+
+def test_the_libraries_of_a_toolchain_do_not_fill_the_disk(monkeypatch, tmp_path):
+    monkeypatch.setattr(fetch, "MAX_LIBRARIES", 40 << 20, raising=False)
+    archive = one_gz(*[member("t/sysroot/usr/lib/libc.a", 16 << 20), 1] * 4)
+    monkeypatch.setattr(fetch, "get", lambda url, timeout=0: io.BytesIO(archive))
+    with pytest.raises(de.TooBig):
+        fetch.libraries("x86-64", "x.tar.gz", tmp_path)
+    assert sum(p.stat().st_size for p in tmp_path.iterdir()) <= 40 << 20
+
+
+def test_an_index_is_unpacked_no_further_than_the_limit(monkeypatch, tmp_path):
+    monkeypatch.setattr(de, "MAX_INDEX", 1 << 20, raising=False)
+    args = de.argparse.Namespace(benign_exclude=None, bazaar_state=[], max_bytes=1000, ubuntu_components="main",
+                                 ubuntu_mirror="https://lab.invalid", ubuntu_dist="jammy")
+    feeder = de.Feeder(args, {}, lambda: None, random.Random(0), tmp_path)
+    monkeypatch.setattr(feeder, "cached_index", lambda url, cache, age: BLOCK)
+    with pytest.raises(de.TooBig):
+        feeder.archive_index()
+
+
+def test_a_manifest_that_is_no_manifest_is_left_out():
+    app = json.dumps({"version": "1", "url": "https://e.org/b.zip", "hash": "ab" * 32, "bin": "b.exe"}).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, data in (("m/bucket/a.json", app), ("m/bucket/big.json", app + bytes(b" ") * (4 << 20))):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    assert [a.name for a in de.scoop_apps(buf.getvalue())] == ["a"]

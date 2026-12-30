@@ -123,7 +123,6 @@ import shutil
 import stat
 import statistics
 import sys
-import tarfile
 import tempfile
 import time
 import warnings
@@ -167,6 +166,8 @@ BIN_DIRS = ("usr/bin/", "usr/sbin/", "bin/", "sbin/")
 #: manifests follow upstream releases and an old one points at a moved file.
 SCOOP_BUCKET = "https://codeload.github.com/ScoopInstaller/Main/tar.gz/refs/heads/master"
 SCOOP_MAX_AGE = 24 * 3600
+#: More than one app's JSON has, and more than a component's `Packages` as text
+MAX_MANIFEST, MAX_INDEX = 1 << 20, 256 << 20
 HASH_ALGOS = ("sha256", "sha512", "sha1", "md5")   # what a Scoop `hash` may name
 TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz", ".tbz2", ".tar.zst")
 
@@ -193,7 +194,7 @@ def _load(name: str, path: Path):
 
 bz = _load("bazaar_submit", HERE / "bazaar-submit.py")
 log = bz.log
-from untrusted import TooBig, copy_capped, printable, sha256_file  # noqa: E402 - bazaar-submit.py put this directory on the path
+from untrusted import CappedTar, TooBig, copy_capped, printable, sha256_file  # noqa: E402 - bz put this directory on the path
 
 
 def now_iso() -> str:
@@ -254,10 +255,11 @@ def scoop_app(name: str, manifest: dict) -> ScoopApp | None:
 def scoop_apps(bucket_tar: bytes) -> list[ScoopApp]:
     """Every usable app of a bucket, from its repository tarball's `bucket/*.json`."""
     out = []
-    with tarfile.open(fileobj=io.BytesIO(bucket_tar), mode="r:*") as t:
+    with CappedTar.open(fileobj=io.BytesIO(bucket_tar), mode="r:*") as t:
         for m in t.getmembers():
             parts = m.name.split("/")
-            if not (m.isreg() and len(parts) >= 2 and parts[-2] == "bucket" and parts[-1].endswith(".json")):
+            if not (m.isreg() and m.size <= MAX_MANIFEST and len(parts) >= 2
+                    and parts[-2] == "bucket" and parts[-1].endswith(".json")):
                 continue
             try:
                 manifest = json.load(t.extractfile(m))
@@ -294,7 +296,7 @@ def extract_member(archive: Path, archive_name: str, member: str, dest: Path, ma
                 copy_capped(src, dest, max_bytes)
             return hits[0].filename
     if lower.endswith(TAR_SUFFIXES):
-        with tarfile.open(archive, "r:*") as t:
+        with open(archive, "rb") as fh, CappedTar.open(fileobj=fh, mode="r:*") as t:
             hits = sorted((m for m in t.getmembers() if m.isreg() and _basename(m.name) == member),
                           key=lambda m: len(m.name))
             if not hits:
@@ -359,7 +361,7 @@ def deb_program(deb: bytes, package: str, rng: random.Random, dest: Path, max_by
     executables directly under /usr/bin, /usr/sbin, /bin and /sbin.
     """
     _, data = deb_data(deb)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as t:
+    with CappedTar.open(fileobj=io.BytesIO(data), mode="r:*") as t:
         programs = [m for m in t.getmembers()
                     if m.isreg() and m.mode & 0o111 and in_bin_dir(m.name) and m.size <= max_bytes]
         named = [m for m in programs if _basename(m.name) == package]
@@ -991,7 +993,11 @@ class Feeder:
         for component in a.ubuntu_components.split(","):
             url = f"{a.ubuntu_mirror}/dists/{a.ubuntu_dist}/{component}/binary-amd64/Packages.gz"
             raw = self.cached_index(url, self.workdir / f"ubuntu-{a.ubuntu_dist}-{component}-amd64-Packages.gz", None)
-            for p in archive_candidates(parse_packages(gzip.decompress(raw).decode("utf-8", "replace")), a.max_bytes):
+            with gzip.open(io.BytesIO(raw)) as fh:
+                text = fh.read(MAX_INDEX + 1)
+            if len(text) > MAX_INDEX:
+                raise TooBig(f"{url}: over {MAX_INDEX} bytes once unpacked")
+            for p in archive_candidates(parse_packages(text.decode("utf-8", "replace")), a.max_bytes):
                 out.append({**p, "component": component})
         return out
 

@@ -77,7 +77,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from untrusted import printable  # noqa: E402
+from untrusted import CappedTar, TooBig, copy_capped, printable  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("gen_flirt_pats", HERE / "gen-flirt-pats.py")
 pats = importlib.util.module_from_spec(_spec)
@@ -93,8 +93,10 @@ PACKAGE = {"glibc": "glibc", "musl": "musl", "uclibc": "uclibc"}
 #: match nothing but the program they were instantiated for.
 WANTED = re.compile(r"(?:^|/)sysroot/(?:usr/)?lib(?:32|64)?/lib(?:c|pthread|m|rt|dl|resolv|util|crypt|nsl|anl)\.a$"
                     r"|(?:^|/)lib/gcc/[^/]+/[^/]+/libgcc(?:_eh)?\.a$")
-#: Most a single static library may be: libc.a is 5 to 30 MB.
+#: Most a single static library may be: libc.a is 5 to 30 MB. And most of
+#: them all, as they lie on disk before their set is made.
 MAX_LIBRARY = 256 << 20
+MAX_LIBRARIES = 1 << 30
 USER_AGENT = "sandbox-flirt-sets/1"
 #: A version, as a summary may give it: it becomes part of the set's file name
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -144,16 +146,16 @@ def libraries(arch: str, name: str, into: Path) -> tuple:
     """The wanted static libraries of a toolchain, written under `into`, and
     the archive's sha256. The archive is read as it downloads."""
     stream = Hashed(get(f"{INDEX}/{arch}/tarballs/{name}", timeout=600))
-    kept = []
-    with tarfile.open(fileobj=stream, mode="r|*") as tar:
+    kept, room = [], MAX_LIBRARIES
+    with CappedTar.open(fileobj=stream, mode="r|*") as tar:
         for member in tar:
             if not member.isfile() or not WANTED.search(member.name) or member.size > MAX_LIBRARY:
                 continue
             # by number, never by the archive's own path
             target = into / f"{len(kept):03d}-{Path(member.name).name}"
-            with tar.extractfile(member) as src, target.open("wb") as dst:
-                while block := src.read(1 << 20):
-                    dst.write(block)
+            with tar.extractfile(member) as src:
+                copy_capped(src, target, room)
+            room -= member.size
             kept.append(target)
     while stream.read(1 << 20):
         pass        # the padding after the last member is part of the checksum
@@ -185,8 +187,8 @@ RUST_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 def rust_libraries(version: str, target: str, into: Path) -> tuple:
     """(the release's .rlib files under `into`, its commit, the archive's sha256)."""
     stream = Hashed(get(f"{RUST_DIST}/rust-std-{version}-{target}.tar.xz", timeout=900))
-    kept, commit = [], ""
-    with tarfile.open(fileobj=stream, mode="r|*") as tar:
+    kept, commit, room = [], "", MAX_LIBRARIES
+    with CappedTar.open(fileobj=stream, mode="r|*") as tar:
         for member in tar:
             if not member.isfile() or member.size > MAX_LIBRARY:
                 continue
@@ -194,9 +196,9 @@ def rust_libraries(version: str, target: str, into: Path) -> tuple:
                 commit = tar.extractfile(member).read(64).decode("ascii", "replace").strip()
             elif member.name.endswith(".rlib") and f"/lib/rustlib/{target}/lib/" in member.name:
                 target_file = into / f"{len(kept):03d}.rlib"
-                with tar.extractfile(member) as src, target_file.open("wb") as dst:
-                    while block := src.read(1 << 20):
-                        dst.write(block)
+                with tar.extractfile(member) as src:
+                    copy_capped(src, target_file, room)
+                room -= member.size
                 kept.append(target_file)
     while stream.read(1 << 20):
         pass
@@ -230,7 +232,7 @@ def fetch_rust(versions: list, targets: list, out: Path, listing: bool) -> tuple
                     if not RUST_COMMIT.match(commit):
                         raise ValueError("the archive does not name its commit")
                     count = pats.write_set(title, found, out)
-                except (OSError, ValueError, tarfile.TarError) as exc:
+                except (OSError, ValueError, tarfile.TarError, TooBig) as exc:
                     print(f"{title}: {type(exc).__name__}: {exc}", file=sys.stderr)
                     failed += 1
                     continue
@@ -617,7 +619,7 @@ def main(argv=None) -> int:
                         if digest != expected_sha256(arch, stem):
                             raise ValueError("sha256 differs from the index's")
                         count = pats.write_set(title, found, args.out)
-                    except (OSError, ValueError, tarfile.TarError) as exc:
+                    except (OSError, ValueError, tarfile.TarError, TooBig) as exc:
                         print(f"{stem}: {type(exc).__name__}: {exc}", file=sys.stderr)
                         failed += 1
                         continue
