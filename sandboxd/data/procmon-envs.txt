@@ -11,3 +11,6 @@ ALL_PROXY
 http_proxy
 https_proxy
 all_proxy
+PYTHONPATH
+PYTHONHOME
+PYTHONUSERBASE
