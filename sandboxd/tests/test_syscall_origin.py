@@ -244,7 +244,7 @@ def test_the_community_signatures_read_it(tmp_path):
     results = run_signatures(tmp_path, TargetOs.WINDOWS, *direct_trace())
     [matched] = results["signatures"]
     assert matched["name"] == "direct_syscall"
-    assert matched["data"][0] == {"type": "call", "pid": 100, "cid": 1}
+    assert matched["data"][0] == {"type": "call", "pid": 100, "cid": 1, "seqid": 2}
     assert "NtAllocateVirtualMemory" in matched["data"][1]["syscalls"][0]
 
 
