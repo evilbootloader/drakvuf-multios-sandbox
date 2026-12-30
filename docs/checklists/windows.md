@@ -44,9 +44,9 @@
 >   such line.
 > - The **kernel GUID has been read**: `windows_symbols.md` at the repository
 >   root records a real `vmi-win-guid domid 52` run, PDB GUID
->   `72c69e726c648bc18257af38fa78a2f21`, plus the exact `pdbconv.py` line that
->   would produce `profiles/windows.json`. Whether that conversion was ever
->   run is **not** evidenced — `profiles/` is untracked.
+>   `72c69e726c648bc18257af38fa78a2f21`, and the command that makes
+>   `profiles/windows.json`. Whether it was run for that image is **not**
+>   evidenced — `profiles/` is untracked.
 > - That output also reads **64-bit Windows 10**, not the Windows 11 the
 >   baseline row below plans for.
 > - The guest software build is largely done and is recorded in
@@ -438,11 +438,15 @@ umount /mnt
 kpartx -d /dev/<vg>/<windows lv>
 ```
 
-Step 2 — generate the profile:
+Step 2 — generate the profile, with the Windows volume mounted as above. The
+script reads the GUID off the kernel itself and is what `make
+setup_hooks_windows` runs. Not `pdbconv.py --guid`, which upstream documents: it
+fetches the PDB over http and does not check that it is the one asked for, and
+a wrong one gives a profile that hooks nothing, without an error
+(`profiles/README.md`):
 
 ```bash
-python3 ~/drakvuf/volatility3/volatility/framework/symbols/windows/pdbconv.py \
-    --guid <PDB GUID> -p <kernel filename> -o windows.json
+scripts/windows-symbol-profiles.py windows
 ```
 
 Step 3 — **open question, do not copy the upstream step blindly.** Upstream

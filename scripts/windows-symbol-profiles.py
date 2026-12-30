@@ -8,7 +8,7 @@ the golden image: `tools/pdbguid.py` reads the PDB GUID and name off the file,
 this script fetches that PDB from Microsoft's symbol server over TLS with the
 certificate verified, and `pdbconv.py` converts the file. The kernel's own
 profile, `windows.json`, is the `windows` row and is produced by default.
-`windows_symbols.md` has the two done by hand; this does the whole table.
+`windows_symbols.md` has what the GUID tools print for two of them.
 
 The summary prints the SHA-256 of every PDB fetched and every profile written,
 and a row per profile for the table in `profiles/README.md`.

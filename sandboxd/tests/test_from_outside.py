@@ -547,3 +547,15 @@ def test_the_hook_lists_in_use_are_of_the_grammar_that_is_checked():
         lines = [line for line in generated if line and not line.startswith("#")]
         # no-retval is written in by hand after the generator
         assert len(lines) > 50 and not_hook_lines(line.replace(",no-retval,", ",") for line in lines) == []
+
+
+# --- documents ------------------------------------------------------------------------------
+
+def test_no_document_has_pdbconv_fetch_a_symbol_file():
+    """`pdbconv.py --guid` fetches over http and takes what comes; the project's script does neither."""
+    told = []
+    for path in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "profiles").glob("*.md")]:
+        text = path.read_text().replace("\\\n", " ")
+        told += [f"{path.name}: {line.strip()}" for line in text.splitlines()
+                 if re.match(r"\s*(sudo )?python3? \S*pdbconv\.py .*--guid", line)]
+    assert told == []

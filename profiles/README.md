@@ -119,10 +119,10 @@ Beside `windows.json`, a Windows run passes DRAKVUF one profile per hooked
 DLL or driver — the `--json-*` table in `sandboxd/guests.py`
 (`SYMBOL_PROFILES`). Each is volatility3 `pdbconv.py` output for the exact
 binary in the golden image, keyed by the PDB GUID `tools/pdbguid.py` reads
-off it; `windows_symbols.md` has the kernel one and `tcpip.json` done by
-hand. `scripts/windows-symbol-profiles.py` does the whole table, the kernel's
-`windows.json` included as its `windows` row, on Dom0, with the golden
-Windows LV mounted read-only:
+off it; `windows_symbols.md` has what it and `vmi-win-guid` print for
+`tcpip.json` and the kernel. `scripts/windows-symbol-profiles.py` does the
+whole table, the kernel's `windows.json` included as its `windows` row, on
+Dom0, with the golden Windows LV mounted read-only:
 
 ```bash
 kpartx -a /dev/vg-root/windows
