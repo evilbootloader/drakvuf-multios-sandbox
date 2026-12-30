@@ -161,6 +161,44 @@ def _left_out(said: object, cuts: dict[str, int | None], errors: dict[str, str])
     return out
 
 
+#: What the first of a job's two runs had and this one has not, by kind, as the host lists it (sandboxd's
+#: postprocessing/first_run.py) and in the page's words
+FIRST_RUN_KINDS = (("signatures", "Signatures"), ("processes", "Programs run"), ("files", "Files written or deleted"),
+                   ("hosts", "Hosts reached"), ("registry", "Registry keys written or deleted"))
+#: Entries of one kind shown; the host lists as many
+MAX_FIRST_RUN = 200
+
+
+@dataclass(frozen=True)
+class OnlyInFirst:
+    """The entries of one kind, and how many are not among them."""
+    label: str
+    entries: list[str]
+    more: int = 0
+    renamed: int = 0
+    not_compared: int = 0
+
+
+def _first_run(said: object) -> list[OnlyInFirst] | None:
+    """None where the report compares nothing; [] where nothing is missing."""
+    if not isinstance(said, dict) or not isinstance(said.get("missing"), dict):
+        return None
+
+    def number(name: str, kind: str) -> int:
+        return _count(said[name].get(kind)) or 0 if isinstance(said.get(name), dict) else 0
+
+    out = []
+    for kind, label in FIRST_RUN_KINDS:
+        entries = said["missing"].get(kind)
+        entries = entries if isinstance(entries, list) else []
+        lines = [_line(f"{e.get('name')}: {e.get('description')}" if isinstance(e, dict) else e) for e in entries[:MAX_FIRST_RUN]]
+        found = OnlyInFirst(label, [x for x in lines if x], max(0, len(entries) - MAX_FIRST_RUN) + number("more", kind),
+                            number("renamed", kind), number("not_compared", kind))
+        if found.entries or found.more or found.not_compared:
+            out.append(found)
+    return out
+
+
 # --- the sections ------------------------------------------------------------
 
 class Process(_Lenient):
@@ -1113,6 +1151,7 @@ class Report:
                                           "what the report credits to one of them is shown with its PID alone"
                                           + (", and may be the guest's own" if everybody else ""), count=self.unlisted))
         self.incomplete, self.incomplete_more = left_out[:MAX_INCOMPLETE], len(left_out[MAX_INCOMPLETE:])
+        self.first_run = _first_run(document.get("first_run"))
 
     # -- validation, a section at a time -----------------------------------------
 

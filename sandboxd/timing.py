@@ -211,6 +211,12 @@ CONSOLE_INPUT_AT_MOST = 120.0
 # gzip, a gigabyte in a few seconds, and the locators run on each image of
 # the sample in them. Over it, the job is its first run.
 STAGEHINTS_BUDGET = 300.0
+# What the first of two runs did, for the comparison in the second one's report
+# (sandboxd/postprocessing/first_run.py): an analysis without capa. For a
+# recorded installer, 1.5 GB of trace, 64 s of processor time, and 285 s by the
+# clock on a machine that was busy with five other jobs. Half of what the job's
+# own analysis has: over it, the report says there is no comparison.
+FIRST_RUN_BUDGET = 900.0
 
 
 @dataclass(frozen=True)

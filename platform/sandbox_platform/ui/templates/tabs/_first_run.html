@@ -1,0 +1,24 @@
+{#
+  A job of two runs is reported by its second. This is what only the first had
+  (`Report.first_run`): a sample can find what it left itself there and keep
+  still. No part of the score, and said as a difference, for no two runs of a
+  program are the same. The texts are the sample's: escaped like everything
+  here, their length and number bounded in cape.py.
+#}
+{% if report.first_run %}
+<div class="note danger incomplete" role="note">
+  <strong>The first of this job's two runs had what this one has not.</strong>
+  This report is of the second. A program can find what it left itself in the first run and do nothing, and no two runs are quite the same:
+  names made anew can be among these. None of it is in the score.
+  <ul>{% for kind in report.first_run %}<li>{{ kind.label }}:
+    <ul>{% for entry in kind.entries[:3] %}<li class="filename">{{ entry | printable }}</li>{% endfor %}</ul>
+    {% if kind.entries | length > 3 %}<details><summary>{{ kind.entries | length - 3 }} more</summary>
+    <ul>{% for entry in kind.entries[3:] %}<li class="filename">{{ entry | printable }}</li>{% endfor %}</ul></details>{% endif %}
+    {% if kind.more %}<span class="dim">and {{ '{:,}'.format(kind.more) }} more that are not listed</span>{% endif %}
+    {% if kind.renamed %}<span class="dim">{{ '{:,}'.format(kind.renamed) }} more seem to be in this run under another name</span>{% endif %}
+    {% if kind.not_compared %}<span class="dim">{{ '{:,}'.format(kind.not_compared) }} were too many to be compared</span>{% endif %}
+  </li>{% endfor %}</ul>
+</div>
+{% else %}
+<p class="note">The first of this job's two runs had no signature, program, file, host or registry write that this one has not.</p>
+{% endif %}

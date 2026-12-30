@@ -29,7 +29,7 @@ import orjson
 from ...config import ANALYSIS_USERNAME
 from ...guests import PATHS, TargetOs, component_is_launchable
 from ..drakvuf_records import DRAKVUF_ADDRESSED_STRING, unescape_drakvuf
-from .. import clrjit
+from .. import clrjit, first_run
 from ..paths import CAPE_RESULTS, DUMPS_DIR, EXTRACTED_DIR
 from .cape_plugin import (
     CapeOptions, RunProcessing, RunSignatures, load_signatures, split_by_process,
@@ -716,6 +716,12 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
                 log.exception("the signatures failed as a whole")
                 incomplete.module_failed(results, "signatures", e)
 
+        # After the signatures, which must not read it: a difference between two runs is no behaviour of this one
+        try:
+            first_run.add_to(results, work_dir)
+        except Exception as e:  # noqa: BLE001 - the report of this run is whole without it
+            log.exception("the first run was not compared with this one")
+            incomplete.module_failed(results, "first_run", e)
         _not_in_its_archive(results, context)
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,
                       jit=clrjit.Timeline(sample, (analysis_dir / EXTRACTED_DIR, analysis_dir / DUMPS_DIR)))

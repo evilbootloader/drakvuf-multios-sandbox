@@ -68,6 +68,7 @@ from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
 # The child-process runner, not the plugins: since 2026-11-03 the daemon does
 # not import capa or vivisect at all (sandboxd/postprocessing/child.py).
 from .postprocessing.child import postprocess_in_child
+from .postprocessing.first_run import FIRST_RUN_SEEN
 # Standard library only: which procdumps are the sample's, by the report
 from .postprocessing import procdumps, report_facts
 
@@ -740,6 +741,9 @@ class Analysis:
                 # that with nothing uploaded, as it always did.
                 beat.beat()
                 stopped = beat.cancelled.is_set()
+                if not stopped:
+                    self._see_first_run(os_, vlan, sample, beat.ends)
+                    self._check(beat)
                 self._write_incomplete(sample)
 
                 # In a child process with a memory limit, through the Runner
@@ -1312,10 +1316,10 @@ class Analysis:
         more: it goes with the staging directory, and a sample can find what
         it left itself in the first run and do nothing in this one.
 
-        By the size of the two traces, which is all there is before either is
-        analysed. Two runs of a sample that does the same differ by a third,
-        and this one has the more hooks; so half is not chance. Less than that
-        is not noticed."""
+        By the size of the two traces. Two runs of a sample that does the same
+        differ by a third, and this one has the more hooks; so half is not
+        chance. What is missing, and anything smaller, the report has from
+        `_see_first_run`."""
         first, second = (disk.size_of(path / TRACE_LOG)
                          for path in (_work_dir(sample) / self.FIRST_RUN, job.result_dir))
         if second * 2 < first:
@@ -1323,6 +1327,33 @@ class Analysis:
                 "what": "what the sample did in the first of the two runs", "limit": None, "count": None,
                 "why": f"this is the second, and its trace is {second} bytes where the first one's was {first}. "
                        "The sample may have done things there that it did not do again"})
+
+    def _see_first_run(self, os_: TargetOs, vlan: int, sample: Path, started) -> None:
+        """Have the first of two runs analysed, for what it had and the second
+        has not to be in the report (postprocessing/first_run.py). In a child,
+        for the reasons postprocessing is in one. Nothing where the job had one
+        run, or the first one is the result. Never raises."""
+        aside = _work_dir(sample) / self.FIRST_RUN
+        if not (aside / TRACE_LOG).is_file():
+            return
+        out = _work_dir(sample) / FIRST_RUN_SEEN
+        why = "making it failed"
+        try:
+            result = self._runner.run(
+                [sys.executable, "-m", "sandboxd.postprocessing.first_run", str(aside), "--os", os_.value, "--vlan", str(vlan),
+                 "--max-mib", str(self._cfg.postprocess_max_mib), "--sample", str(sample), "--out", str(out)],
+                timeout=timing.FIRST_RUN_BUDGET, what="first run", started=started)
+            if result.ok and out.is_file():
+                return
+            if result.timed_out:
+                why = "it ran out of time"
+            log.warning("the first run was not analysed: exit %s\n%s", result.returncode, (result.stderr or "")[-2000:])
+        except Exception as exc:  # noqa: BLE001 - the second run is the result
+            log.warning("the first run was not analysed: %s", exc)
+        out.unlink(missing_ok=True)     # half of one says that the rest was not there
+        self._incomplete.append({
+            "what": "a comparison with the first of the two runs", "limit": None, "count": None,
+            "why": f"{why}. This is the second: what the sample did only in the first is not said here"})
 
     def _restore_first_run(self, job_dir: Path, sample: Path) -> None:
         """The first run's files back in the job directory, in place of

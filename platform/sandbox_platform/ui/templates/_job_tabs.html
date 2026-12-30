@@ -16,6 +16,7 @@
 #}
 {% if job.run_notes %}{% include "tabs/_run_notes.html" %}{% endif %}
 {% if report and report.incomplete %}{% include "tabs/_incomplete.html" %}{% endif %}
+{% if report and report.first_run is not none %}{% include "tabs/_first_run.html" %}{% endif %}
 {% set counts = report.tab_counts() if report else {} %}
 {% if job.artifacts %}{% set counts = dict(counts, artifacts=job.artifacts | length) %}{% endif %}
 {% if frame_count %}{% set counts = dict(counts, screenshots=frame_count) %}{% endif %}

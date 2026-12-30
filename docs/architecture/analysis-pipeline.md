@@ -1318,7 +1318,11 @@ has no defect to report and must not be presented as an error.
   with its manifest, and its report says that the trace was ended on
   request, after how many of its seconds. Of a job with two runs
   (`second_pass`) the first one is the result when the second is cut: it is
-  whole. A cancellation asked for before the sample ran, or during
+  whole. (Where the second is the result, the first is analysed before it, in a
+  child of its own with `timing.FIRST_RUN_BUDGET`, and the report lists what only
+  the first had: `sandboxd/postprocessing/first_run.py`, 2026-12-30. Until then
+  a sample that left itself a mark and kept still the second time had a clean
+  report.) A cancellation asked for before the sample ran, or during
   `collecting`, ends with no results. `sandboxd/stages.py`, `Analysis.run`.
 - The job page has a **Terminate** button for it, for the job's owner, while
   the job has a VM (`enums.CONSOLE_STATES`).

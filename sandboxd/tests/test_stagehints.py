@@ -410,7 +410,7 @@ def two_run_runner(found: bool = True, second_clone_fails: bool = False):
     """A host whose clone exists between `xl restore` and `xl destroy`, and
     whose locators write what the real ones would."""
     r = FakeRunner()
-    state = {"up": False, "clones": 0, "samplehooks": [], "stagehints": 0}
+    state = {"up": False, "clones": 0, "samplehooks": [], "stagehints": 0, "first_run": []}
     clone = "ubuntu_sandbox-3-clone"
 
     def answer(rc=0, stdout=""):
@@ -443,6 +443,12 @@ def two_run_runner(found: bool = True, second_clone_fails: bool = False):
         Path(argv[argv.index("--json") + 1]).write_text(json.dumps({"hooked": int(found)}))
         return answer()(argv)
 
+    def first_run(argv):
+        assert not state["up"] and (Path(argv[3]) / "first-run-marker").is_file()       # its clone is gone, its files are not
+        state["first_run"].append(argv)
+        Path(argv[argv.index("--out") + 1]).write_text(json.dumps({"seen": {}, "past": {}}))
+        return answer()(argv)
+
     r.script(("lvdisplay", "/dev/vg-root/ubuntu_sandbox"), rc=0)
     r.hook(("lvdisplay", f"/dev/vg-root/{clone}"), lambda argv: answer(0 if state["up"] else 1)(argv))
     r.hook(("xl", "domid", clone), lambda argv: answer(0, "42\n")(argv) if state["up"] else answer(1)(argv))
@@ -451,6 +457,7 @@ def two_run_runner(found: bool = True, second_clone_fails: bool = False):
     r.hook((sys.executable, "-m", "sandboxd.samplehooks"), samplehooks)
     r.hook((sys.executable, "-m", "sandboxd.stagehints"), stagehints)
     r.hook((sys.executable, "-m", "sandboxd.postprocessing"), stages.inline_postprocess)
+    r.hook((sys.executable, "-m", "sandboxd.postprocessing.first_run"), first_run)
     return r, state
 
 
@@ -538,6 +545,7 @@ def _two_traces(tmp_path, monkeypatch, first: dict, second: dict) -> tuple:
     monkeypatch.setattr(stages.S, "postprocess_in_child", look)
     outcome, _ = stages.run(tmp_path, runner=r, lease=Lease(plugins=PLUGINS))
     assert outcome.state == "completed" and state["clones"] == 2 and outcome.cleanup_status == "clean"
+    assert len(state["first_run"]) == (seen[0][0] == 2)         # the first run is looked at where it is not the result
     return *seen[0], outcome.manifest["notes"]
 
 
