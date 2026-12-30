@@ -31,7 +31,8 @@ def sets(trace, value):
 
 
 @pytest.mark.parametrize("path, found", [
-    ("C:\\Users\\u\\Desktop\\chrome.exe", True), ("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", False)])
+    ("C:\\Users\\u\\Desktop\\chrome.exe", True), ("C:\\Program Files\\Java\\jre\\bin\\java.exe", True),
+    ("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", False)])
 def test_by_whom(tmp_path, path, found):
     assert (evidence(Sample().process(300, path).value(KEY, "AutoConfigURL", EVIL), tmp_path) is not None) is found
 

@@ -27,3 +27,9 @@ def test_a_program_that_is_only_called_word(tmp_path, path, found):
 def test_a_site_by_its_whole_name(tmp_path, host, found):
     trace = Sample().call("GetAddrInfoExW", pName=host).call("WinHttpConnect", ret=0x9000, hSession=0x8000, pswzServerName=host, nServerPort=443)
     assert SITES & set(trace.matched(tmp_path)) == found
+
+
+@pytest.mark.parametrize("path, found", [("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", True), (OFFICE, False)])
+def test_a_program_that_does_what_a_script_says_is_not_left_out(tmp_path, path, found):
+    trace = Sample().process(300, path).call("CryptGenKey", ret=1, hProv=0x500, Algid=0x6610)
+    assert ("generates_crypto_key" in trace.matched(tmp_path)) is found
