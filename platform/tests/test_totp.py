@@ -637,6 +637,23 @@ def test_codes_are_issued_when_the_factor_is_enabled(client, conn, account):
     assert len(set(codes)) == len(codes)
 
 
+def test_a_recovery_code_has_the_80_bits_its_fast_hash_relies_on(client, conn, account):
+    """It is stored with one sha256, which is enough only for what nobody can try out."""
+    _, _, _, codes = _enrolled_with_codes(client, conn, account)
+
+    assert {len(c.replace("-", "")) * 4 for c in codes} == {80}
+    assert all(set(c) <= set("0123456789abcdef-") for c in codes)
+
+
+def test_a_code_from_before_they_were_longer_still_signs_in(client, conn, account):
+    email, owner, _, _ = _enrolled_with_codes(client, conn, account)
+    old = "-".join(uuid.uuid4().hex[i:i + 4] for i in (0, 4, 8))
+    conn.execute("INSERT INTO mfa_recovery_codes (code_hash, owner) VALUES (%s, %s)",
+                 (credentials.hash_recovery_code(old), owner))
+
+    assert _login(client, email, totp=old).status_code == 204
+
+
 def test_codes_are_stored_only_as_hashes(client, conn, account):
     _, owner, _, codes = _enrolled_with_codes(client, conn, account)
 

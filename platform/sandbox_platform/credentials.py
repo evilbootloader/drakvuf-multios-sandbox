@@ -495,10 +495,11 @@ def new_recovery_codes() -> tuple[list[str], list[str]]:
     **Hashed with sha256, not argon2**, for the reason `hash_refresh_token`
     gives: 80 bits of `secrets` output has nothing to brute-force, and a slow
     hash would only add latency to a login someone is already having a bad day
-    during.
+    during. (Codes issued before 2026-12-30 have 48 bits and are still good:
+    replacing them on the account page gives longer ones.)
     """
     codes = [
-        "-".join(secrets.token_hex(2) for _ in range(3))
+        "-".join(secrets.token_hex(2) for _ in range(5))
         for _ in range(RECOVERY_CODE_COUNT)
     ]
     return codes, [hash_recovery_code(c) for c in codes]

@@ -27,9 +27,9 @@
     {# Hidden until the server says this account has one. Asking everybody for
        a code they may not have is how people conclude the form is broken. #}
     <div id="totp-row" hidden>
-      <label for="totp">Authenticator code</label>
+      <label for="totp">Authenticator code or recovery code</label>
       <input type="text" id="totp" name="totp"
-             autocomplete="one-time-code" maxlength="16">
+             autocomplete="one-time-code" maxlength="64">
     </div>
 
     <button type="submit" class="primary">Sign in</button>

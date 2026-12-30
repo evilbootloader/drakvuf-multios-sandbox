@@ -74,7 +74,7 @@
         if (r.status === 401 && detail.indexOf("second-factor") !== -1) {
             totpRow.hidden = false;
             document.getElementById("totp").focus();
-            say("Enter the code from your authenticator app.");
+            say("Enter the code from your authenticator app, or a recovery code.");
             return;
         }
         if (r.status === 429) {
