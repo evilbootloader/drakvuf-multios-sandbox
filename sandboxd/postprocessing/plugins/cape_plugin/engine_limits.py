@@ -74,6 +74,7 @@ NOBODYS = {
     "rootkitmon": "changes of the guest's kernel",
     "regmon": "registry calls of the guest's processes",
     "fileextractor": "the content of files that were copied from the guest",
+    "procmon": "memory that programs made executable",
 }
 # procdump_fail, in our words; another message is given as it is
 NO_DUMP = {
