@@ -1641,6 +1641,14 @@ class ParseProcessLog(list):
                     add(arg["name"], arg["value"])
             add("HandleName", filename)
             add("FileName", filename)
+            # Linux: the kernel took another name than was in the program's
+            # memory when the call came in, which is what the record before
+            # this one and the syscall's own have
+            for before, name in (("name_at_call", filename), ("newpath_at_call", rec.get("newpath"))):
+                if isinstance(rec.get(before), str) and isinstance(name, str):
+                    for arg in call["arguments"]:
+                        if arg["name"] != before and arg["value"] == rec[before]:
+                            arg["value"] = name
             if api in ("NtCreateFile", "NtOpenFile"):
                 returned("FileHandle", rec.get("FileHandle"))
         elif plugin == "regmon":

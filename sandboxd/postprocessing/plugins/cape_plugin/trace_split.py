@@ -2007,6 +2007,10 @@ class _LinuxEvidence:
         what it returned (_returns): made, unless that is an error."""
         out: Dict[str, Dict[int, float]] = {}
         calls: List[Tuple[int, object, float, str]] = []
+        # Calls with a second record, as the kernel took another name than the
+        # first one has, and which of `calls` are those
+        corrected: Set[Tuple[int, object, float, str]] = set()
+        second: Set[int] = set()
         # The files each call may have written: one tuple for all the calls
         # that name the same ones. A list for each call was calls times
         # files, and a sample that opened a name a thousand mapped files end
@@ -2038,19 +2042,29 @@ class _LinuxEvidence:
                 if rec is None:
                     continue
                 name, ts = self._written_name(rec), _when(rec)
-                if name is None or ts is None or not isinstance(rec.get("PID"), int):
+                if ts is None or not isinstance(rec.get("PID"), int):
+                    continue
+                corrects = "name_at_call" in rec or "newpath_at_call" in rec
+                if corrects:
+                    corrected.add((rec["PID"], rec.get("TID"), ts, rec.get("Syscall")))
+                if name is None:
                     continue
                 named = named_files(name) or (name.startswith("/") and named_files(self.paths.place(
                     rec["PID"], rec.get("TID"), name, last=rec["Syscall"] not in self._NAMES)))
                 if not named:
                     continue
                 if len(calls) < self.MAX_CALLS:
+                    if corrects:
+                        second.add(len(calls))
                     calls.append((rec["PID"], rec.get("TID"), ts, rec["Syscall"]))
                     whose.append(named)
                 else:       # more than are kept for their returns: as made, and said (calls_past)
                     self.calls_past += 1
                     made(rec["PID"], ts, named)
-        for (pid, _, ts, _), named, ret in zip(calls, whose, self._returns(calls, trace, workers)):
+        for i, (call, named, ret) in enumerate(zip(calls, whose, self._returns(calls, trace, workers))):
+            pid, _, ts, _ = call
+            if call in corrected and i not in second:
+                continue                # of a name another thread had put there for the record
             if not _refused(ret):       # made, or no record has what it returned
                 made(pid, ts, named)
         for point, (pid, ts) in self.mounted_over.items():
@@ -2902,6 +2916,14 @@ class _CallMerger:
         self._returned(entry[1])
         return entry
 
+    @staticmethod
+    def _corrects(rec: dict, previous: dict) -> bool:
+        """The second filetracer record of one call, for a name that was
+        another by the time the kernel copied it: what the first one names is
+        no file of the call, and is in the second as `name_at_call`."""
+        return (rec.get("EventUID") == previous.get("EventUID") and rec.get("Syscall") == previous.get("Syscall")
+                and ("name_at_call" in rec or "newpath_at_call" in rec))
+
     def _attach(self, rec: dict) -> None:
         """Give API record `rec` its kernel-side records, as `Kernel`."""
         api = rec.get("Method")
@@ -2958,7 +2980,7 @@ class _CallMerger:
         if self.linux:
             if plugin == "filetracer":
                 previous = self.entry.pop(key, None)
-                if previous is not None:
+                if previous is not None and not self._corrects(rec, previous[1]):
                     self._remember(previous[1])
                     yield self._alone(previous)
                 self.entry[key] = (proc, rec)

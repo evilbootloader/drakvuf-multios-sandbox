@@ -82,6 +82,27 @@ def test_a_symlinks_target_read_at_the_return(tmp_path):
     assert "target=/etc/shadow linkpath=/tmp/s" in alerts(results)[SYMLINK][0]
 
 
+def changed(g, call, first, second, **arguments):
+    """A call whose names another thread wrote between DRAKVUF's reading of them and the kernel's."""
+    g.uid += 1
+    g.filetracer(call, **first)
+    g.filetracer(call, **second)
+    g.uid -= 1
+    g.syscall(call, 0, **arguments)
+
+
+def test_the_name_the_kernel_took_decides(tmp_path):
+    g = Guest()
+    history, decoy = "/root/.bash_history", "/tmp/x"
+    changed(g, "unlink", dict(name=decoy), dict(name=history, name_at_call=decoy), pathname=decoy)
+    changed(g, "unlink", dict(name=history), dict(name=decoy, name_at_call=history), pathname=history)
+    changed(g, "symlink", dict(name="/tmp/y", newpath="/tmp/z"), dict(name="/etc/shadow", newpath="/tmp/s", name_at_call="/tmp/y", newpath_at_call="/tmp/z"),
+            target="/tmp/y", linkpath="/tmp/z")
+    results = g.report(tmp_path)
+    assert len(alerts(results)[HISTORY]) == 1
+    assert "target=/etc/shadow linkpath=/tmp/s" in alerts(results)[SYMLINK][0]
+
+
 def test_a_file_may_be_called_like_an_address(tmp_path):
     """filetracer's reading is the name whatever it looks like; NULL is no string, and the kernel refuses it."""
     g = Guest(cwd="/tmp")

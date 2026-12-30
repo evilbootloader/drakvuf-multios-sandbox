@@ -489,6 +489,18 @@ def test_a_library_the_sample_wrote_makes_the_daemon_that_loads_it_the_samples(t
     assert LIBC not in files
 
 
+def test_a_library_named_for_the_record_alone_is_none_the_sample_wrote(tmp_path):
+    """A thread of the sample has the name of a library that every process loads in memory when its open comes in, and
+    another one when the kernel copies it: the call's second record has that one."""
+    results = report_of(tmp_path, *linux_job(
+        ftrace(0x20, 100, 1, "openat", LIBC, flags="577"),
+        ftrace(0x20, 100, 1, "openat", MODULE, flags="577", name_at_call=LIBC),
+        maps(0x23, 60, CRON, MODULE), touched(0x24, 60, CRON, "/tmp/by-the-module-in-cron"),
+        maps(0x26, 70, DOCKERD, LIBC), touched(0x28, 70, DOCKERD, "/var/dockers-own")), os_=TargetOs.UBUNTU)
+    assert transfers(results) == [(100, 60, f"cron loaded a library it wrote ({MODULE})")]
+    assert pids(results) == {100, 60}
+
+
 def test_a_library_without_code_in_its_file_is_loaded_all_the_same(tmp_path):
     """Its relocations write the code into memory of no file. The loader's first mapping of it is PROT_READ, with
     MAP_PRIVATE|MAP_DENYWRITE."""

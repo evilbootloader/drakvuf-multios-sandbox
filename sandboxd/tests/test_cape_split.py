@@ -799,6 +799,26 @@ def test_a_linux_name_read_at_the_return_is_the_calls(tmp_path):
     assert s["delete_files"] == ["/tmp/a"]
 
 
+def test_a_linux_name_the_kernel_took_is_the_calls(tmp_path):
+    """Another thread wrote the name between the engine's reading of it and the kernel's: the call's second record has the
+    kernel's, and what was read first beside it."""
+    def ftrace(**extra):
+        return rec("filetracer", 0x10, 100, ppid=1, method="do_syscall_64", Syscall="rename", **extra)
+    records = (
+        inject(100),
+        rec("procmon", 0x0f, 100, ppid=1, method="do_execveat_common", FileName="/tmp/s", ImagePathName="/tmp/s", CommandLine="/tmp/s"),
+        ftrace(FileName="/tmp/readme", newpath="/tmp/notes"),
+        rec("syscall", 0x10, 100, ppid=1, method="rename", Syscall=82, oldpath="/tmp/readme", newpath="/tmp/notes"),
+        ftrace(FileName="/tmp/payload", newpath="/home/u/lib.so", name_at_call="/tmp/readme", newpath_at_call="/tmp/notes"),
+        rec("sysret", 0x11, 100, ppid=1, method="rename", Syscall=82, Ret="0x0"))
+    summary = behaviour(tmp_path, *records, os_=TargetOs.UBUNTU)["summary"]
+    assert summary["write_files"] == ["/home/u/lib.so"] and summary["delete_files"] == ["/tmp/payload"]
+    [call] = [c for p in processes(tmp_path, *records, os_=TargetOs.UBUNTU) for c in p["calls"] if c.get("syscall") == "rename"]
+    arguments = {a["name"]: a["value"] for a in call["arguments"]}
+    assert arguments["oldpath"] == arguments["FileName"] == "/tmp/payload" and arguments["newpath"] == "/home/u/lib.so"
+    assert arguments["name_at_call"] == "/tmp/readme" and arguments["newpath_at_call"] == "/tmp/notes"
+
+
 def test_a_linux_call_a_tracer_made_of_another_is_in_the_file_lists(tmp_path):
     """filetracer prints it where the tracer lets the thread go on: after the call the thread came in with, before the
     return of the one the kernel made."""
