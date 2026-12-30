@@ -30,6 +30,7 @@ except ImportError:
 log = logging.getLogger(__name__)
 
 from . import cape_compat  # noqa: E402
+from .api_kernel import other_control_sets  # noqa: E402
 from .cape_compat import path_exists  # noqa: E402
 
 # CAPE reads these from its config and optional libraries; none is here.
@@ -601,6 +602,22 @@ class Signature:
         subject = self.results.get("behavior", {}).get("summary", {}).get("delete_files", [])
         return self._check_value(pattern=pattern, subject=subject, regex=regex, all=all)
 
+    def _check_keys(self, which, pattern, regex, all):
+        """_check_value over a list of keys. The kernel lists a key of the
+        control set in use as CONTROLSET001 whatever the program called it,
+        and some signatures name only CurrentControlSet, some only
+        ControlSet001: a pattern that names one is tried on either. What is
+        returned is the key as the report lists it."""
+        keys = self.results.get("behavior", {}).get("summary", {}).get(which, [])
+        found = self._check_value(pattern=pattern, subject=keys, regex=regex, all=all)
+        if "controlset" not in pattern.lower() or (found and not all):
+            return found
+        listed = {other: key for key in keys for other in other_control_sets(key)}
+        others = self._check_value(pattern=pattern, subject=list(listed), regex=regex, all=all)
+        if not others:
+            return found
+        return (found or set()) | {listed[key] for key in others} if isinstance(others, set) else listed[others]
+
     def check_key(self, pattern, regex=False, all=False):
         """Checks for a registry key being opened.
         @param pattern: string or expression to check for.
@@ -611,8 +628,7 @@ class Signature:
         @return: depending on the value of param 'all', either a set of
                       matched items or the first matched item
         """
-        subject = self.results.get("behavior", {}).get("summary", {}).get("keys", [])
-        return self._check_value(pattern=pattern, subject=subject, regex=regex, all=all)
+        return self._check_keys("keys", pattern, regex, all)
 
     def check_read_key(self, pattern, regex=False, all=False):
         """Checks for a registry key/value being read
@@ -624,8 +640,7 @@ class Signature:
         @return: depending on the value of param 'all', either a set of
                       matched items or the first matched item
         """
-        subject = self.results.get("behavior", {}).get("summary", {}).get("read_keys", [])
-        return self._check_value(pattern=pattern, subject=subject, regex=regex, all=all)
+        return self._check_keys("read_keys", pattern, regex, all)
 
     def check_write_key(self, pattern, regex=False, all=False):
         """Checks for a registry key/value being modified
@@ -637,8 +652,7 @@ class Signature:
         @return: depending on the value of param 'all', either a set of
                       matched items or the first matched item
         """
-        subject = self.results.get("behavior", {}).get("summary", {}).get("write_keys", [])
-        return self._check_value(pattern=pattern, subject=subject, regex=regex, all=all)
+        return self._check_keys("write_keys", pattern, regex, all)
 
     def check_delete_key(self, pattern, regex=False, all=False):
         """Checks for a registry key/value being modified or deleted
@@ -650,8 +664,7 @@ class Signature:
         @return: depending on the value of param 'all', either a set of
                       matched items or the first matched item
         """
-        subject = self.results.get("behavior", {}).get("summary", {}).get("delete_keys", [])
-        return self._check_value(pattern=pattern, subject=subject, regex=regex, all=all)
+        return self._check_keys("delete_keys", pattern, regex, all)
 
     def check_mutex(self, pattern, regex=False, all=False):
         """Checks for a mutex being opened.

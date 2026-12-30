@@ -39,3 +39,34 @@ def test_a_line_break_in_the_name_of_a_file_or_key_hides_neither():
     s = signature(files=["C:\\a\nb\\payload.exe"], write_keys=["HKEY_CURRENT_USER\\Software\\a\nb\\Run\\x"])
     assert s.check_file(pattern=r".*\\payload\.exe$", regex=True) == "C:\\a\nb\\payload.exe"
     assert s.check_write_key(pattern=r".*\\Run\\.*", regex=True, all=True) == {"HKEY_CURRENT_USER\\Software\\a\nb\\Run\\x"}
+
+
+# --- the control set -------------------------------------------------------------------------------------------------------
+
+LSA = "\\REGISTRY\\MACHINE\\SYSTEM\\{}\\CONTROL\\LSA"
+CRASH = "\\REGISTRY\\MACHINE\\SYSTEM\\{}\\CONTROL\\CRASHCONTROL"
+
+
+@pytest.mark.parametrize("control_set", ["CONTROLSET001", "CurrentControlSet", "ControlSet002"])
+def test_a_key_of_the_control_set_in_use_matches_by_the_name_the_signature_has(tmp_path, fresh_loader, control_set):  # noqa: F811
+    """The kernel's name of it is CONTROLSET001; lsa_tampering names only CurrentControlSet, disables_crashdumps only ControlSet001."""
+    trace = Trace(direct=True)
+    trace.value_set(LSA.format(control_set), "RunAsPPL", "0")
+    trace.value_set(CRASH.format(control_set), "CrashDumpEnabled", "0")
+    results = trace.run(tmp_path)
+    found = matched(results)
+    assert {"lsa_tampering", "disables_crashdumps"} <= set(found)
+    # The evidence is the key as the report lists it
+    listed = results["behavior"]["summary"]["write_keys"]
+    assert all(value in listed for name in ("lsa_tampering", "disables_crashdumps") for row in found[name]["data"] for value in row.values())
+
+
+def test_a_key_is_offered_by_other_names_only_to_a_pattern_that_names_a_control_set():
+    keys = ["HKEY_LOCAL_MACHINE\\SYSTEM\\CONTROLSET001\\SERVICES\\X", "HKEY_LOCAL_MACHINE\\SYSTEM\\SETUP\\X",
+            "HKEY_CURRENT_USER\\Software\\ControlSet001\\X"]
+    s = signature(keys=keys)
+    assert s.check_key(r".*\\SYSTEM\\CurrentControlSet\\.*", regex=True, all=True) == {keys[0]}
+    assert s.check_key(r".*\\X$", regex=True, all=True) == set(keys)
+    assert s.check_key("hkey_local_machine\\system\\currentcontrolset\\services\\x") == keys[0]
+    assert s.check_key(r".*\\CurrentControlSet\\Enum\\.*", regex=True) is None
+    assert s.check_key(r".*\\Software\\CurrentControlSet\\.*", regex=True) is None

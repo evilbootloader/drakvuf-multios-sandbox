@@ -206,6 +206,19 @@ def cape_key_path(path: Optional[str]) -> str:
     return path
 
 
+# HKLM\SYSTEM\<control set>: CurrentControlSet is a link to the one in use, and
+# the kernel names a key by where the link leads (CONTROLSET001, on every guest
+# that did not have to fall back to an older set)
+_CONTROL_SET = re.compile(r"\\SYSTEM\\(CurrentControlSet|ControlSet\d{3})(?=\\|\Z)", re.I)
+
+
+def other_control_sets(key: str) -> list:
+    """`key` by the other names of its control set that signatures use."""
+    m = _CONTROL_SET.search(key)
+    return [key[:m.start(1)] + name + key[m.end(1):] for name in ("CurrentControlSet", "ControlSet001")
+            if name.lower() != m.group(1).lower()] if m else []
+
+
 def _join(base: str, name: Optional[str]) -> str:
     if not name:
         return base
