@@ -187,6 +187,8 @@ def _balanced(text: str) -> str:
 _HAND_ARGUMENTS = {
     "LdrGetDllHandle": {"DllHandle": "ModuleHandle"},
     "LdrGetProcedureAddress": {"ProcedureName": "FunctionName"},
+    # What GetProcAddress ends in; capemon logs both under the other's name
+    "LdrGetProcedureAddressForCaller": {"ProcedureName": "FunctionName"},
     "LdrLoadDll": {"DllCharacteristics": "Flags", "DllHandle": "BaseAddress", "DllPath": "PathToFile"},
     "LoadLibrary": {"lpLibFileName": "FileName"},
     "LoadLibraryEx": {"dwFlags": "Flags", "lpLibFileName": "FileName"},

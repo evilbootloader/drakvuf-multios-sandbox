@@ -26,7 +26,16 @@ kernelbase.dll,GetUserDefaultLocaleName,log,lpLocaleName:lpvoid,cchLocaleName:in
 kernelbase.dll,K32EnumDeviceDrivers,log,lpImageBase:lpvoid,cb:dword,lpcbNeeded:lpvoid
 kernelbase.dll,OpenFileMappingW,log,dwDesiredAccess:dword,bInheritHandle:bool,lpName:lpcwstr
 kernelbase.dll,RaiseException,no-retval,log,dwExceptionCode:dword,dwExceptionFlags:dword,nNumberOfArguments:dword,lpArguments:lpvoid
+kernelbase.dll,FindFirstFileExW,log,lpFileName:lpcwstr,fInfoLevelId:dword,lpFindFileData:lpvoid,fSearchOp:dword,lpSearchFilter:lpvoid,dwAdditionalFlags:dword
 ntdll.dll,LdrUnloadDll,log,DllHandle:lpvoid
+# The newer forms of the memory calls, which VirtualAlloc2 and MapViewOfFile3
+# end in: with the old ones alone hooked, a sample goes round them
+ntdll.dll,NtAllocateVirtualMemoryEx,log,ProcessHandle:lpvoid,BaseAddress:lpvoid*,RegionSize:lpvoid*,AllocationType:dword,PageProtection:dword,ExtendedParameters:lpvoid,ExtendedParameterCount:dword
+ntdll.dll,NtCreateSectionEx,log,SectionHandle:lpvoid*,DesiredAccess:dword,ObjectAttributes:lpvoid,MaximumSize:lpvoid,SectionPageProtection:dword,AllocationAttributes:dword,FileHandle:lpvoid,ExtendedParameters:lpvoid,ExtendedParameterCount:dword
+ntdll.dll,NtMapViewOfSectionEx,log,SectionHandle:lpvoid,ProcessHandle:lpvoid,BaseAddress:lpvoid*,SectionOffset:lpvoid,ViewSize:lpvoid*,AllocationType:dword,PageProtection:dword,ExtendedParameters:lpvoid,ExtendedParameterCount:dword
+ntdll.dll,NtQueryDirectoryFileEx,log,FileHandle:lpvoid,Event:lpvoid,ApcRoutine:lpvoid,ApcContext:lpvoid,IoStatusBlock:lpvoid,FileInformation:lpvoid,Length:dword,FileInformationClass:dword,QueryFlags:dword,FileName:punicode_string
+ntdll.dll,NtReadVirtualMemoryEx,log,ProcessHandle:lpvoid,BaseAddress:lpvoid,Buffer:lpvoid,NumberOfBytesToRead:lpvoid,NumberOfBytesRead:lpvoid,Flags:dword
+ntdll.dll,NtUnmapViewOfSectionEx,log,ProcessHandle:lpvoid,BaseAddress:lpvoid,Flags:dword
 ntdll.dll,NtAdjustPrivilegesToken,log,TokenHandle:lpvoid,DisableAllPrivileges:dword,NewState:lpvoid,BufferLength:dword,PreviousState:lpvoid,ReturnLength:lpvoid
 ntdll.dll,NtCreateNamedPipeFile,log,NamedPipeFileHandle:lpvoid*,DesiredAccess:dword,ObjectAttributes:lpvoid,IoStatusBlock:lpvoid,ShareAccess:dword,CreateDisposition:dword,CreateOptions:dword,NamedPipeType:dword,ReadMode:dword,CompletionMode:dword,MaximumInstances:dword,InboundQuota:dword,OutboundQuota:dword,DefaultTimeout:lpvoid
 ntdll.dll,NtGetContextThread,log,ThreadHandle:lpvoid,ThreadContext:lpvoid

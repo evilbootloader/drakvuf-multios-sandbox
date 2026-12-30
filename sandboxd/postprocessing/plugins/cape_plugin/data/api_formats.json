@@ -47,6 +47,9 @@
   "ControlService": {
    "ControlCode": "int"
   },
+  "ControlServiceEx": {
+   "ControlCode": "int"
+  },
   "CopyFileEx": {
    "CopyFlags": "int"
   },
@@ -403,6 +406,9 @@
   "NtCreateSection": {
    "DesiredAccess": "hex"
   },
+  "NtCreateSectionEx": {
+   "DesiredAccess": "hex"
+  },
   "NtCreateThread": {
    "CreateSuspended": "int"
   },
@@ -489,6 +495,9 @@
   "NtQueryDirectoryFile": {
    "FileInformationClass": "int"
   },
+  "NtQueryDirectoryFileEx": {
+   "FileInformationClass": "int"
+  },
   "NtQueryInformationAtom": {
    "Atom": "hex"
   },
@@ -524,6 +533,9 @@
    "Length": "long"
   },
   "NtReadVirtualMemory": {
+   "Size": "hex"
+  },
+  "NtReadVirtualMemoryEx": {
    "Size": "hex"
   },
   "NtReleaseMutant": {

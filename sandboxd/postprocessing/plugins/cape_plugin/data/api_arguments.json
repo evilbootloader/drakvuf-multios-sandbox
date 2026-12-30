@@ -90,6 +90,10 @@
    "hService": "ServiceHandle",
    "dwControl": "ControlCode"
   },
+  "ControlServiceEx": {
+   "hService": "ServiceHandle",
+   "dwControl": "ControlCode"
+  },
   "CopyFile": {
    "lpExistingFileName": "ExistingFileName",
    "lpNewFileName": "NewFileName"
@@ -574,7 +578,8 @@
   "LdrGetProcedureAddressForCaller": {
    "DllHandle": "ModuleHandle",
    "ProcedureNumber": "Ordinal",
-   "ProcedureAddress": "FunctionAddress"
+   "ProcedureAddress": "FunctionAddress",
+   "ProcedureName": "FunctionName"
   },
   "LdrLoadDll": {
    "ModuleHandle": "BaseAddress",
@@ -729,6 +734,9 @@
   "NtMapViewOfSection": {
    "PageProtection": "Win32Protect"
   },
+  "NtMapViewOfSectionEx": {
+   "PageProtection": "Win32Protect"
+  },
   "NtOpenEvent": {
    "EventHandle": "Handle"
   },
@@ -762,6 +770,9 @@
    "ValidResponseOptions": "ResponseOptions"
   },
   "NtReadVirtualMemory": {
+   "NumberOfBytesToRead": "Size"
+  },
+  "NtReadVirtualMemoryEx": {
    "NumberOfBytesToRead": "Size"
   },
   "NtReleaseMutant": {

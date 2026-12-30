@@ -104,6 +104,9 @@
   "NtCreateSection": {
    "SectionHandle": "ptr"
   },
+  "NtCreateSectionEx": {
+   "SectionHandle": "ptr"
+  },
   "NtCreateThread": {
    "ThreadHandle": "ptr"
   },
