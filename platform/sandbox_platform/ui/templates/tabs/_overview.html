@@ -48,7 +48,7 @@
 {% if taken or starts or nm.endpoint_map or nm.dns_intents or nm.http_requests or nm.listeners or report.dropped or ran or report.anomalies %}
 <dl class="kv touched">
   {% if taken %}<dt>Took over</dt>
-  <dd>{% for t in taken[:4] %}<span class="item line">{{ proc(pid=t.target_pid) }} from {{ proc(pid=t.pid) }} <span class="dim">at {{ report.t(t.time) | secs }}, {{ t.how | short }}</span></span>{% endfor %}{{ more('behaviour', taken | length - 4) }}</dd>{% endif %}
+  <dd>{% for t in taken[:4] %}<span class="item line">{{ proc(t.target_pid, t.target_seqid, t.time) }} from {{ proc(t.pid, t.seqid, t.time) }} <span class="dim">at {{ report.t(t.time) | secs }}, {{ t.how | short }}</span></span>{% endfor %}{{ more('behaviour', taken | length - 4) }}</dd>{% endif %}
   {% if starts %}<dt>Set to start again</dt><dd>{{ lines(starts, 'summary') }}</dd>{% endif %}
   {% if nm.dns_intents %}<dt>Looked up</dt>
   <dd>{% for d in nm.dns_intents[:6] %}<span class="item mono break">{{ d.domain | short }}</span>{% endfor %}{{ more('network', nm.dns_intents | length - 6) }}</dd>{% endif %}
@@ -155,7 +155,7 @@
       <span class="dim mono">0x{{ '%08x' | format(root.exit_code) }}</span>
     {% elif root.ended %}exited at {{ report.t(root.exited_ts) | secs }}
     {% else %}<span class="dim">still running when the trace ended</span>{% endif %}
-    {% if root.killed_by is not none %} · killed by {{ proc(pid=root.killed_by) }}{% endif %}
+    {% if root.killed_by is not none %} · killed by {{ proc(pid=root.killed_by, ts=root.exited_ts) }}{% endif %}
   </dd>
   {% endif %}
   {% if report %}

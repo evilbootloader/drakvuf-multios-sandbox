@@ -265,6 +265,14 @@ that never returned, or one hooked without its return. `caller_known` `false`
 system DLL and not the code that made the call, as in four of five calls of an
 ordinary Windows program.
 
+**A PID is not one process.** A guest gives it out again, and the sample decides
+how soon. The page takes `seqid` from a signature's mark, from the `process` of a
+signature's match, and `seqid` and `target_seqid` from an entry of
+`trace_split.followed`, where they are there. Without it the row's time chooses
+the process that had the PID then, and where a row has no time of the clock the
+page names each process of the sample that had the PID, with "or" between them,
+and marks those in the tree (`Report.who` in `cape.py`).
+
 **`dumps/` and `dumps.zip` are the same evidence in two states.**
 `compress_dumps` (`plugins/pack_dirs.py`, since 2026-11-13) packs the
 directory into the zip and removes what it packed, on every guest, after

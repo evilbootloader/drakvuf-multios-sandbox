@@ -33,6 +33,7 @@ import ipaddress
 import json
 import logging
 import re
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -802,6 +803,9 @@ class Transfer(_Lenient):
     """A control transfer trace_split followed (follow_transfers)."""
     pid: int
     target_pid: int
+    #: Which processes those were (from 2026-12-29 on); else the time says it
+    seqid: MaybeCount = None
+    target_seqid: MaybeCount = None
     time: Number | None = None
     how: str = ""
 
@@ -889,6 +893,7 @@ class Mark:
     value: str = ""
     pid: int | None = None
     cid: int | None = None
+    seqid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -932,18 +937,26 @@ def _datum_pid(item: Any) -> int | None:
     return None
 
 
+def _datum_seqid(item: Any) -> int | None:
+    """Which process of that PID it was, where the host wrote it."""
+    if not isinstance(item, dict):
+        return None
+    proc = item.get("process")
+    return _count(item.get("seqid", proc.get("seqid") if isinstance(proc, dict) else None))
+
+
 def marks(signature: Signature) -> list[Mark]:
     out: list[Mark] = []
     for item in signature.data:
         if isinstance(item, dict) and item.get("type") == "call" \
                 and isinstance(item.get("cid"), int) and isinstance(item.get("pid"), int):
-            out.append(Mark("call", pid=item["pid"], cid=item["cid"]))
+            out.append(Mark("call", pid=item["pid"], cid=item["cid"], seqid=_datum_seqid(item)))
             continue
         if isinstance(item, dict) and isinstance(item.get("signs"), list):
             proc = item.get("process")
             if isinstance(proc, dict):
                 out.append(Mark("process", "process", _text(proc.get("process_name")),
-                                pid=_datum_pid(item)))
+                                pid=_datum_pid(item), seqid=_datum_seqid(item)))
             for sign in item["signs"]:
                 if isinstance(sign, dict):
                     out.append(Mark("ioc", _text(sign.get("type")), _text(sign.get("value"))))
@@ -1296,6 +1309,45 @@ class Report:
             out.setdefault(b.pid, []).append((i, b))
         return out
 
+    # -- which process a row is about --------------------------------------------
+    #
+    # A guest gives the PID of an ended process out again, and how soon is up to
+    # the sample. `seqid` is one process and no other; most rows have a PID.
+
+    @cached_property
+    def by_pid(self) -> dict[int, list[Process]]:
+        """In the order they started; one that ran before the trace has 0."""
+        out: dict[int, list[Process]] = {}
+        for p in sorted(self.processes, key=lambda p: p.started_ts or 0):
+            out.setdefault(p.process_id, []).append(p)
+        return out
+
+    def who(self, pid: int | None, seqid: int | None = None, ts: Any = None) -> list[Process]:
+        """The sample's processes a row can be about: by the seqid, else the one
+        that had the PID at `ts`, else each one that had it. More than one is
+        "the report does not say", and the page has to say that."""
+        if seqid is not None:
+            return [self.by_seqid[seqid]] if seqid in self.by_seqid else []
+        found = self.by_pid.get(pid, []) if pid is not None else []
+        try:
+            when = float(ts) if len(found) > 1 and ts is not None else None
+        except (TypeError, ValueError):
+            when = None
+        # A time in seconds of the capture, not of the clock, chooses nothing
+        if when is None or self.info.started_ts is None or not when >= self.info.started_ts:
+            return found
+        at = bisect_right(found, when, key=lambda p: p.started_ts or 0)
+        last = found[at - 1] if at else None
+        if last is None or last.exited_ts is not None and last.exited_ts < when \
+                or at > 1 and (found[at - 2].started_ts or 0) == (last.started_ts or 0):
+            return found
+        return [last]
+
+    def shares_pid(self, process: Process) -> int:
+        """How many of the sample's processes had this one's PID; 0 for its own."""
+        n = len(self.by_pid.get(process.process_id, ()))
+        return n if n > 1 else 0
+
     def buffers(self, seqid: int | None = None) -> list[tuple[int, EncryptedBuffer]]:
         """A process's encrypted buffers, or everybody's, each with its place in
         `encrypted`, which is what /buffer/<index> takes."""
@@ -1321,18 +1373,6 @@ class Report:
     @cached_property
     def by_seqid(self) -> dict[int, Process]:
         return {p.seqid: p for p in self.processes if p.seqid is not None}
-
-    @cached_property
-    def by_pid(self) -> dict[int, list[Process]]:
-        out: dict[int, list[Process]] = {}
-        for p in self.processes:
-            out.setdefault(p.process_id, []).append(p)
-        return out
-
-    def process_for(self, pid: int | None) -> Process | None:
-        """The sample's process with that PID; the first, where one reused it."""
-        found = self.by_pid.get(pid) if pid is not None else None
-        return found[0] if found else None
 
     def t(self, ts: Any) -> float | None:
         """A TimeStamp as seconds into the trace; None when unknown (apimon's
@@ -1391,13 +1431,19 @@ class Report:
 
     @cached_property
     def followed_seqids(self) -> set[int]:
-        """The processes the sample took over (control transfers), each the
-        instance alive at the transfer -- marked in the tree."""
-        out = set()
+        """The processes the sample took over (control transfers) -- marked in
+        the tree. Never one that had ended before."""
+        out: set[int | None] = set()
+        unsaid: dict[int, float] = {}       # by PID, the first time that does not say which
         for t in self.trace_split.followed:
-            for p in self.by_pid.get(t.target_pid, ()):
-                if p.started_ts is None or t.time is None or p.started_ts <= t.time:
-                    out.add(p.seqid)
+            when = float("-inf") if t.time is None else t.time
+            them = self.who(t.target_pid, t.target_seqid, t.time)
+            if len(them) > 1:               # once for each PID below, not for each transfer
+                unsaid[t.target_pid] = min(when, unsaid.get(t.target_pid, when))
+            else:
+                out |= {p.seqid for p in them if p.exited_ts is None or p.exited_ts >= when}
+        for pid, when in unsaid.items():
+            out |= {p.seqid for p in self.by_pid[pid] if p.exited_ts is None or p.exited_ts >= when}
         return out
 
     def diagram(self) -> Diagram:
@@ -1434,35 +1480,45 @@ class Report:
         return ([("family", f) for f in families] + [("", c) for c in about])[:MAX_TAGS]
 
     @cached_property
-    def process_marks(self) -> dict[int, dict[str, int]]:
-        """By PID, how much of the report each process is credited with: the
-        badges on its line of the tree. One pass over the report for all of
-        them; `activity` reads it whole for a single one."""
-        out: dict[int, dict[str, int]] = {}
+    def _marks(self) -> dict[int | tuple[int], dict[str, int]]:
+        """How much of the report each process is credited with, in one pass
+        over it. By seqid, or by (PID,) what may be any of several's: not
+        written out for each, as the sample chooses how many they are."""
+        out: dict[int | tuple[int], dict[str, int]] = {}
 
-        def add(pid: int | None, kind: str, n: int = 1) -> None:
-            if pid is not None:
-                marks = out.setdefault(pid, {})
+        def key(pid: int | None, seqid: int | None = None, ts: Any = None):
+            them = self.who(pid, seqid, ts)
+            return them[0].seqid if len(them) == 1 and them[0].seqid is not None else (pid,)
+
+        def add(who, kind: str, n: int = 1) -> None:
+            if who != (None,):
+                marks = out.setdefault(who, {})
                 marks[kind] = marks.get(kind, 0) + n
         for s in self.signatures:
-            for pid in {_datum_pid(d) for d in s.data}:
-                add(pid, s.level)
+            for who in {key(_datum_pid(d), _datum_seqid(d)) for d in s.data}:
+                add(who, s.level)
         for e in self.network_map.endpoint_map:
             for pid in {p.process_id for p in e.pinfo}:
-                add(pid, "network")
+                add(key(pid), "network")
         for d in self.network_map.dns_intents:
             for pid in {i.process.process_id for i in d.intents}:
-                add(pid, "network")
+                add(key(pid), "network")
         for f in self.dropped:
             for pid in f.pids or [f.pid]:
-                add(pid, "dropped")
+                add(key(pid), "dropped")
         for t in self.trace_split.followed:
-            add(t.pid, "injects")
+            add(key(t.pid, t.seqid, t.time), "injects")
         for seqid, lists in (self.summary_by_process or {}).items():
             n = sum(is_autostart(k) for k in lists.get("write_keys", []))
             if n and seqid in self.by_seqid:
-                add(self.by_seqid[seqid].process_id, "autostart", n)
+                add(seqid, "autostart", n)
         return out
+
+    def process_marks(self, process: Process) -> dict[str, int]:
+        """The badges on a process's line of the tree. `activity` is the same,
+        read out of the whole report for one of them."""
+        own, shared = self._marks.get(process.seqid, {}), self._marks.get((process.process_id,), {})
+        return {kind: own.get(kind, 0) + shared.get(kind, 0) for kind in own | shared}
 
     def tab_counts(self) -> dict[str, int]:
         """The number beside a tab's label, where one number means something."""
@@ -1519,8 +1575,8 @@ class Report:
             "dns": [d.domain for d in nm.dns_intents
                     if any(i.process.process_id == pid for i in d.intents)],
             "http": [r for r in nm.http_requests if r.process_id == pid],
-            "signatures": [s for s in self.signatures
-                           if any(_datum_pid(d) == pid for d in s.data)],
+            "signatures": [s for s in self.signatures if any(
+                _datum_pid(d) == pid and _datum_seqid(d) in (None, process.seqid) for d in s.data)],
             "encrypted": [b for b in self.encrypted if b.pid == pid],
         }
 

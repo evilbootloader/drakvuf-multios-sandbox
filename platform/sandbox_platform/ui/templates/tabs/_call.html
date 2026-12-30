@@ -1,8 +1,14 @@
 {#
   One call, opened in place under a signature's mark: what the signature
-  pointed at, whole.
+  pointed at, whole. More than one where the mark has a PID that several of the
+  sample's processes had: this call of each.
 #}
 {% from "tabs/_macros.html" import proc, hexview with context %}
+{% if found | length > 1 or more %}
+<p class="note">Several processes of the sample had PID {{ found[0][0].process_id }}, one after the other, and the report does not say which of them this call is of. Call #{{ found[0][1].cid }} of each
+  {%- if more %}, the first {{ found | length }} of {{ '{:,}'.format(found | length + more) }}{% endif %}:</p>
+{% endif %}
+{% for process, call in found %}
 <div class="onecall">
   <div class="pp-head"><span class="api">{{ call.api }}</span>
     <span class="chip" data-kind="cat">{{ call.category or 'other' }}</span>
@@ -19,3 +25,4 @@
     </tbody>
   </table>
 </div>
+{% endfor %}

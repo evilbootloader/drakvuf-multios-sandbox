@@ -745,6 +745,11 @@ def calls_view(request: Request,
                    page=page, filters=filters)
 
 
+#: Processes of one PID whose call is shown for a mark that has the PID only:
+#: each is a read of the store
+SAME_PID = 3
+
+
 @reading_router.get("/jobs/{job_id}/call", response_class=HTMLResponse)
 def call_view(request: Request,
               job_id: UUID = PathParam(),
@@ -752,18 +757,20 @@ def call_view(request: Request,
               seqid: int | None = Query(None, ge=0, le=10_000_000),
               pid: int | None = Query(None, ge=0, le=1 << 31),
               identity: auth.Reader = None) -> HTMLResponse:
-    """One call, whole, opened in place: under its row in a process's calls
-    (by seqid), or under a signature's mark (by PID and cid, as mark_call
-    names it)."""
+    """One call, whole, opened in place: under its row in a process's calls, or
+    under a signature's mark. By seqid; a mark from before the host wrote it
+    has the PID, and is that call of each process that had the PID."""
     job, key_prefix, report = _report_for(job_id, identity)
-    process = report.by_seqid.get(seqid) if seqid is not None else report.process_for(pid)
-    if process is None or process.seqid is None:
+    them = [p for p in report.who(pid, seqid) if p.seqid is not None]
+    if not them:
         raise HTTPException(404, "no such process among the sample's")
     available = _calls_for(job, key_prefix, identity)
-    found = calls_store.call(available, process.seqid, cid)
-    if found is None:
+    if len(them) > 1:       # one that made fewer calls is not meant
+        them = [p for p in them if (made := available.process(p.seqid)) and made.count > cid]
+    found = [(p, c) for p in them[:SAME_PID] if (c := calls_store.call(available, p.seqid, cid)) is not None]
+    if not found:
         raise HTTPException(404, available.error or "no such call")
-    return _render(request, "tabs/_call.html", job=job, report=report, process=process, call=found)
+    return _render(request, "tabs/_call.html", job=job, report=report, found=found, more=len(them[SAME_PID:]))
 
 
 @reading_router.get("/jobs/{job_id}/signature/{index}", response_class=HTMLResponse)

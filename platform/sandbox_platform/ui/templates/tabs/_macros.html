@@ -15,11 +15,16 @@
 #}
 
 {#- A process of the sample, `Notepad.exe (7208)`, linking to its node in the
-    tree. By seqid where the report has one, by PID otherwise. -#}
-{% macro proc(pid=none, seqid=none) -%}
-  {%- set p = report.by_seqid.get(seqid) if seqid is not none else report.process_for(pid) -%}
-  {%- if p -%}
+    tree. By seqid where the report has one, else by PID and the row's time: of
+    a PID that was given out again, each process it can be (`Report.who`). -#}
+{% macro proc(pid=none, seqid=none, ts=none) -%}
+  {%- set them = report.who(pid, seqid, ts) -%}
+  {%- for p in them[:3] -%}
+    {% if not loop.first %} <span class="dim" title="PID {{ pid }} was given out again, and the report does not say which of them it was">or</span> {% endif -%}
     <a class="proc" href="/ui/jobs/{{ job.id }}?tab=behaviour#proc-{{ p.seqid }}" title="{{ p.process_name | short }}">{{ p.basename | short(80) }} <span class="pid">{{ p.process_id }}</span></a>
+  {%- endfor -%}
+  {%- if them | length > 3 %} <span class="dim">or {{ '{:,}'.format(them | length - 3) }} more with that PID</span>
+  {%- elif them -%}
   {%- elif pid is not none -%}
     <span class="proc dim" title="{% if report.unlisted %}not in this report's list of processes, which is not whole{% else %}not one of the sample's processes{% endif %}">pid {{ pid }}</span>
   {%- else -%}
@@ -66,11 +71,12 @@
     with, how it was started and how it ended. `href` makes the name a link,
     where the line itself opens nothing. -#}
 {% macro tree_line(p, href='') -%}
-{%- set m = report.process_marks.get(p.process_id, {}) -%}
+{%- set m = report.process_marks(p) -%}
 {% if href %}<a class="pname" href="{{ href }}" title="{{ p.process_name | short }}">{{ p.basename | short(80) }}</a>{% else %}<span class="pname" title="{{ p.process_name | short }}">{{ p.basename | short(80) }}</span>{% endif %}
 <span class="pid">{{ p.process_id }}</span>
 {%- if p.seqid in report.roots %} <span class="chip" data-kind="sample">sample</span>{% endif %}
 {%- if p.seqid in report.followed_seqids %} <span class="chip" data-kind="followed">taken over</span>{% endif %}
+{%- if report.shares_pid(p) %} <span class="chip" data-kind="limit" title="{{ '{:,}'.format(report.shares_pid(p)) }} processes of the sample had this PID, one after the other. What the report has by PID alone counts for each of them.">PID used again</span>{% endif %}
 {%- if m.injects %} <span class="chip" data-kind="followed" title="made another process run its code">injects</span>{% endif %}
 {%- if m.high %} <span class="chip" data-level="high" title="signatures of high severity with evidence in this process">{{ m.high }} high</span>{% endif %}
 {%- if m.medium %} <span class="chip" data-level="medium" title="signatures of medium severity with evidence in this process">{{ m.medium }} medium</span>{% endif %}

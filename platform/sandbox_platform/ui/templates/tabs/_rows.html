@@ -210,8 +210,8 @@
 
 {#- Behaviour, Timeline #}
 {% elif name == 'followed' %}
-<tr><td class="mono nowrap">{{ report.t(x.time) | secs }}</td><td>{{ proc(pid=x.pid) }}</td>
-    <td>{{ proc(pid=x.target_pid) }}</td><td class="mono">{{ x.how }}</td></tr>
+<tr><td class="mono nowrap">{{ report.t(x.time) | secs }}</td><td>{{ proc(x.pid, x.seqid, x.time) }}</td>
+    <td>{{ proc(x.target_pid, x.target_seqid, x.time) }}</td><td class="mono">{{ x.how }}</td></tr>
 {% elif name == 'anomalies' %}
 <tr><td class="nowrap"><span class="chip" data-kind="anomaly-{{ x.category }}">{{ x.category }}</span></td>
     <td class="mono nowrap">{{ x.funcname }}</td>
@@ -236,12 +236,12 @@
 {% set id = 'sig-' ~ of ~ '-call-' ~ n %}
 <tr class="xr" data-x="{{ id }}">
   <td class="nowrap"><span class="chip">call</span></td>
-  <td class="fill">{{ proc(pid=x.pid) }} <span class="mono dim">#{{ x.cid }}</span></td>
-  <td>{{ toggle(id, 'open ▾', '/ui/jobs/' ~ job.id ~ '/call?pid=' ~ x.pid ~ '&cid=' ~ x.cid) }}</td>
+  <td class="fill">{{ proc(x.pid, x.seqid) }} <span class="mono dim">#{{ x.cid }}</span></td>
+  <td>{{ toggle(id, 'open ▾', '/ui/jobs/' ~ job.id ~ '/call?' ~ ('seqid=' ~ x.seqid if x.seqid is not none else 'pid=' ~ x.pid) ~ '&cid=' ~ x.cid) }}</td>
 </tr>
 {{ xrow(id, 3, 'call ' ~ x.cid) }}
 {% elif x.kind == 'process' %}
-<tr><td class="nowrap"><span class="chip">process</span></td><td colspan="2">{{ proc(pid=x.pid) if x.pid is not none else x.value }}</td></tr>
+<tr><td class="nowrap"><span class="chip">process</span></td><td colspan="2">{{ proc(x.pid, x.seqid) if x.pid is not none else x.value }}</td></tr>
 {% else %}
 <tr><td class="nowrap">{% if x.label %}<span class="chip">{{ x.label }}</span>{% endif %}</td>
     <td colspan="2" class="mono break">{{ x.value | printable }}</td></tr>
@@ -262,7 +262,7 @@
 <tr>
   <td><span class="chip" data-kind="priority" data-priority="{{ x.priority | lower }}">{{ x.priority }}</span></td>
   <td>{{ x.rule }}<div>{% for t in x.tags[:few] if t[:1] == 'T' and t[1:2].isdigit() %}<span class="chip" data-kind="attck">{{ t }}</span>{% endfor %}</div></td>
-  <td>{{ proc(pid=x.pid) }}</td>
+  <td>{{ proc(pid=x.pid, ts=x.time) }}</td>
   <td class="num">{{ x.count }}</td>
   <td class="mono break small">{{ x.output }}</td>
 </tr>

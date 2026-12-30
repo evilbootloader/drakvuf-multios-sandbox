@@ -48,8 +48,10 @@
     {%- if process.exited_ts is not none %}, exited at {{ report.t(process.exited_ts) | secs }}{% elif not process.ended %}, still running when it ended{% endif %}
     {%- if process.exit_code_str %} · <span class="exit{% if process.exited_with_error %} error{% endif %}">{{ process.exit_code_str }}</span>
       <span class="dim mono">0x{{ '%08x' | format(process.exit_code) }}</span>{% endif %}
-    {%- if process.killed_by is not none %} · killed by {{ proc(pid=process.killed_by) }}{% endif %}
+    {%- if process.killed_by is not none %} · killed by {{ proc(pid=process.killed_by, ts=process.exited_ts) }}{% endif %}
   </dd>
+  {% if report.shares_pid(process) %}<dt>PID</dt><dd>used again
+      <div class="dim">{{ '{:,}'.format(report.shares_pid(process)) }} processes of the sample had {{ process.process_id }}, one after the other. What the report has by PID alone is below for each of them; the calls are this process's own.</div></dd>{% endif %}
   {% if process.threads %}<dt>Threads</dt><dd class="mono">{{ process.threads[:200] | join(' ') | short(4000) }}{{ rest(process.threads | length - 200) }}</dd>{% endif %}
   {% set environ = process.environ | dictsort | rejectattr(0, 'equalto', 'CommandLine') | list %}
   {% for k, v in environ[:50] %}

@@ -111,14 +111,8 @@ def test_links_to_other_sites_say_nothing_about_where_they_were_followed(client,
 
 def test_a_process_is_badged_with_its_own_evidence_only():
     r = _report()
-    marks = r.process_marks
-    known = {p.process_id for p in r.processes}
-    credited = {d.get("pid") if isinstance(d, dict) else getattr(d, "pid", None) for s in r.signatures for d in s.data}
-    for pid, kinds in marks.items():
-        assert all(n > 0 for n in kinds.values())
-        if {"high", "medium", "low"} & set(kinds):
-            assert pid in credited or pid in known
-    assert any("network" in kinds for kinds in marks.values())
+    assert {p.seqid: r.process_marks(p) for p in r.processes} == {
+        10: {"high": 1, "medium": 1, "network": 2, "dropped": 1, "injects": 1, "autostart": 1}, 11: {}, 12: {}, 13: {}}
 
 
 def test_the_tactics_run_in_the_matrixs_order():
