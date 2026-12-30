@@ -2214,7 +2214,8 @@ def sample_roots(prelude: TracePrelude) -> Tuple[Set[int], Set[int]]:
 def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set[int],
                      launcher: Optional[Set[int]] = None,
                      unresolved: Optional[List[Tuple[int, float, str]]] = None,
-                     remote_writes: Optional[List[Tuple[int, float, int, str]]] = None) -> List[dict]:
+                     remote_writes: Optional[List[Tuple[int, float, int, str]]] = None,
+                     into_own: Optional[List[dict]] = None) -> List[dict]:
     """Grow `sample` (seqids) by every process a sample process made run code
     (TracePrelude.transfers) or had a broker start (`started_for`,
     `started_from`), and what that one started from then on -- until no
@@ -2244,10 +2245,15 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
     sample's share of TracePrelude.unresolved, and `remote_writes` its share
     of the writes into a process outside it that were not followed.
 
+    An entry has `started` where the target was only started for the sample:
+    it runs its own program, and no code of the sample's was put into it.
+
     A file the sample wrote and code it put somewhere with NO_TRIGGER take
     over only a process that is not the sample's already: a program that
     loads the library it unpacked, or writes into its own child, has done
-    nothing to follow, and is not listed."""
+    nothing to follow, and is not listed. `into_own` is given what of this
+    was between two processes: a child that runs Windows' own program is not
+    that any more with a library of the sample's in it."""
     by_pid = _instances(prelude.tree)
     pending_sample = set(pending_roots)     # injected, not in the tree: the sample's throughout
     launcher = launcher if launcher is not None else set()
@@ -2308,6 +2314,12 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
             done |= keys
             target = alive_at(target_pid, ts)
             if (source != src_pid or how.endswith(NO_TRIGGER)) and is_own(target, ts):
+                src = alive_at(src_pid, acted)
+                if (into_own is not None and src_pid != target_pid and (source == src_pid or how in prelude.loaded)
+                        and (src_pid, target_pid, how) not in listed):
+                    listed.add((src_pid, target_pid, how))
+                    into_own.append({"pid": src_pid, "target_pid": target_pid, "time": ts, "how": how,
+                                     "seqid": src and src.seqid, "target_seqid": target.seqid})
                 continue        # the sample's own already: nothing was taken over
             if (src_pid, target_pid, how) not in listed:
                 listed.add((src_pid, target_pid, how))
@@ -2319,6 +2331,8 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
                     # The file and who loaded it, apart from the words: a
                     # file's name is the sample's to choose, and `how` has it
                     entry["library"], entry["loaded_by"] = prelude.loaded[how]
+                elif source != src_pid or (src_pid, acted, ts, target_pid, how) in started or is_launch(src_pid, acted, how):
+                    entry["started"] = True
                 followed.append(entry)
             if target is None:
                 pending_roots.add(target_pid)
@@ -3066,6 +3080,8 @@ class SplitResult:
     aux_dir: Optional[Path] = None  # <plugin>.log of AUX_PLUGINS
     # The control transfers that made a process the sample's (follow_transfers)
     followed: List[dict] = field(default_factory=list)
+    # Code that a sample process put into another that was the sample's already
+    into_own: List[dict] = field(default_factory=list)
     # seqids of the injected processes the tree knew (sample_roots): what
     # the report calls the sample itself, its descendants aside
     roots: Set[int] = field(default_factory=set)
@@ -3167,7 +3183,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     unresolved: List[Tuple[int, float, str]] = []
     remote_writes: List[Tuple[int, float, int, str]] = []
     # A process the sample made run code runs the sample's: the sample's too
-    followed = follow_transfers(prelude, sample, pending_roots, launcher, unresolved, remote_writes)
+    into_own: List[dict] = []
+    followed = follow_transfers(prelude, sample, pending_roots, launcher, unresolved, remote_writes, into_own)
 
     attribute = _Attributor(prelude.tree, sample, pending_roots, stats)
     # An injected PID the tree did not know is a root from its first record
@@ -3268,6 +3285,6 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
 
     files = {s: out_dir / f"{s}.log" for s in sorted(writers.started)}
     stats.processes = len(files)
-    return SplitResult(prelude.tree, sample, files, stats, aux_dir, followed, attribute.roots,
+    return SplitResult(prelude.tree, sample, files, stats, aux_dir, followed, into_own, attribute.roots,
                        launcher, launch_processes - launcher, unresolved, remote_writes, volumes or Volumes(),
                        prelude.unread, prelude.uses_past, prelude.calls_past)

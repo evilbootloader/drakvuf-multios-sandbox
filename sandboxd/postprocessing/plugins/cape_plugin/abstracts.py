@@ -1050,21 +1050,44 @@ class Signature:
         one of `names` (in lower case): for a signature that leaves some
         programs out. By its name alone a sample called winword.exe was left
         out as Office. So the file has to be where programs are installed, none
-        that this run wrote, and the process none the sample's code got into.
+        that this run wrote, and the process none the sample's code got into
+        (_taken). One that was only started for the sample is still its own.
         @param process: the process, as `on_call` is given it.
         @param names: names of files, in lower case.
         """
         path = (process.get("module_path") or "").lower()
         if path.rpartition("\\")[2] not in names or not path.startswith(self.INSTALLED):
             return False
-        taken = (self.results.get("trace_split") or {}).get("followed") or ()
-        if any(f.get("target_seqid") == process.get("seqid") if f.get("target_seqid") is not None
-               else f.get("target_pid") == process.get("process_id") for f in taken):
+        seqids, pids = self._taken()
+        if process.get("seqid") in seqids or process.get("process_id") in pids:
             return False
         files = self.results.get("behavior", {}).get("summary", {}).get("write_files") or []
         if Signature._written[0] is not files:      # once for all signatures of a report
             Signature._written = (files, frozenset(f.lower() for f in files))
         return path not in Signature._written[1]
+
+    _of_report = (None, None)
+
+    def _taken(self):
+        """(seqids, PIDs where nobody knew the seqid) of the processes that
+        code of the sample's was put into. Not a browser's child that the
+        browser itself wrote into: the same program, and not taken either."""
+        split = self.results.get("trace_split")
+        if Signature._of_report[0] is not split or split is None:      # once for all signatures of a report
+            put = [f for name in ("followed", "into_own") for f in (split or {}).get(name) or () if not f.get("started")]
+            programs = {p.get("seqid"): (p.get("module_path") or "").lower()
+                        for p in self.results.get("behavior", {}).get("processes", [])} if put else {}
+            seqids, pids, before = set(), set(), None
+            while before != (len(seqids), len(pids)):
+                before = len(seqids), len(pids)
+                for f in put:
+                    source, target = f.get("seqid"), f.get("target_seqid")
+                    if target is None:
+                        pids.add(f.get("target_pid"))
+                    elif source is None or source in seqids or not programs.get(source) or programs[source] != programs.get(target):
+                        seqids.add(target)
+            Signature._of_report = split, (seqids, pids)
+        return Signature._of_report[1]
 
     def get_raw_argument(self, call, name):
         """Retrieves the raw value of a specific argument from an API call.

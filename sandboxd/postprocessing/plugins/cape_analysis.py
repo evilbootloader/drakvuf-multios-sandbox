@@ -513,6 +513,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             # Processes made the sample's by a sample process making them
             # run code (trace_split.follow_transfers), and how
             "followed": split.followed,
+            "into_own": split.into_own,
             # Of sandboxd's launch (behaviour.mark_launcher), the processes
             # among those: the sample's since it took them over, by seqid
             "launcher_followed": sorted(split.launcher_followed),
