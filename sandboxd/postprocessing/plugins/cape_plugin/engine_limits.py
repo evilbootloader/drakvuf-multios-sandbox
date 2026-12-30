@@ -82,6 +82,12 @@ NO_DUMP = {
 PART_DUMPED = "a part of the region is dumped"
 
 
+def _key(name: str) -> int:
+    """Without the drive: a copy's name has one where the sample's own calls
+    name the file, and the engine's record of a failure never has."""
+    return hash(name[2:] if name[1:3] == ":\\" else name)
+
+
 class _Names:
     """Different ones: hash -> (the last time, the name)."""
 
@@ -89,7 +95,7 @@ class _Names:
         self.seen: Dict[int, Tuple[float, str]] = {}
 
     def add(self, name: str, ts: float = 0.0) -> None:
-        key = hash(name)
+        key = _key(name)
         if key in self.seen or len(self.seen) < MAX_NAMES:
             self.seen[key] = ts, _short(name) or "one whose name could not be read"
 
@@ -205,7 +211,7 @@ class EngineLimits(_Module):
                     files["cut"].add(self._guest_path(rec))
             elif files["failed"]:
                 # A copy is of the whole file: a later one has what an earlier one failed to get
-                name = hash(self._guest_path(rec))
+                name = _key(self._guest_path(rec))
                 if name in files["failed"].seen and files["failed"].seen[name][0] <= self._when(rec):
                     del files["failed"].seen[name]
         for entry in self.results.get("dropped") or ():

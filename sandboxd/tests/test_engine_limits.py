@@ -229,3 +229,12 @@ def test_flooding_the_records_does_not_flood_the_report(tmp_path):
     results = windows(tmp_path, *records)
     [entry] = results["incomplete"]
     assert entry["count"] == 10_000 and len(json.dumps(results["engine_limits"])) < 20_000
+
+
+def test_a_file_known_with_and_without_its_drive_is_counted_once():
+    from sandboxd.postprocessing.plugins.cape_plugin.engine_limits import _Names
+
+    names = _Names()
+    for name in ("\\Users\\u\\a.exe", "C:\\Users\\u\\a.exe", "/tmp/a", "C:relative"):
+        names.add(name)
+    assert [name for _, name in names.seen.values()] == ["C:\\Users\\u\\a.exe", "/tmp/a", "C:relative"]
