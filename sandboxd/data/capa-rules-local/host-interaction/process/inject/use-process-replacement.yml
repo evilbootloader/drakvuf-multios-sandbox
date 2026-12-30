@@ -1,0 +1,51 @@
+# Instead of capa-rules' own, sha256 8e4a35ccd1cb537618c21e6a4c3fc1adcf8c488e5c6c49d590bb60aece222a88.
+# Which wants "create process suspended", and that knows CreateProcess's flag in
+# four sums of flags, and for NtCreateUserProcess a number that is another flag.
+# The right one, ThreadFlags 1, is in every call of it that CreateProcess makes,
+# which then writes to the new process and resumes it too. So this goes by what
+# is done to a replaced process only: its image is unmapped, or its thread, that
+# nobody had to suspend, is given another context.
+rule:
+  meta:
+    name: use process replacement
+    namespace: host-interaction/process/inject
+    authors:
+      - william.ballenthin@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: span of calls
+    att&ck:
+      - Defense Evasion::Process Injection::Process Hollowing [T1055.012]
+      - Defense Evasion::Reflective Code Loading [T1620]
+    references:
+      - http://www.autosectools.com/process-hollowing.pdf
+      - https://www.andreafortuna.org/2017/10/09/understanding-process-hollowing/
+  features:
+    - or:
+      - and:
+        - match: create process suspended
+        - match: write process memory
+        - match: resume thread
+      - and:
+        - call:
+          - and:
+            - match: write process memory
+            - not:
+              - or:
+                - number: 0xFFFFFFFFFFFFFFFF = NtCurrentProcess()
+                - number: 0xFFFFFFFF = NtCurrentProcess(), of a 32-bit process
+        - or:
+          - call:
+            - and:
+              - api: ntdll.NtUnmapViewOfSection
+              - not:
+                - or:
+                  - number: 0xFFFFFFFFFFFFFFFF = NtCurrentProcess()
+                  - number: 0xFFFFFFFF = NtCurrentProcess(), of a 32-bit process
+          - and:
+            - or:
+              - api: ntdll.NtSetContextThread
+              - api: kernel32.SetThreadContext
+            - match: resume thread
+            - not:
+              - match: suspend thread

@@ -211,6 +211,31 @@ ORDINARY["persist via Active Setup registry key"] = [
           ("RegQueryValueExW", dict(hKey=0x1F4, lpValueName="StubPath"))) + written("Vendor", "Version"),
 ]
 
+SEEN["allocate or change RWX memory"] = [
+    *(calls(("NtAllocateVirtualMemory", dict(ProcessHandle=SELF, AllocationType=0x3000, PageProtection=protection)))
+      for protection in (0x40, 0x240, 0x440, 0x40000040)),
+    calls(("VirtualProtect", dict(lpAddress=0x10000, dwSize=0x1000, flNewProtect=0x140))),
+]
+ORDINARY["allocate or change RWX memory"] = [
+    calls(*(("NtAllocateVirtualMemory", dict(ProcessHandle=SELF, AllocationType=0x3000, PageProtection=protection))
+            for protection in (0x4, 0x104, 0x204, 0x404, 0x20, 0x40000020))),
+    # Handles have these values too: PING.EXE, svchost.exe
+    calls(*(("NtMapViewOfSection", dict(SectionHandle=handle, ProcessHandle=SELF, PageProtection=2)) for handle in (0x140, 0x240, 0x440))),
+]
+SEEN["use process replacement"] = [
+    # Made by the system call itself, and its image goes: another one is written in its place
+    calls(SUSPENDED, *OTHERS, ("NtUnmapViewOfSection", dict(ProcessHandle=CHILD, BaseAddress=0x400000)), WRITE_CHILD, *OTHERS, RESUME),
+    calls(SUSPENDED, *OTHERS, WRITE_CHILD, ("NtSetContextThread", dict(ThreadHandle=THREAD)), RESUME),
+]
+ORDINARY["use process replacement"] = [
+    # What CreateProcess is made of
+    calls(SUSPENDED, ("NtReadVirtualMemory", dict(ProcessHandle=CHILD, BaseAddress=0x10000)), WRITE_CHILD,
+          ("NtUnmapViewOfSection", dict(ProcessHandle=SELF, BaseAddress=0x7FFFE5F10000)), RESUME),
+    # .NET stops its own threads to collect garbage
+    calls(("SuspendThread", dict(hThread=THREAD)), ("GetThreadContext", dict(hThread=THREAD)), ("SetThreadContext", dict(hThread=THREAD)),
+          ("ResumeThread", dict(hThread=THREAD))),
+]
+
 
 # --- the two tables --------------------------------------------------------------------------------------------------------
 

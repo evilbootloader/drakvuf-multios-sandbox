@@ -1,0 +1,37 @@
+# Instead of capa-rules' own, sha256 3f13fc26be1a48fb817dd64802c450099d130e7ebfe917b062bd021c001adce6.
+# Which compares the protection whole: with a modifier it is the same memory.
+# The sums are asked of the calls for private memory only. NtMapViewOfSection
+# has a handle for its first argument, and 0x140, 0x240 and 0x440 are handles
+# that ordinary programs map a section with.
+rule:
+  meta:
+    name: allocate or change RWX memory
+    namespace: host-interaction/process/inject
+    authors:
+      - "@mr-tz"
+      - mehunhoff@google.com
+    scopes:
+      static: unsupported
+      dynamic: call
+    mbc:
+      - Memory::Allocate Memory [C0007]
+  features:
+    - and:
+      - or:
+        - match: allocate memory
+        - match: change memory protection
+      - or:
+        - number: 0x40 = PAGE_EXECUTE_READWRITE
+        - and:
+          - not:
+            - or:
+              - api: ntdll.NtMapViewOfSection
+              - api: ntdll.ZwMapViewOfSection
+          - or:
+            - number: 0x140 = PAGE_EXECUTE_READWRITE | PAGE_GUARD
+            - number: 0x240 = PAGE_EXECUTE_READWRITE | PAGE_NOCACHE
+            - number: 0x440 = PAGE_EXECUTE_READWRITE | PAGE_WRITECOMBINE
+            - number: 0x40000040 = PAGE_EXECUTE_READWRITE | PAGE_TARGETS_INVALID
+            - number: 0x40000140 = PAGE_EXECUTE_READWRITE | PAGE_TARGETS_INVALID | PAGE_GUARD
+            - number: 0x40000240 = PAGE_EXECUTE_READWRITE | PAGE_TARGETS_INVALID | PAGE_NOCACHE
+            - number: 0x40000440 = PAGE_EXECUTE_READWRITE | PAGE_TARGETS_INVALID | PAGE_WRITECOMBINE
