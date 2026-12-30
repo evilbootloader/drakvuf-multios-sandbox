@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxd.tests.test_sig_commands_deleted import PROGRAM, WORD, api, creates, report
+from sandboxd.tests.test_sig_commands_deleted import api, creates, disposed, renamed, report
 from sandboxd.tests.windows_records import fresh_loader, matched  # noqa: F401 - a fixture
-from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, TEMP, Trace
+from sandboxd.tests.windows_trace import DESKTOP, SAMPLE, TEMP, Trace, device
 
 pytestmark = pytest.mark.usefixtures("fresh_loader")
 
@@ -77,3 +77,62 @@ def test_backups_deleted_by_a_process_that_only_the_kernel_saw(tmp_path, line, f
 
 def test_backups_deleted_through_the_api_mark_the_call(tmp_path):
     assert BACKUPS <= commands(tmp_path, "vssadmin delete shadows /all", "wbadmin delete systemstatebackup", api_too=True)
+
+
+# --- files that were there -------------------------------------------------------------------------------------------------
+
+def touched(trace, path, found=True, pid=SAMPLE):
+    """An open for writing: filetracer's record, with what the kernel says it did (FILE_OPENED or FILE_CREATED)."""
+    trace.add("filetracer", pid, "NtCreateFile", FileName="\\??\\" + path, FileHandle="0x2c0", ObjectAttributes="OBJ_CASE_INSENSITIVE",
+              IoStatusBlock=1 if found else 2, DesiredAccess="FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE", FileAttributes="FILE_ATTRIBUTE_NORMAL",
+              ShareAccess="FILE_SHARE_READ", CreateDisposition="FILE_OPEN_IF", CreateOptions="FILE_SYNCHRONOUS_IO_NONALERT", Status="0x0")
+    return trace
+
+
+def wrote(trace, path, text=None):
+    """A write: filetracer's record, and with `text` the API's of the same call. Not escaped again: `text` is as apimon prints it."""
+    where = path if path.startswith("\\") else device(path)
+    trace.add("filetracer", SAMPLE, "NtWriteFile", FileName=where, FileHandle="0x2c0")
+    if text is not None:
+        api(trace, SAMPLE, "NtWriteFile", "FileHandle=0x2c0", f"FileName={where}", "Event=0x0", "ApcRoutine=0x0", "ApcContext=0x0", "IoStatusBlock=0x5ffd20",
+            f'Buffer=0x1c0000:"{text}"', f"Length={len(text):#x}", "ByteOffset=0x0", "Key=0x0", ret="0x0")
+    return trace
+
+
+FILES = "ransomware_file_modifications"
+
+
+def tags(trace, tmp_path):
+    found = matched(report(trace, tmp_path)).get(FILES)
+    return found["description"].partition(": ")[2] if found else None
+
+
+@pytest.mark.parametrize("change, tag", [
+    ("in place", "overwrites_existing_files"), ("a new ending", "appends_new_extensions_to_files(.locked)"), ("an address", "appends_email_to_filenames"),
+    ("into a folder called temp", "appends_new_extensions_to_files(.locked)")])
+def test_what_is_done_to_files_that_were_there(tmp_path, change, tag):
+    trace = running(OWN)
+    for n in range(40):
+        path = f"{DOCUMENTS}\\{n}.docx"
+        touched(trace, path)
+        if change == "in place":
+            wrote(trace, path)
+        else:
+            folder = DOCUMENTS + "\\temp" if "temp" in change else DOCUMENTS
+            renamed(trace, SAMPLE, path, f"{folder}\\{n}.docx" + (".[a@x.example].z" if "address" in change else ".locked"))
+    assert tag in tags(trace, tmp_path)
+
+
+def test_control_programs_that_write_hundreds_of_files(tmp_path):
+    """An archiver, a synchronisation that gives a finished download its name and clears the rest away, an updater, and a browser's own files."""
+    trace = running(OWN)
+    for n in range(120):
+        wrote(touched(trace, f"{DOCUMENTS}\\site\\@app\\{n}.js", found=False), f"{DOCUMENTS}\\site\\@app\\{n}.js")
+        part = f"{DOCUMENTS}\\{n}.docx.part"
+        wrote(touched(trace, part, found=False), part)
+        renamed(trace, SAMPLE, part, f"{DOCUMENTS}\\{n}.docx")
+        wrote(trace, f"{DOCUMENTS}\\{n}.docx")
+        disposed(touched(trace, f"{DOCUMENTS}\\.sync\\{n}", found=False), SAMPLE, f"{DOCUMENTS}\\.sync\\{n}")
+        wrote(touched(trace, f"C:\\Program Files\\App\\{n}.dll"), f"C:\\Program Files\\App\\{n}.dll")
+        wrote(touched(trace, f"C:\\Users\\user\\AppData\\Local\\App\\{n}.db"), f"C:\\Users\\user\\AppData\\Local\\App\\{n}.db")
+    assert tags(trace, tmp_path) is None
