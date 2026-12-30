@@ -558,8 +558,9 @@ gives a held connection 120 seconds. The half hour is because tor gives up its
 circuits after an hour without traffic, and a clone then waited two minutes
 (TROUBLESHOOTING, "A `tor` clone's first connections hang").
 
-**Its ports are closed to the LAN before they open** (2026-12-30, CANDIDATE on
-Dom0). Each tor listens on 0.0.0.0, and `network-setup.sh`, which drops what
+**Its ports are closed to the LAN before they open** (on Dom0 since 2026-12-30:
+from another machine of the LAN they gave no answer, and a Windows clone's
+traffic went through its tor as before). Each tor listens on 0.0.0.0, and `network-setup.sh`, which drops what
 comes to those ports from anywhere but a clone, is run by `sandboxd` only: a tor
 that `make sandboxd` or an operator started first was an open proxy until then.
 The unit now runs `automation/tor-ports.sh` before each start. It keeps the same

@@ -14,20 +14,20 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 - `docs/CURRENT-STATE.md:39` — [1. Capabilities](CURRENT-STATE.md#1-capabilities)
   - `docs/CURRENT-STATE.md:41` — [1.1 The host — bare metal since 2026-08-28](CURRENT-STATE.md#11-the-host--bare-metal-since-2026-08-28)
   - `docs/CURRENT-STATE.md:77` — [1.2 Dom0 — the Xen host](CURRENT-STATE.md#12-dom0--the-xen-host)
-    - `docs/CURRENT-STATE.md:139` — [How `sandboxd` is started](CURRENT-STATE.md#how-sandboxd-is-started)
-    - `docs/CURRENT-STATE.md:167` — [Capacity — what actually binds](CURRENT-STATE.md#capacity--what-actually-binds)
-  - `docs/CURRENT-STATE.md:215` — [1.3 The `platform` DomU](CURRENT-STATE.md#13-the-platform-domu)
-  - `docs/CURRENT-STATE.md:255` — [1.4 Per-OS names](CURRENT-STATE.md#14-per-os-names)
-  - `docs/CURRENT-STATE.md:287` — [1.5 What is evidenced, and what is not](CURRENT-STATE.md#15-what-is-evidenced-and-what-is-not)
-    - `docs/CURRENT-STATE.md:313` — [On bare metal, since 2026-08-28](CURRENT-STATE.md#on-bare-metal-since-2026-08-28)
-- `docs/CURRENT-STATE.md:351` — [2. Superseded facts — do not cite these](CURRENT-STATE.md#2-superseded-facts--do-not-cite-these)
-  - `docs/CURRENT-STATE.md:357` — [2a. Superseded by the bare-metal migration, 2026-08-28](CURRENT-STATE.md#2a-superseded-by-the-bare-metal-migration-2026-08-28)
-  - `docs/CURRENT-STATE.md:378` — [2b. Superseded for other reasons](CURRENT-STATE.md#2b-superseded-for-other-reasons)
-- `docs/CURRENT-STATE.md:422` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
-    - `docs/CURRENT-STATE.md:428` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
-    - `docs/CURRENT-STATE.md:456` — [How components are started](CURRENT-STATE.md#how-components-are-started)
-    - `docs/CURRENT-STATE.md:462` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
-    - `docs/CURRENT-STATE.md:466` — [Repository size](CURRENT-STATE.md#repository-size)
+    - `docs/CURRENT-STATE.md:140` — [How `sandboxd` is started](CURRENT-STATE.md#how-sandboxd-is-started)
+    - `docs/CURRENT-STATE.md:168` — [Capacity — what actually binds](CURRENT-STATE.md#capacity--what-actually-binds)
+  - `docs/CURRENT-STATE.md:216` — [1.3 The `platform` DomU](CURRENT-STATE.md#13-the-platform-domu)
+  - `docs/CURRENT-STATE.md:256` — [1.4 Per-OS names](CURRENT-STATE.md#14-per-os-names)
+  - `docs/CURRENT-STATE.md:288` — [1.5 What is evidenced, and what is not](CURRENT-STATE.md#15-what-is-evidenced-and-what-is-not)
+    - `docs/CURRENT-STATE.md:314` — [On bare metal, since 2026-08-28](CURRENT-STATE.md#on-bare-metal-since-2026-08-28)
+- `docs/CURRENT-STATE.md:352` — [2. Superseded facts — do not cite these](CURRENT-STATE.md#2-superseded-facts--do-not-cite-these)
+  - `docs/CURRENT-STATE.md:358` — [2a. Superseded by the bare-metal migration, 2026-08-28](CURRENT-STATE.md#2a-superseded-by-the-bare-metal-migration-2026-08-28)
+  - `docs/CURRENT-STATE.md:379` — [2b. Superseded for other reasons](CURRENT-STATE.md#2b-superseded-for-other-reasons)
+- `docs/CURRENT-STATE.md:423` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
+    - `docs/CURRENT-STATE.md:429` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
+    - `docs/CURRENT-STATE.md:458` — [How components are started](CURRENT-STATE.md#how-components-are-started)
+    - `docs/CURRENT-STATE.md:464` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
+    - `docs/CURRENT-STATE.md:468` — [Repository size](CURRENT-STATE.md#repository-size)
 
 ## `docs/DEVELOPING.md`
 
@@ -508,7 +508,7 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/networking.md:378` — [The answer: it probes, it is refused, and it does not care](architecture/networking.md#the-answer-it-probes-it-is-refused-and-it-does-not-care)
   - `docs/architecture/networking.md:419` — [Proposed containment design (not yet implemented)](architecture/networking.md#proposed-containment-design-not-yet-implemented)
     - `docs/architecture/networking.md:429` — [Partly built, 2026-08-31 — DRAFT-057 Phase 1](architecture/networking.md#partly-built-2026-08-31--draft-057-phase-1)
-  - `docs/architecture/networking.md:740` — [TLS visibility — confirmed gap, not solved](architecture/networking.md#tls-visibility--confirmed-gap-not-solved)
+  - `docs/architecture/networking.md:741` — [TLS visibility — confirmed gap, not solved](architecture/networking.md#tls-visibility--confirmed-gap-not-solved)
 
 ## `docs/architecture/platform.md`
 
@@ -1699,6 +1699,16 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/runbooks/21-verify-injection-following.md:764` — [After the third review: no clone](runbooks/21-verify-injection-following.md#after-the-third-review-no-clone)
   - `docs/runbooks/21-verify-injection-following.md:808` — [11. Deploying it — Candidate](runbooks/21-verify-injection-following.md#11-deploying-it--candidate)
 
+## `docs/runbooks/22-deploy-fixes-20261230.md`
+
+- `docs/runbooks/22-deploy-fixes-20261230.md:1` — [22. Deploy the fixes of the audit of 2026-12-29 and 30](runbooks/22-deploy-fixes-20261230.md#22-deploy-the-fixes-of-the-audit-of-2026-12-29-and-30)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:30` — [1. Push, innermost first](runbooks/22-deploy-fixes-20261230.md#1-push-innermost-first)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:60` — [2. Before anything is changed](runbooks/22-deploy-fixes-20261230.md#2-before-anything-is-changed)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:121` — [3. The platform](runbooks/22-deploy-fixes-20261230.md#3-the-platform)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:290` — [4. Dom0](runbooks/22-deploy-fixes-20261230.md#4-dom0)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:442` — [5. Verify](runbooks/22-deploy-fixes-20261230.md#5-verify)
+  - `docs/runbooks/22-deploy-fixes-20261230.md:478` — [6. Back](runbooks/22-deploy-fixes-20261230.md#6-back)
+
 ## `docs/workflow-ci.md`
 
 - `docs/workflow-ci.md:1` — [CI / self-hosted runner design](workflow-ci.md#ci--self-hosted-runner-design)
@@ -1731,4 +1741,4 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 
 ---
 
-*1568 headings across 51 documents.*
+*1575 headings across 52 documents.*
