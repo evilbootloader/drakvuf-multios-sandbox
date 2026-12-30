@@ -210,3 +210,16 @@ def test_files_kept_in_memory_are_files(tmp_path, fresh_loader, path, drops, del
     trace.syscall("unlink", pathname=path, filetracer={"FileName": path})
     found = matched(trace.run(tmp_path))
     assert [name in found for name in ("drops_files", "writes_files", "deletes_files")] == [drops, drops, deletes]
+
+
+# --- one file by another name (linux_paths looks names up since 2026-12-29) ---------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["/proc/self/root{}", "/tmp/e{}"], ids=["proc", "link"])
+def test_a_signature_of_paths_knows_a_file_by_another_name(tmp_path, fresh_loader, name):
+    trace = Trace()
+    trace.syscall("symlink", target="/", linkpath="/tmp/e")
+    writes(trace, name.format("/etc/cron.d/x"))
+    trace.open(name.format("/proc/60/mem"))
+    found = run(trace, tmp_path)
+    assert found["linux_persistence_cron"]["data"][0]["file"] == "/etc/cron.d/x"
+    assert "linux_process_memory_read" in found

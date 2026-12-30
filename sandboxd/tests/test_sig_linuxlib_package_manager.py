@@ -97,11 +97,12 @@ LIBS = "/usr/lib/x86_64-linux-gnu"
 UPGRADE, PYTHON = "/usr/bin/unattended-upgrade", "/usr/bin/python3.12"
 
 
-def maps(trace, on, path):
-    """ld.so and Python over a library: filetracer has the kernel's path of the file that is mapped to run (l-probe3)."""
-    trace.syscall("mmap", on=on, ret="0x7f0000000000", addr="0x7f0000000000", length="0x1000", prot="PROT_READ | PROT_EXEC",
-                  flags="0x812", fd="0x3", offset="0x0",
-                  filetracer={"FileName": path, "FileHandle": 3, "flags": "2066", "prot": "5"})
+def maps(trace, on, path, code=True):
+    """ld.so and Python over a library: filetracer has the kernel's path of the file that is mapped to run (l-probe3). `code`
+    False: its first mapping alone, of a library whose code its relocations write."""
+    trace.syscall("mmap", on=on, ret="0x7f0000000000", addr="0x7f0000000000", length="0x1000",
+                  prot="PROT_READ | PROT_EXEC" if code else "PROT_READ", flags="0x812" if code else "0x802", fd="0x3", offset="0x0",
+                  filetracer={"FileName": path, "FileHandle": 3, "flags": "2066" if code else "2050", "prot": "5" if code else "1"})
 
 
 def upgrades(trace, pid, env="PWD=/", cwd="/"):
@@ -126,6 +127,14 @@ def test_a_library_is_the_samples_by_the_file_and_not_by_the_variable(tmp_path, 
     maps(trace, dpkg, library)
     persists(trace, on=dpkg)
     assert set(run(trace, tmp_path)) & BOTH == whose
+
+
+def test_a_library_with_no_code_in_its_file(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    dpkg = runs(trace, 101, DPKG, "dpkg --configure -a", env="LD_LIBRARY_PATH=:,PWD=/", cwd="/tmp/x")
+    maps(trace, dpkg, "/tmp/x/libselinux.so.1", code=False)
+    persists(trace, on=dpkg)
+    assert BOTH <= set(run(trace, tmp_path))
 
 
 def test_a_preloaded_library_that_the_sample_put_among_the_systems(tmp_path, fresh_loader):
@@ -206,7 +215,8 @@ def move_mounts(trace, target, to=-100):
     ("/bin/dpkg", None, DPKG, DPKG),            # /bin links to usr/bin, and did before the trace
     (DPKG, None, DPKG, "/bin/dpkg"),
     ("/proc/self/root/usr/bin/dpkg", None, DPKG, DPKG),
-], ids=["directory", "all-of-usr-bin", "bin", "asked-as-bin", "proc-root"])
+    ("/proc/1/root/usr/bin/dpkg", None, DPKG, DPKG),
+], ids=["directory", "all-of-usr-bin", "bin", "asked-as-bin", "proc-root", "init-root"])
 def test_a_program_the_sample_put_there(tmp_path, fresh_loader, wrote, moved, image, asked):
     trace = Trace(image=SAMPLE)
     writes(trace, wrote)
