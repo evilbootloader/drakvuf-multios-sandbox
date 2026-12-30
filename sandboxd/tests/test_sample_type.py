@@ -119,3 +119,31 @@ def test_the_signature_of_a_document_that_starts_a_program_is_asked(tmp_path, na
         {"pid": 2, "module_path": "C:\\Windows\\System32\\cmd.exe", "children": []}]}
     assert bool(found[0]({"info": {"package": package_of(tmp_path / name, ZIP)}, "target": {"category": "file"},
                           "behavior": {"processtree": [word]}}).run()) is matches
+
+
+@pytest.mark.parametrize("at", (0x40, 0xFF80, 0x10000, 0x500000))
+@pytest.mark.parametrize("dll, dotnet, words", (
+    (False, False, "PE32+ executable (console) x86-64, for MS Windows"), (True, False, "PE32+ executable (DLL) x86-64, for MS Windows"),
+    (False, True, "PE32+ executable (console) x86-64 Mono/.Net assembly, for MS Windows")))
+def test_a_programs_header_is_read_wherever_it_is(tmp_path, at, dll, dotnet, words):
+    """Past the first 64 KiB it was no header, and the program one for DOS."""
+    optional = bytearray(240)
+    struct.pack_into("<H", optional, 0, 0x20B)
+    struct.pack_into("<H", optional, 68, 3)
+    struct.pack_into("<I", optional, 108, 16)
+    struct.pack_into("<II", optional, 112 + 14 * 8, 0x2008 if dotnet else 0, 72)
+    head = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, len(optional), 0x2022 if dll else 0x22) + optional
+    path = tmp_path / "sample.bin"
+    with path.open("wb") as f:
+        f.write(b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", at))
+        f.seek(at)
+        f.write(head)
+    assert sniff(path) == words
+    assert package(words, path.name) == ("dll" if dll else "exe")
+
+
+@pytest.mark.parametrize("at", (0, 0x3C, 0x1000, 0xFFFFFFFF))
+def test_a_program_for_dos_is_one(tmp_path, at):
+    path = tmp_path / "old.exe"
+    path.write_bytes(b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", at) + bytes(0x1000) + b"PE\0\0")
+    assert sniff(path) == "MS-DOS executable"

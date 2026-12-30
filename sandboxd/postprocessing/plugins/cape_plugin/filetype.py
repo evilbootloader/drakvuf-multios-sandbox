@@ -80,14 +80,25 @@ def _text_kind(head: bytes) -> str:
         return ""
 
 
-def _pe(head: bytes) -> str:
+def _at(f: BinaryIO, offset: int, size: int) -> bytes:
+    """Up to `size` bytes from `offset`, which the file says and so can be anywhere."""
+    try:
+        f.seek(offset)
+        return f.read(size)
+    except (OSError, ValueError, OverflowError):
+        return b""
+
+
+def _pe(f: BinaryIO, head: bytes) -> str:
     if len(head) < 0x40 or head[:2] != b"MZ":
         return ""
-    offset = struct.unpack_from("<I", head, 0x3C)[0]
-    if offset + 24 + 96 > len(head) or head[offset:offset + 4] != b"PE\0\0":
+    # Anywhere in the file, which Windows takes too: its headers up to the
+    # 15th data directory
+    optional = 24
+    head = _at(f, struct.unpack_from("<I", head, 0x3C)[0], optional + 112 + 15 * 8)
+    if len(head) < optional + 96 or head[:4] != b"PE\0\0":
         return "MS-DOS executable"
-    machine, _, _, _, _, optional_size, characteristics = struct.unpack_from("<HHIIIHH", head, offset + 4)
-    optional = offset + 24
+    machine, _, _, _, _, optional_size, characteristics = struct.unpack_from("<HHIIIHH", head, 4)
     magic = struct.unpack_from("<H", head, optional)[0]
     plus = magic == 0x20B
     subsystem = struct.unpack_from("<H", head, optional + 68)[0]
@@ -101,15 +112,6 @@ def _pe(head: bytes) -> str:
     return (f"{'PE32+' if plus else 'PE32'} executable ({kind}) "
             f"{_PE_MACHINES.get(machine, f'unknown machine 0x{machine:x}')}"
             f"{' Mono/.Net assembly' if dotnet else ''}, for MS Windows")
-
-
-def _at(f: BinaryIO, offset: int, size: int) -> bytes:
-    """Up to `size` bytes from `offset`, which the file says and so can be anywhere."""
-    try:
-        f.seek(offset)
-        return f.read(size)
-    except (OSError, ValueError, OverflowError):
-        return b""
 
 
 def _elf_header(head: bytes) -> tuple:
@@ -162,7 +164,7 @@ def sniff(path: Path) -> str:
     try:
         with path.open("rb") as f:
             head = f.read(1 << 16)
-            found = _pe(head) or _elf(f, head)
+            found = _pe(f, head) or _elf(f, head)
     except OSError:
         return ""
     suffix = path.suffix.lower()
