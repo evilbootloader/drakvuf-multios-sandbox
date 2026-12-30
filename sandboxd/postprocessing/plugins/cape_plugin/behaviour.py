@@ -383,6 +383,7 @@ def _syscall_ok(ret, linux):
 # the trace does not have the error that tells the two apart.
 _ZERO_IS_FAILURE = frozenset((
     "OpenSCManager", "OpenService", "CreateService", "StartService", "ControlService", "ControlServiceEx", "DeleteService",
+    "ChangeServiceConfig", "ChangeServiceConfig2",
     "OpenProcess", "OpenThread", "CreateProcess", "CreateProcessAsUser", "CreateProcessInternal", "CreateProcessWithLogon",
     "CreateProcessWithToken", "Process32First", "Process32Next",
     "MoveFile", "MoveFileEx", "MoveFileTransacted", "MoveFileWithProgress", "MoveFileWithProgressTransacted",
