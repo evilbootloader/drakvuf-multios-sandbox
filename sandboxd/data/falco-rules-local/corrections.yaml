@@ -255,3 +255,33 @@
     and not allowed_clear_log_files
   override:
     condition: replace
+
+# --- UDP --------------------------------------------------------------------
+
+# A socket need not be connected to send: the second line is the one `outbound`
+# has for that.
+# Instead of falcosecurity's, sha256
+# d94a50768956676152b29a873914af427482d3faa15ceadd2b8ebe63658ac5b2.
+- macro: inbound_outbound
+  condition: >
+    ((evt.type in (accept,accept4,listen,connect) or
+      (evt.type in (sendto,sendmsg) and
+       fd.l4proto != tcp and fd.connected=false and fd.name_changed=true)) and
+     (fd.typechar = 4 or fd.typechar = 6) and
+     (fd.ip != "0.0.0.0" and fd.net != "127.0.0.0/8") and
+     (evt.rawres >= 0 or evt.res = EINPROGRESS))
+
+# Falco asks `fd.port`, which is either end's: a sample that binds port 53 is
+# excepted whatever it sends to, and a socket that is not bound has port 0,
+# which is on the list.
+# A connect to 443 is how glibc's getaddrinfo asks for the address it would
+# send from, when a name has several: every HTTPS client makes one, and sends
+# nothing. What a connected socket then sends is not seen here. Loopback and
+# multicast do not leave the guest's network.
+# Instead of falcosecurity's, sha256
+# fbc90754c61c84496b51072615395e6911a0fe87ff8851a388ebd9bdc2ac8246.
+- macro: expected_udp_traffic
+  condition: >
+    (fd.rport in (expected_udp_ports) or
+     (evt.type = connect and fd.rport = 443) or
+     fd.rnet in ("127.0.0.0/8", "224.0.0.0/4", "::1/128", "ff00::/8"))

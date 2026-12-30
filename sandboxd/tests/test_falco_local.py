@@ -16,7 +16,7 @@ from sandboxd.postprocessing.falco import events as E
 from sandboxd.postprocessing.falco.engine import Engine
 from sandboxd.postprocessing.falco.fields import FieldTable
 from sandboxd.postprocessing.falco.rules import RuleSet
-from sandboxd.tests.test_falco import LOCAL, USERS, VENDORED, clone, execve, job, syscall, sysret
+from sandboxd.tests.test_falco import LOCAL, USERS, VENDORED, clone, execve, job, syscall, sysret, usm
 
 PINNED = [VENDORED / "falco_rules.yaml", VENDORED / "falco-incubating_rules.yaml"]
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in PINNED), reason="sandboxd/data/falco-rules is not checked out")
@@ -217,3 +217,42 @@ def test_a_file_that_creat_opens_is_written(tmp_path, rule, path):
 def test_a_creat_that_fails_or_of_another_file_is_no_alert(tmp_path):
     assert not alerts(tmp_path, *program("/tmp/x"), *call("creat", 85, -13, "x", pathname=KEYS, mode="0x1a4"),
                       *call("creat", 85, 3, "x", 0x30, pathname="/var/lib/app/data", mode="0x1a4"))
+
+
+# --- UDP -------------------------------------------------------------------------------------------------------------------
+
+UDP = "Unexpected UDP Traffic"
+
+
+def datagram(remote, port, local=0, method="sendto", nr=44, ret=16) -> list:
+    """A send from a socket that is not connected, as unixsocketmon prints it."""
+    send = call(method, nr, ret, "x", 0x30, sockfd="0x3", len="0x10")
+    return call("socket", 41, 3, "x", domain="0x2", type="0x2", protocol="0x0") + send[:1] + [
+        ("unixsocketmon", usm(0x31, 100, 50, "sock_sendmsg", Type="AF_INET", Protocol="UDP", LocalIp="0.0.0.0", LocalPort=local,
+                              RemoteIp=remote, RemotePort=port, Connected=0, Size=16))] + [("sysret", {**send[1][1], "EventUID": "0x32"})]
+
+
+def connected(remote, port, **local) -> list:
+    connect = call("connect", 42, 0, "x", 0x30, sockfd="0x3", addrlen="0x10")
+    return call("socket", 41, 3, "x", domain="0x2", type="0x2", protocol="0x0") + connect[:1] + [
+        ("unixsocketmon", usm(0x31, 100, 50, "connect", Type="AF_INET", Protocol="UDP", RemoteIp=remote, RemotePort=port, **local))
+    ] + [("sysret", {**connect[1][1], "EventUID": "0x32"})]
+
+
+@pytest.mark.parametrize("records", [
+    datagram("203.0.113.9", 4444), datagram("203.0.113.9", 4444, method="sendmsg", nr=46), datagram("203.0.113.9", 443),
+    datagram("203.0.113.9", 4444, local=53), connected("203.0.113.9", 4444),
+    connected("203.0.113.9", 4444, LocalIp="172.16.5.2", LocalPort=53), connected("203.0.113.9", 4444, LocalIp="0.0.0.0", LocalPort=0),
+], ids=["sendto", "sendmsg", "to 443", "from 53", "connect", "connect from 53", "connect, not bound"])
+def test_udp_to_a_port_of_no_known_service_is_an_alert(tmp_path, records):
+    assert UDP in alerts(tmp_path, *program("/tmp/x"), *records)
+
+
+@pytest.mark.parametrize("records", [
+    datagram("1.1.1.1", 53), datagram("203.0.113.9", 123), datagram("127.0.0.1", 8126), datagram("224.0.0.251", 5353),
+    datagram("239.255.255.250", 1900), connected("1.1.1.1", 53), connected("127.0.0.1", 4444),
+    # getaddrinfo, of a name with several addresses, before the TCP connection
+    connected("203.0.113.9", 443), connected("203.0.113.9", 80, LocalIp="0.0.0.0", LocalPort=0), datagram("203.0.113.9", 4444, ret=-101),
+], ids=["dns", "ntp", "loopback", "mdns", "ssdp", "dns, connected", "loopback, connected", "https", "http", "failed"])
+def test_what_an_ordinary_program_sends_by_udp_is_none(tmp_path, records):
+    assert UDP not in alerts(tmp_path, *program("/usr/bin/curl", "https://example.com"), *records)
