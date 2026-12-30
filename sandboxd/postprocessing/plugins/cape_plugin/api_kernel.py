@@ -119,6 +119,9 @@ LIBC_SERVICES = {
 OBJECT_NAME_KEYS = ("FileName", "Key", "MutexName", "EventName", "PipeName", "MailslotName",
                     "ObjectName", "TargetKeyName", "SourceFileName", "NewFileName",
                     "OldFileName")
+# Whose the process or thread handle of a call is, as the engine read it in the
+# handle table: also of one that was inherited or duplicated
+HANDLE_OWNER_KEYS = ("TargetPID", "TargetTID")
 
 # The key services whose ObjectAttributes name the key they create or open,
 # which capemon logs in place of the argument.

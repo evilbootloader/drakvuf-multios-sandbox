@@ -5,7 +5,7 @@ import pytest
 
 from sandboxd.tests.windows_records import NR, Trace, argument, fresh_loader, matched  # noqa: F401 - a fixture
 
-NR.update({"NtClose": 15, "NtDuplicateObject": 60})
+NR.update({"NtClose": 15, "NtDuplicateObject": 60, "NtReadVirtualMemory": 63, "NtOpenProcess": 38})
 OWN = "0xffffffffffffffff"
 
 
@@ -52,3 +52,33 @@ def test_a_read_of_another_process_through_the_number_of_a_handle_to_itself(tmp_
 
 def test_control_a_read_of_itself_is_not_one_of_another(tmp_path, fresh_loader):  # noqa: F811
     assert "reads_memory_remote_process" not in matched(reads(opens(Trace(direct=True), 100)).run(tmp_path))
+
+
+def reads_natively(trace, handle, **whose):
+    """The kernel's side has the owner of the handle, apimon's has the handle alone."""
+    trace.service("NtReadVirtualMemory", {"ProcessHandle": handle, "BaseAddress": "0x1000", "Buffer": "0x5ffd20", "BufferSize": "0x2",
+                                          "NumberOfBytesRead": "0x0", **whose})
+    return trace.api("NtReadVirtualMemory", [f"ProcessHandle={handle}", "BaseAddress=0x1000", "Buffer=0x5ffd20", "NumberOfBytesToRead=0x2",
+                                             "NumberOfBytesRead=0x0"])
+
+
+@pytest.mark.parametrize("handle, whose, said", [
+    ("0x2f0", {"TargetPID": 50}, ["50"]),               # inherited or duplicated: no call gave it to this process
+    ("0x2f0", {"TargetPID": None}, []), ("0x2f0", {}, []),      # nothing there; an engine that does not say
+    (OWN, {"TargetPID": 100}, ["100"])])
+def test_a_handle_that_no_call_gave_is_the_one_the_engine_read(tmp_path, handle, whose, said):
+    trace = reads_natively(Trace(direct=True), handle, **whose)
+    trace.run(tmp_path, signatures=False)
+    assert argument(trace, "NtReadVirtualMemory", "ProcessId") == said
+
+
+def test_a_read_through_an_inherited_handle_names_its_victim(tmp_path, fresh_loader):  # noqa: F811
+    trace = reads_natively(Trace(direct=True), "0x2f0", TargetPID=50)
+    found = matched(trace.run(tmp_path))["reads_memory_remote_process"]
+    assert "50" in str(found["data"]) and "0x2f0" not in str(found["data"])
+
+
+def test_a_process_opened_by_ntdlls_own_function_is_known_by_its_handle(tmp_path):
+    """Where the trace has no record of procmon's for the call."""
+    trace = Trace(direct=True).api("NtOpenProcess", ["ProcessHandle=0x18c", "DesiredAccess=0x10", "ObjectAttributes=0x5ffd40", "ProcessId=50"])
+    assert of(reads(trace), tmp_path) == ["50"]

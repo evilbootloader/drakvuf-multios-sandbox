@@ -46,7 +46,7 @@ from ...process_tree import (
     Process, ProcessTree, confirmed, on_disk, split_commandline, split_linux_commandline, tree_from_log,
 )
 from . import bits_jobs
-from .api_kernel import OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
+from .api_kernel import HANDLE_OWNER_KEYS, OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
 from .launch import SHELL_SCRIPTS, is_handoff, launch_seqids
@@ -2738,8 +2738,9 @@ def _kernel_view(rec: dict) -> List[dict]:
     """What an API record keeps of a kernel-side record of the same call:
     the plugin records that resolved something (regmon's key and data,
     filetracer's path, procmon's process), and of the syscall itself only a
-    name it resolved or an output it returned. The syscall's arguments are
-    the API's own, or a native layer's the API never named."""
+    name it resolved, an output it returned, or whose the handle is that it
+    was given. The syscall's arguments are the API's own, or a native layer's
+    the API never named."""
     if rec.get("Plugin") != "syscall":
         return [_trimmed(rec)]
     out = [_trimmed(child) for child in rec.get("Resolved") or ()]
@@ -2747,6 +2748,7 @@ def _kernel_view(rec: dict) -> List[dict]:
     for name in OBJECT_NAME_KEYS:
         if isinstance(rec.get(name), str):
             own[name] = rec[name]
+    own.update((name, rec[name]) for name in HANDLE_OWNER_KEYS if type(rec.get(name)) is int)
     outputs = rec.get("Outputs")
     if outputs:
         own["Outputs"] = outputs

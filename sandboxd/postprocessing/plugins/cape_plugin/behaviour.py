@@ -18,7 +18,8 @@ from ...drakvuf_records import (
 from .abstracts import Processing
 from .capa_integration import flare_capa_details, gaps as capa_gaps
 from .api_kernel import (
-    KEY_FILLERS, KEY_MOVES, KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data, registry_full_name,
+    HANDLE_OWNER_KEYS, KEY_FILLERS, KEY_MOVES, KEY_OPEN_SERVICES, OBJECT_NAME_KEYS, registry_data,
+    registry_full_name,
 )
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
@@ -1469,8 +1470,9 @@ class ParseProcessLog(list):
         handle, and a handle this process was seen to be given, by
         NtOpenProcess / OpenProcess or by creating the process, until it
         closes it or has it closed by NtDuplicateObject: the number is given
-        out again. A handle that was duplicated or inherited is not, for its
-        number is seldom in the trace, and the call then gets no ProcessId."""
+        out again. Of any other, one that was duplicated or inherited, the
+        engine's own reading of the handle table (`TargetPID`) says it; a call
+        without that gets no ProcessId."""
         def number(*names):
             for n in names:
                 value = _parse_int(by_name[n]["value"]) if n in by_name else None
@@ -1504,7 +1506,8 @@ class ParseProcessLog(list):
             # ProcessId is the ClientId's, in decimal; ClientID procmon's, in hex
             pid = by_name.get("ProcessId")
             pid = int(pid["value"]) if pid is not None and str(pid["value"]).isdigit() else number("ClientID")
-            handle = _parse_int(call.get("opened_handle"))
+            # procmon's, or what apimon read there when the call returned
+            handle = _parse_int(call.get("opened_handle")) or (number("ProcessHandle") if call["plugin"] == "apimon" else None)
             if handle and call.get("status") is not False:
                 if pid is not None:
                     self._process_handles[handle] = pid
@@ -1526,6 +1529,7 @@ class ParseProcessLog(list):
                 return
             # NtTerminateProcess(NULL) is the caller too
             pid = own if handle == 0 and name == "NtTerminateProcess" else owner(handle)
+            pid = number("TargetPID") if pid is None else pid
             if pid is not None:
                 put("ProcessId", str(pid))
 
@@ -1686,7 +1690,7 @@ class ParseProcessLog(list):
             # the sysret. An output is the value after the call, so it
             # replaces what the API printed for that argument at entry --
             # the address of the caller's variable.
-            for name in OBJECT_NAME_KEYS:
+            for name in (*OBJECT_NAME_KEYS, *HANDLE_OWNER_KEYS):
                 add(name, rec.get(name))
             # A key service's `Key` is the key it opened, sub-key included,
             # as regmon's: _cape_names must not append the API's sub-key to
