@@ -11,14 +11,24 @@
 # Loaded after the vendored falcosecurity/rules files, in name order, with
 # every file in this directory (sandboxd/postprocessing/falco/rules.py).
 
+# `api.arg[Path]` is the text the program passed: `//tmp/x`, `/usr/../tmp/x`, or
+# `./x` from a working directory in /tmp are files there too. A name without a
+# slash is looked for in the library directories. Not followed: a symbolic link,
+# and more than one `..` from a directory below the temporary one.
+- macro: sandbox_path_in_temporary_directory
+  condition: >
+    (api.arg[Path] regex "^/+([.]/+)*(tmp|var/+([.]/+)*tmp|dev/+([.]/+)*shm)/" or
+     api.arg[Path] regex "(^|/)[.][.]/+([.]/+)*(tmp|var/+([.]/+)*tmp|dev/+([.]/+)*shm)/" or
+     (proc.cwd = / and api.arg[Path] regex "^([.]/+)*(tmp|var/+([.]/+)*tmp|dev/+([.]/+)*shm)/") or
+     (api.arg[Path] contains / and not api.arg[Path] startswith / and
+      ((proc.cwd regex "^/(tmp|var/tmp|dev/shm)/" and not api.arg[Path] startswith ../) or
+       (proc.cwd regex "^/(tmp|var/tmp|dev/shm)/[^/]+/" and not api.arg[Path] startswith ../../))))
+
 - rule: Library loaded from a temporary directory
   desc: >
     dlopen of a shared object under a world-writable temporary directory,
     where a dropped payload usually lands before it is loaded.
-  condition: >
-    evt.type = dlopen and
-    (api.arg[Path] startswith /tmp/ or api.arg[Path] startswith /var/tmp/ or
-     api.arg[Path] startswith /dev/shm/)
+  condition: evt.type = dlopen and sandbox_path_in_temporary_directory
   output: >
     Shared object loaded from a temporary directory | path=%api.arg[Path]
     result=%api.ret process=%proc.name proc_exepath=%proc.exepath

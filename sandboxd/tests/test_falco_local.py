@@ -16,7 +16,7 @@ from sandboxd.postprocessing.falco import events as E
 from sandboxd.postprocessing.falco.engine import Engine
 from sandboxd.postprocessing.falco.fields import FieldTable
 from sandboxd.postprocessing.falco.rules import RuleSet
-from sandboxd.tests.test_falco import LOCAL, USERS, VENDORED, clone, execve, job, syscall, sysret, usm
+from sandboxd.tests.test_falco import LOCAL, USERS, VENDORED, clone, execve, job, libmon, syscall, sysret, usm
 
 PINNED = [VENDORED / "falco_rules.yaml", VENDORED / "falco-incubating_rules.yaml"]
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in PINNED), reason="sandboxd/data/falco-rules is not checked out")
@@ -256,3 +256,26 @@ def test_udp_to_a_port_of_no_known_service_is_an_alert(tmp_path, records):
 ], ids=["dns", "ntp", "loopback", "mdns", "ssdp", "dns, connected", "loopback, connected", "https", "http", "failed"])
 def test_what_an_ordinary_program_sends_by_udp_is_none(tmp_path, records):
     assert UDP not in alerts(tmp_path, *program("/usr/bin/curl", "https://example.com"), *records)
+
+
+# --- libmon.yaml -----------------------------------------------------------------------------------------------------------
+
+DLOPEN = "Library loaded from a temporary directory"
+
+
+def loads(path, cwd="/", image="/tmp/x") -> list:
+    return program(image, Cwd=cwd) + [("libmon", libmon(0x20, 100, 50, "dlopen", [f'Path=0x55aa00002000:"{path}"', "Flags=0x2"], 0x7F00))]
+
+
+@pytest.mark.parametrize("path,cwd", [
+    ("/tmp/x.so", "/"), ("//tmp/x.so", "/"), ("/./tmp//x.so", "/"), ("/usr/../tmp/x.so", "/"), ("/var//tmp/x.so", "/"), ("/dev/./shm/x.so", "/"),
+    ("./x.so", "/tmp"), ("lib/x.so", "/var/tmp/a"), ("../x.so", "/dev/shm/a"), ("../../tmp/x.so", "/home/u"), ("tmp/x.so", "/"), ("./var/tmp/x.so", "/")])
+def test_a_library_in_a_temporary_directory_is_one_however_its_path_is_written(tmp_path, path, cwd):
+    assert DLOPEN in alerts(tmp_path, *loads(path, cwd))
+
+
+@pytest.mark.parametrize("path,cwd", [
+    ("/usr/lib/x86_64-linux-gnu/libc.so.6", "/tmp"), ("libGL.so.1", "/tmp"), ("./x.so", "/opt/app"), ("/opt/tmp/x.so", "/"),
+    ("/usr/lib/../lib64/x.so", "/"), ("tmp/x.so", "/opt/app"), ("../lib/x.so", "/tmp"), ("/home/u/dev/shm/x.so", "/")])
+def test_a_library_elsewhere_is_none(tmp_path, path, cwd):
+    assert DLOPEN not in alerts(tmp_path, *loads(path, cwd))
