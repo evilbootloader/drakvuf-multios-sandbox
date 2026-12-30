@@ -57,6 +57,14 @@
 # --- process and library loading -------------------------------------------
 libc.so.6,execve,log,Path:lpcstr,argv:argv,envp:lpvoid
 libc.so.6,execvp,log,File:lpcstr,argv:argv
+libc.so.6,execv,log,Path:lpcstr,argv:argv
+libc.so.6,execvpe,log,File:lpcstr,argv:argv,envp:lpvoid
+# Their words are arguments of their own up to a null, which no type here
+# stops at: after the first, always there, a register holds a word or what is
+# left over. glibc makes a list of them for execve, whose record has them all
+libc.so.6,execl,log,Path:lpcstr,Arg0:lpcstr
+libc.so.6,execle,log,Path:lpcstr,Arg0:lpcstr
+libc.so.6,execlp,log,File:lpcstr,Arg0:lpcstr
 libc.so.6,fork,log
 libc.so.6,posix_spawn,log,Pid:lpvoid,Path:lpcstr,Actions:lpvoid,Attr:lpvoid,argv:argv,envp:lpvoid
 libc.so.6,system,log,Command:lpcstr
@@ -193,11 +201,6 @@ libc.so.6,chdir,log
 libc.so.6,cuserid,log
 libc.so.6,dlvsym,log,Handle:lpvoid,Symbol:lpcstr,Version:lpcstr
 libc.so.6,dup2,log
-libc.so.6,execl,log
-libc.so.6,execle,log
-libc.so.6,execlp,log
-libc.so.6,execv,log
-libc.so.6,execvpe,log
 libc.so.6,exit,log
 libc.so.6,faccessat,log
 libc.so.6,fchdir,log
