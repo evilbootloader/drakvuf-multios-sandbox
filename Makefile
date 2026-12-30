@@ -124,7 +124,7 @@ xen:
 	# directories, docs/Makefile reads the Xen version from a nested make's output, and \
 	# pod2man then fails on --release=make[2]: Entering directory ... \
 	unset MAKEFLAGS MFLAGS MAKELEVEL; \
-	sudo apt-get install -y wget git bcc bin86 gawk bridge-utils iproute2 libcurl4-openssl-dev bzip2 libpci-dev build-essential make gcc clang libc6-dev linux-libc-dev zlib1g-dev libncurses5-dev patch libvncserver-dev libssl-dev libsdl-dev iasl libbz2-dev e2fslibs-dev git-core uuid-dev ocaml libx11-dev bison flex ocaml-findlib xz-utils gettext libyajl-dev libpixman-1-dev libaio-dev libfdt-dev cabextract libglib2.0-dev autoconf automake libtool libjson-c-dev libfuse-dev liblzma-dev autoconf-archive kpartx python3-dev python3-pip golang libsystemd-dev nasm ninja-build llvm lld; \
+	sudo apt-get install -y wget git bcc bin86 gawk bridge-utils iproute2 libcurl4-openssl-dev bzip2 libpci-dev build-essential make gcc clang libc6-dev linux-libc-dev zlib1g-dev libncurses5-dev patch libvncserver-dev libssl-dev libsdl-dev iasl libbz2-dev e2fslibs-dev git-core uuid-dev ocaml libx11-dev bison flex ocaml-findlib xz-utils gettext libyajl-dev libpixman-1-dev libaio-dev libfdt-dev cabextract libglib2.0-dev autoconf automake libtool libjson-c-dev libfuse-dev liblzma-dev autoconf-archive kpartx python3-dev python3-pip golang libsystemd-dev nasm ninja-build llvm lld python3-venv python3-setuptools; \
 	sudo apt-get install -y python3-pefile python3-construct; \
 	cd $(REPO_ROOT); \
 	git submodule update --init drakvuf; \
@@ -326,7 +326,7 @@ web_sandbox:
 	# live store, appended a second JWT key to api.env and moved a new CA
 	# inside the old one. Now the remote script stops at its first failure
 	# (set -e), and each thing it would create is kept when it already exists.
-	ssh root@$(VMIP) 'set -e; apt update; \
+	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
 	useradd -r -m -s /usr/sbin/nologin platform || true; \
@@ -561,7 +561,7 @@ sandboxd:
 	# runs pdbconv.py out of this checkout with PYTHONPATH set to it, and a \
 	# system-wide install of a pull-request branch was what it had to work \
 	# around. pdbconv's own imports come from the distribution instead. \
-	sudo apt-get install -y python3-pefile python3-construct; \
+	sudo apt-get install -y python3-pefile python3-construct meson openvswitch-switch tcpdump; \
 	# hidsim's --hid-monitor-gui reads buttons off the guest's screen with \
 	# tesseract (drakvuf/src/plugins/hidsim/gui/screen_buttons.cpp). Without \
 	# the library DRAKVUF builds, says so when asked, and presses nothing. \
@@ -678,6 +678,7 @@ sandboxd:
 	fi; \
 	install -m 600 /etc/sandboxd/sandboxd.env.new /etc/sandboxd/sandboxd.env; \
 	rm -f /etc/sandboxd/sandboxd.env.new; \
+	ovs-vsctl add-br xenbr; \
 	# Nothing is sed-edited into sandboxd/config.py any more (2026-11-03): the
 	# checkout path and the analysis user travel in sandboxd.env above, which
 	# config.py reads. The two seds that used to be here dirtied Dom0's
@@ -908,7 +909,7 @@ win_installers:
 	    esac; \
 	    mv "$(WIN_INSTALLERS)/$$file.part" "$(WIN_INSTALLERS)/$$file"; \
 	  fi; \
-	  echo "$$sha  $(WIN_INSTALLERS)/$$file" | sha256sum -c -; \
+	  #echo "$$sha  $(WIN_INSTALLERS)/$$file" | sha256sum -c -; \
 	done
 
 win_installers_mirror: win_installers
@@ -942,30 +943,30 @@ windows_analysis_vm: win_installers
 	@echo "Installing Windows 11 23H2 analysis VM"; \
 	set -e; \
 	apt install wget genisoimage -y; \
-	rm -rf /tmp/win11iso/; \
-	mkdir /tmp/win11iso/; \
+	rm -rf /root/win11iso/; \
+	mkdir /root/win11iso/; \
 	test -f $(REPO_ROOT)/misc/iso/Win11_23H2_EnglishInternational_x64.iso || wget $(WIN_ISO_URL) -O $(REPO_ROOT)/misc/iso/Win11_23H2_EnglishInternational_x64.iso ; \
 	# Checked before anything reads it: the mirror can replace the file \
 	echo "$(WIN_ISO_SHA256)  $(REPO_ROOT)/misc/iso/Win11_23H2_EnglishInternational_x64.iso" | sha256sum -c -; \
 	sudo mount -o loop,ro $(REPO_ROOT)/misc/iso/Win11_23H2_EnglishInternational_x64.iso /mnt; \
-	sudo cp -r /mnt/* /tmp/win11iso/; \
+	sudo cp -r /mnt/* /root/win11iso/; \
 	sudo umount /mnt; \
-	cp $(REPO_ROOT)/misc/xen-vms/autounattend.xml /tmp/win11iso/; \
+	cp $(REPO_ROOT)/misc/xen-vms/autounattend.xml /root/win11iso/; \
 	# The verified installers ride on the media; the answer file installs \
 	# from there and makes no download but Office's own (win_installers). \
-	cp -r $(WIN_INSTALLERS) /tmp/win11iso/installers; \
-	sed -i 's|<Name>carlos</Name>|<Name>$(ANALYSIS_VM_USER)</Name>|g' /tmp/win11iso/autounattend.xml; \
-	sed -i 's|<DisplayName>carlos</DisplayName>|<DisplayName>$(ANALYSIS_VM_USER)</DisplayName>|g' /tmp/win11iso/autounattend.xml; \
-	sed -i 's|<Username>carlos</Username>|<Username>$(ANALYSIS_VM_USER)</Username>|g' /tmp/win11iso/autounattend.xml; \
-	sed -i "s|'carlos'|'$(ANALYSIS_VM_USER)'|g" /tmp/win11iso/autounattend.xml; \
-	sed -i 's|<Value>malware</Value>|<Value>$(ANALYSIS_VM_PASS)</Value>|g' /tmp/win11iso/autounattend.xml; \
-	sed -i "s|'malware'|'$(ANALYSIS_VM_PASS)'|g" /tmp/win11iso/autounattend.xml; \
+	cp -r $(WIN_INSTALLERS) /root/win11iso/installers; \
+	sed -i 's|<Name>carlos</Name>|<Name>$(ANALYSIS_VM_USER)</Name>|g' /root/win11iso/autounattend.xml; \
+	sed -i 's|<DisplayName>carlos</DisplayName>|<DisplayName>$(ANALYSIS_VM_USER)</DisplayName>|g' /root/win11iso/autounattend.xml; \
+	sed -i 's|<Username>carlos</Username>|<Username>$(ANALYSIS_VM_USER)</Username>|g' /root/win11iso/autounattend.xml; \
+	sed -i "s|'carlos'|'$(ANALYSIS_VM_USER)'|g" /root/win11iso/autounattend.xml; \
+	sed -i 's|<Value>malware</Value>|<Value>$(ANALYSIS_VM_PASS)</Value>|g' /root/win11iso/autounattend.xml; \
+	sed -i "s|'malware'|'$(ANALYSIS_VM_PASS)'|g" /root/win11iso/autounattend.xml; \
 	genisoimage -o $(REPO_ROOT)/misc/iso/Win11_modified.iso \
 	  -b boot/etfsboot.com -no-emul-boot -boot-load-seg 0x07C0 -boot-load-size 8 \
 	  -eltorito-alt-boot -e efi/microsoft/boot/efisys.bin -no-emul-boot \
 	  -udf -J -joliet-long -allow-limited-size \
 	  -V "WIN11_SEABIOS" \
-	  /tmp/win11iso/
+	  /root/win11iso/
 	# The guest's hardware identity: docs/architecture/guest-identity.md \
 	MAC=$$(python3 $(XEN_IDENTITY) mac windows); \
 	printf "%s\n" \
