@@ -270,6 +270,9 @@ def _call_row(call: dict) -> dict:
     }
     if call.get("caller_known") is False:       # `caller` is not the code that made the call
         out["caller_known"] = False
+    for name in ("last_error", "last_error_before", "last_error_by"):      # behaviour._keep_error
+        if call.get(name) is not None:
+            out[name] = call[name]
     return out
 
 

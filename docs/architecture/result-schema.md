@@ -264,7 +264,15 @@ is what a signature's `mark_call` names, with the `seqid` of its process (since
 2026-12-29; a PID can have been several processes). The guest's other processes'
 calls are not written, whatever the postprocessing scope. A call's `status` is
 `true`, `false`, or `null` where the trace does not have its outcome: a call
-that never returned, or one hooked without its return. `caller_known` `false`
+that never returned, or one hooked without its return. `last_error` is the
+thread's last Win32 or Winsock error at the return of a call that failed (since
+2026-12-30: apimon's `LastError`, read from the TEB where a call returned 0 or
+-1). By it a `connect` that was refused is told from one still being made, and a
+`DeviceIoControl` from one under way: without it both count as done, as in an
+older trace. A socket that does not block learns of its refusal later, by a
+call that is not hooked: such a connection stays done. `OutputDebugString` has
+`last_error` always, `last_error_before`, and `last_error_by`, the failed call
+that left the error before it. `caller_known` `false`
 (only then is it there) says that `caller` is the return address inside a
 system DLL and not the code that made the call, as in four of five calls of an
 ordinary Windows program.

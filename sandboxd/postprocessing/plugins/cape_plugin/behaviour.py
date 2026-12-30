@@ -379,9 +379,9 @@ def _syscall_ok(ret, linux):
 
 # Win32 functions that a signature or the Summary asks for the outcome of, by
 # `canonical` name: those that return FALSE or a null handle where they failed,
-# and those that return an error code. Not connect, WSAConnect and ConnectEx,
-# nor DeviceIoControl: they say "failed" of what is still under way, too, and
-# the trace does not have the error that tells the two apart.
+# and those that return an error code. connect and those after it say "failed"
+# of what is still under way, too: which it is, is the thread's last error
+# (apimon's `LastError`), and where the trace has none they count as done.
 _ZERO_IS_FAILURE = frozenset((
     "OpenSCManager", "OpenService", "CreateService", "StartService", "ControlService", "ControlServiceEx", "DeleteService",
     "ChangeServiceConfig", "ChangeServiceConfig2",
@@ -389,19 +389,27 @@ _ZERO_IS_FAILURE = frozenset((
     "CreateProcessWithToken", "Process32First", "Process32Next",
     "MoveFile", "MoveFileEx", "MoveFileTransacted", "MoveFileWithProgress", "MoveFileWithProgressTransacted",
     "CopyFile", "CopyFileEx", "CopyFileTransacted", "DeleteFile", "DeleteFileTransacted", "RemoveDirectory",
-    "RemoveDirectoryTransacted", "FindWindow", "FindWindowEx", "SystemParametersInfo", "LookupPrivilegeValue"))
+    "RemoveDirectoryTransacted", "FindWindow", "FindWindowEx", "SystemParametersInfo", "LookupPrivilegeValue",
+    "WSAConnectByName", "WSAConnectByList"))
 _NONZERO_IS_FAILURE = frozenset(("RegSetValueEx", "NetUserGetInfo"))
+# Its failure value -> the errors that are none: WSAEWOULDBLOCK, WSAEINPROGRESS
+# and WSAEALREADY of a socket that does not block, WSAEISCONN of one asked again
+# once it is connected, ERROR_IO_PENDING of an overlapped call
+_CONNECTING = (0xFFFFFFFF, frozenset((10035, 10036, 10037, 10056)))
+_OVERLAPPED = (0, frozenset((997,)))
+_FAILS_OR_PENDS = {"connect": _CONNECTING, "WSAConnect": _CONNECTING, "ConnectEx": _OVERLAPPED, "DeviceIoControl": _OVERLAPPED}
 # What returns only where it failed
 _NEVER_RETURN = frozenset(("ExitProcess", "ExitThread", "exit", "_exit", "execve", "execv", "execvp", "execvpe",
                            "execl", "execlp", "execle", "fexecve"))
 
 
-def _api_ok(name, ret, linux):
+def _api_ok(name, ret, linux, error=None):
     """Whether an API call succeeded, where its return value says so: the
     NTSTATUS of ntdll's Nt*, Zw* and Ldr* exports, and what the tables above
     know of Win32's. True of any other that returned: its failure value is its
     own, and capemon knows each where this does not. None where the trace has
-    no return: the call was still under way, or was left another way."""
+    no return: the call was still under way, or was left another way. `error`:
+    the thread's last error at the return, None where the trace has none."""
     value = _parse_int(ret)
     if value is None:
         return True if name in _NEVER_RETURN else None
@@ -413,6 +421,9 @@ def _api_ok(name, ret, linux):
         return _syscall_ok(ret, False)
     # A BOOL is 32 bits, and what is above them in the register is left over
     zero, name = not value & 0xFFFFFFFF, canonical(name)
+    if name in _FAILS_OR_PENDS and error:
+        failure, pending = _FAILS_OR_PENDS[name]
+        return value & 0xFFFFFFFF != failure or error in pending
     return not zero if name in _ZERO_IS_FAILURE else zero if name in _NONZERO_IS_FAILURE else True
 
 
@@ -522,7 +533,7 @@ class JsonParser:
                 context[2] = retval
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
-                self.fd.log_api(context, apiname, caller, parentcaller, arguments, dec.get("Kernel"))
+                self.fd.log_api(context, apiname, caller, parentcaller, arguments, dec.get("Kernel"), dec)
                 if dec.get("CallerKnown") == "no":
                     # `caller` is where the call returns to, inside a system DLL: the
                     # code of the program behind it was not found (four of five of a
@@ -672,6 +683,8 @@ class ParseProcessLog(list):
         # process handle -> PID, from NtOpenProcess/OpenProcess and the
         # process creations (_cape_names), until closed
         self._process_handles = {}
+        # thread -> (last error, API) of its last call that failed (_keep_error)
+        self._errors = {}
 
         if path_exists(log_path) and os.stat(log_path).st_size > 0:
             self.parse_first_and_reset()
@@ -791,6 +804,7 @@ class ParseProcessLog(list):
         self.origins_undecided, self._undecided = max(self.origins_undecided, self._undecided), 0
         self.call_id = 0
         self.api_pointer = 0
+        self._errors = {}
         self._service_handles = {}
         self._process_handles = {}
 
@@ -811,6 +825,8 @@ class ParseProcessLog(list):
             # much it was is not: a small message and large ones that begin
             # with it (sendmmsg) were the small one, some times over
             and a.get("size") == b.get("size")
+            # A connection still being made, and the same one refused
+            and a.get("last_error") == b.get("last_error")
         )
 
     def wait_for_lastcall(self):
@@ -948,19 +964,43 @@ class ParseProcessLog(list):
                 environdict[key] = _clean_path(environdict[key], self.options.replace_patterns)
         self.environdict.update(environdict)
 
-    def log_api(self, context, apiname, caller, parentcaller, arguments, kernel=None):
+    def log_api(self, context, apiname, caller, parentcaller, arguments, kernel=None, record=None):
         """log an api call from data file
         @param context: containing additional api info
         @param apiname: name of the api
         @param caller: return address (apimon) or calling module (libmon)
         @param arguments: arguments to the api call
         @param kernel: the kernel-side records of the same call, or None
+        @param record: apimon's record, for the thread's last error
         """
         index, repeated, returnval, tid, time, pid, ppid, mtype = context
 
         self.lastcall = self._parse_api(
-            [time, tid, caller, parentcaller, mtype, apiname, returnval] + arguments, kernel
+            [time, tid, caller, parentcaller, mtype, apiname, returnval] + arguments, kernel,
+            _parse_int((record or {}).get("LastError"))
         )
+        if record and self.lastcall:
+            self._keep_error(self.lastcall, record)
+
+    def _keep_error(self, call, record):
+        """The last error of a call that failed, `last_error`: of any other it is
+        left over from an earlier one. Of OutputDebugString also what it was
+        before, and which call of the thread left that, where one did: a
+        program that sets an error itself, writes to a debugger and asks for
+        the error looks for one (antidebug_outputdebugstring)."""
+        after, thread = _parse_int(record.get("LastError")), call["thread_id"]
+        if call["api"].startswith("OutputDebugString"):
+            before = _parse_int(record.get("LastErrorBefore", after))
+            if after is not None:
+                call["last_error"] = after
+            if before:
+                call["last_error_before"] = before
+                left, by = self._errors.get(thread, (None, None))
+                if left == before:
+                    call["last_error_by"] = by
+        elif call["status"] is False and after:
+            call["last_error"] = after
+            self._errors[thread] = after, call["api"]
 
     def log_syscall(self, context, dec):
         """log a syscall, merged with its sysret by trace_split (`Ret`, `Info`).
@@ -1129,11 +1169,12 @@ class ParseProcessLog(list):
                 if k not in _COMMON_KEYS
                 and (typed or not (k == "Type" and isinstance(v, str) and not v.startswith("0x")))]
 
-    def _parse_api(self, row, kernel=None):
+    def _parse_api(self, row, kernel=None, error=None):
         """Parse log row.
         @param row: row data.
         @param kernel: the kernel-side records of the same call
                        (trace_split._CallMerger), folded into it.
+        @param error: the thread's last error at the return, where known
         @return: parsed information dict.
         """
         arguments = []
@@ -1217,7 +1258,7 @@ class ParseProcessLog(list):
             "plugin": mtype,
             "category": api_category(api_name, mtype, linux),
             "api": api_name,
-            "status": _api_ok(api_name, return_value, linux),
+            "status": _api_ok(api_name, return_value, linux, error),
             "return": return_value,
             "arguments": cape_aliases(api_name, settle_outputs(api_name, mtype, arguments)),
             "repeated": 0,
