@@ -560,6 +560,13 @@ sandboxd:
 	cd drakvuf; \
 	# libvmi moved to the evilbootloader fork, sync brings an existing checkout along \
 	git submodule sync; \
+	# An earlier run left volatility3 on PR 650 with our patch in pdbconv.py (below), \
+	# and the update does not check its pin out over a changed file: every run but \
+	# the first stopped here until 2026-12-30. Only our patch is taken out. With an \
+	# edit of somebody else's in that file it still stops, and leaves the edit alone \
+	if [ -e volatility3/.git ] && git -C volatility3 apply --reverse --check $(REPO_ROOT)/automation/volatility3-pdbconv.patch 2>/dev/null; then \
+		git -C volatility3 apply --reverse $(REPO_ROOT)/automation/volatility3-pdbconv.patch; \
+	fi; \
 	git submodule update --init; \
 	cd libvmi; \
 	autoreconf -vif; \

@@ -2413,6 +2413,30 @@ has the block). Candidate for the recipe: refuse a `VM` longer than 11
 characters before the first `lvcreate`, or compare `e2label` with the intended
 label after each `mkfs.ext4`.
 
+### `make sandboxd` stops at volatility3: local changes would be overwritten by checkout
+
+> **Only on a checkout from before 2026-12-30's fix.** Since then the target takes
+> its own patch out first.
+
+**Symptom.** A `make sandboxd` on a Dom0 where it ran before stops before it builds
+anything:
+
+```
+error: Your local changes to the following files would be overwritten by checkout:
+	volatility3/framework/symbols/windows/pdbconv.py
+fatal: Unable to checkout 'b365941f59f4f55843f21bf43ec0e9b7badf0dfc' in submodule path 'volatility3'
+make: *** [Makefile:554: sandboxd] Error 1
+```
+
+**Cause.** The target itself. It switches volatility3 to pull request 650 and puts
+`automation/volatility3-pdbconv.patch` into `pdbconv.py`. The next run updates the
+submodules first, and git does not check the pin out over a changed file.
+
+**Fix.** `git -C drakvuf/volatility3 checkout -- volatility3/framework/symbols/windows/pdbconv.py`
+in the checkout, then `make sandboxd` again. If the message comes with the fix in
+place, the file has an edit that is not ours: look at
+`git -C drakvuf/volatility3 diff` before anything is taken back.
+
 ### `make win_installers` refuses the build: an installer's checksum did not match
 
 > **Only on a checkout from before 2026-12-30.** Since then the target does not
