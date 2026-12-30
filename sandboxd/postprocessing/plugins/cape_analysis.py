@@ -236,6 +236,9 @@ def _json_default(obj):
 CALLS_LOG = "calls.jsonl.gz"
 CALLS_INDEX = "calls_index.json"
 CALLS_PER_CHUNK = 200
+# Of JSON in one chunk: the page reads none of more than 8 MiB packed or 32 MiB of
+# text, and long arguments fill that with far fewer calls
+MAX_CHUNK_BYTES = 4 << 20
 # A value past this is cut (and says so): a 4 KiB buffer DRAKVUF printed
 # with \xHH escapes is about 16 K characters; nothing a reader pages through
 # needs more.
@@ -286,19 +289,20 @@ class _CallsLog:
 
     def add(self, proc: dict, calls) -> int:
         """Write a process's calls; their count. A call's position is CAPE's
-        `cid` (a signature's mark_call), so chunk = cid // CALLS_PER_CHUNK."""
+        `cid` (a signature's mark_call); the chunk that has it is found by the
+        chunks' first calls, as one ends early at MAX_CHUNK_BYTES."""
         chunks, categories, apis, threads = [], Counter(), Counter(), set()
-        count, batch, batch_categories = 0, [], Counter()
+        count, batch, batch_categories, size = 0, [], Counter(), 0
 
         def flush():
-            nonlocal batch, batch_categories
+            nonlocal batch, batch_categories, size
             if not batch:
                 return
             member = gzip.compress(b"\n".join(batch) + b"\n", compresslevel=6)
             self.file.write(member)
             chunks.append([self.offset, len(member), count - len(batch), dict(batch_categories)])
             self.offset += len(member)
-            batch, batch_categories = [], Counter()
+            batch, batch_categories, size = [], Counter(), 0
 
         for call in calls:
             row = _call_row(call)
@@ -309,13 +313,14 @@ class _CallsLog:
                     log.exception("the .NET methods could not be read")
                     self.jit, self.jit_error = None, e
             batch.append(orjson.dumps(row, default=_json_default))
+            size += len(batch[-1])
             batch_categories[row["category"]] += 1
             categories[row["category"]] += 1
             apis[row["api"]] += 1
             if row["tid"] not in (None, ""):
                 threads.add(str(row["tid"]))
             count += 1
-            if len(batch) == CALLS_PER_CHUNK:
+            if len(batch) == CALLS_PER_CHUNK or size >= MAX_CHUNK_BYTES:
                 flush()
         flush()
         self.processes[str(proc["seqid"])] = {
