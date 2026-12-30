@@ -160,6 +160,16 @@ def test_the_rest_asks_to_sign_in(client, path):
     assert (r.status_code, r.headers["location"]) == SIGN_IN
 
 
+@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"])
+@pytest.mark.parametrize("who", [None, A])
+def test_nobody_is_served_the_schema_of_the_api(client, path, who):
+    """FastAPI's own routes, which no router's dependency is on."""
+    if who:
+        app.dependency_overrides[auth.access_identity] = lambda: who
+    assert client.get(path, follow_redirects=False).status_code == 404
+    assert any("/worker/" in p for p in app.openapi()["paths"]), "what it would have said"
+
+
 @pytest.mark.parametrize("who, offered", [(A, True), (B, False)])
 def test_only_the_owner_is_offered_to_unpublish(client, job, who, offered):
     shared = job()

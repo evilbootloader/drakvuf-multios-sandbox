@@ -77,6 +77,11 @@ app = FastAPI(
     version="0.1.0",
     summary="Job submission, admission and the Dom0 worker channel.",
     lifespan=lifespan,
+    # FastAPI serves these three to everybody by default: the whole schema,
+    # the worker channel's too, which the front answers with 404, and pages
+    # that run another host's script in this origin, with the reader's session.
+    # `app.openapi()` still makes the schema for whoever needs it here.
+    docs_url=None, redoc_url=None, openapi_url=None,
 )
 
 # **Throttling refusals are mapped in ONE place, and identically.**
