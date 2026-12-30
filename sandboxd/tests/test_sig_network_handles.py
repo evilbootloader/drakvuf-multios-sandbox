@@ -42,7 +42,8 @@ def test_one_file_asked_of_several_servers(tmp_path):
         {"File": "/a.exe was requested from hosts: a.example, b.test, www.c.example"}]
 
 
-@pytest.mark.parametrize("hosts", [("a.example",) * 3, ("mirror1.vendor.example", "mirror2.vendor.example"), ("dl1.vendor.co.uk", "dl2.vendor.co.uk")])
+@pytest.mark.parametrize("hosts", [("a.example",) * 3, ("mirror1.vendor.example", "mirror2.vendor.example"), ("dl1.vendor.co.uk", "dl2.vendor.co.uk"),
+                                   ("dl.hp.com", "ftp.hp.com")])
 def test_the_mirrors_of_one_vendor_are_no_dropper(tmp_path, hosts):
     assert evidence(drops(Sample(), *hosts), tmp_path, "internet_dropper") is None
 
