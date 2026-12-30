@@ -353,8 +353,12 @@ class Dropped(_Module):
                            "reason": self.INCOMPLETE if meta.get("Incomplete") else ""}
             return
         seen = set()
-        cut = {posixpath.basename(str(rec.get("DumpFile"))) for rec in aux_records(self.aux_path, "fileextractor")
-               if CAPPED.search(str(rec.get("Reason")))}
+        cut, changed = set(), {}
+        for rec in aux_records(self.aux_path, "fileextractor"):
+            if CAPPED.search(str(rec.get("Reason"))):
+                cut.add(posixpath.basename(str(rec.get("DumpFile"))))
+            elif "BytesInFile" in rec:      # not what was in the program's memory at the call
+                changed[posixpath.basename(str(rec.get("DumpFile")))] = rec.get("Reason")
         for rec in aux_records(self.aux_path, "fileextractor"):
             dump = rec.get("DumpFile")
             if not isinstance(dump, str):
@@ -365,7 +369,7 @@ class Dropped(_Module):
             seen.add(data)
             yield {"file": data, "guest_path": rec.get("FileName") or "", "pid": rec.get("PID"),
                    "process_path": rec.get("ProcessName") or "",
-                   "reason": self.INCOMPLETE if data.name in cut else rec.get("Reason") or "",
+                   "reason": self.INCOMPLETE if data.name in cut else changed.get(data.name) or rec.get("Reason") or "",
                    "ts": rec.get("TimeStamp")}
 
     def run(self):

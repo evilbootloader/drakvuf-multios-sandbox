@@ -32,7 +32,7 @@ def dropped(job: Path, records: list, os_: TargetOs) -> list:
     return json.loads((job / cape_analysis.CAPE_RESULTS).read_text())["dropped"]
 
 
-def on_linux(job: Path, *writers: int) -> list:
+def on_linux(job: Path, *writers: int, more: tuple = ()) -> list:
     """fileextractor on Linux: a dump per process and descriptor, announced at its first write."""
     (job / "extracted").mkdir()
     records = [{"Plugin": "inject", "TimeStamp": "1000.0", "Method": "ExecProc", "Status": "Success", "InjectedPid": 100},
@@ -46,7 +46,7 @@ def on_linux(job: Path, *writers: int) -> list:
         (job / "extracted" / name).write_bytes(PAYLOAD)
         records.append(linux("fileextractor", 0x40 + n, pid, "do_syscall_64", Reason="WriteFile", FileName=f"/tmp/copy{n}",
                              Size=len(PAYLOAD), DumpFile=f"/srv/results/job/extracted/{name}"))
-    return dropped(job, records, TargetOs.UBUNTU)
+    return dropped(job, records + list(more), TargetOs.UBUNTU)
 
 
 @pytest.mark.parametrize("writers, pids", [((100, 100), None), ((100, 101), [100, 101]), ((100, 101, 102), [100, 101, 102]),
@@ -55,6 +55,15 @@ def test_the_writers_of_the_same_bytes(tmp_path, writers, pids):
     [entry] = on_linux(tmp_path, *writers)
     assert (entry["pid"], entry.get("pids")) == (writers[0], pids)
     assert entry["guest_paths"] == [f"/tmp/copy{n}" for n in range(len(writers))]
+
+
+def test_a_copy_of_bytes_that_changed_during_the_write_says_so(tmp_path):
+    """Another thread changed them between the call and the kernel's own copy: the file has those, and so has ours."""
+    says = "WriteFile of bytes that changed during the call; the copy has what the file got"
+    [entry] = on_linux(tmp_path, 100, more=(linux(
+        "fileextractor", 0x40, 100, "do_syscall_64", Reason=says, FileName="/tmp/copy0", Size=8, ChangedAt=0, BytesAtCall="6861726d6c657373",
+        BytesInFile="7061796c6f616421", DumpFile="/srv/results/job/extracted/00000000__tmp_copy0"),))
+    assert entry["reason"] == says and entry["guest_paths"] == ["/tmp/copy0"]
 
 
 def test_on_windows_the_guests_own_writer_is_not_among_them(tmp_path):
