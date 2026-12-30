@@ -76,3 +76,12 @@ def test_written_through_the_view_and_run_by_a_thread(tmp_path):
         *service(0x28, 130, "NtCreateThreadEx", ProcessHandle="0x1c4", StartRoutine="0x1f0000", TargetPID=50)))
     assert followed(results) == [
         (130, 50, "remote thread (NtCreateThreadEx) after NtWriteVirtualMemory and a section mapped (NtMapViewOfSection)")]
+
+
+def test_the_transfer_names_the_processes_and_not_only_their_numbers(tmp_path):
+    """A PID can have been several processes: the page took the first (until 2026-12-29)."""
+    results = run(tmp_path, *launched(
+        *makes_section(0x20, SEC_IMAGE, "\\Users\\u\\payload.dll"), *maps(0x22, 50, READONLY), key_set(0x2a, 50, "ByTheSampleInExplorer")))
+    (entry,) = results["trace_split"]["followed"]
+    seqids = {p["process_id"]: p["seqid"] for p in results["behavior"]["processes"]}
+    assert (entry["seqid"], entry["target_seqid"]) == (seqids[130], seqids[50])

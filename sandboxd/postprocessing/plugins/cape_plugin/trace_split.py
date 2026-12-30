@@ -2286,7 +2286,10 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
                 continue        # the sample's own already: nothing was taken over
             if (src_pid, target_pid, how) not in listed:
                 listed.add((src_pid, target_pid, how))
-                entry = {"pid": src_pid, "target_pid": target_pid, "time": ts, "how": how}
+                src = alive_at(src_pid, acted)
+                entry = {"pid": src_pid, "target_pid": target_pid, "time": ts, "how": how,
+                         # Which processes, where a PID has been several; None: the tree has none
+                         "seqid": src and src.seqid, "target_seqid": target and target.seqid}
                 if how in prelude.loaded:
                     # The file and who loaded it, apart from the words: a
                     # file's name is the sample's to choose, and `how` has it

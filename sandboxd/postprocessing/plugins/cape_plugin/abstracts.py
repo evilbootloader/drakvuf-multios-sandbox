@@ -1118,7 +1118,8 @@ class Signature:
 
         process_summary = None
         if process:
-            process_summary = {"process_name": process["process_name"], "process_id": process["process_id"]}
+            process_summary = {"process_name": process["process_name"], "process_id": process["process_id"],
+                               "seqid": process.get("seqid")}
 
         self.new_data.append({"process": process_summary, "signs": signs})
 
