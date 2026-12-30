@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import runpy
 import stat
 import struct
 import sys
@@ -208,3 +209,56 @@ def test_another_file_than_the_one_asked_for_ends_the_run(bazaar, run):
     with pytest.raises(SystemExit, match="for " + "ab" * 32):
         getattr(bazaar, run)()
     assert bazaar.state() == {}
+
+
+# --- text -----------------------------------------------------------------------
+
+#: A title, a cleared line, a colour in one byte, a line of its own, and text turned around
+HOSTILE = "Mirai\x1b]0;owned\x07\x1b[2K\x9b31m\r\n[2026-01-01] job published\u202e"
+
+
+def shown(captured) -> list[str]:
+    """The characters of what was printed that a terminal acts on."""
+    return [c for line in (captured.out + captured.err).split("\n") for c in line if not c.isprintable()]
+
+
+@RUNS
+def test_what_the_feed_calls_a_sample_is_printed_as_text(bazaar, capsys, run):
+    sha = hashlib.sha256(ELF).hexdigest()
+    offer(bazaar, aes_zip(ELF), sha, signature=HOSTILE)
+    assert getattr(bazaar, run)() == 0
+    captured = capsys.readouterr()
+    assert "Mirai" in captured.out and shown(captured) == []
+    assert "\n[2026-01-01] job published" not in captured.out
+
+
+@pytest.mark.parametrize("script, flags", [
+    ("bazaar-submit", ["--query", "recent"]),
+    ("detection-eval", ["submit", "--malicious", "1", "--benign", "0"]),
+])
+def test_a_refusal_of_the_feed_is_printed_as_text(bazaar, monkeypatch, tmp_path, script, flags):
+    monkeypatch.setattr(type(bazaar), "answer", lambda self, request: httpx.Response(200, json={"query_status": HOSTILE}))
+    monkeypatch.setattr(sys, "argv", [script, *flags, "--platform", "https://lab.invalid", "--dry-run",
+                                      "--workdir", str(tmp_path / "work")])
+    monkeypatch.delitem(sys.modules, "bazaar_submit")
+    with pytest.raises(SystemExit) as end:
+        runpy.run_path(str(ROOT / "scripts" / f"{script}.py"), run_name="__main__")
+    assert "MalwareBazaar refused" in end.value.code and end.value.code.isprintable()
+
+
+def test_the_report_has_no_terminal_sequence_of_a_samples_name(tmp_path, capsys):
+    hits = [{"name": n, "severity": 3, "confidence": 100, "weight": 1, "categories": ["rootkit"], "data": [{"x": 1}]}
+            for n in "ab"]
+    results = {"target": {"category": "file", "file": {"type": "ELF 64-bit LSB executable, x86-64", "yara": []}},
+               "behavior": {"processes": [{"process_id": 1}], "processtree": [{"pid": 1}]},
+               "signatures": hits, "info": {"duration": 120}}
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "j1.json").write_text(json.dumps({"state": "completed", "report": de.summarize(results)}))
+    (tmp_path / "state.json").write_text(json.dumps(
+        {"s": {"job_id": "j1", "label": "benign", "target_os": "ubuntu", "name": HOSTILE, "state": "completed"}}))
+    assert de.main(["report", "--workdir", str(tmp_path), "--os", "ubuntu"]) == 0
+    captured = capsys.readouterr()
+    assert "| Mirai" in captured.out and shown(captured) == []
+    for name in ("report.md", "runs.csv"):
+        text = (tmp_path / "report" / name).read_text()
+        assert "Mirai" in text and [c for line in text.split("\n") for c in line if not c.isprintable()] == []

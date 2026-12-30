@@ -74,7 +74,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from untrusted import TooBig, copy_capped, sha256_file  # noqa: E402
+from untrusted import TooBig, copy_capped, printable, sha256_file  # noqa: E402
 
 MB_API = "https://mb-api.abuse.ch/api/v1/"
 MB_ZIP_PASSWORD = b"infected"
@@ -427,7 +427,8 @@ class Platform:
 # --- the loop ----------------------------------------------------------------------
 
 def log(msg: str) -> None:
-    print(f"[{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+    """One line. Families, file types and refusals in it are the feed's words."""
+    print(f"[{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}] {printable(msg)}", flush=True)
 
 
 def load_state(path: Path) -> dict:
@@ -636,3 +637,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\ninterrupted; the state file has what was submitted", file=sys.stderr)
         sys.exit(130)
+    except SystemExit as exc:   # a refusal quotes the reply, and Python prints it as it is
+        sys.exit(printable(exc.code) if isinstance(exc.code, str) else exc.code)

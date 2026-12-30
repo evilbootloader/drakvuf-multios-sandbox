@@ -76,6 +76,9 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from untrusted import printable  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("gen_flirt_pats", HERE / "gen-flirt-pats.py")
 pats = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pats)
@@ -447,7 +450,7 @@ def fetch_go(
         if listing:
             source = (
                 str(goroot) if goroot is not None
-                else f"{GO_DL}/{archive['filename']}"
+                else f"{GO_DL}/{printable(archive['filename'])}"
             )
             for goos, goarch, title in pending:
                 print(

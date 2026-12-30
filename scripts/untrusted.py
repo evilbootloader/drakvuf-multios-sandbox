@@ -17,6 +17,11 @@ class TooBig(Exception):
     """A file over the limit: a fact about the source, recorded as a skip."""
 
 
+def printable(text: object) -> str:
+    """`text` with everything a terminal acts on, or that turns a line around, as its escape."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
 def copy_capped(src, dest: Path, max_bytes: int) -> None:
     """Copy a file object, or chunks of bytes, into a new 0600 file, refusing past max_bytes."""
     chunks = iter(lambda: src.read(1 << 20), b"") if hasattr(src, "read") else src

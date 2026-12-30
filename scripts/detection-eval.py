@@ -193,7 +193,7 @@ def _load(name: str, path: Path):
 
 bz = _load("bazaar_submit", HERE / "bazaar-submit.py")
 log = bz.log
-from untrusted import TooBig, copy_capped, sha256_file  # noqa: E402 - bazaar-submit.py put this directory on the path
+from untrusted import TooBig, copy_capped, printable, sha256_file  # noqa: E402 - bazaar-submit.py put this directory on the path
 
 
 def now_iso() -> str:
@@ -703,7 +703,8 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         for r in rows:
-            w.writerow({k: (f"{v:.3f}" if isinstance(v, float) else v) for k, v in r.items()})
+            w.writerow({k: f"{v:.3f}" if isinstance(v, float) else printable(v) if isinstance(v, str) else v
+                        for k, v in r.items()})
 
 
 # --- sources ------------------------------------------------------------------
@@ -1285,6 +1286,8 @@ def cmd_report(args) -> int:
                       "reported; \"now\" replays CAPE's `scoring.py` over the same hits with this "
                       "checkout's severity, confidence, weight and categories.", ""]
                      + [render(a, args.top) for a in analyses])
+    # Sample names are the feed's, and this goes to the terminal and into a file somebody prints
+    text = "\n".join(printable(line) for line in text.split("\n"))
     (out / "report.md").write_text(text)
     write_csv(out / "signatures.csv", [row for a in analyses for row in a["signatures"]])
     write_csv(out / "runs.csv", [
@@ -1384,3 +1387,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\ninterrupted; the state file has what was submitted", file=sys.stderr)
         sys.exit(130)
+    except SystemExit as exc:   # a refusal quotes the reply, and Python prints it as it is
+        sys.exit(printable(exc.code) if isinstance(exc.code, str) else exc.code)
