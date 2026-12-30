@@ -507,7 +507,10 @@ class Signature:
         if regex:
             if all:
                 retset = set()
-            exp = re.compile(pattern, re.IGNORECASE)
+            # DOTALL, which CAPE does not have: a command, a file name and a
+            # key are the sample's to choose, and a line break before what
+            # `.*x.*` looks for ended the search there
+            exp = re.compile(pattern, re.IGNORECASE | re.DOTALL)
             if isinstance(subject, list):
                 for item in subject:
                     if exp.match(item):
