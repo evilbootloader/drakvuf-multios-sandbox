@@ -777,8 +777,17 @@ def confirm_reset(payload: ResetConfirm, request: Request, response: Response) -
 # --- the second factor (DRAFT-061 decision 3) -------------------------------
 
 
+#: What a code sent for turning the factor on is good for, and how many of them
+#: one account can have sent in an hour. The limit on the password allows sixty,
+#: which is a limit on guessing and not on messages to somebody's phone.
+_ENROLMENT = "totp_enrolment"
+_ENROLMENT_CODES_PER_HOUR = 5
+
+
 class TotpConfirm(BaseModel):
     code: str = Field(max_length=16)
+    #: The one from Telegram, where `needs_telegram_code` says that it is asked for
+    telegram_code: str | None = Field(default=None, max_length=64)
 
 
 class TotpPassword(BaseModel):
@@ -816,6 +825,21 @@ def _session_owner(request: Request) -> str:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no session") from exc
 
 
+def _telegram_to_ask(conn, owner: str) -> int | None:
+    """The Telegram account without whose code this owner's second factor is not
+    turned on, or None if none can be asked.
+
+    None means that the password is enough, and that is the owner's decision of
+    2026-12-29: nobody is kept from a second factor because a deployment runs no
+    bot, or because their account was made without a Telegram account. Whether
+    registration is open has nothing to do with it.
+    """
+    if not telegram.configured():
+        return None
+    row = conn.execute("SELECT telegram_user_id FROM identities WHERE id = %s", (owner,)).fetchone()
+    return row and row[0]
+
+
 @router.get("/totp/status")
 def totp_status(request: Request) -> dict:
     """Whether the factor is on, and whether an enrolment is part-finished.
@@ -837,6 +861,9 @@ def totp_status(request: Request) -> dict:
     all. Such an identity cannot enrol -- there is no row to attach a secret to
     -- and saying so here lets the page offer something other than a button
     that can only fail.
+
+    `needs_telegram_code`: whether turning the factor on takes a code that is
+    sent by Telegram (`confirm_totp`).
     """
     owner = _session_owner(request)
 
@@ -848,15 +875,17 @@ def totp_status(request: Request) -> dict:
             (owner,),
         )
         row = cur.fetchone()
+        asks = _telegram_to_ask(conn, owner) is not None
 
     if row is None:
-        return {"credentialed": False, "enabled": False, "enrolling": False}
+        return {"credentialed": False, "enabled": False, "enrolling": False, "needs_telegram_code": False}
     return {
         "credentialed": True,
         "enabled": row["enabled"],
         # A confirmed secret is not an enrolment in progress. Reporting both at
         # once would have the page offering to finish something already done.
         "enrolling": row["started"] and not row["enabled"],
+        "needs_telegram_code": asks,
     }
 
 
@@ -883,6 +912,12 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
     session alone, on the reasoning that adding a factor takes nothing away. It
     takes away everything: whoever holds a stolen access cookie enrolled THEIR
     authenticator, and from then on the owner's password no longer signed in.
+
+    **And it sends the code that `confirm_totp` asks for**, where one can be
+    sent. After the password, so that a cookie alone sends nobody messages, and
+    when the transaction is over: Telegram can take half a minute, and the code
+    has to exist when it arrives. If Telegram does not take the message, what
+    was there before is put back, and the caller is told.
     """
     owner = _session_owner(request)
     secret = credentials.new_totp_secret()
@@ -893,6 +928,8 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
     # added above would be silently discarded by an inline raise.
     already_enabled = False
     no_credentials = False
+    too_many = False
+    code = None
     row = None
 
     with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -902,6 +939,12 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
         no_credentials = verdict == "failed" and stored is None
         already_enabled = verdict == "code required"
         if verdict == "ok":
+            chat_id = _telegram_to_ask(conn, owner)
+            too_many = (chat_id is not None
+                        and telegram.codes_made(conn, owner, _ENROLMENT) >= _ENROLMENT_CODES_PER_HOUR)
+        if verdict == "ok" and not too_many:
+            if chat_id is not None:
+                code = telegram.mint_code(conn, owner, _ENROLMENT, chat_id)
             cur.execute(
                 """
                 UPDATE tenant_credentials
@@ -926,9 +969,34 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
             "this account has no password set, so there is nothing to add a "
             "second factor to",
         )
+    if too_many:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many codes were sent to your Telegram account: wait an hour. If it was not you who asked for them,"
+            " change your password",
+        )
+
+    if code is not None and not telegram.send_message(
+            chat_id,
+            "Two-factor sign-in is being turned on for your sandbox account, by somebody who has its password. To allow"
+            f" it, enter this code on the account page:\n\n{code}\n\nIt is valid for {telegram._CODE_TTL_MINUTES} minutes"
+            " and can be used once.\n\nIf that is not you, give the code to nobody and change your password at once:"
+            " somebody else has it. Without the code nothing is turned on."):
+        with connection() as conn:
+            telegram.withdraw_code(conn, code)
+            # Only if it is still this one: a reset may have dropped it since
+            conn.execute("UPDATE tenant_credentials SET totp_secret = %s"
+                         " WHERE owner = %s AND totp_secret = %s AND totp_confirmed_at IS NULL",
+                         (stored["totp_secret"], owner, secret))
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "the code could not be sent to your Telegram account, and nothing was changed. The bot can only write to"
+            " you once you have opened it in Telegram and pressed Start: do that and try again, or ask the operator",
+        )
 
     return {"secret": secret,
-            "uri": credentials.totp_uri(secret, row["email"] or owner)}
+            "uri": credentials.totp_uri(secret, row["email"] or owner),
+            "needs_telegram_code": code is not None}
 
 
 def _issue_recovery_codes(conn, owner: str) -> list[str]:
@@ -1043,6 +1111,13 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
     Limited like the password routes, in a bucket of its own: the answer to the
     right six digits is ten codes that each pass for the factor, and a stolen
     cookie could otherwise try all of them against an enrolment in progress.
+
+    **It takes the code that was sent by Telegram, where one can be sent**
+    (`_telegram_to_ask`; since 2026-12-29). Whoever had a session and the
+    password could otherwise turn it on with THEIR authenticator, and the
+    owner's next password would not have removed it. Asked for here, because
+    nothing else sets `totp_confirmed_at`: an enrolment that was begun before
+    there was a bot, or without the page, ends at the same question.
     """
     owner = _session_owner(request)
 
@@ -1057,6 +1132,11 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
         raise throttle.RateLimited("too many attempts")
 
     with connection() as conn:
+        # Before the row below, in the order of locks `sessions.py` names. Any
+        # refusal from here on undoes it, so a typing error in the other code
+        # does not cost this one, and somebody else's stays theirs to use.
+        agreed = payload.telegram_code and telegram.redeem_code(conn, payload.telegram_code, _ENROLMENT)
+
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT totp_secret, totp_confirmed_at, totp_last_step"
@@ -1071,6 +1151,14 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
         if row["totp_confirmed_at"] is not None:
             raise HTTPException(status.HTTP_409_CONFLICT,
                                 "the second factor is already enabled")
+        # With the row locked, so that the answer stays true: whoever changes
+        # the Telegram account has that row first
+        if agreed != owner and _telegram_to_ask(conn, owner) is not None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "the code from Telegram is missing, wrong, used or older than"
+                f" {telegram._CODE_TTL_MINUTES} minutes: start again to get a new one",
+            )
 
         step = credentials.verify_totp(row["totp_secret"], payload.code,
                                        row["totp_last_step"])

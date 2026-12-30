@@ -846,6 +846,19 @@ check, so a code is good once over all three and a wrong one counts in the same
 is the operator, and no page: `docs/TROUBLESHOOTING.md`, "An account's
 authenticator and recovery codes are both gone".
 
+**Turning it on takes the owner's word from Telegram, where that can be had**
+(since 2026-12-29): when `TELEGRAM_BOT_TOKEN` is set and the account has a
+Telegram account, starting an enrolment sends one message with a code, and
+`POST /auth/totp/confirm`, the one place that turns the factor on, asks for it
+beside the authenticator's. Whoever held a session and the password could
+otherwise turn it on with an authenticator of their own, which no new password
+removes. A message that Telegram does not take changes nothing, and five an hour
+are sent. **Where nobody can be asked the password is enough**, by the owner's
+decision: no bot, or an account made without `--telegram-id`. That is every
+account of the deployment as of that date, so the gap is open there until it has
+a bot. `REGISTRATION_OPEN` plays no part in it. `GET /auth/totp/status` says as
+`needs_telegram_code` which of the two holds.
+
 **A reset code is good for the Telegram account it was sent to and for the
 password it was asked under.** It stops working when the link changes and when
 the password does, so an older code cannot undo a reset, nor a stranger's the

@@ -7,8 +7,8 @@
 
   <p class="note">
     An authenticator app, not a message. A messaging channel is a delivery
-    mechanism someone else can take over; the Telegram link is how this account
-    was created and how a password is reset, not a second factor.
+    mechanism someone else can take over: Telegram is there to reset a password
+    and to approve turning this on, never to sign in.
   </p>
 
   <div id="totp-state"></div>
@@ -38,6 +38,11 @@
       <label for="confirm-code">Then enter the code it shows</label>
       <input type="text" id="confirm-code" inputmode="numeric"
              autocomplete="one-time-code" maxlength="16" required>
+      {# Shown where the server says that turning it on takes one. #}
+      <div id="telegram-row" hidden>
+        <label for="telegram-code">And the code that was sent to your Telegram account</label>
+        <input type="text" id="telegram-code" autocomplete="off" maxlength="64">
+      </div>
       <button type="submit">Confirm</button>
     </form>
   </div>
@@ -79,8 +84,8 @@
     <button type="submit">Turn off</button>
     <p class="note">
       No authenticator any more? Use a recovery code, here and above. If you
-      have neither, ask the operator to turn it off for you: a new password
-      does not.
+      have neither, ask the operator to turn it off for you. A new password
+      leaves it on.
     </p>
   </form>
 

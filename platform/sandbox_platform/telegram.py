@@ -1,4 +1,5 @@
-"""The out-of-band channel: signup verification and password reset.
+"""The out-of-band channel: signup verification, password reset, and the owner's
+word that the second factor may be turned on.
 
 DRAFT-061 decisions 1 and 2. Telegram rather than SMS because it needs no
 carrier and no per-message cost, and because what it stores is a numeric user id
@@ -70,6 +71,12 @@ def _require_bot_token() -> str:
     return settings.telegram_bot_token
 
 
+def configured() -> bool:
+    """Whether this deployment can send a message at all. It says nothing about
+    registration: an account there is can be written to while that is closed."""
+    return bool(settings.telegram_bot_token)
+
+
 class CallFailed(Exception):
     """The Bot API did not do it. Says what went wrong, and not where: the
     address of every call contains the bot's token."""
@@ -97,8 +104,8 @@ def _call(send, method: str, **request) -> httpx.Response:
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def send_message(chat_id: int, text: str) -> None:
-    """Deliver one message, or log and move on.
+def send_message(chat_id: int, text: str) -> bool:
+    """Deliver one message, or log and move on. Returns whether Telegram took it.
 
     **Failures are not raised to the caller.** The caller is a route that has
     already decided to mint a code, and the code's existence is what matters;
@@ -111,6 +118,8 @@ def send_message(chat_id: int, text: str) -> None:
         _call(httpx.post, "sendMessage", json={"chat_id": chat_id, "text": text}, timeout=_HTTP_TIMEOUT)
     except CallFailed as exc:
         log.error("could not deliver a Telegram message to %s: %s", chat_id, exc)
+        return False
+    return True
 
 
 def mint_code(conn, owner: str, purpose: str, telegram_user_id: int | None = None) -> str:
@@ -140,6 +149,29 @@ def mint_code(conn, owner: str, purpose: str, telegram_user_id: int | None = Non
         (hash_refresh_token(code), owner, purpose, _CODE_TTL_MINUTES, telegram_user_id),
     )
     return code
+
+
+def codes_made(conn, owner: str, purpose: str) -> int:
+    """How many codes of `purpose` were made for `owner` within the last hour.
+
+    Those from before the last change of the password do not count: they are
+    worth nothing (`redeem_code`), and whoever had them sent is out.
+    """
+    return conn.execute(
+        """
+        SELECT count(*)
+          FROM verification_tokens v JOIN tenant_credentials c ON c.owner = v.owner
+         WHERE v.owner = %s AND v.purpose = %s AND v.created_at > now() - interval '1 hour'
+           AND (c.password_changed_at IS NULL OR c.password_changed_at < v.created_at)
+        """,
+        (owner, purpose)).fetchone()[0]
+
+
+def withdraw_code(conn, code: str) -> None:
+    """Forget a code that did not get to its owner."""
+    from .credentials import hash_refresh_token
+
+    conn.execute("DELETE FROM verification_tokens WHERE token_hash = %s", (hash_refresh_token(code),))
 
 
 def redeem_code(conn, code: str, purpose: str) -> str | None:

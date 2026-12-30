@@ -439,6 +439,10 @@ Two behaviours to confirm while here, because both were defects fixed on
 - **Setting it up asks for the password** (since 2026-12-24): a session alone
   could otherwise add somebody else's authenticator. Turning it off and
   replacing the recovery codes ask for a code as well (since 2026-12-29).
+- **With a bot token set, an account linked to Telegram is sent a code** when
+  setting it up starts, and confirming asks for it (since 2026-12-29). The
+  owner has to have opened the bot and pressed Start once, or Telegram refuses
+  the message and the page says so. Without a token nothing is sent or asked.
 - **Reloading the page mid-enrolment must NOT invalidate the key you just
   added.** The page used to mint a fresh secret on every load — it POSTed
   `/totp/enrol` to discover whether MFA was on — so a reload silently replaced

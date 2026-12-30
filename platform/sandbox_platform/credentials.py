@@ -406,8 +406,9 @@ def hash_refresh_token(token: str) -> str:
 # TOTP rather than a code over Telegram, although signup already proves a
 # Telegram account. A messaging channel is a delivery mechanism someone else can
 # take over, and it puts an outbound network call on the login path; TOTP needs
-# no provider, no per-message cost and nothing reachable. The Telegram link is a
-# signup gate, not an authentication factor.
+# no provider, no per-message cost and nothing reachable. No sign-in asks for
+# Telegram; turning the factor on does, where a message can be sent
+# (`routers.auth.confirm_totp`).
 
 
 class TotpReplayed(CredentialsError):

@@ -549,7 +549,7 @@ def test_reading_the_status_does_not_disturb_an_enrolment(client, conn,
 
     assert r.status_code == 200, r.text
     assert r.json() == {"credentialed": True, "enabled": False,
-                        "enrolling": True}
+                        "enrolling": True, "needs_telegram_code": False}
     with conn.cursor() as cur:
         cur.execute("SELECT totp_secret FROM tenant_credentials"
                     " WHERE owner = %s", (owner,))
@@ -579,7 +579,7 @@ def test_the_status_reports_the_factor_as_on_once_confirmed(client, conn,
                                                              account):
     email, owner, session = _mfa_session(client, conn, account)
     assert _get(client, "totp/status", cookies=session).json() == {
-        "credentialed": True, "enabled": True, "enrolling": False}
+        "credentialed": True, "enabled": True, "enrolling": False, "needs_telegram_code": False}
 
 
 def test_the_status_requires_a_session(client, conn):
@@ -610,7 +610,7 @@ def test_enrolling_with_no_password_set_says_so_rather_than_the_opposite(
     assert "no password" in r.json()["detail"], r.json()
 
     assert _get(client, "totp/status", cookies=session).json() == {
-        "credentialed": False, "enabled": False, "enrolling": False}
+        "credentialed": False, "enabled": False, "enrolling": False, "needs_telegram_code": False}
 
 # --- recovery codes ---------------------------------------------------------
 

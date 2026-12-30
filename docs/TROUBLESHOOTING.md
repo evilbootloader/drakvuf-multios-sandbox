@@ -2738,6 +2738,24 @@ sudo -u postgres psql sandbox_platform -c \
   "UPDATE identities SET signup_attempts = 0 WHERE telegram_user_id = <their id>;"
 ```
 
+### Setting up two-factor says `the code could not be sent to your Telegram account`
+
+**Symptom.** On the account page, with the right password. The log has `could not
+deliver a Telegram message to <id>: sendMessage: ...`.
+
+**Cause.** With `TELEGRAM_BOT_TOKEN` set, an account linked to Telegram needs a
+code from there to turn the factor on, and Telegram did not take the message.
+`HTTP 403` or `HTTP 400`: a bot cannot write to somebody who never opened it,
+which is so for every account linked with `create_user.py --telegram-id` until
+they do, or the id is not theirs. `HTTP 401` or `HTTP 404`: the token is wrong. A
+name such as `ConnectError`: the platform does not reach `api.telegram.org`.
+
+**Fix.** The owner opens the bot in Telegram, presses Start, and tries again. With
+registration closed it answers that registration is closed, which is all right: it
+can write to them from then on. For a wrong id, `create_user.py <their address>
+--set-password --telegram-id <the right one>`, or `--unlink-telegram`, after
+which the password is enough.
+
 ### An account's authenticator and recovery codes are both gone
 
 **Symptom.** Somebody has the password, is asked for a second-factor code, and

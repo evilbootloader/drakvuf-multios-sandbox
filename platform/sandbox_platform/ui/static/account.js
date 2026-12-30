@@ -19,6 +19,8 @@
     var secretRow = document.getElementById("totp-secret-row");
     var uriLink = document.getElementById("totp-uri");
     var confirmForm = document.getElementById("totp-confirm-form");
+    var telegramRow = document.getElementById("telegram-row");
+    var telegramCode = document.getElementById("telegram-code");
     var disableForm = document.getElementById("totp-disable-form");
     var recoveryBox = document.getElementById("recovery-box");
     var recoveryList = document.getElementById("recovery-list");
@@ -71,6 +73,14 @@
         });
     }
 
+    /* Whether a code from Telegram is asked for is the server's to say, with
+     * the status and again with each new key. */
+    function askTelegram(needed) {
+        telegramRow.hidden = !needed;
+        telegramCode.required = needed;
+        telegramCode.value = "";
+    }
+
     async function detailOf(r) {
         try { return (await r.json()).detail || ""; } catch (e) { return ""; }
     }
@@ -95,6 +105,7 @@
             uriLink.hidden = true;
         }
         secretRow.hidden = false;
+        askTelegram(body.needs_telegram_code === true);
         enrolBox.hidden = false;
     }
 
@@ -143,7 +154,8 @@
              * this one away. */
             say("Enrolment is already in progress. Enter the code from the"
                 + " authenticator you added it to, or start again for a new"
-                + " key.");
+                + " key" + (status.needs_telegram_code ? " and a new message." : "."));
+            askTelegram(status.needs_telegram_code === true);
             enrolBox.hidden = false;
             startBtn.textContent = "Start again";
         }
@@ -157,28 +169,34 @@
     startForm.addEventListener("submit", async function (event) {
         event.preventDefault();
         startBtn.disabled = true;
+        say("Starting...");
         var r = await post("/api/v1/auth/totp/enrol", { password: enrolPassword.value });
         startBtn.disabled = false;
         if (r.ok) {
             enrolPassword.value = "";
-            showSecret(await r.json());
+            var body = await r.json();
+            showSecret(body);
             startBtn.textContent = "Start again";
             say("Add the key to your authenticator, then enter the code it"
-                + " shows.");
+                + " shows" + (body.needs_telegram_code
+                    ? ", and the code we have just sent to your Telegram account." : "."));
             return;
         }
-        if (r.status === 429) {
+        var detail = await detailOf(r);
+        /* Two limits: that on attempts, and that on messages, which says what
+         * it is. */
+        if (r.status === 429 && detail === "too many attempts") {
             say("Too many attempts. Wait a few minutes and try again.", true);
             return;
         }
-        say(await detailOf(r) || "Could not start enrolment.", true);
+        say(detail || "Could not start enrolment.", true);
     });
 
     confirmForm.addEventListener("submit", async function (event) {
         event.preventDefault();
-        var r = await post("/api/v1/auth/totp/confirm", {
-            code: document.getElementById("confirm-code").value.trim()
-        });
+        var codes = { code: document.getElementById("confirm-code").value.trim() };
+        if (!telegramRow.hidden) { codes.telegram_code = telegramCode.value.trim(); }
+        var r = await post("/api/v1/auth/totp/confirm", codes);
         if (r.ok) {
             enrolBox.hidden = true;
             secretRow.hidden = true;
@@ -200,7 +218,12 @@
             say("Too many attempts. Wait a few minutes and try again.", true);
             return;
         }
-        say(await detailOf(r) || "That code was not accepted.", true);
+        var detail = await detailOf(r);
+        /* The authenticator's. A refusal of the other code names Telegram. */
+        if (!detail || detail === "invalid credentials") {
+            detail = "The code from the authenticator was not accepted.";
+        }
+        say(detail, true);
     });
 
     disableForm.addEventListener("submit", async function (event) {
