@@ -343,19 +343,42 @@ def _syscall_ok(ret, linux):
     return (value & 0xFFFFFFFF) < 0x80000000
 
 
+# Win32 functions that a signature or the Summary asks for the outcome of, by
+# `canonical` name: those that return FALSE or a null handle where they failed,
+# and those that return an error code. Not connect, WSAConnect and ConnectEx,
+# nor DeviceIoControl: they say "failed" of what is still under way, too, and
+# the trace does not have the error that tells the two apart.
+_ZERO_IS_FAILURE = frozenset((
+    "OpenSCManager", "OpenService", "CreateService", "StartService", "ControlService", "ControlServiceEx", "DeleteService",
+    "OpenProcess", "OpenThread", "CreateProcess", "CreateProcessAsUser", "CreateProcessInternal", "CreateProcessWithLogon",
+    "CreateProcessWithToken", "Process32First", "Process32Next",
+    "MoveFile", "MoveFileEx", "MoveFileTransacted", "MoveFileWithProgress", "MoveFileWithProgressTransacted",
+    "CopyFile", "CopyFileEx", "CopyFileTransacted", "DeleteFile", "DeleteFileTransacted", "RemoveDirectory",
+    "RemoveDirectoryTransacted", "FindWindow", "FindWindowEx", "SystemParametersInfo", "LookupPrivilegeValue"))
+_NONZERO_IS_FAILURE = frozenset(("RegSetValueEx", "NetUserGetInfo"))
+# What returns only where it failed
+_NEVER_RETURN = frozenset(("ExitProcess", "ExitThread", "exit", "_exit", "execve", "execv", "execvp", "execvpe",
+                           "execl", "execlp", "execle", "fexecve"))
+
+
 def _api_ok(name, ret, linux):
     """Whether an API call succeeded, where its return value says so: the
-    NTSTATUS of ntdll's Nt*, Zw* and Ldr* exports. Anything else is True, as
-    it always was -- a Win32 function's failure value is its own (0, -1,
-    INVALID_HANDLE_VALUE), and capemon knows each where this does not."""
+    NTSTATUS of ntdll's Nt*, Zw* and Ldr* exports, and what the tables above
+    know of Win32's. True of any other that returned: its failure value is its
+    own, and capemon knows each where this does not. None where the trace has
+    no return: the call was still under way, or was left another way."""
+    value = _parse_int(ret)
+    if value is None:
+        return True if name in _NEVER_RETURN else None
     if linux:
         # libc's -1 (as an int or a long): the kernel record folded into the
         # call says the same, and an API call's `status` is the API's
-        value = _parse_int(ret)
         return value not in (0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF, -1)
-    if not name.startswith(("Nt", "Zw", "Ldr")):
-        return True
-    return _syscall_ok(ret, False) is not False
+    if name.startswith(("Nt", "Zw", "Ldr")):
+        return _syscall_ok(ret, False)
+    # A BOOL is 32 bits, and what is above them in the register is left over
+    zero, name = not value & 0xFFFFFFFF, canonical(name)
+    return not zero if name in _ZERO_IS_FAILURE else zero if name in _NONZERO_IS_FAILURE else True
 
 
 class JsonParser:
@@ -460,7 +483,7 @@ class JsonParser:
                 bits = bits_jobs.read(apiname, arguments)
                 if bits is not None:
                     # Reported at the entry: what is there for a return is no HRESULT
-                    (apiname, arguments), retval = bits, 0
+                    (apiname, arguments), retval = bits, None
                 context[2] = retval
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
@@ -2074,6 +2097,7 @@ class Summary:
         self._filled_keys = {}
         self._unnamed_moves = Counter()
         self._logs_written = set()      # not listed (_linux_listed): `gaps` says so
+        self._unreturned = Counter()    # API -> calls listed as done without knowing (_done)
         self._renames_cut = 0
         self._rename_lookups = 0
         self._moved_keys = set()        # written under a name that was renamed since
@@ -2298,6 +2322,10 @@ class Summary:
                         self.MAX_FILLED_KEYS, more))
         out += [(f"registry keys changed by {service}", "the trace has the key's handle and not its name", None, count)
                 for service, count in self._unnamed_moves.items() if count > 0]
+        if self._unreturned:
+            out.append((f"whether some calls of the sample did what they were for: {', '.join(sorted(self._unreturned))}",
+                        "their return is not in the trace. The services, files and functions they name are listed as if they had",
+                        None, sum(self._unreturned.values())))
         if self._logs_written:
             out.append((f"the files written under {_LINUX_LOGS}, such as {min(self._logs_written)}",
                         "the lists of files and the events leave them out, for every service writes its log there; "
@@ -2315,6 +2343,14 @@ class Summary:
         name = (name or "").strip().strip('"')
         if name and not name.startswith("0x"):
             self._add(target, name)
+
+    def _done(self, call):
+        """Whether an API call did what it is for. One whose return the trace
+        does not have may have, and a sample can see to it that it has none:
+        it counts, and `gaps` says so."""
+        if call.get("status") is None:
+            self._unreturned[call["api"]] += 1
+        return call.get("status") is not False
 
     def _arg(self, call, *names, strip=False):
         """The first of `names` the call has. capemon's name comes first: the
@@ -2358,11 +2394,15 @@ class Summary:
             filename = self.get_argument(call, "DirectoryName")
         if filename:
             self._add(self.files, filename)
+            if "api" in call and not self._done(call):
+                return
             if filename not in self.delete_files:
                 self._add_file_activity(process, "delete_files", filename)
             self._add(self.delete_files, filename)
 
     def _handle_StartService(self, call, process):
+        if not self._done(call):
+            return
         # ServiceName: what the handle was opened for (_cape_names)
         servicename = self._arg(call, "ServiceName", strip=True)
         if not servicename:
@@ -2370,8 +2410,7 @@ class Summary:
         self._add_service(self.started_services, servicename)
 
     def _handle_CreateService(self, call, process):
-        # A null handle is a service not created
-        if call.get("return") is not None and not _parse_int(call.get("return")):
+        if not self._done(call):
             return
         self._add_service(self.created_services, self._arg(call, "ServiceName", "lpServiceName", strip=True))
 
@@ -2695,7 +2734,7 @@ class Summary:
         resolved through the DLLs this process was seen to load. A function
         asked for by ordinal (a number, not a string) or whose module was
         never seen is not recorded: `0x7ff...` is not a resolved API."""
-        if not call["status"]:
+        if not self._done(call):
             return
         funcname = (self.get_argument(call, "FunctionName") or self.get_argument(call, "lpProcName")
                     or self.get_argument(call, "ProcedureName"))
@@ -2730,8 +2769,7 @@ class Summary:
     def _handle_dlsym(self, call, process):
         """CAPE's resolved_apis on Linux: `libname.symbol`, the library by the
         handle dlopen returned; RTLD_DEFAULT and RTLD_NEXT by name."""
-        ret = call.get("return")
-        if ret is not None and not _parse_int(ret):
+        if self._done(call) and call.get("status") is not None and not _parse_int(call.get("return")):
             return      # NULL: not found
         symbol = self._arg(call, "Symbol", "symbol")
         if not isinstance(symbol, str) or not symbol or symbol.startswith("0x"):
@@ -2768,16 +2806,11 @@ class Summary:
     def _handle_MoveFile(self, call, process):
         origname = self._arg(call, "ExistingFileName", "lpExistingFileName")
         newname = self._arg(call, "NewFileName", "lpNewFileName")
+        done = self._done(call)
         if origname:
-            self._add(self.files, origname)
-            if origname not in self.delete_files:
-                self._add_file_activity(process, "delete_files", origname)
-            self._add(self.delete_files, origname)
+            self._note_file(process, origname, ("delete_files",) if done else ())
         if newname:
-            self._add(self.files, newname)
-            if newname not in self.write_files:
-                self._add_file_activity(process, "write_files", newname)
-            self._add(self.write_files, newname)
+            self._note_file(process, newname, ("write_files",) if done else ())
 
     def event_apicall(self, call, process):
         """Generate processes list from streamed calls/processes.
@@ -3133,6 +3166,8 @@ class Enhanced:
 
         event = None
         item = self.api_map.get(call["api"])
+        if item and call.get("status") is False and canonical(call["api"]) in _ZERO_IS_FAILURE:
+            return None         # nothing was moved, copied, deleted or started
         if item:
             args = _load_args(call)
             if call["api"] in ("RegCreateKeyExA", "RegCreateKeyExW"):
