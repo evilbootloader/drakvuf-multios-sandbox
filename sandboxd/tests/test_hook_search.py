@@ -384,3 +384,38 @@ def test_rust_names_that_cannot_be_read_are_said(monkeypatch, tmp_path):
     assert rust_lines(["std::fs::read"])[1] == ""
     monkeypatch.setattr(sh.shutil, "which", lambda name: sys.executable)     # exits 2 on c++filt's option
     assert "CalledProcessError" in rust_lines(MANGLED)[1]
+
+
+# --- what the report holds of one program -------------------------------------------------
+
+def shared_names(count: int, name: bytes) -> bytes:
+    """Go's table of 1.20 with `count` functions, a byte apart, all of one name."""
+    names_at, pair, record = 8 + 8 * 8, 8, 8
+    table_at = names_at + 1 + len(name) + 1
+    header = struct.pack("<IBBBB8Q", 0xFFFFFFF1, 0, 0, 1, 8, count, 0, E.TEXT, names_at, 0, 0, 0, table_at)
+    records = pair * count + 8
+    return (header + b"\0" + name + b"\0" + b"".join(struct.pack("<II", i, records + record * i) for i in range(count)) + bytes(8)
+            + struct.pack("<Ii", 0, 1) * count)
+
+
+def test_one_name_for_every_go_function_is_not_read_for_each(tmp_path):
+    """511 characters that JSON writes as six each, for 16 bytes of the file."""
+    data = b"runtime.gopanic\0" + shared_names(30_000, b"\x01" * 511)
+    sample = E.elf(tmp_path / "s", [], tail=data)
+    text, told = located(sample, "/tmp/s", tmp_path)
+    assert (tmp_path / "located.json").stat().st_size < 8 * sample.stat().st_size
+    assert "longer together than the file" in told["cut"] and told["go"]["table"] == "1.20" and told["functions"]
+
+
+def test_the_report_lists_what_is_hooked_and_says_what_it_leaves_out(monkeypatch):
+    monkeypatch.setattr(sh, "MAX_LISTED", 10)
+    found = [sh.Located(f"f{i}", 0x401000 + i, "symtab") for i in range(30)] + [sh.Located("connect", 0x401100, "symtab")]
+    image = elf()
+    told = sh.report(image, found, sh.lines_for(image, found, CONNECT, "/tmp/s"))
+    assert [f["name"] for f in told["functions"]] == [f"f{i}" for i in range(9)] + ["connect"]
+    assert told["found"] == {"symtab": 31} and told["cut"] == "functions found in it that the report does not list: 21"
+    monkeypatch.setattr(sh, "MAX_LISTED", 31)
+    image = elf()
+    assert len(sh.report(image, found, [])["functions"]) == 31 and image.cut == ""
+    monkeypatch.setattr(sh, "MAX_LISTED_CHARS", 100)
+    assert 10 < len(sh.report(image, found, [])["functions"]) < 31 and image.cut

@@ -97,6 +97,11 @@ MAX_ELF_SECONDS = 30
 MAX_CODE_RANGES = 1200
 #: Lines added to the hook list for one sample.
 MAX_HOOKS = 512
+#: Functions listed in one program's report, and characters of their names as
+#: JSON: a page takes as many entries of a list (cape_plugin/shorten.py), and
+#: a job can have seventeen of these reports.
+MAX_LISTED = 20_000
+MAX_LISTED_CHARS = 4 << 20
 
 
 @dataclass(frozen=True)
@@ -365,9 +370,10 @@ def _inside(spans: list) -> Callable[[int], bool]:
     return inside
 
 
-def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[dict]:
+def _go_functions(data: bytes, at: int, layout: str, spans: list,
+                  said: Callable[[str], None] = lambda why: None) -> Optional[dict]:
     """address -> name from the table at `at`, None for bytes that only look
-    like one."""
+    like one. `said`: told when the names were not all read."""
     if data[at + 4:at + 6] != b"\0\0" or data[at + 6] not in (1, 2, 4) or data[at + 7] not in (4, 8):
         return None
     size = data[at + 7]
@@ -400,6 +406,9 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
         records = table
     found: dict = {}
     inside = 0
+    # Go's linker writes a name once. Names longer together than the file are
+    # one place read again and again, 500 bytes for each entry of 8
+    room = len(data)
     for i in range(count):
         if layout in ("1.2", "1.16"):
             entry, offset = struct.unpack_from(word[0] + word[1] * 2, data, table + 2 * size * i)
@@ -409,6 +418,10 @@ def _go_functions(data: bytes, at: int, layout: str, spans: list) -> Optional[di
             entry += text
             name_offset = struct.unpack_from("<i", data, records + offset + 4)[0]
         name = name_at(names + name_offset) if name_offset >= 0 else ""
+        room -= len(name)
+        if room < 0:
+            said("the names in its Go function table are longer together than the file, and were not all read")
+            break
         if name and inside_code(entry):
             inside += 1
             found.setdefault(entry, name)
@@ -425,7 +438,7 @@ def from_gopclntab(image: Image, data: bytes) -> list:
         at = data.find(magic)
         while at != -1:
             try:
-                found = _go_functions(data, at, layout, spans)
+                found = _go_functions(data, at, layout, spans, image.leave_out)
             except (struct.error, IndexError):
                 found = None
                 torn += 1
@@ -1323,11 +1336,26 @@ def write_list(static_text: str, lines: list, out: Path, hints: str = "") -> Non
     os.replace(tmp, out)
 
 
+def _listed(located: list, hooked: set) -> list:
+    """The functions a report lists, in the order of their addresses: all, or
+    those that are hooked and then the first of the others."""
+    kept, room = [], MAX_LISTED_CHARS
+    for found in sorted(located, key=lambda f: (f.offset not in hooked, f.offset)):
+        room -= len(json.dumps(found.name))
+        if room < 0 or len(kept) == MAX_LISTED:
+            break
+        kept.append(found)
+    return sorted(kept, key=lambda f: f.offset)
+
+
 def report(image: Optional[Image], located: list, lines: list) -> dict:
     """What the job's report says of it (`static.located`)."""
     if image is None:
         return {"analysed": False}
     hooked = {int(line.split(",")[2], 16) + (image.base or 0) for line in lines}
+    listed = _listed(located, hooked)
+    if len(listed) < len(located):
+        image.leave_out(f"functions found in it that the report does not list: {len(located) - len(listed)}")
     by_how: dict = {}
     for found in located:
         by_how[found.how.split(":", 1)[0]] = by_how.get(found.how.split(":", 1)[0], 0) + 1
@@ -1341,7 +1369,7 @@ def report(image: Optional[Image], located: list, lines: list) -> dict:
                "arguments": go_abi(image) or None} if image.go_table or image.go_set else None,
         "found": by_how, "hooked": len(lines), "cut": image.cut or None,
         "functions": [{"name": f.name, "address": f.offset, "how": f.how, "hooked": f.offset in hooked}
-                      for f in sorted(located, key=lambda f: f.offset)[:MAX_SYMBOLS]],
+                      for f in listed],
     }
 
 
