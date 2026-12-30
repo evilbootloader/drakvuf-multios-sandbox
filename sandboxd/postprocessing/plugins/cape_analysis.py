@@ -152,7 +152,9 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
         hints = work_dir / "hints.json"
         if hints.is_file():
             try:
-                file.setdefault("located", {})["second_pass"] = json.loads(hints.read_text())
+                second = file.setdefault("located", {})["second_pass"] = json.loads(hints.read_text())
+                if second.get("cut"):
+                    incomplete.note(cut, "functions only in the sample's memory", second["cut"])
             except ValueError:
                 pass
     return {"category": "file", "file": file}
