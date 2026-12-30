@@ -41,7 +41,7 @@ import orjson
 
 from ....guests import TargetOs
 from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf, unescape_glib
-from ...linux_paths import OPENS, Paths, named_by, number, open_flags
+from ...linux_paths import MOUNT_CALLS, OPENS, Paths, named_by, number, open_flags
 from ...process_tree import (
     Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
 )
@@ -1227,7 +1227,8 @@ class _LinuxEvidence:
     are kept: a payload goes in a word a call, and the last time is there
     for a writer that became the sample's only after its first."""
 
-    HINTS = (b"process_vm_writev", b'/mem"', b'"mem"', b'"mmap', b'"ptrace"')
+    HINTS = (b"process_vm_writev", b'/mem"', b'"mem"', b'"mmap', b'"ptrace"', b'mount"', b'"umount2"', b'"fsopen"', b'"open_tree',
+             b'"symlink')
     COARSE = _TRANSFER_HINTS + HINTS
     _MEM = re.compile(r"/proc/([0-9]{1,10})/(?:task/[0-9]{1,10}/)?mem")
     _MAPS = frozenset(("mmap", "mmap2"))
@@ -1260,6 +1261,8 @@ class _LinuxEvidence:
     O_PATH = 0o10000000
     _NAMES = frozenset(("rename", "renameat", "renameat2", "link", "linkat", "symlink", "symlinkat"))
     _OPENS = frozenset(("open", "openat", "openat2"))
+    # The calls that give a file a second name (linux_paths), which /proc/<pid>/mem can have too
+    _PLACES = MOUNT_CALLS | {"symlink", "symlinkat"}
     # A filetracer line of one of those, told before it is parsed: with the
     # libraries every process maps among the files asked about, every
     # filetracer line is looked at
@@ -1307,6 +1310,13 @@ class _LinuxEvidence:
         self.flags_unread: Dict[Tuple[int, int], float] = {}
         # (PID, number) of those opened, too, for less than writing
         self.opened_for_less: Set[Tuple[int, int]] = set()
+        # The links and mounts of the trace, and thread -> one that has not
+        # returned: (call, the syscalls plugin's record, filetracer's, its files).
+        # Of the guest as a whole: whose mount namespace one is in is not asked
+        self.paths = Paths()
+        self.placing: Dict[Tuple[int, int], Tuple[str, dict, dict, dict]] = {}
+        self.mounted: Set[int] = set()      # whose memory file was mounted elsewhere
+        self.mounted_over: Dict[str, Tuple[int, float]] = {}        # a place something else was put at -> who did, when
 
     def wants(self, plugin: bytes, line: bytes) -> bool:
         if plugin == b"procmon":
@@ -1320,6 +1330,7 @@ class _LinuxEvidence:
         pid, ts = rec["PID"], _when(rec)
         if ts is None:
             return
+        call = rec.get("Syscall" if plugin == b"filetracer" else "Method")
         if plugin == b"procmon":
             if isinstance(rec.get("FileName"), str):
                 command = rec.get("CommandLine")
@@ -1327,6 +1338,8 @@ class _LinuxEvidence:
                 self.execs.append((pid, ts, rec["FileName"], args))
         elif plugin == b"ptracemon":
             self._ptrace(rec, pid, ts)
+        elif plugin != b"memdump" and isinstance(call, str) and call in self._PLACES:
+            self._placed(plugin, call, rec, pid, ts)
         elif plugin == b"filetracer":
             self._file(rec, pid, ts)
         elif plugin == b"memdump":
@@ -1387,6 +1400,44 @@ class _LinuxEvidence:
         if made:
             self._wrote(thread[0], number, how, ts, named)
 
+    def _placed(self, plugin: bytes, call: str, rec: dict, pid: int, ts: float) -> None:
+        """A link or a mount, once its call has returned; at once where no return is to come."""
+        tid, ret = rec.get("TID"), None
+        thread = (pid, tid)
+        if plugin == b"sysret":
+            entered, ret = self.placing.pop(thread, None), number(rec.get("Ret"), 64)
+            if entered is None or entered[0] != call:
+                return
+            _, args, kernel, files = entered
+        else:
+            args, kernel = ({}, rec) if plugin == b"filetracer" else (rec, {})
+            before = self.placing.get(thread)
+            if before is not None and before[0] == call and args:
+                kernel = before[2]              # filetracer's record of the same call
+            files = self.paths.entered(pid, tid, call, args, kernel)
+            if self.has_sysret:
+                self.placing[thread] = (call, args, kernel, files)
+                return
+        self.paths.returned(pid, tid, call, args, ret, files, kernel)
+        if call in ("mount", "move_mount"):
+            # The file itself, in another place: what is written there goes by a name that says nothing
+            point, there = next(reversed(self.paths.mounts.at.items()), ("", ""))
+            if point and len(self.mounted_over) < self.paths.mounts.MAX_MOUNTS:
+                self.mounted_over.setdefault(point, (pid, ts))
+            there = self._MEM.fullmatch(there)
+            if there is not None and int(there.group(1)) not in (pid, *self.mounted):
+                self.mounted.add(int(there.group(1)))
+                self.unresolved.append((pid, ts, f"{there.group()} mounted in another place"))
+
+    def _memory_file(self, name: object, rec: dict) -> Optional[int]:
+        """The number in the /proc/<number>/mem that `name` is, itself or by
+        a link or a mount. (/proc/self/mem is the caller's own.)"""
+        if not isinstance(name, str) or not name.endswith("mem"):
+            return None
+        found = self._MEM.fullmatch(name) or name.startswith("/") and self._MEM.fullmatch(
+            self.paths.place(rec["PID"], rec.get("TID"), name))
+        return int(found.group(1)) if found else None
+
     def _file(self, rec: dict, pid: int, ts: float) -> None:
         call, name = rec.get("Syscall"), rec.get("FileName")
         if not isinstance(call, str):
@@ -1401,10 +1452,10 @@ class _LinuxEvidence:
         opened = call in self._OPENS or call == "creat"
         # What a descriptor is open on the kernel names whole; what an open
         # was given is made whole by the directory its record says
-        found = self._MEM.fullmatch((named_by(rec) if opened else name if isinstance(name, str) else "") or "")
-        if found is None:
-            return      # (/proc/self/mem is the caller's own)
-        key = pid, int(found.group(1))
+        target = self._memory_file(named_by(rec) if opened else name, rec)
+        if target is None:
+            return
+        key = pid, target
         if opened:
             # Every open, for each has its own return: until the review of
             # 2026-12-27 the first alone, and one that failed before one that
@@ -1876,7 +1927,8 @@ class _LinuxEvidence:
                 name, ts = self._written_name(rec), _when(rec)
                 if name is None or ts is None or not isinstance(rec.get("PID"), int):
                     continue
-                named = named_files(name)
+                named = named_files(name) or (name.startswith("/") and named_files(self.paths.place(
+                    rec["PID"], rec.get("TID"), name, last=rec["Syscall"] not in self._NAMES)))
                 if not named:
                     continue
                 if len(calls) < self.MAX_CALLS:
@@ -1888,6 +1940,10 @@ class _LinuxEvidence:
         for (pid, _, ts, _), named, ret in zip(calls, whose, self._returns(calls, trace, workers)):
             if not _refused(ret):       # made, or no record has what it returned
                 made(pid, ts, named)
+        for point, (pid, ts) in self.mounted_over.items():
+            for f in files:                 # a file mounted over this one is what is loaded by its name
+                if f == point or f.startswith(point + "/"):
+                    made(pid, ts, (f,))
         return {f: sorted(who.items(), key=lambda w: w[1]) for f, who in out.items()}
 
     def _written_name(self, rec: dict) -> Optional[str]:
@@ -1975,6 +2031,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                     # and raised from here it took the tree and the whole
                     # report with it (tree_from_log reads this generator)
                     try:
+                        evidence.has_sysret = evidence.has_sysret or has_sysret
                         if evidence.wants(plugin, line):
                             evidence.feed(plugin, line)
                     except MemoryError:

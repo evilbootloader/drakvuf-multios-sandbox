@@ -484,7 +484,8 @@ outside the sample is the sample's from the exec of
   Where none is recognised, `incomplete` says so. Not run on a guest;
 - the sample's own file (never one under `/usr`, `/bin`, `/lib`…);
 - a file a sample process wrote, or gave its name, before — by a call that
-  did not return an error, where the trace has its return. `sendfile` and
+  did not return an error, where the trace has its return — by a name through
+  a link of its own too, or mounted another one over (2026-12-29). `sendfile` and
   `copy_file_range` write nothing to the file their record names: it is the
   one the bytes come from;
 - the exact command of a sample process's `systemd-run`, by PID 1, where the
@@ -527,6 +528,12 @@ it stands — so each of these is a transfer by itself:
   same holds for the file rule above: an open of `libc.so.6` for writing that
   the kernel refused does not make every process that maps libc the sample's
   (it did until the review of 2026-12-27).
+- **The memory file has other names** (2026-12-29): `/proc/self/root/proc/60/mem`,
+  and what is under a second procfs, a bind mount of `/proc` or of a part of
+  it, or a link; the kernel names the descriptor by the mount too. The mounts
+  and links of the trace are read for it (`linux_paths.Paths`). The file itself
+  mounted under another name is in `transfers_unresolved`: its writes go by
+  that name.
 - **The number names a thread.** ptrace and `/proc/<pid>/task/<tid>/mem` take
   a thread's number; for one that is not its process's first, ptracemon prints
   `TargetTID` alone and the owner is looked up among the trace's own records.
