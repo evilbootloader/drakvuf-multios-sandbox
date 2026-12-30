@@ -107,3 +107,22 @@ def test_who_asks_for_the_name_of_every_program_collects_them_and_an_installer_t
         trace.value(UNINSTALL + name, "DisplayName").value(UNINSTALL + name, "UninstallString")
     got = found(trace, tmp_path, "recon_programs")
     assert ({d["Program"] for d in got["data"] if "Program" in d} == set(programs) and got["severity"] == 1) if listed else not got
+
+
+SCSI = "HARDWARE\\DEVICEMAP\\{}\\{} PORT {}\\{} BUS 0\\TARGET ID 0\\LOGICAL UNIT ID 0"
+
+
+@pytest.mark.parametrize("root, port, written", (("0x80000002", 0, "Scsi"), ("0xffffffff80000002", 0, "Scsi"), ("0x80000002", 0, "scsi"), ("0xffffffff80000002", 2, "SCSI")))
+def test_the_disks_name_is_read_in_a_program_of_either_width_and_in_any_letter_case(tmp_path, module_loader, root, port, written):  # noqa: F811
+    trace = Calls(direct=True)
+    trace.api("RegOpenKeyExW", [f"hKey={root}", f'lpSubKey=0x5ffd30:"{_escaped(SCSI.format(written, written, port, written))}"', "ulOptions=0x0", "samDesired=0x20019",
+                                "phkResult=0x204"], module="sample.exe")
+    trace.api("RegQueryValueExW", ["hKey=0x204", f"Key={HKLM}{SCSI.format('SCSI', 'SCSI', port, 'SCSI')}", 'lpValueName=0x5ffd30:"Identifier"', "lpReserved=0x0",
+                                   "lpType=0x0", "lpData=0x5ffd60", "lpcbData=0x40"], module="sample.exe")
+    assert found(trace, tmp_path, "antivm_generic_scsi")
+
+
+def test_control_another_value_of_the_same_key_is_not_its_name(tmp_path, module_loader):  # noqa: F811
+    key = HKLM + SCSI.format("SCSI", "SCSI", 0, "SCSI")
+    trace = Calls(direct=True).value(key, "Type").value(HKLM + "HARDWARE\\DEVICEMAP\\SERIALCOMM", "Identifier")
+    assert not found(trace, tmp_path, "antivm_generic_scsi")
