@@ -26,7 +26,9 @@ from typing import Optional
 
 import orjson
 
+from ...config import ANALYSIS_USERNAME
 from ...guests import PATHS, TargetOs, component_is_launchable
+from ..drakvuf_records import DRAKVUF_ADDRESSED_STRING, unescape_drakvuf
 from .. import clrjit
 from ..paths import CAPE_RESULTS, DUMPS_DIR, EXTRACTED_DIR
 from .cape_plugin import (
@@ -39,7 +41,7 @@ from .cape_plugin.service_transfers import hosts_of
 from .cape_plugin import shorten
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
-from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT, PLACED_LOG
+from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT, NAMES_LOG, PLACED_LOG
 from .cape_plugin.winpaths import FileNames
 from .pack_dirs import archive_limits, left_out
 from .plugin_base import CapeConfigSection, PostprocessContext
@@ -201,6 +203,29 @@ def _hints_placed(results: dict, work_dir: Optional[Path], aux_dir: Optional[Pat
         incomplete.note(results, f"the calls of {len(lines) - placed} of the {len(lines)} functions found in the first run's memory",
                         "they were not hooked in this run: the code they started with was not at its address, or no program with them ran",
                         count=len(lines) - placed)
+
+
+def _guest_names(aux_dir: Optional[Path], sample_pids) -> dict:
+    """`ComputerName`, from the answers to those who asked Windows for it, and
+    the `UserName` of the account samples run under. Windows' own processes
+    ask in every run, and are asked first: what is in a buffer of the sample's
+    when the call returns is up to the sample."""
+    answers = {True: Counter(), False: Counter()}
+    for rec in aux_records(aux_dir, NAMES_LOG):
+        given = dict(str(a).partition("=")[::2] for a in rec.get("Arguments") or ())
+        text = DRAKVUF_ADDRESSED_STRING.match(given.get("lpBuffer") or "")
+        # ComputerNameNetBIOS and ComputerNamePhysicalNetBIOS; the others are the DNS name's parts
+        if text and rec.get("ReturnValue") not in (None, "0x0") and given.get("NameType", "0x0") in ("0x0", "0x4"):
+            answers[rec.get("PID") in sample_pids][unescape_drakvuf(text.group(1))] += 1
+    names = {"UserName": ANALYSIS_USERNAME}
+    for name, _ in (answers[False] or answers[True]).most_common(1):
+        if name:
+            names["ComputerName"] = name
+    return names
+
+
+def _sent_requests(results: dict) -> bool:
+    return bool(((results.get("behavior") or {}).get("network_map") or {}).get("http_requests"))
 
 
 def _file_name(path: str) -> str:
@@ -657,12 +682,16 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             trace_plugins=set(s.plugins),
             network_filter=network_filter(cfg),
             service_hosts=hosts_of(split.tree.processes) if windows else None,
+            guest_names=_guest_names(split.aux_dir, set(split.sample_pids)) if windows else None,
             sample_since=min((split.tree.processes[s].ts_from or 0.0 for s in split.sample - split.launcher),
                              default=None),
         )
         RunProcessing(context=context, results=results, options=options, logs_path=logs,
                       aux_path=split.aux_dir).run()
         _hints_placed(results, work_dir, split.aux_dir)
+        if windows and "ComputerName" not in options.guest_names and _sent_requests(results) and any(aux_records(split.aux_dir, NAMES_LOG)):
+            incomplete.note(results, "whether the name of the guest's computer was in what the sample sent",
+                            "the trace has who asked Windows for it (GetComputerName) and not what they were told, so it is not known here")
         scans.note_on(results)
 
         # Inside the `with`: evented signatures iterate the same lazy calls.

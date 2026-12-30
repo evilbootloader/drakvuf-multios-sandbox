@@ -80,6 +80,8 @@ class CapeOptions:
     # For Network's `services`: the guest's service hosts
     # (service_transfers.hosts_of), and when the sample started
     service_hosts: Optional[list] = None
+    # The guest's `UserName` and `ComputerName`, as far as they are known (cape_analysis._guest_names)
+    guest_names: Optional[dict] = None
     sample_since: Optional[float] = None
     # A Windows guest's files by drive (SplitResult.volumes)
     file_names: FileNames = field(default_factory=FileNames)
@@ -2148,6 +2150,12 @@ class Processes:
         # Sort the items in the results list chronologically. In this way we
         # can have a sequential order of spawned processes.
         results.sort(key=lambda process: process["first_seen"])
+
+        # As capemon has them in each process's `environ`. The account is that of the
+        # first one alone: another can run as SYSTEM, or as whoever the sample chose
+        names = getattr(self.options, "guest_names", None) or {}
+        for i, process in enumerate(results):
+            process["environ"].update({k: v for k, v in names.items() if k != "UserName" or not i})
 
         return results
 

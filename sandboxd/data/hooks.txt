@@ -121,8 +121,8 @@ advapi32.dll,EqualSid,log,pSid1:lpvoid,pSid2:lpvoid
 advapi32.dll,FreeSid,log,pSid:lpvoid
 advapi32.dll,GetNumberOfEventLogRecords,log,hEventLog:lpvoid,NumberOfRecords:lpvoid
 advapi32.dll,GetTokenInformation,log,TokenHandle:lpvoid,TokenInformationClass:dword,TokenInformation:lpvoid,TokenInformationLength:dword,ReturnLength:lpvoid
-advapi32.dll,GetUserNameA,log,lpBuffer:lpvoid,pcbBuffer:pulong
-advapi32.dll,GetUserNameW,log,lpBuffer:lpvoid,pcbBuffer:pulong
+advapi32.dll,GetUserNameA,log,lpBuffer:olpstr,pcbBuffer:pulong
+advapi32.dll,GetUserNameW,log,lpBuffer:olpwstr,pcbBuffer:pulong
 advapi32.dll,ImpersonateLoggedOnUser,log,hToken:lpvoid
 advapi32.dll,InitiateShutdownA,log,lpMachineName:lpcstr,lpMessage:lpcstr,dwGracePeriod:dword,dwShutdownFlags:dword,dwReason:dword
 advapi32.dll,InitiateShutdownW,log,lpMachineName:lpcwstr,lpMessage:lpcwstr,dwGracePeriod:dword,dwShutdownFlags:dword,dwReason:dword
@@ -414,8 +414,8 @@ kernel32.dll,FindResourceA,log,hModule:lpvoid,lpName:lpcstr,lpType:lpcstr
 kernel32.dll,FindResourceExA,log,hModule:lpvoid,lpType:lpcstr,lpName:lpcstr,wLanguage:dword
 kernel32.dll,FindVolumeClose,log,hFindVolume:lpvoid
 kernel32.dll,FindVolumeMountPointClose,log,hFindVolumeMountPoint:lpvoid
-kernel32.dll,GetComputerNameA,log,lpBuffer:lpvoid,nSize:pulong
-kernel32.dll,GetComputerNameW,log,lpBuffer:lpvoid,nSize:pulong
+kernel32.dll,GetComputerNameA,log,lpBuffer:olpstr,nSize:pulong
+kernel32.dll,GetComputerNameW,log,lpBuffer:olpwstr,nSize:pulong
 kernel32.dll,GetCurrentProcess,log
 kernel32.dll,GetDiskFreeSpaceA,log,lpRootPathName:lpcstr,lpSectorsPerCluster:lpvoid,lpBytesPerSector:lpvoid,lpNumberOfFreeClusters:lpvoid,lpTotalNumberOfClusters:lpvoid
 kernel32.dll,GetDiskFreeSpaceExA,log,lpDirectoryName:lpcstr,lpFreeBytesAvailableToCaller:lpvoid,lpTotalNumberOfBytes:lpvoid,lpTotalNumberOfFreeBytes:lpvoid
@@ -588,8 +588,8 @@ kernelbase.dll,FreeLibrary,log,hLibModule:lpvoid
 kernelbase.dll,FreeResource,log,hResData:lpvoid
 kernelbase.dll,GetCommandLineA,log
 kernelbase.dll,GetCommandLineW,log
-kernelbase.dll,GetComputerNameExA,log,NameType:dword,lpBuffer:lpvoid,nSize:pulong
-kernelbase.dll,GetComputerNameExW,log,NameType:dword,lpBuffer:lpvoid,nSize:pulong
+kernelbase.dll,GetComputerNameExA,log,NameType:dword,lpBuffer:olpstr,nSize:pulong
+kernelbase.dll,GetComputerNameExW,log,NameType:dword,lpBuffer:olpwstr,nSize:pulong
 kernelbase.dll,GetCurrentDirectoryA,log,nBufferLength:dword,lpBuffer:lpvoid
 kernelbase.dll,GetCurrentDirectoryW,log,nBufferLength:dword,lpBuffer:lpvoid
 kernelbase.dll,GetEnvironmentStringsW,log
@@ -890,8 +890,8 @@ sspicli.dll,DecryptMessage,log,phContext:lpvoid,pMessage:opsecbufferdesc,Message
 sspicli.dll,EncryptMessage,log,phContext:lpvoid,fQOP:dword,pMessage:psecbufferdesc,MessageSeqNo:dword
 secur32.dll,GetComputerObjectNameA,log,NameFormat:dword,lpNameBuffer:lpvoid,nSize:pulong
 secur32.dll,GetComputerObjectNameW,log,NameFormat:dword,lpNameBuffer:lpvoid,nSize:pulong
-secur32.dll,GetUserNameExA,log,NameFormat:dword,lpNameBuffer:lpvoid,nSize:pulong
-secur32.dll,GetUserNameExW,log,NameFormat:dword,lpNameBuffer:lpvoid,nSize:pulong
+secur32.dll,GetUserNameExA,log,NameFormat:dword,lpNameBuffer:olpstr,nSize:pulong
+secur32.dll,GetUserNameExW,log,NameFormat:dword,lpNameBuffer:olpwstr,nSize:pulong
 secur32.dll,LsaEnumerateLogonSessions,log,LogonSessionCount:lpvoid,LogonSessionList:lpvoid
 secur32.dll,LsaGetLogonSessionData,log,LogonId:lpvoid,ppLogonSessionData:lpvoid
 secur32.dll,QueryContextAttributesA,log,phContext:lpvoid,ulAttribute:dword,pBuffer:lpvoid
@@ -1268,7 +1268,7 @@ ws2_32.dll,bind,log,s:lpvoid,name:lpsockaddr,namelen:dword
 ws2_32.dll,connect,log,s:lpvoid,name:lpsockaddr,namelen:dword
 ws2_32.dll,getaddrinfo,log,pNodeName:lpcstr,pServiceName:lpcstr,pHints:lpvoid,ppResult:ppaddrinfo
 ws2_32.dll,gethostbyname,log,name:lpcstr
-ws2_32.dll,gethostname,log,name:lpvoid,namelen:dword
+ws2_32.dll,gethostname,log,name:olpstr,namelen:dword
 ws2_32.dll,getnameinfo,log,pSockaddr:lpsockaddr,SockaddrLength:dword,pNodeBuffer:lpvoid,NodeBufferSize:dword,pServiceBuffer:lpvoid,ServiceBufferSize:dword,Flags:dword
 ws2_32.dll,getsockname,log,s:lpvoid,name:lpsockaddr,namelen:pulong
 ws2_32.dll,inet_pton,log,Family:dword,pszAddrString:lpcstr,pAddrBuf:lpvoid
