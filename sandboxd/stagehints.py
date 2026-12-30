@@ -342,9 +342,10 @@ def windows_images(trace_log: Path, module: str) -> dict:
 
 def read_minidump(stream, sample: dict, base: Optional[int] = None) -> tuple:
     """(base, the mapped image, its header) of the sample in a procdump2
-    minidump. With `base` (windows_images), the range there, whatever its
-    first page holds: a packer may wipe its header or put the payload's in
-    its place; the sample's own layout then stands in for a wiped one.
+    minidump. With `base` (windows_images), the range there, all of it and
+    whatever its first page holds: a packer may wipe its header or put the
+    payload's in its place. The sample's own layout then stands in for a wiped
+    one, and for one with no size or no code in it.
     Without, the range that starts with the sample's own header. The memory
     list has one range a VAD, the memory following in that order (win.cpp)."""
     nothing = (0, b"", None)
@@ -375,8 +376,11 @@ def read_minidump(stream, sample: dict, base: Optional[int] = None) -> tuple:
         if base is not None:
             if start == base and size >= 0x1000 and _skip_to(stream, offset, at):
                 page = stream.read(0x1000)
-                header = pe_header(page) or sample
-                return start, page + stream.read(min(header["size"], size, MAX_IMAGE) - len(page)), header
+                header = pe_header(page)
+                if (header is None or header["size"] < 0x1000
+                        or not any(flags & 0x20000000 for _, _, flags in header["sections"])):
+                    header = sample
+                return start, page + stream.read(min(size, MAX_IMAGE) - 0x1000), header
         elif size >= 0x1000 and size >= sample["size"] and _skip_to(stream, offset, at):
             page = stream.read(0x1000)
             at = offset + len(page)
@@ -384,7 +388,7 @@ def read_minidump(stream, sample: dict, base: Optional[int] = None) -> tuple:
             # A sample that is a DLL is some host's module, and found the same way
             if (header and header["dll"] == sample["dll"] and header["stamp"] == sample["stamp"]
                     and header["size"] == sample["size"]):
-                return start, page + stream.read(min(header["size"], size, MAX_IMAGE) - len(page)), header
+                return start, page + stream.read(min(size, MAX_IMAGE) - 0x1000), header
         offset += size
     return nothing
 
@@ -417,7 +421,7 @@ def minidump_image(base: int, data: bytes, sample: dict, header: Optional[dict] 
     image.static = True
     image.moved = base - sample["base"]
     image.relocated = relocated(data, header)
-    image.extent = header["size"]
+    image.extent = max(len(data), sample["size"])       # what is mapped, not what its header says by now
     return image if image.code else None
 
 
@@ -543,12 +547,15 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
         return not images or pid in images
     picked = [dump for dump in sidecars(procdumps) if wanted(dump[0])][:MAX_DUMPS]
 
-    for pid, dump, compression in picked:
+    failed: list = []
+
+    def search(pid: int, dump: Path, compression: str) -> None:
+        nonlocal lines
         entry = {"pid": pid, "dump": dump.name}
         stream = _open(dump, compression)
         if stream is None:
             report.append({**entry, "skipped": f"{compression} is not read"})
-            continue
+            return
         stream.close()
         if how == "core":
             path, base = executables[pid]
@@ -563,13 +570,13 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                 if pid in images:
                     report.append({**entry, "module": module, "base": images[pid],
                                    "skipped": "the image is not in the dump"})
-                continue
+                return
             image = minidump_image(base, data, facts, header)
         # The report is text: a path's bytes that are none are shown as such
         entry.update(module=module.encode(errors="replace").decode(), base=base)
         if image is None:
             report.append({**entry, "skipped": "no code of the program in the dump"})
-            continue
+            return
         located = locate(image, data, flirt_dir, yara_dir, listing)
         # The minidump can omit Rust identifier strings present in the
         # original executable, which we already matched to this dump.
@@ -591,6 +598,19 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                        "found": by_how, "hooked": len(new),
                        "functions": [{"name": line.split(",")[1], "offset": int(line.split(",")[2], 16)}
                                      for line in new]})
+
+    for pid, dump, compression in picked:
+        # A dump is the memory of one process, which can write what it likes
+        # there: what fails on it is not the others'
+        try:
+            search(pid, dump, compression)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(exc)
+            report.append({"pid": pid, "dump": dump.name, "skipped": f"reading it failed ({type(exc).__name__})"})
+    if failed and len(failed) == len(picked):
+        raise failed[-1]        # nothing was searched
+    if failed:
+        said(f"memory dumps that could not be read: {len(failed)}")
     if len(lines) > sh.MAX_HOOKS:
         said(f"more functions the hook list knows than are hooked ({sh.MAX_HOOKS}): {len(lines) - sh.MAX_HOOKS} more")
     return lines[:sh.MAX_HOOKS], report

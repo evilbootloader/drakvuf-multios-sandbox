@@ -478,3 +478,51 @@ def test_a_download_read_part_way_and_again_has_one_report(tmp_path):
     assert w.stages == 2 and [p.name for p in tmp_path.glob("located.stage*")] == ["located.stage01.json"]
     told = json.loads((tmp_path / "located.stage01.json").read_text())
     assert told["hooked"] == 1 and told["cut"] is None
+
+
+# --- the memory of a first run ----------------------------------------------------------------
+
+def searched(tmp_path: Path, how: str, dumps: Path, trace: Path, sample: Path, guest_path: str) -> tuple:
+    """(lines, what the report gets) of the hint search's child, None for a report it did not write."""
+    (tmp_path / "list").write_text(H.LIST)
+    for name in ("hints.txt", "hints.json"):
+        (tmp_path / name).unlink(missing_ok=True)
+    status = stagehints.main([
+        "--procdumps", str(dumps), "--trace-log", str(trace), "--sample", str(sample), "--guest-path", guest_path, "--list", str(tmp_path / "list"),
+        "--how", how, "--out", str(tmp_path / "hints.txt"), "--json", str(tmp_path / "hints.json"), "--flirt", str(H.signatures(tmp_path)),
+        "--flirt-sets", str(H.listed(tmp_path)), "--max-mib", "0"])
+    out, told = tmp_path / "hints.txt", tmp_path / "hints.json"
+    assert (status == 0) is told.is_file()
+    return out.read_text().splitlines() if out.is_file() else [], json.loads(told.read_text()) if told.is_file() else None
+
+
+BASE = 0x7FF600000000
+EXE = "C:\\Users\\u\\Desktop\\s.exe"
+
+
+@pytest.mark.parametrize("size,sections", [(0, 1), (0xFFF, 1), (0x1000, 1), (0x3000, 0)])
+def test_a_process_that_writes_over_its_header_is_searched_all_the_same(tmp_path, size, sections):
+    """SizeOfImage and the number of sections, in the header the process has mapped."""
+    dumps, sample = H.windows_job(tmp_path, BASE)
+    trace = H.windows_trace(tmp_path, BASE)
+    page = bytearray(H.pe_page(BASE))
+    struct.pack_into("<I", page, 0x58 + 56, size)
+    struct.pack_into("<H", page, 0x46, sections)
+    H.sidecar(dumps, 4321, H.minidump([(BASE, bytes(page) + H.CODE + bytes(0x1000))]))
+    lines, told = searched(tmp_path, "minidump", dumps, trace, sample, EXE)
+    assert [line.split(",")[1:3] for line in lines] == [["connect", "1040"]] and told["cut"] is None
+
+
+def test_a_dump_that_cannot_be_read_costs_the_others_nothing_and_is_said(tmp_path):
+    dumps, trace, sample = H.linux_job(tmp_path, 0x400000)
+    with trace.open("a") as f:
+        f.write(json.dumps({"Plugin": "libmon", "Event": "executable", "PID": 78, "Path": "/root/sample", "Base": "0x400000"}) + "\n")
+    H.sidecar(dumps, 78, b"", n=5)
+    (dumps / "procdump.5").write_bytes((dumps / "procdump.0").read_bytes()[:-20])        # cut in the middle of its gzip
+    lines, told = searched(tmp_path, "core", dumps, trace, sample, "/root/sample")
+    assert [line.split(",")[1:3] for line in lines] == [["connect", "1040"]]
+    assert told["cut"] == "memory dumps that could not be read: 1"
+    assert {d["pid"]: d.get("skipped") for d in told["dumps"]} == {78: "reading it failed (EOFError)", 77: None}
+    # and when it was the only one, the search failed: it did not find nothing
+    (dumps / "procdump.0.metadata").unlink()
+    assert searched(tmp_path, "core", dumps, trace, sample, "/root/sample") == ([], None)
