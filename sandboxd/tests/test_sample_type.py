@@ -14,7 +14,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from sandboxd.postprocessing.plugins.cape_plugin.filetype import package, sniff  # noqa: E402
+from sandboxd.postprocessing.plugins.cape_plugin.plugins import list_plugins  # noqa: E402
 from sandboxd.postprocessing.plugins.cape_plugin.scoring import calc_scoring  # noqa: E402
+from sandboxd.postprocessing.plugins.cape_plugin.signatures import load_signatures  # noqa: E402
+from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection  # noqa: E402
 
 EXEC, DYN = 2, 3                            # e_type
 LOAD, DYNAMIC, INTERP = 1, 2, 3             # p_type
@@ -82,3 +85,37 @@ def test_a_header_cut_short_is_read_as_far_as_it_goes(tmp_path):
     for n in range(0, 0x80, 3):
         (tmp_path / "b").write_bytes(whole[:n])
         assert isinstance(sniff(tmp_path / "b"), str)
+
+# -- a document --------------------------------------------------------------------
+
+OLE, ZIP, RTF, MAIL = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(64), b"PK\x03\x04" + bytes(64), b"{\\rtf1 x}", b"From: a@b.example\r\n\r\nx\r\n"
+DOCUMENTS = [("a.doc", OLE, "doc"), ("a.DOCX", ZIP, "doc"), ("a.docm", ZIP, "doc"), ("a.rtf", RTF, "doc"), ("a.xls", OLE, "xls"),
+             ("a.xlsx", ZIP, "xls"), ("a.xlsm", ZIP, "xls"), ("a.ppt", OLE, "ppt"), ("a.pptx", ZIP, "ppt"), ("a.eml", MAIL, "eml")]
+
+
+def package_of(path: Path, content: bytes) -> str:
+    path.write_bytes(content)
+    return package(sniff(path), path.name)
+
+
+@pytest.mark.parametrize("name, content, expected", DOCUMENTS, ids=[d[0] for d in DOCUMENTS])
+def test_a_document_has_the_package_of_the_program_that_opens_it(tmp_path, name, content, expected):
+    assert package_of(tmp_path / name, content) == expected
+
+
+def test_what_is_a_program_is_none_by_its_name(tmp_path):
+    assert package(sniff(elf(tmp_path / "a.doc", EXEC, LOAD)), "a.doc") == "elf"
+    assert package_of(tmp_path / "b.doc", b"MZ" + bytes(100)) == "exe"
+    assert package_of(tmp_path / "c.zip", ZIP) == "zip" and package_of(tmp_path / "d.txt", MAIL) == "generic"
+
+
+@pytest.mark.parametrize("name, matches", [("a.docm", True), ("a.txt", False)])
+def test_the_signature_of_a_document_that_starts_a_program_is_asked(tmp_path, name, matches):
+    load_signatures(CapeConfigSection().community)
+    found = [s for s in list_plugins("signatures") or () if s.name == "office_martian_children"]
+    if not found:
+        pytest.skip("no community signatures here")
+    word = {"pid": 1, "module_path": "C:\\Program Files\\Microsoft Office\\Office15\\WINWORD.EXE", "children": [
+        {"pid": 2, "module_path": "C:\\Windows\\System32\\cmd.exe", "children": []}]}
+    assert bool(found[0]({"info": {"package": package_of(tmp_path / name, ZIP)}, "target": {"category": "file"},
+                          "behavior": {"processtree": [word]}}).run()) is matches

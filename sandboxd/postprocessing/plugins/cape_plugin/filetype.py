@@ -49,6 +49,13 @@ _PACKAGE_BY_SUFFIX = {
     ".ps1": "ps1", ".bat": "batch", ".cmd": "batch", ".hta": "hta", ".lnk": "lnk", ".msi": "msi",
     ".jar": "jar", ".py": "python", ".sh": "sh", ".cpl": "cpl", ".chm": "chm", ".pdf": "pdf",
     ".zip": "zip", ".rar": "rar", ".html": "html", ".htm": "html", ".reg": "reg", ".sct": "sct",
+    # By the program that opens them: Word, Excel, PowerPoint and Outlook.
+    # Some signatures ask for these packages, and others leave them out for
+    # what the four do themselves (office_pkgs in both)
+    **dict.fromkeys((".doc", ".docx", ".docm", ".dot", ".dotx", ".dotm", ".docb", ".rtf"), "doc"),
+    **dict.fromkeys((".xls", ".xlsx", ".xlsm", ".xlsb", ".xlt", ".xltx", ".xltm", ".xla", ".xlam", ".xlm", ".slk"), "xls"),
+    **dict.fromkeys((".ppt", ".pptx", ".pptm", ".pps", ".ppsx", ".ppsm", ".pot", ".potx", ".potm", ".ppa", ".ppam"), "ppt"),
+    ".eml": "eml",
 }
 
 
