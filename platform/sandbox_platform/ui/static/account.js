@@ -205,13 +205,15 @@
 
     disableForm.addEventListener("submit", async function (event) {
         event.preventDefault();
-        /* The password, not just a session: a session is exactly what an
-         * attacker holding a stolen cookie has, and letting that remove the
-         * second factor would make it worthless against the attack it exists
-         * for. */
+        /* The password and the factor itself: whoever has a stolen cookie and
+         * the password is who the factor is there for. */
+        var code = document.getElementById("disable-code");
         var r = await post("/api/v1/auth/totp/disable", {
-            password: document.getElementById("disable-password").value
+            password: document.getElementById("disable-password").value,
+            totp: code.value.trim()
         });
+        /* Good for one use, and wrong otherwise */
+        code.value = "";
         if (r.status === 204) {
             disableForm.hidden = true;
             regenForm.hidden = true;
@@ -236,11 +238,14 @@
 
     regenForm.addEventListener("submit", async function (event) {
         event.preventDefault();
-        /* The password again, not just a session: this hands back ten
-         * credentials that each bypass the second factor. */
+        /* The same as for turning it off: this hands back ten codes that each
+         * pass for the factor. */
+        var code = document.getElementById("regen-code");
         var r = await post("/api/v1/auth/totp/recovery", {
-            password: document.getElementById("regen-password").value
+            password: document.getElementById("regen-password").value,
+            totp: code.value.trim()
         });
+        code.value = "";
         if (r.ok) {
             document.getElementById("regen-password").value = "";
             showCodes((await r.json()).recovery_codes);

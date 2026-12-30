@@ -230,7 +230,6 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
     throttled = False
     failed = False
     mfa_required = False
-    used_recovery = False
     used_up = False
     owner = None
     stored = None
@@ -286,46 +285,11 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
                     if not payload.totp:
                         mfa_required = True
                     else:
-                        try:
-                            if used_up := throttle.codes_used_up(row):
-                                raise credentials.InvalidCredentials("no more codes")
-                            step = credentials.verify_totp(
-                                row["totp_secret"], payload.totp,
-                                row["totp_last_step"],
-                            )
-                            # The condition again, in the statement that spends
-                            # it: `row` is as old as the password hash took, and
-                            # a second login with this code may have been
-                            # quicker.
-                            if conn.execute(
-                                    "UPDATE tenant_credentials SET totp_last_step = %s"
-                                    " WHERE owner = %s AND totp_secret = %s"
-                                    " AND (totp_last_step IS NULL OR totp_last_step < %s)",
-                                    (step, owner, row["totp_secret"], step)).rowcount == 0:
-                                raise credentials.TotpReplayed("that code has already been used")
-                        except credentials.InvalidCredentials:
-                            # **A recovery code is offered in the same field.**
-                            # One box on the form, and no shape-sniffing to
-                            # decide which kind was typed -- whichever verifies
-                            # is what it was. Tried second so a valid
-                            # authenticator code never touches the codes table.
-                            if _spend_recovery_code(conn, owner, payload.totp):
-                                used_recovery, used_up = True, False
-                            else:
-                                throttle.record_failure(conn, owner, payload.email)
-                                if not used_up:
-                                    # Said, because the password was right: the
-                                    # owner mistyped, or somebody else has it
-                                    log.warning("wrong second-factor code after the right password for %s,"
-                                                " number %d in %d days", owner, throttle.record_wrong_code(conn, owner),
-                                                throttle.WRONG_CODE_PERIOD.days)
-                                failed = True
-                        except credentials.TotpReplayed:
-                            # Correct but spent. Not counted as a failed
-                            # attempt: the code verified, so this is a replay
-                            # rather than a guess, and counting it would let an
-                            # attacker lock out a user by replaying one code.
-                            mfa_required = True
+                        factor = _second_factor(conn, owner, row, payload.totp)
+                        # A spent code is asked for again, like a missing one
+                        mfa_required = factor == "replayed"
+                        used_up = factor == "used up"
+                        failed = factor in ("wrong", "used up")
 
                 # **Everything below runs only on the FULLY-successful path**,
                 # and the indentation is the whole fix.
@@ -406,11 +370,6 @@ def login(payload: LoginRequest, request: Request, response: Response) -> None:
 
     _set_session_cookies(response, access, refresh)
     _remember_device(response, owner, row["password_changed_at"], device)
-
-    if used_recovery:
-        # Logged, because spending one is worth noticing: it means an
-        # authenticator is gone, or someone else is using the codes.
-        log.warning("recovery code spent for %s", owner)
 
 
 @router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
@@ -823,9 +782,19 @@ class TotpConfirm(BaseModel):
 
 
 class TotpPassword(BaseModel):
-    """What turning the factor on or off asks for beside the session."""
+    """What starting an enrolment asks for beside the session."""
 
     password: str = Field(max_length=1024)
+
+
+class TotpProof(TotpPassword):
+    """What taking the factor away asks for, or handing out what passes for it.
+
+    `totp` as in `LoginRequest`: the authenticator's code or a recovery code.
+    It can be missing, because an account whose factor is not on has none.
+    """
+
+    totp: str | None = Field(default=None, max_length=64)
 
 
 def _session_owner(request: Request) -> str:
@@ -908,7 +877,7 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
     Re-enrolling replaces an unconfirmed secret, which is what makes a failed
     attempt recoverable by simply starting again. It refuses once confirmed, so
     a stolen SESSION cannot silently swap the second factor for one the attacker
-    holds -- disabling it first requires the password.
+    holds -- disabling it first requires the password and a code.
 
     **Starting requires it too** (finding 25 of 2026-12-24). It asked for the
     session alone, on the reasoning that adding a factor takes nothing away. It
@@ -931,21 +900,20 @@ def enrol_totp(payload: TotpPassword, request: Request) -> dict:
         # An identity with no password set has nothing to attach a secret to.
         # Said as such, not as a wrong password.
         no_credentials = verdict == "failed" and stored is None
+        already_enabled = verdict == "code required"
         if verdict == "ok":
             cur.execute(
                 """
                 UPDATE tenant_credentials
                    SET totp_secret = %s, totp_last_step = NULL
                  WHERE owner = %s AND totp_confirmed_at IS NULL
-                RETURNING owner
                 """,
                 (secret, owner),
             )
-            already_enabled = cur.fetchone() is None
             cur.execute("SELECT email FROM identities WHERE id = %s", (owner,))
             row = cur.fetchone()
 
-    if not no_credentials:
+    if not (no_credentials or already_enabled):
         _raise_password_verdict(verdict)
     if already_enabled:
         raise HTTPException(
@@ -991,8 +959,12 @@ def _spend_recovery_code(conn, owner: str, code: str) -> bool:
     **One UPDATE, not a SELECT then an UPDATE.** Single-use has to be atomic, or
     two requests presenting the same code both read it as unused and both
     succeed -- which for a login is two sessions from one credential.
+
+    The credentials row first: whoever turns the factor off has that one when
+    they come for the codes, and the two would wait for each other.
     """
     with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM tenant_credentials WHERE owner = %s FOR UPDATE", (owner,))
         cur.execute(
             """
             UPDATE mfa_recovery_codes SET used_at = now()
@@ -1002,6 +974,55 @@ def _spend_recovery_code(conn, owner: str, code: str) -> bool:
             (credentials.hash_recovery_code(code), owner),
         )
         return cur.fetchone() is not None
+
+
+def _second_factor(conn, owner: str, row: dict, given: str) -> str:
+    """What `given` is to an account whose factor is on: "ok", "replayed",
+    "wrong", or "used up" when the account takes no more codes for now.
+
+    `row` has its `totp_` columns. **Only after the password was right**, for a
+    login and for what changes the factor inside a session alike, so that a
+    guess costs the same at each. A good code is spent by this and a wrong one
+    counted, so the caller raises after its connection block (see `login`).
+    """
+    used_up = throttle.codes_used_up(row)
+    try:
+        if used_up:
+            raise credentials.InvalidCredentials("no more codes")
+        step = credentials.verify_totp(row["totp_secret"], given, row["totp_last_step"])
+        # The condition again, in the statement that spends it: at a login `row`
+        # is as old as the password hash took, and a second login with this
+        # code may have been quicker.
+        if conn.execute(
+                "UPDATE tenant_credentials SET totp_last_step = %s"
+                " WHERE owner = %s AND totp_secret = %s"
+                " AND (totp_last_step IS NULL OR totp_last_step < %s)",
+                (step, owner, row["totp_secret"], step)).rowcount == 0:
+            raise credentials.TotpReplayed("that code has already been used")
+        return "ok"
+    except credentials.TotpReplayed:
+        # Correct but spent. Not counted as a failed attempt: the code
+        # verified, so this is a replay rather than a guess, and counting it
+        # would let an attacker lock out a user by replaying one code.
+        return "replayed"
+    except credentials.InvalidCredentials:
+        # **A recovery code is offered in the same field.** One box on the
+        # form, and no shape-sniffing to decide which kind was typed --
+        # whichever verifies is what it was. Tried second so a valid
+        # authenticator code never touches the codes table.
+        if _spend_recovery_code(conn, owner, given):
+            # Worth noticing: an authenticator is gone, or someone else is
+            # using the codes.
+            log.warning("recovery code spent for %s", owner)
+            return "ok"
+        throttle.record_failure(conn, owner)
+        if used_up:
+            return "used up"
+        # Said, because the password was right: the owner mistyped, or somebody
+        # else has it
+        log.warning("wrong second-factor code after the right password for %s, number %d in %d days",
+                    owner, throttle.record_wrong_code(conn, owner), throttle.WRONG_CODE_PERIOD.days)
+        return "wrong"
 
 
 @router.post("/totp/confirm")
@@ -1073,9 +1094,12 @@ def confirm_totp(payload: TotpConfirm, request: Request, response: Response) -> 
 # below; `enrol_totp` is the third since 2026-12-24.)
 # Both verify a password and neither touched the limiter, so the password was
 # guessable at full speed by whoever held a session cookie -- which, per their
-# own docstrings, is precisely the attacker they exist to defend against. A
-# success there removes the second factor outright, or hands back ten codes
-# that bypass it.
+# own docstrings, is precisely the attacker they exist to defend against.
+#
+# **And the password was all they asked for**, until 2026-12-29: whoever had it
+# and a session removed the second factor outright, or got ten codes that each
+# pass for it, which is the attacker the factor is there for. Where it is on
+# they ask for it, as a login does.
 #
 # There is a second, quieter reason. `credentials._hash_slot` bounds concurrent
 # argon2 to MAX_CONCURRENT_HASHES (4), and refuses rather than queues. An
@@ -1101,11 +1125,14 @@ def _password_bucket(owner: str) -> str:
     return f"totp:{owner}"
 
 
-def _verify_password_for_session(conn, owner: str,
-                                 password: str) -> tuple[str, dict | None]:
-    """Re-prove the password of an established session. Returns a verdict.
+def _verify_password_for_session(conn, owner: str, password: str,
+                                 totp: str | None = None) -> tuple[str, dict | None]:
+    """Re-prove the password of an established session, and the second factor
+    where one is on. Returns a verdict.
 
-    `("throttled" | "failed" | "ok", credentials row or None)`.
+    `(verdict, credentials row or None)`: "ok", "throttled", "failed" for the
+    password, "code required" without `totp`, or what `_second_factor` says of
+    it. An enrolment nobody finished is not a factor and asks for nothing.
 
     **It returns rather than raises, and that is the point of it existing.**
     `db.connection` is committed on success and rolled back on error, so an
@@ -1136,7 +1163,8 @@ def _verify_password_for_session(conn, owner: str,
     # there the lock would be held through argon2 on behalf of a stranger.
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT hashed_password, totp_confirmed_at"
+            "SELECT hashed_password, totp_secret, totp_confirmed_at,"
+            "       totp_last_step, totp_failures, totp_failures_since"
             "  FROM tenant_credentials WHERE owner = %s FOR UPDATE",
             (owner,),
         )
@@ -1150,15 +1178,29 @@ def _verify_password_for_session(conn, owner: str,
         throttle.record_failure(conn, owner)
         return "failed", row
 
+    if row["totp_confirmed_at"] is not None:
+        verdict = _second_factor(conn, owner, row, totp) if totp else "code required"
+        if verdict != "ok":
+            return verdict, row
+
     throttle.record_success(conn, owner)
     return "ok", row
+
+
+_REFUSALS = {
+    "failed": "incorrect password",
+    "code required": "a second-factor code is required",
+    "replayed": "that code has already been used: wait for the next one",
+    "wrong": "incorrect code: enter the one your authenticator shows now, or a recovery code you have not used",
+    "used up": "too many wrong codes were tried with this password: use a recovery code, or reset the password",
+}
 
 
 def _raise_password_verdict(verdict: str) -> None:
     """Turn a verdict into its refusal. **Call AFTER the connection block.**
 
-    Split out so the two call sites cannot disagree, and so the raising is
-    visibly outside the `with` in both of them.
+    Split out so the call sites cannot disagree, and so the raising is visibly
+    outside the `with` in each of them.
 
     `RateLimited` for a lockout as well as a window overflow: `app._throttled`
     maps every `Throttled` to the same 429, because telling them apart says the
@@ -1167,18 +1209,21 @@ def _raise_password_verdict(verdict: str) -> None:
     """
     if verdict == "throttled":
         raise throttle.RateLimited("too many attempts")
-    if verdict == "failed":
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect password")
+    if verdict != "ok":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, _REFUSALS[verdict])
 
 
 @router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
-def disable_totp(payload: TotpPassword, request: Request) -> None:
-    """Turn the second factor off. **Requires the password, not just a session.**
+def disable_totp(payload: TotpProof, request: Request) -> None:
+    """Turn the second factor off. **Requires the password and the factor.**
 
-    A session alone is exactly what an attacker who stole a cookie has; letting
-    that remove the second factor would make the factor worth nothing against
-    the attack it exists for. Re-entering the password is a small cost on a rare
-    action.
+    A session alone is exactly what an attacker who stole a cookie has, and
+    with the password beside it the factor is all that is left between them and
+    the account. Whoever lost the authenticator uses a recovery code. Whoever
+    lost both asks the operator (TROUBLESHOOTING, "An account's authenticator
+    and recovery codes are both gone"): a new password does not remove it.
+
+    An enrolment nobody finished is dropped for the password alone.
 
     Counted and rate limited like a login, because that is what it is -- see
     `_verify_password_for_session`.
@@ -1186,7 +1231,7 @@ def disable_totp(payload: TotpPassword, request: Request) -> None:
     owner = _session_owner(request)
 
     with connection() as conn:
-        verdict, _ = _verify_password_for_session(conn, owner, payload.password)
+        verdict, _ = _verify_password_for_session(conn, owner, payload.password, payload.totp)
 
         if verdict == "ok":
             conn.execute(
@@ -1204,23 +1249,18 @@ def disable_totp(payload: TotpPassword, request: Request) -> None:
     _raise_password_verdict(verdict)
 
 
-class RecoveryRegenerate(BaseModel):
-    password: str = Field(max_length=1024)
-
-
 @router.post("/totp/recovery")
-def regenerate_recovery_codes(payload: RecoveryRegenerate,
+def regenerate_recovery_codes(payload: TotpProof,
                               request: Request) -> dict:
     """Replace the recovery codes and return the new set.
 
-    **Requires the password, like disabling does**, and for the same reason: a
-    session alone is what someone holding a stolen cookie has, and this route
-    hands back ten credentials that each bypass the second factor. Issuing them
-    to a session would make the factor worth nothing against exactly the attack
-    it exists for.
+    **Requires what disabling does**, and for the same reason: this route hands
+    back ten credentials that each pass for the second factor, so whoever gets
+    them without it has turned it off.
 
     This is also the answer to "I lost the list" -- there is no route that shows
-    the old ones, because only their hashes were ever stored.
+    the old ones, because only their hashes were ever stored. The last code of
+    the old list buys a new one.
 
     Counted and rate limited like a login, because that is what it is -- see
     `_verify_password_for_session`.
@@ -1230,8 +1270,7 @@ def regenerate_recovery_codes(payload: RecoveryRegenerate,
     codes = None
 
     with connection() as conn:
-        verdict, row = _verify_password_for_session(conn, owner,
-                                                    payload.password)
+        verdict, row = _verify_password_for_session(conn, owner, payload.password, payload.totp)
 
         if verdict == "ok":
             if row["totp_confirmed_at"] is None:

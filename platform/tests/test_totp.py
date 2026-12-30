@@ -174,7 +174,7 @@ def test_enrolling_again_once_confirmed_is_refused(client, conn, account):
 
     Silently replacing a confirmed secret would let whoever holds a cookie
     substitute an authenticator they control, which is the attack the factor
-    exists to stop. Disabling it first needs the password.
+    exists to stop. Disabling it first needs the password and a code.
     """
     email, _ = account
     session = _session(client, email)
@@ -400,7 +400,7 @@ def test_disabling_requires_the_password(client, conn, account):
     assert r.status_code == 401, "a session alone removed the second factor"
 
 
-def test_disabling_with_the_password_turns_it_off(client, conn, account):
+def test_disabling_with_the_password_and_a_code_turns_it_off(client, conn, account):
     email, owner, secret = _enrolled(client, conn, account)
     _fresh_step(conn, owner)
 
@@ -408,7 +408,8 @@ def test_disabling_with_the_password_turns_it_off(client, conn, account):
     assert r.status_code == 204, r.text
     session = {"sandbox_access": r.cookies["sandbox_access"]}
 
-    off = _post(client, "totp/disable", {"password": PASSWORD}, cookies=session)
+    _fresh_step(conn, owner)
+    off = _post(client, "totp/disable", {"password": PASSWORD, "totp": pyotp.TOTP(secret).now()}, cookies=session)
     assert off.status_code == 204, off.text
 
     with conn.cursor() as cur:
@@ -744,7 +745,7 @@ def test_regenerating_replaces_the_whole_set(client, conn, account):
     session = {"sandbox_access": _login(
         client, email, totp=pyotp.TOTP(secret).now()).cookies["sandbox_access"]}
 
-    new = _post(client, "totp/recovery", {"password": PASSWORD},
+    new = _post(client, "totp/recovery", {"password": PASSWORD, "totp": old[1]},
                 cookies=session).json()["recovery_codes"]
 
     assert not (set(old) & set(new))
@@ -767,12 +768,12 @@ def test_regenerating_requires_the_password(client, conn, account):
 def test_disabling_the_factor_destroys_the_codes(client, conn, account):
     """Left behind they would be live credentials for a factor that no longer
     exists -- and would come back into force if it were re-enabled."""
-    email, owner, secret, _ = _enrolled_with_codes(client, conn, account)
+    email, owner, secret, codes = _enrolled_with_codes(client, conn, account)
     _fresh_step(conn, owner)
     session = {"sandbox_access": _login(
         client, email, totp=pyotp.TOTP(secret).now()).cookies["sandbox_access"]}
 
-    _post(client, "totp/disable", {"password": PASSWORD}, cookies=session)
+    _post(client, "totp/disable", {"password": PASSWORD, "totp": codes[0]}, cookies=session)
 
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM mfa_recovery_codes WHERE owner = %s",

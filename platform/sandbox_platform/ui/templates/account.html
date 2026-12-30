@@ -56,10 +56,16 @@
 
   <p id="recovery-remaining" class="note" hidden></p>
 
+  {# Both forms below ask for the factor itself: either would otherwise take
+     it away for the password alone. No inputmode="numeric" on the codes, since
+     a phone then offers no letters and a recovery code has some. #}
   <form id="recovery-regen-form" hidden>
     <label for="regen-password">Password</label>
     <input type="password" id="regen-password" autocomplete="current-password"
            maxlength="1024" required>
+    <label for="regen-code">Authenticator code or recovery code</label>
+    <input type="text" id="regen-code" autocomplete="one-time-code"
+           maxlength="64" required>
     <button type="submit">Replace recovery codes</button>
   </form>
 
@@ -67,7 +73,15 @@
     <label for="disable-password">Password</label>
     <input type="password" id="disable-password"
            autocomplete="current-password" maxlength="1024" required>
+    <label for="disable-code">Authenticator code or recovery code</label>
+    <input type="text" id="disable-code" autocomplete="one-time-code"
+           maxlength="64" required>
     <button type="submit">Turn off</button>
+    <p class="note">
+      No authenticator any more? Use a recovery code, here and above. If you
+      have neither, ask the operator to turn it off for you: a new password
+      does not.
+    </p>
   </form>
 
   {# **Pressing this is the only thing that mints a secret.** It starts hidden

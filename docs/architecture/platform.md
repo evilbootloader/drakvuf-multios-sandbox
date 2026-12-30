@@ -836,6 +836,16 @@ right password are counted for 30 days, and after `MAX_WRONG_CODES` (50) only a
 recovery code or a new password signs in. Each is a warning in the log with the
 account's id: the owner mistyped, or somebody else has the password.
 
+**What takes the second factor away asks for it.** Turning it off, and issuing
+new recovery codes, take the password and a code: the authenticator's, or a
+recovery code that was not used. Until 2026-12-29 the password was enough, which
+is what somebody has whom the factor is there to stop. Both use the login's own
+check, so a code is good once over all three and a wrong one counts in the same
+30 days. A new password removes no factor, neither from the reset route nor from
+`create_user.py`. For somebody who has lost the authenticator and the codes there
+is the operator, and no page: `docs/TROUBLESHOOTING.md`, "An account's
+authenticator and recovery codes are both gone".
+
 **A reset code is good for the Telegram account it was sent to and for the
 password it was asked under.** It stops working when the link changes and when
 the password does, so an older code cannot undo a reset, nor a stranger's the
