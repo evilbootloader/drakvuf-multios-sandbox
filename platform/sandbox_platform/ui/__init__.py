@@ -973,7 +973,7 @@ def _page_of(report: cape.Report, name: str, of: int | None = None, offset: int 
 SUMMARY_KINDS = (
     ("write_files", "Files written"), ("delete_files", "Files deleted"), ("read_files", "Files read"),
     ("write_keys", "Registry written"), ("delete_keys", "Registry deleted"), ("read_keys", "Registry read"),
-    ("executed_commands", "Commands executed"), ("created_services", "Services created"),
+    ("executed_commands", "Commands executed"), ("executed_scripts", "Scripts run"), ("created_services", "Services created"),
     ("started_services", "Services started"), ("mutexes", "Mutexes"), ("resolved_apis", "Resolved APIs"))
 
 

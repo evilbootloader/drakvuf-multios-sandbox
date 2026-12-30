@@ -469,7 +469,7 @@ def namespace_category(ns: str, name: str) -> str | None:
 # -- 5. hooks.txt DLL ----------------------------------------------------------
 
 DLL_CATEGORY = {
-    "ws2_32": "network", "mswsock": "network", "wininet": "network", "winhttp": "network",
+    "amsi": "amsi", "ws2_32": "network", "mswsock": "network", "wininet": "network", "winhttp": "network",
     "dnsapi": "network", "iphlpapi": "network", "urlmon": "network", "httpapi": "network",
     "netapi32": "netapi", "mpr": "netapi", "srvcli": "netapi",
     "bcrypt": "crypto", "ncrypt": "crypto", "cryptsp": "crypto", "rsaenh": "crypto",

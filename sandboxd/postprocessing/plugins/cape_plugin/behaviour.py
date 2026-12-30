@@ -24,7 +24,7 @@ from .api_kernel import (
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
 from .incomplete import module_failed, note
-from . import bits_jobs, wmi_calls
+from . import bits_jobs, scripts, wmi_calls
 from .api_tables import category as api_category
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
@@ -530,6 +530,7 @@ class JsonParser:
                 if asked is not None:
                     # Reported at the entry: what is there for a return is no HRESULT
                     (apiname, arguments), retval = asked, None
+                arguments = scripts.read(apiname, arguments, self.fd.script_engines) or arguments
                 context[2] = retval
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
@@ -685,6 +686,8 @@ class ParseProcessLog(list):
         self._process_handles = {}
         # thread -> (last error, API) of its last call that failed (_keep_error)
         self._errors = {}
+        # AMSI context -> the script engine that made it (scripts.read)
+        self.script_engines = {}
 
         if path_exists(log_path) and os.stat(log_path).st_size > 0:
             self.parse_first_and_reset()
@@ -805,6 +808,7 @@ class ParseProcessLog(list):
         self.call_id = 0
         self.api_pointer = 0
         self._errors = {}
+        self.script_engines = {}
         self._service_handles = {}
         self._process_handles = {}
 
@@ -2198,6 +2202,9 @@ class _UniqueList:
 #: with its NUL); what a sample hands to ShellExecuteExW, or a Linux program to an
 #: exec, can be longer, and dozens of signatures go over each of these with `re`.
 MAX_COMMAND_CHARS = 32767
+#: Characters of all of `executed_scripts`. PowerShell has each module it loads scanned,
+#: up to 32,768 characters of one (DRAKVUF's ScriptPrinter); the calls have every text
+MAX_SCRIPTS_CHARS = 4 * 1024 * 1024
 
 
 class Summary:
@@ -2226,6 +2233,12 @@ class Summary:
         # The processes that made WMI's locator, and those of them that asked WMI for
         # something; how many commands given to WMI could not be read
         self._wmi_located, self._wmi_asked, self._wmi_unread = {}, set(), 0
+        # What a script engine ran (_handle_script), once each: [process's key, text], and
+        # where the last one of a process and a script is in it
+        self._scripts, self._last_script, self._scripts_seen = [], {}, set()
+        self._script_chars = self._scripts_left_out = self._scripts_cut = 0
+        # process -> (its name, the engine) that has one loaded; those that had a scan
+        self._script_hosts, self._scanned = {}, set()
         self.resolved_apis = _UniqueList()
         self.options = options
         self._names = options.file_names
@@ -2269,6 +2282,7 @@ class Summary:
             "MoveFileWithProgressTransactedW": self._handle_MoveFile,
             "CreateProcessInternalW": self._handle_CreateProcess,
             "NtCreateUserProcess": self._handle_CreateProcess,
+            scripts.SCAN: self._handle_script,
             "CreateProcessWithTokenW": self._handle_CreateProcess,
             "CreateProcessWithLogonW": self._handle_CreateProcess,
             "dlopen": self._handle_dlopen,
@@ -2503,6 +2517,16 @@ class Summary:
         if self._wmi_unread:
             out.append(("what the sample gave to methods it called through WMI", "the object with the values could not be read whole",
                         None, self._wmi_unread))
+        silent = [f"{name} (PID {pid}, {engine})" for pid, (name, engine) in self._script_hosts.items() if pid not in self._scanned]
+        if silent:
+            out.append((f"the scripts of {', '.join(silent[:5])}",
+                        "a script engine was loaded and nothing it ran was scanned by AMSI, which is where a script's text is read: "
+                        "it ran none that the engine has scanned, AMSI could not start or has no provider, or the sample kept it out", None, len(silent)))
+        if self._scripts_cut:
+            out.append(("the whole text of the scripts that were run", "the trace has the first 32,768 characters of one, "
+                        "and less where memory was not there", None, self._scripts_cut))
+        if self._scripts_left_out:
+            out.append(("scripts that were run, in the summary", "the calls have every one", MAX_SCRIPTS_CHARS, self._scripts_left_out))
         if self._slept_until:
             out.append(("how long the sample meant to sleep", "it slept until a time of the guest's clock (NtDelayExecution), "
                         "which the trace does not have", None, self._slept_until))
@@ -2921,6 +2945,8 @@ class Summary:
         if base is not None and name:
             dll = str(name).replace("/", "\\").rsplit("\\", 1)[-1].lower()
             self._modules.setdefault(process["process_id"], {})[base] = dll
+            if dll in scripts.ENGINES:
+                self._script_hosts.setdefault(process["process_id"], (process["process_name"], scripts.ENGINES[dll]))
 
     def _handle_LdrGetProcedureAddress(self, call, process):
         """CAPE's resolved_apis entry, `dll.function`. capemon logs the
@@ -3006,6 +3032,30 @@ class Summary:
             self._add(self.executed_commands, command)
         elif any(a["name"] in ("ObjectText", "Unread") for a in call["arguments"]) and call["api"].startswith("IWbemServices_ExecMethod"):
             self._wmi_unread += 1
+
+    def _handle_script(self, call, process):
+        """The text of a script that was run (scripts.py). JScript and VBScript
+        have what the script did so far scanned each time, so a text that goes
+        on from the last one takes its place."""
+        self._scanned.add(process["process_id"])
+        _, name, text = scripts.scanned(call)
+        self._scripts_cut += any(a["name"] == "Unread" for a in call["arguments"])
+        seqid = process.get("seqid")
+        key = str(seqid) if seqid is not None else f"pid:{process['process_id']}"
+        if not text or (key, text) in self._scripts_seen:
+            return
+        self._scripts_seen.add((key, text))
+        at = self._last_script.get((key, name))
+        before = self._scripts[at][1] if at is not None and text.startswith(self._scripts[at][1]) else ""
+        if self._script_chars + len(text) - len(before) > MAX_SCRIPTS_CHARS:
+            self._scripts_left_out += 1
+            return
+        self._script_chars += len(text) - len(before)
+        if before:
+            self._scripts[at][1] = text
+        else:
+            self._last_script[key, name] = len(self._scripts)
+            self._scripts.append([key, text])
 
     def _handle_MoveFile(self, call, process):
         origname = self._arg(call, "ExistingFileName", "lpExistingFileName")
@@ -3122,6 +3172,8 @@ class Summary:
         """Get registry keys, mutexes and files.
         @return: Summary of keys, read keys, written keys, mutexes and files.
         """
+        for key, text in self._scripts:
+            self.by_process.setdefault(key, {}).setdefault("executed_scripts", []).append(text)
         # Unwrap to plain lists: everything downstream (json, orjson, bson, the web UI)
         # expects a list, and nothing after this point needs the membership index.
         return {
@@ -3134,6 +3186,7 @@ class Summary:
             "write_keys": self.write_keys.as_list(),
             "delete_keys": self.delete_keys.as_list(),
             "executed_commands": self.executed_commands.as_list(),
+            "executed_scripts": list(dict.fromkeys(text for _, text in self._scripts)),
             "resolved_apis": self.resolved_apis.as_list(),
             "mutexes": self.mutexes.as_list(),
             "created_services": self.created_services.as_list(),

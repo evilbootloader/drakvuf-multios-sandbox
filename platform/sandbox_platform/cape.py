@@ -842,7 +842,7 @@ class Falco(_Lenient):
 
 
 SUMMARY_KEYS = ("files", "read_files", "write_files", "delete_files", "keys", "read_keys",
-                "write_keys", "delete_keys", "executed_commands", "resolved_apis", "mutexes",
+                "write_keys", "delete_keys", "executed_commands", "executed_scripts", "resolved_apis", "mutexes",
                 "created_services", "started_services")
 
 # What CAPE's calc_scoring can call a run: enums.MalStatus, one definition

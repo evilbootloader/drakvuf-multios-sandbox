@@ -179,6 +179,16 @@ def test_summary_is_kept_per_process_and_the_samples_only(scope_all):
         assert r.summary["executed_commands"] == [F.SAMPLE[11][4], F.SAMPLE[12][4]]
 
 
+def test_the_scripts_that_were_run_are_shown_by_process():
+    doc = F.document()
+    for lists in (doc["behavior"]["summary"], doc["behavior"]["summary"]["by_process"]["11"]):
+        lists["executed_scripts"] = ['IWshShell3.Run("calc");\n']
+    r = cape.parse(json.dumps(doc).encode()).report
+    assert r.summary["executed_scripts"] == r.summary_by_process[11]["executed_scripts"] == ['IWshShell3.Run("calc");\n']
+    from sandbox_platform import ui
+    assert "executed_scripts" in dict(ui.SUMMARY_KINDS) and set(dict(ui.SUMMARY_KINDS)) <= set(cape.SUMMARY_KEYS)
+
+
 # --- what a report leaves out (finding 22 of 2026-12-24 and the `incomplete` list) ------------------------------------
 
 def parsed(change) -> cape.Report:

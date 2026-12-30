@@ -3,10 +3,17 @@
 # service a URL, a file, a name or a command, and the ones that ask WMI for
 # something, a query or a method with what it is given, which no other record
 # of the caller has (DRAKVUF's RpcMessagePrinter; docs/architecture/
-# sample-scope.md sections 4.1 and 4.2). A DRAKVUF that does not know the type reports them all, a
-# pointer each.
+# sample-scope.md sections 4.1 and 4.2). A DRAKVUF that does not know the
+# type reports them all, a pointer each.
 rpcrt4.dll,I_RpcSend,no-retval,log,Message:bits_rpc_message
 rpcrt4.dll,I_RpcSendReceive,no-retval,log,Message:bits_rpc_message
+
+# What Windows' script engines (wscript, cscript, mshta, PowerShell, Office's VBA)
+# and the CLR have AMSI scan before they run it, as text, and which engine it
+# is: hit once for each piece of script, and not at all by a program without one.
+# AmsiScanString ends in AmsiScanBuffer.
+amsi.dll,AmsiInitialize,log,appName:lpcwstr,amsiContext:lpvoid*
+amsi.dll,AmsiScanBuffer,log,amsiContext:lpvoid,buffer:script[length],length:dword,contentName:lpcwstr,amsiSession:lpvoid,result:pulong
 
 # Calls that CAPE's signatures filter on and capa's rules do not name: without
 # a line here such a signature never matches, and the report does not say so.

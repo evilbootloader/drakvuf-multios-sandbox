@@ -143,6 +143,20 @@ capa rule or `cape_plugin` code names it beyond its category, so nothing reads
 its result; both strings are still recorded. **The effect on a job's speed is
 UNMEASURED**: these are shares of one recorded trace.
 
+**2026-12-30: two lines added for scripts**, `amsi.dll` `AmsiInitialize` and
+`AmsiScanBuffer` (`script[length]`, an argument type of its own: text as text,
+64 KiB of one call and 32 MiB of a run at most). Windows' script engines, Office's
+VBA and the CLR hand AMSI what they are about to run, and `AmsiScanString` ends
+in `AmsiScanBuffer`. No program without a script calls it; in twelve everyday
+recordings `amsi.dll` was in one to six processes and no script engine in any.
+JScript and VBScript give it what the script *calls*, not its source. The hook
+does not depend on AMSI being left alone: a page that is written is copied again
+and its breakpoint put back, so a patched `AmsiScanBuffer` still shows its text,
+and the return it was patched to give is what `amsi_scan_refused` reads. Kept out
+of it is what is never scanned: `amsi.dll` not loaded, or the engine told not to
+ask. **UNMEASURED: whether AMSI starts at all in a guest where Defender is off**;
+where no scan is seen though an engine was loaded, `incomplete` says so.
+
 **2026-12-29: 29 lines added** for calls that CAPE's signatures filter on and
 capa's rules do not name (`DebugActiveProcess`, `EnumDisplayDevicesW`,
 `NtSetInformationProcess`, `RtlAddVectoredExceptionHandler`...): seven enabled
@@ -988,7 +1002,7 @@ nothing).
 | **Linux: a name through a link or a mount that was there before the trace** (`/bin`, or one the sample's archive was unpacked with) stays as the sample gave it, and so does one through a mount made in another mount namespace, or in a tree that is open and mounted nowhere (`open_tree`, `fsmount`) (§7.2) | the kernel's own path of an opened file (`f_path`) in filetracer's record of the open, at its return |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
 | **A Windows file used by an 8.3 short name of a folder outside Windows' own** (`C:\MYFOLD~1\x`) is listed by that name, and a signature that looks for the long one does not match it; `incomplete` counts them | the guest: a golden image without short names (`fsutil 8dot3name set 1`, then `fsutil 8dot3name strip /s` over the profile and Program Files), or the list of them (`dir /x /s`) recorded when the image is made |
-| **Signatures that nothing here feeds** (2026-12-30; they stay as upstream has them, and match nothing): script engines, `browser_scanbox`, `exe_dropper_js`, `suspicious_js_script`, `javascript_timer`; `mimics_icon` (a hash of the icon), `recon_beacon` (the user's and the computer's name), `captures_screenshot` (the module of a function looked up), `antisandbox_check_userdomain` (`msvbvm60`). `per_file_acl_token_check` counts the wrong class of query: with the right one every harmless run has more than its limit | Scripts: a hook in `jscript`, `vbscript` and `jscript9`. The rest: the input named |
+| **Signatures that nothing here feeds** (2026-12-30; they stay as upstream has them, and match nothing): the source of a web page's script, `browser_scanbox`, `js_suspicious_redirect`, `cve_2014_6332`, `cve_2015_2419`, `cve_2016_0189`, `cve_2016_7200` (they ask for cuckoomon's `JsEval` and `COleScript_*`, functions no library exports; AMSI is given what a script calls, not its source); `mimics_icon` (a hash of the icon), `recon_beacon` (the user's and the computer's name), `captures_screenshot` (the module of a function looked up), `antisandbox_check_userdomain` (`msvbvm60`). `per_file_acl_token_check` counts the wrong class of query: with the right one every harmless run has more than its limit | A web page's script: a hook in `jscript9`. The rest: the input named |
 | **Memory that the sample makes in a process older than itself** (explorer.exe) is not known to the `unbacked_*` signatures when they read that process's calls: they get one process after another. The injection signatures and `trace_split.followed` have it | what the sample made, in each entry of `followed` |
 | **A program that hooks in itself the functions `CreateProcess` calls** can write up to 16 KiB into its child between the creation and `CreateProcessInternalW`'s return, and that passes for the creation's own (`windows_memory.Creations`) | what Windows writes there, compared by content |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |
