@@ -1003,16 +1003,29 @@ class Report:
         self.target = self._one(Target, document.get("target"), "target")
         self.trace_split = self._one(TraceSplit, document.get("trace_split"), "trace_split")
         processes = self._many(Process, behavior.get("processes"), "processes")
+        split = self.trace_split
+        #: Processes that are not in the list: the host cuts it at MAX_ITEMS
+        #: (sandboxd's shorten.py). The sample chooses how many there are, and
+        #: so which one is left out: of a PID that is not in a cut list nothing
+        #: is known, least of all that it is not the sample's (`_mine`).
+        self.unlisted = max(split.processes - len(processes), (cuts or {}).get("behavior.processes") or 0)
+        # scope="all": the guest's other processes are in the report too
+        everybody = split.sample is not None and split.processes > split.sample_processes
 
         # The sample, by seqid; all of them for a report from before
         # trace_split wrote it (sandboxd's own scope was the sample then).
-        if self.trace_split.sample is not None:
-            sample = set(self.trace_split.sample)
+        others: list[Process] = []
+        if split.sample is not None and (everybody or not self.unlisted):
+            sample = set(split.sample)
+            if len(sample) >= split.sample_processes:       # else that list is cut as well
+                others = [p for p in processes if p.seqid not in sample]
             processes = [p for p in processes if p.seqid in sample]
         self.processes = processes
         self.sample_seqids = {p.seqid for p in processes if p.seqid is not None}
         self.sample_pids = {p.process_id for p in processes}
-        self.roots = set(self.trace_split.roots or ())
+        self._other_seqids = {p.seqid for p in others}
+        self._other_pids = {p.process_id for p in others}
+        self.roots = set(split.roots or ())
 
         mine = self._mine
         self._raw_signatures = self._many(Signature, document.get("signatures"), "signatures")
@@ -1035,7 +1048,7 @@ class Report:
                     seqid = int(key)
                 except ValueError:
                     continue
-                if seqid in self.sample_seqids:
+                if self._mine_seqid(seqid):
                     self.summary_by_process[seqid] = _autostart_first({
                         k: v for k, v in self._dict_of_lists(lists, "summary.by_process").items()
                         if k in SUMMARY_KEYS and v})
@@ -1077,11 +1090,15 @@ class Report:
 
         # Under scope "all" the summary lists are every process's: rebuilt
         # from what the sample's own processes did.
-        if self.trace_split.sample is not None and self.trace_split.processes > len(self.sample_seqids):
+        if everybody:
             self.summary = self._summary_from_sample()
         self.summary = _autostart_first(self.summary)
 
         left_out = _left_out(document.get("incomplete"), cuts or {}, self.section_errors)
+        if self.unlisted:
+            left_out.insert(0, Incomplete("processes that are not in the list of processes",
+                                          "what the report credits to one of them is shown with its PID alone"
+                                          + (", and may be the guest's own" if everybody else ""), count=self.unlisted))
         self.incomplete, self.incomplete_more = left_out[:MAX_INCOMPLETE], len(left_out[MAX_INCOMPLETE:])
 
     # -- validation, a section at a time -----------------------------------------
@@ -1128,12 +1145,13 @@ class Report:
     # -- the sample -----------------------------------------------------------------
 
     def _mine(self, pid: int | None) -> bool:
-        return pid is not None and pid in self.sample_pids
+        return pid is not None and (pid in self.sample_pids or self.unlisted > 0 and pid not in self._other_pids)
+
+    def _mine_seqid(self, seqid: int) -> bool:
+        return seqid in self.sample_seqids or self.unlisted > 0 and seqid not in self._other_seqids
 
     def _event_mine(self, event: Event) -> bool:
-        if event.seqid is not None:
-            return event.seqid in self.sample_seqids
-        return self._mine(event.pid)
+        return self._mine_seqid(event.seqid) if event.seqid is not None else self._mine(event.pid)
 
     def _pinfo_cut(self, items: list) -> list:
         out = []

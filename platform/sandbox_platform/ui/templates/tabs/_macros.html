@@ -21,7 +21,7 @@
   {%- if p -%}
     <a class="proc" href="/ui/jobs/{{ job.id }}?tab=behaviour#proc-{{ p.seqid }}" title="{{ p.process_name | short }}">{{ p.basename | short(80) }} <span class="pid">{{ p.process_id }}</span></a>
   {%- elif pid is not none -%}
-    <span class="proc dim" title="not one of the sample's processes">pid {{ pid }}</span>
+    <span class="proc dim" title="{% if report.unlisted %}not in this report's list of processes, which is not whole{% else %}not one of the sample's processes{% endif %}">pid {{ pid }}</span>
   {%- else -%}
     <span class="proc dim">unattributed</span>
   {%- endif -%}

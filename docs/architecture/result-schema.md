@@ -224,7 +224,10 @@ before it shows its screenshots and artifacts and says so).
 unknown keys, one section at a time so a section it cannot read is named
 rather than blanking the page -- and cuts every section to the sample's
 processes (`trace_split.sample`: the injected ones, their descendants, the
-ones they took over), the operator's rule for the page. Its writer is
+ones they took over), the operator's rule for the page. Where the list of
+processes was cut (`trace_split.processes` is more than it has), a PID or seqid
+that is not in it stays on the page, as a PID alone, and the page says how many
+are not listed: the sample chooses who is left out. Its writer is
 `sandboxd/postprocessing/plugins/cape_analysis.py`, which adds to CAPE's
 shape what the page needs: each process's `seqid` and `parent_seqid`, its
 times and exit; `pid`/`seqid` on each enhanced event; `summary.by_process`,
