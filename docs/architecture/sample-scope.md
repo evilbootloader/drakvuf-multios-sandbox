@@ -524,7 +524,10 @@ it stands — so each of these is a transfer by itself:
   running as `nobody` "took over" a root daemon in the report). An open of the
   memory file whose return the trace does not have, and whose descriptor is
   never seen used, is in `transfers_unresolved`; so is one whose flags the
-  engine could not read (`openat2`'s are in a struct of the caller's). The
+  engine could not read (`openat2`'s are in a struct of the caller's), and so
+  is a `process_vm_writev` or ptrace call whose return should be there and is
+  not (2026-12-29): a thread killed inside it, or stopped at a page that never
+  comes, has written what was before that. The
   same holds for the file rule above: an open of `libc.so.6` for writing that
   the kernel refused does not make every process that maps libc the sample's
   (it did until the review of 2026-12-27).

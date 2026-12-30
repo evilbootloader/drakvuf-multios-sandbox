@@ -1291,6 +1291,9 @@ class _LinuxEvidence:
         # recorded, and of memdump's records of one, with when first
         self.vm_calls: Set[Tuple[int, int]] = set()
         self.dumped: Dict[Tuple[int, int], float] = {}
+        # (PID, number, how) of the ptrace and process_vm_writev calls whose
+        # return should be in the trace and is not -> when first
+        self.not_returned: Dict[Tuple[int, int, str], float] = {}
         # The files mapped to run from, by anyone
         self.mapped: Set[str] = set()
         # (PID, number) of the /proc/<number>/mem files a process got into ->
@@ -1388,16 +1391,14 @@ class _LinuxEvidence:
         """The ptrace call `thread` was in returned `ret`: made, unless that
         is an error. None where no record has its return: made where none
         was to come (a trace without sysret, or without the syscalls plugin's
-        record of this call), and not where one was and is missing."""
+        record of this call); where one was and is missing nobody knows."""
         entered = self.ptracing.pop(thread, None)
         if entered is None:
             return
         ts, number, how, named, expected = entered
-        if ret is None:
-            made = not (expected and self.has_sysret)
-        else:
-            made = not _refused(ret)
-        if made:
+        if ret is None and expected and self.has_sysret:
+            self.not_returned.setdefault((thread[0], number, how), ts)
+        elif not _refused(ret):
             self._wrote(thread[0], number, how, ts, named)
 
     def _placed(self, plugin: bytes, call: str, rec: dict, pid: int, ts: float) -> None:
@@ -1525,12 +1526,31 @@ class _LinuxEvidence:
             if entered is not None and _hex(rec.get("Ret")) and not _refused(rec.get("Ret")):      # bytes written
                 self._wrote(pid, entered[1], "process_vm_writev", entered[0])
             return
-        if entered is not None and not self.has_sysret:
-            self._wrote(pid, entered[1], "process_vm_writev", entered[0])       # no sysret in this trace: as made
+        if entered is not None:
+            self._vm_not_returned(pid, *entered)
         number = _hex(rec.get("pid"))
         if number and number < 1 << 31:
             self.vm_calls.add((pid, number))
             self.writing[thread] = (ts, number)
+
+    def _vm_not_returned(self, pid: int, ts: float, number: int) -> None:
+        if not self.has_sysret:         # as made
+            self._wrote(pid, number, "process_vm_writev", ts)
+        else:
+            # Its thread was killed in it, or sits on a page that never
+            # comes (userfaultfd): the pieces before that are written
+            self.not_returned.setdefault((pid, number, "process_vm_writev"), ts)
+
+    @staticmethod
+    def _under(by_pid, number: int, pid: int, ts: float) -> bool:
+        """Whether process `number` is `pid` or was started under it: what a
+        debugger does to its child is no process taken over."""
+        p = next((p for p in reversed(by_pid.get(number, ())) if (p.ts_from or 0) <= ts), None)
+        for _ in range(64):
+            if p is None or p.pid == pid:
+                break
+            p = p.parent
+        return p is not None and p.pid == pid
 
     def _owners(self, numbers: Set[int], trace: Path, workers: Optional[int]) -> Dict[int, int]:
         """number -> the process it names, of the numbers the tree has no
@@ -1639,9 +1659,8 @@ class _LinuxEvidence:
 
     def _transfers(self, by_pid, trace: Path, workers: Optional[int]) -> None:
         """`wrote` as transfers, each number resolved to its process."""
-        if not self.has_sysret:
-            for (pid, _), (ts, number) in self.writing.items():
-                self._wrote(pid, number, "process_vm_writev", ts)
+        for (pid, _), (ts, number) in self.writing.items():
+            self._vm_not_returned(pid, ts, number)
         for thread in list(self.ptracing):
             self._ptraced(thread, None)
         for (pid, number), ts in self.dumped.items():
@@ -1649,7 +1668,8 @@ class _LinuxEvidence:
                 self._wrote(pid, number, "process_vm_writev (memdump's record)", ts)
         unknown = self._memory_calls(trace, workers)
         owners = self._owners({number for _, number, _, named in self.wrote if not named and number not in by_pid}
-                              | {number for _, number in unknown if number not in by_pid}, trace, workers)
+                              | {number for _, number in unknown if number not in by_pid}
+                              | {number for _, number, _ in self.not_returned if number not in by_pid}, trace, workers)
         found = []
         for (pid, number, how, named), times in self.wrote.items():
             target = number if named or number in by_pid else owners.get(number)
@@ -1663,6 +1683,11 @@ class _LinuxEvidence:
         for (pid, number), (ts, what) in unknown.items():
             if (number if number in by_pid else owners.get(number)) != pid and (pid, number) not in self.memory_files:
                 self.unresolved.append((pid, ts, f"/proc/{number}/mem {what}"))
+        for (pid, number, how), ts in self.not_returned.items():
+            target = number if number in by_pid else owners.get(number, number)
+            before = [times[0] for named in (True, False) for times in (self.wrote.get((pid, number, how, named)),) if times]
+            if not self._under(by_pid, target, pid, ts) and not (before and min(before) <= ts):
+                self.unresolved.append((pid, ts, f"{how} into {number}, its return not in the trace"))
         self.unresolved.sort(key=lambda u: u[1])
         self.transfers += sorted(found, key=lambda t: t[1])
 
