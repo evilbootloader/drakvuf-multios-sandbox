@@ -3558,9 +3558,10 @@ class Anomaly:
     key = "anomaly"
 
     # CPUID leaves where a hypervisor names itself (0x40000000: "KVMKVMKVM",
-    # "XenVMMXenVMM", "Microsoft Hv"...): only a check for one asks. Xen has
-    # two blocks of them, its own at 0x40000100 where Hyper-V's are first
-    HYPERVISOR_LEAVES = range(0x40000000, 0x40000200)
+    # "XenVMMXenVMM", "Microsoft Hv"...): only a check for one asks. Xen's own
+    # are at 0x40000100 where Hyper-V's are first, and Linux looks for them at
+    # each 0x100 up to 0x40010000
+    HYPERVISOR_LEAVES = range(0x40000000, 0x40010100)
     # debugmon's kinds a process raises; the rest (external interrupts,
     # NMIs) are the hardware's
     DEBUG_KINDS = ("software interrupt", "software exception", "ICEBP", "hardware exception")
