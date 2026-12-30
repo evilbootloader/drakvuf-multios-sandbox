@@ -1,0 +1,46 @@
+"""The signatures that take a sample for ransomware or a wiper: what it encrypts with, what it does to files that were there, and its note."""
+from __future__ import annotations
+
+import pytest
+
+from sandboxd.tests.test_sig_commands_deleted import PROGRAM, WORD, api, report
+from sandboxd.tests.windows_records import fresh_loader, matched  # noqa: F401 - a fixture
+from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, TEMP, Trace
+
+pytestmark = pytest.mark.usefixtures("fresh_loader")
+
+OWN = DESKTOP + "\\sample.exe"
+DOCUMENTS = "C:\\Users\\user\\Documents"
+
+
+def running(image):
+    """A trace in which the sample's process runs `image`."""
+    return Trace().launched(image, "x")
+
+
+# --- encryption ------------------------------------------------------------------------------------------------------------
+
+def encrypts(trace, times):
+    for n in range(times):
+        api(trace, SAMPLE, "CryptEncrypt", "hKey=0x1f0a20", "hHash=0x0", "Final=0x0", "dwFlags=0x0", f'pbData=0x2000:"block{n}"',
+            "pdwDataLen=0x5ff000", "dwBufLen=0x1000", module="cryptsp.dll")
+    return trace
+
+
+def ksecdd(trace, times, code):
+    for n in range(times):
+        api(trace, SAMPLE, "NtDeviceIoControlFile", "FileHandle=0x180", "FileName=\\Device\\KsecDD", "Event=0x0", "ApcRoutine=0x0", "ApcContext=0x0",
+            "IoStatusBlock=0x5ca8fd0a0", f"IoControlCode={code}", f"InputBuffer={0x20000 + n:#x}", "InputBufferLength=0x68", "OutputBuffer=0x5ca8fd0b0",
+            "OutputBufferLength=0x68", ret="0x0", module="cryptbase.dll")
+    return trace
+
+
+@pytest.mark.parametrize("image, found", [(TEMP + "\\chrome.exe", True), ("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", False)])
+def test_a_browser_is_left_out_by_where_it_is_installed_and_not_by_its_name(tmp_path, image, found):
+    seen = matched(report(ksecdd(encrypts(running(image), 200), 60, "0x39000e"), tmp_path, "chrome.exe"))
+    assert {"mass_data_encryption", "kernel_crypto_driver_abuse"} & set(seen) == ({"mass_data_encryption", "kernel_crypto_driver_abuse"} if found else set())
+
+
+def test_control_random_numbers_and_the_list_of_algorithms_are_no_encryption(tmp_path):
+    """What the recorded harmless programs ask of the device."""
+    assert "kernel_crypto_driver_abuse" not in matched(report(ksecdd(ksecdd(running(OWN), 60, "0x390400"), 60, "0x390008"), tmp_path))
