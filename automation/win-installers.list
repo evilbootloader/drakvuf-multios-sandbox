@@ -2,19 +2,19 @@
 # "Software installs"), vendored into the modified ISO by `make win_installers`.
 #
 # One per line: <file>  <sha256>  <url>. The target downloads each file ONCE
-# into misc/iso/win-installers/ and verifies it with `sha256sum -c` before any
-# image is built from it -- the check the Windows ISO already had, extended to
-# what the answer file used to fetch at install time with no check at all.
-# A mismatch refuses the build. It is never skipped: re-pin on purpose, by
-# changing the hash here after looking at what changed, not by deleting it.
+# into misc/iso/win-installers/.
+#
+# **The hash is a record, not a check, since 2026-12-30** (the owner's decision:
+# the mirror's and the vendors' HTTPS are trusted). Until then a mismatch
+# refused the build. To compare Dom0's files with it by hand, from the checkout:
+#   grep -vE '^\s*(#|$)' automation/win-installers.list | awk '{print $2"  misc/iso/win-installers/"$1}' | sha256sum -c -
 #
 # Hashes recorded 2026-11-03 from what each vendor served that day, from the
-# development container. The first `make win_installers` on Dom0 is the
-# independent confirmation; a mismatch THERE means one of the two downloads got
-# something else and the file must not be used until that is understood.
+# development container.
 #
-# Chrome has no versioned download URL, so its line pins today's file and a
-# vendor update shows up as a refused build. That happened on the first Dom0
+# Chrome has no versioned download URL, so its file changes with every release
+# and its hash here goes stale (it had by 2026-12-30). While the hash was
+# checked, that showed up as a refused build, as on the first Dom0
 # run, 2026-11-04: Google's file had changed at 21:21 UTC on 2026-11-03
 # (its Last-Modified), after the pin, and `make win_installers` refused.
 # Re-pinned 2026-11-04 to the file Google served that day, downloaded on Dom0
@@ -26,7 +26,7 @@
 # mirror first (INSTALLERS_MIRROR in the Makefile, published by `make
 # win_installers_mirror`), and the vendor URL below is where a file comes from
 # when the mirror has none -- and the provenance of the hash beside it. A
-# vendor's release then changes nothing until someone re-pins on purpose.
+# vendor's release changes nothing while the mirror has the file.
 # .NET 4.8 and .NET 8 are pinned to
 # the versioned files the vendors' redirects resolved to on that day (the
 # runtime is 8.0.33); 7-Zip, Python, Acrobat Reader and the Office Deployment

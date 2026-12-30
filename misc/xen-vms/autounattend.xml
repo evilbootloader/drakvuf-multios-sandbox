@@ -666,7 +666,7 @@ $scripts = @(
 		# --- Software installs ---
 		# From the installation media, not the network (2026-11-03). The
 		# installers were vendored into the modified ISO by `make win_installers`,
-		# which downloaded each once and verified it against the SHA-256 kept in
+		# which downloaded each once from the lab's mirror or the vendor named in
 		# automation/win-installers.list. Until then this block fetched every one
 		# over HTTPS at install time with no check, three of them from unversioned
 		# redirects, so no two builds of this image were the same.
@@ -704,7 +704,7 @@ $scripts = @(
 		foreach ($d in (Get-PSDrive -PSProvider FileSystem)) { if (Test-Path "$($d.Root)installers\officedeploymenttool_20228-20124.exe") { $Src = "$($d.Root)installers"; break } };
 		if (-not $Src) { throw 'installers directory not found on any drive: the ISO was built without make win_installers' };
 		New-Item -ItemType Directory -Force -Path $TempDir | Out-Null;
-		# The Deployment Tool is vendored and verified like the rest (win_installers);
+		# The Deployment Tool is vendored like the rest (win_installers);
 		# Office itself is what it downloads, by design, from Microsoft's CDN.
 		$ODTPath = "$Src\officedeploymenttool_20228-20124.exe";
 		$ODTDir = "$TempDir\ODT";

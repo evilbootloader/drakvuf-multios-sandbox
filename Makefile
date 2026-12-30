@@ -94,19 +94,16 @@ FAKENET_COMMIT := 82c01b00f8da2f29fc4ae77c6f5546bb26dd8904
 # tip was at the time, reviewed or not (review M-1).
 PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse HEAD)
 # The installers vendored into the modified ISO: automation/win-installers.list
-# names each file, its SHA-256 and where it comes from.
+# names each file, the SHA-256 it had when it was listed and where it comes from.
 WIN_INSTALLERS := $(REPO_ROOT)/misc/iso/win-installers
 WIN_INSTALLERS_LIST := $(REPO_ROOT)/automation/win-installers.list
 # The installers' mirror (2026-11-04): a static directory the platform's nginx
 # serves to Dom0 over the internal CA, automation/win-installers-mirror.conf.
 # `win_installers` fetches each file from here first and from the vendor's URL
-# only when the mirror has no such file or is not there yet; the hash check is
-# the same either way. `win_installers_mirror` publishes Dom0's verified cache
-# to it. Why: Chrome's URL is an unversioned redirect, and the first Dom0 run
-# refused the build one day after the pin because Google had shipped a release
-# in between (docs/TROUBLESHOOTING.md, "make win_installers refuses the
-# build"). With the mirror, what the image gets is what this lab verified
-# once, not what a vendor serves today. Empty disables it.
+# only when the mirror has no such file or is not there yet.
+# `win_installers_mirror` publishes Dom0's cache to it. Why: Chrome's URL is an
+# unversioned redirect. With the mirror, what the image gets is what this lab
+# published once, not what a vendor serves today. Empty disables it.
 INSTALLERS_MIRROR ?= https://$(VMIP):9100/win-installers
 INSTALLERS_MIRROR_CA ?= /etc/sandboxd/tls/ca.crt
 INSTALLERS_MIRROR_DIR := /srv/vendor/win-installers
@@ -873,18 +870,18 @@ ubuntu_analysis_vm:
 	# sudo systemctl restart lvm2-monitor
 
 win_installers:
-	# What the Windows golden image installs, downloaded ONCE and verified
-	# against automation/win-installers.list before any image is built from
-	# it (2026-11-03). Until then misc/xen-vms/autounattend.xml fetched every
-	# installer over HTTPS at install time with no check, three of them from
-	# unversioned redirects, and ran a script from a third-party host as
-	# SYSTEM; whatever those hosts served that day became the trust root of
-	# every Windows clone, and no two builds of the image were the same. A
-	# hash mismatch refuses the build; the fix is to look, then re-pin.
+	# What the Windows golden image installs, downloaded ONCE before any image
+	# is built from it (2026-11-03). Until then misc/xen-vms/autounattend.xml
+	# fetched every installer at install time, three of them from unversioned
+	# redirects, and ran a script from a third-party host as SYSTEM.
+	#
+	# NOT compared with the SHA-256 in the list since 2026-12-30, the owner's
+	# decision: the mirror's and the vendors' HTTPS are trusted. What they serve
+	# on the day of the download is what every Windows clone has.
 	#
 	# The mirror first, the vendor second (2026-11-04). A file the mirror does
-	# not have -- a fresh lab, a newly added installer -- comes from the vendor
-	# and is verified the same way; `win_installers_mirror` then publishes it.
+	# not have -- a fresh lab, a newly added installer -- comes from the vendor;
+	# `win_installers_mirror` then publishes it.
 	# wget's exit code decides, not its silence (review 2026-11-04, item 3):
 	# 8 is the mirror answering without the file and 4 is no mirror to answer,
 	# both the normal case before it exists, so they fall back to the vendor
@@ -896,7 +893,7 @@ win_installers:
 	# place.
 	set -e; \
 	mkdir -p $(WIN_INSTALLERS); \
-	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file sha url; do \
+	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file _ url; do \
 	  if [ ! -f "$(WIN_INSTALLERS)/$$file" ]; then \
 	    rm -f "$(WIN_INSTALLERS)/$$file.part"; rc=0; \
 	    if [ -n "$(INSTALLERS_MIRROR)" ] && [ -r "$(INSTALLERS_MIRROR_CA)" ]; then \
@@ -910,16 +907,15 @@ win_installers:
 	    esac; \
 	    mv "$(WIN_INSTALLERS)/$$file.part" "$(WIN_INSTALLERS)/$$file"; \
 	  fi; \
-	  #echo "$$sha  $(WIN_INSTALLERS)/$$file" | sha256sum -c -; \
 	done
 
 win_installers_mirror: win_installers
-	# Publishes the verified cache to the platform's mirror (2026-11-04):
-	# every file is checked against the list again, copied to a .part name,
-	# renamed into place, and the nginx listener installed or refreshed from
-	# automation/win-installers-mirror.conf. Then every file is fetched back
-	# THROUGH the mirror and hashed, so a mirror that serves the wrong thing,
-	# or nothing, fails here and not in the next Windows build. LAN only: the
+	# Publishes Dom0's cache to the platform's mirror (2026-11-04): every file
+	# is copied to a .part name, renamed into place, and the nginx listener
+	# installed or refreshed from automation/win-installers-mirror.conf. Then
+	# every file is fetched back THROUGH the mirror and compared with Dom0's, so
+	# a mirror that serves the wrong thing, or nothing, fails here and not in
+	# the next Windows build. The list's hashes are not looked at. LAN only: the
 	# tunnel's ingress names 8000 and 9000 and nothing else. The ssh inside
 	# the loop is `ssh -n` (review 2026-11-04, item 1): without it ssh drains
 	# the loop's stdin, the rest of the list, and only the first file is
@@ -928,15 +924,14 @@ win_installers_mirror: win_installers
 	test -n "$(INSTALLERS_MIRROR)" || { echo "INSTALLERS_MIRROR is empty: nothing to publish to" >&2; exit 1; }; \
 	test -r "$(INSTALLERS_MIRROR_CA)" || { echo "$(INSTALLERS_MIRROR_CA) is not readable: run make sandboxd first, it installs the CA Dom0 verifies the mirror with" >&2; exit 1; }; \
 	ssh root@$(VMIP) 'install -d -m 755 -o root -g root $(INSTALLERS_MIRROR_DIR)'; \
-	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file sha url; do \
-	  echo "$$sha  $(WIN_INSTALLERS)/$$file" | sha256sum -c - >/dev/null; \
+	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file _ _; do \
 	  scp -q "$(WIN_INSTALLERS)/$$file" "root@$(VMIP):$(INSTALLERS_MIRROR_DIR)/$$file.part"; \
 	  ssh -n root@$(VMIP) "chmod 644 '$(INSTALLERS_MIRROR_DIR)/$$file.part' && mv '$(INSTALLERS_MIRROR_DIR)/$$file.part' '$(INSTALLERS_MIRROR_DIR)/$$file'"; \
 	  echo "$$file: published"; \
 	done; \
 	sed -e 's|@VMIP@|$(VMIP)|g' -e 's|@MIRROR_DIR@|$(INSTALLERS_MIRROR_DIR)|g' $(INSTALLERS_MIRROR_CONF) | ssh root@$(VMIP) 'cat > /etc/nginx/conf.d/win-installers-mirror.conf && nginx -t && systemctl reload nginx'; \
-	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file sha url; do \
-	  if wget -q --no-config --ca-certificate="$(INSTALLERS_MIRROR_CA)" -O - "$(INSTALLERS_MIRROR)/$$file" | sha256sum | grep -q "^$$sha "; then echo "$$file: served by the mirror, hash verified"; \
+	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file _ _; do \
+	  if wget -q --no-config --ca-certificate="$(INSTALLERS_MIRROR_CA)" -O - "$(INSTALLERS_MIRROR)/$$file" | cmp -s - "$(WIN_INSTALLERS)/$$file"; then echo "$$file: served by the mirror, the same file"; \
 	  else echo "$$file: the mirror serves something else, or nothing" >&2; exit 1; fi; \
 	done
 

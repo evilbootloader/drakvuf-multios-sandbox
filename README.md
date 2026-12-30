@@ -114,10 +114,10 @@ make signature_sets IDA_SIGNATURES=<signatures-bundles-<version>.zip>
 make gen_firmware_vms
 
 make windows_analysis_vm               # win_installers first: 8 installers fetched once -- from the lab's mirror, or from the vendor when
-                                       # the mirror has none -- and verified against automation/win-installers.list; a mismatch refuses the build.
+                                       # the mirror has none. Their hashes in automation/win-installers.list are a record, not checked.
                                        # Then the modified ISO and the installer booted. VNC: wait for the desktop, shut down from inside
-make win_installers_mirror             # once the eight files verified: publish them to the platform's mirror (nginx on 9100, LAN only),
-                                       # so a vendor's next release changes nothing until someone re-pins on purpose
+make win_installers_mirror             # publish the eight files to the platform's mirror (nginx on 9100, LAN only),
+                                       # so a vendor's next release changes nothing while the mirror has them
 make modify_windows                    # boots it again to tune (Defender, updates, ...); shut down from inside
 make setup_hooks_windows               # guest DOWN first. Profiles, the sandbox snapshot, boots it, records explorer.exe's PID
 #   Leave it running AT LEAST 20 MINUTES: every clone restores with this uptime, and a two-minute uptime is a sandbox tell.

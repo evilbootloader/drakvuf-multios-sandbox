@@ -2413,6 +2413,10 @@ label after each `mkfs.ext4`.
 
 ### `make win_installers` refuses the build: an installer's checksum did not match
 
+> **Only on a checkout from before 2026-12-30.** Since then the target does not
+> compare the installers with the list's hashes, by the owner's decision, and
+> does not stop here. What follows is how it was while it did.
+
 **Symptom.** `make windows_analysis_vm` (which runs `win_installers` first)
 downloads an installer and stops:
 
