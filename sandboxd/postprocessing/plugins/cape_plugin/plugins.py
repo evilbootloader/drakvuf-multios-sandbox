@@ -347,8 +347,9 @@ class RunSignatures:
                 self.call_for_api[api].add(sig)
             for cat in sig.filter_categories:
                 self.call_for_cat[cat].add(sig)
+            # A process has its name as its creator wrote it, SCHTASKS.EXE as well
             for proc in sig.filter_processnames:
-                self.call_for_processname[proc].add(sig)
+                self.call_for_processname[proc.lower()].add(sig)
             if not sig.filter_apinames:
                 self.call_for_api["any"].add(sig)
             if not sig.filter_categories:
@@ -606,7 +607,7 @@ class RunSignatures:
                 process_id = proc["process_id"]
                 calls = proc.get("calls", [])
                 sigs = evented_set.intersection(
-                    self.call_for_processname.get("any", set()).union(self.call_for_processname.get(process_name, set()))
+                    self.call_for_processname.get("any", set()).union(self.call_for_processname.get((process_name or "").lower(), set()))
                 )
                 # The resulting signature set depends only on (api, category), a
                 # small bounded domain, while this loop runs once per API call -
