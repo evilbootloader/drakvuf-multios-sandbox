@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxd.tests.test_sig_system_registry import HKLM, MS, NT, POLICIES, SYSTEM, WINDOWS, found, loader, set_value  # noqa: F401 - a fixture
+from sandboxd.tests.test_sig_system_registry import HKLM, MS, POLICIES, SYSTEM, WINDOWS, found, loader, set_value  # noqa: F401 - a fixture
 from sandboxd.tests.windows_records import HKCU, VOLUME, Trace, matched
 
 EXPLORER, POLICY_SYSTEM = WINDOWS + "\\Policies\\Explorer", WINDOWS + "\\Policies\\System"
@@ -41,6 +41,16 @@ CASES = [(signature, hive + key, *rest) for signature, key, *rest in BOTH_HIVES 
 @pytest.mark.parametrize("signature, key, name, off, on", CASES, ids=lambda v: str(v)[-40:].rsplit("\\", 1)[-1])
 def test_a_policy_is_found_in_the_hive_it_is_written_to(tmp_path, signature, key, name, off, on):
     assert signature in found(tmp_path, (key, name, on), (key, name, off), (key, name, on))
+
+
+def test_a_policy_for_the_machine_alone_does_not_make_a_report_malicious(tmp_path):
+    """Nor does one for the machine beside it take anything from the user's."""
+    kiosk = [(HKLM + EXPLORER, "NoClose", 1), (HKLM + EXPLORER, "HideSCAHealth", 1), (HKCU + EXPLORER, "NoClose", 0)]
+    names = ("disables_power_options", "removes_security_maintenance_icon")
+    matches = found(tmp_path, *kiosk)
+    assert [matches[name]["confidence"] for name in names] == [60, 60]
+    matches = found(tmp_path, *kiosk, (HKCU + EXPLORER, "NoLogoff", 1))
+    assert matches[names[0]]["confidence"] == 100
 
 
 def test_control_policies_given_back_and_what_is_written_beside_them(tmp_path):
@@ -81,3 +91,17 @@ def test_a_registry_that_is_only_read_switches_nothing_off(tmp_path):
         trace.api("NtQueryValueKey", ["KeyHandle=0xb0", f"Key={key}", f'ValueName=0x5ffd50:"{name}"', "KeyValueInformationClass=0x2",
                                       "KeyValueInformation=0x5ffd60", "Length=0x90", "ResultLength=0x5ffd70"])
     assert set(matched(trace.run(tmp_path))) & {row[0] for row in CASES} == set()
+
+
+@pytest.mark.parametrize("signature, key, name, data", [
+    ("disables_auto_app_termination", POLICIES + "\\Windows\\System", "AllowBlockingAppsAtShutdown", 1),
+    ("disables_appv_virtualization", POLICIES + "\\AppV\\Client\\Virtualization", "EnableDynamicVirtualization", 0),
+    ("disables_power_options", SYSTEM + "\\Control\\Power", "CsEnabled", 0),
+    ("disables_restore_default_state", POLICIES + "\\Windows\\WinRE", "DisableSetup", 1),
+    ("modify_oem_information", MS + "\\Windows\\CurrentVersion\\OEMInformation", "Manufacturer", "x"),
+    ("modify_oem_information", HKLM + POLICY_SYSTEM, "legalnoticecaption", "x"),
+    ("disables_context_menus", HKCU + EXPLORER, "NoTrayContextMenu", 1),
+], ids=lambda v: str(v)[-30:].rsplit("\\", 1)[-1])
+def test_control_patterns_that_were_right(tmp_path, signature, key, name, data):
+    """never4.py doubts them: regular expressions that reach the check through a variable."""
+    assert signature in found(tmp_path, (key, name, data))

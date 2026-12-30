@@ -51,7 +51,7 @@ PROTECTIONS = [
     *(("disables_browser_warn", INTERNET, name, 0, 1) for name in (
         "WarnOnBadCertRecving", "WarnOnBadCertSending", "WarnOnHTTPSToHTTPRedirect", "WarnOnZoneCrossing", "WarnOnPostRedirect")),
     ("disables_browser_warn", INTERNET, "IEHardenIENoWarn", 1, 0),
-    *(("disables_browser_warn", IE, name, 1, 0) for name in ("NoProtectedModeBanner", "IE9RunOncePerInstallCompleted", "IE9TourShown")),
+    ("disables_browser_warn", IE, "NoProtectedModeBanner", 1, 0),
     ("disables_system_restore", NT + "\\SystemRestore", "DisableSR", 1, 0),
     ("disables_system_restore", POLICIES + "\\Windows NT\\SystemRestore", "DisableSR", 1, 0),
     ("disables_system_restore", POLICIES + "\\Windows NT\\SystemRestore", "DisableConfig", 1, 0),
@@ -191,14 +191,17 @@ def test_control_what_an_installer_and_windows_write_beside_those_keys(tmp_path)
                     (NT + "\\Winlogon", "LastLogOffEndTimePerfCounter", 5), (NT + "\\Image File Execution Options\\app.exe", "UseLargePages", 1),
                     (SYSTEM + "\\Control\\Session Manager", "PendingFileRenameOperations", "\\??\\C:\\x"),
                     (HKCU + "\\Software\\Microsoft\\Command Processor", "EnableExtensions", 1),
+                    (IE, "IE9TourShown", 1), (CENTER + "\\Monitoring\\SomeAntivirus", "DisableMonitoring", 1),
                     (HKCU + "\\Control Panel\\Desktop", "ScreenSaveTimeOut", "900"), (NT + "\\AppCompatFlags\\Layers", "C:\\app.exe", "~ HIGHDPIAWARE"))
-    assert set(matches) & {row[0] for row in AUTOSTART} == set()
+    assert set(matches) & {row[0] for row in (*AUTOSTART, *PROTECTIONS)} == set()
 
 
-def test_a_wallpaper_set_through_the_registry_alone_does_not_make_a_report_malicious(tmp_path):
-    """scoring.py takes `ransomware` for malicious above 70, and a company's logon script writes the same value."""
-    match = found(tmp_path, (HKCU + "\\Control Panel\\Desktop", "Wallpaper", "C:\\Windows\\Web\\corp.jpg"))["modify_desktop_wallpaper"]
-    assert match["confidence"] <= 70
+def test_what_a_company_s_script_sets_does_not_make_a_report_malicious(tmp_path):
+    """scoring.py takes `ransomware` and `banker` for malicious above 70."""
+    matches = found(tmp_path, (HKCU + "\\Control Panel\\Desktop", "Wallpaper", "C:\\Windows\\Web\\corp.jpg"), (INTERNET, "WarnOnZoneCrossing", 0),
+                    (POLICIES + "\\Windows NT\\SystemRestore", "DisableSR", 1))
+    for name in ("modify_desktop_wallpaper", "disables_browser_warn", "disables_system_restore"):
+        assert matches[name]["confidence"] <= 70
 
 
 def test_a_check_whether_uac_is_on_is_a_read_of_its_value(tmp_path):
