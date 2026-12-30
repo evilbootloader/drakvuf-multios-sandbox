@@ -19,7 +19,9 @@ def found(trace, tmp_path):
 
 
 @pytest.mark.parametrize("image, name, reported", (("\\Users\\u\\Desktop\\sample.exe", "ProcessorNameString", True), ("\\Users\\u\\winword.exe", "ProcessorNameString", True),
-                                                   ("\\Users\\u\\Desktop\\sample.exe", "~MHz", False), (OFFICE, "ProcessorNameString", False)))
+                                                   ("\\Users\\u\\Desktop\\sample.exe", "~MHz", False), (OFFICE, "ProcessorNameString", False),
+                                                   ("\\Windows\\System32\\WerFault.exe", "ProcessorNameString", False),
+                                                   ("\\Users\\u\\WerFault.exe", "ProcessorNameString", True)))
 def test_the_name_of_the_processor_is_a_weak_sign(tmp_path, module_loader, image, name, reported):  # noqa: F811
     got = found(Calls(direct=True, image=image).value(CPU, name), tmp_path).get("antivm_generic_cpu")
     assert got["severity"] == 1 if reported else got is None
