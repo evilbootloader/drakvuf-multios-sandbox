@@ -402,7 +402,11 @@ def test_a_hook_that_saw_nothing_is_said(tmp_path):
     placed = hooked(130, "I_RpcSend", "I_RpcSendReceive")
     [said] = job("silent", placed, OPENED)
     assert "BITS" in said["what"] and "I_RpcSend" in said["why"]
-    assert job("used", placed, OPENED, gave(0x21, 130, CREATE_JOB, "j", interface=MANAGER, more=["Type=0"])) == []
+    made = gave(0x21, 130, CREATE_JOB, "j", interface=MANAGER, more=["Type=0"])
+    assert job("used", placed, OPENED, made, gave(0x22, 130, ADD_FILE, URL, LOCAL)) == []
+    assert job("a command", placed, OPENED, made, gave(0x22, 130, SET_NOTIFY_CMD_LINE, "C:\\p.exe", "")) == []
+    # a job and nothing for it to do: the rest went another way
+    assert len(job("a job alone", placed, OPENED, made)) == 1
     # Windows Update's call is not the sample's
     assert len(job("others only", placed, OPENED, gave(0x21, 710, ADD_FILE, UPDATE, "C:\\u.cab", image=SVCHOST))) == 1
     assert job("not used", placed) == [] and job("another's", hooked(710, "I_RpcSendReceive"), OPENED) == []

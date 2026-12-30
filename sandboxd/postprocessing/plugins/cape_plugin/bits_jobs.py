@@ -140,7 +140,8 @@ class Asked(NamedTuple):
 class Seen(NamedTuple):
     """What the log has: `asked`; the bytes of the sample's messages that are
     missing, by process; whether the hooks were placed in a process of the
-    sample's, and whether one of them reported a call."""
+    sample's, and whether one of them reported a call that gave the service a
+    file or a command, or one that could not be read."""
     asked: List[Asked]
     unread: Dict[Tuple[int, str], int]
     placed: bool
@@ -204,7 +205,6 @@ def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_
         if rec.get("Event") != "api_called" or rec.get("Method") not in FUNCTIONS:
             continue
         sample = owned(pid, ts)
-        called = called or sample
         arguments = []
         for argument in rec.get("Arguments") or ():
             name, _, value = str(argument).partition("=")
@@ -215,6 +215,7 @@ def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_
             continue
         process = name_of(rec.get("ProcessName") or "")
         values = {a["name"]: a["value"] for a in made[1]}
+        called = called or sample and bool(values.keys() & {"RemoteUrl", "NewPrefix", "Program", "Parameters", "Unread"})
         if sample and _number(values.get("Unread")):
             unread[pid, process] = unread.get((pid, process), 0) + _number(values["Unread"])
         # Through a proxy the service connects to it, whatever host the URL has

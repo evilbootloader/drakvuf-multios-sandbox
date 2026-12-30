@@ -876,8 +876,8 @@ class Network(_Module):
         if jobs.placed and not jobs.called and service_transfers.opened_bits(keys):
             note(self.results, "what the sample gave the BITS service",
                  "it opened the BITS class, and none of its calls of " + " and ".join(bits_jobs.FUNCTIONS) + " gave the service "
-                 "a file, a name or a command: it only asked about jobs, it sent the message another way, or the hook does not "
-                 "see it on this Windows")
+                 "a file or a command: it only named a job or asked about some, it sent the message another way, or the hook "
+                 "does not see it on this Windows")
 
     def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset(),
                          uris: set = frozenset()) -> None:

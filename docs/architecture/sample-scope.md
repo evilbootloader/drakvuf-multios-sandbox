@@ -317,7 +317,13 @@ What that leaves:
 - a program that talks to the service **without these two functions** (an ALPC
   client of its own), or through another program (WMI, a scheduled task),
   leaves no such record. Where the BITS class was opened, the hooks were in
-  place and no call was seen, `incomplete` says so;
+  place and no call gave the service a file or a command, `incomplete` says so
+  (2026-12-29; until then any call was enough, `CreateJob` alone too). One that
+  gives a job a file through COM and others another way is not told by its
+  calls: what those transfer is in `network.services` with a note, the command
+  one of them runs is nowhere;
+- **through a proxy** (`SetProxySettings`) the service looks up the proxy and
+  connects to it: both are the sample's, as is every name it gave BITS;
 - the process of a record is DRAKVUF's word, everything else the caller's
   memory: a program can claim a transfer for itself, not for another.
 
