@@ -195,3 +195,12 @@ def test_control_the_documentation_of_ordinary_programs(tmp_path):
     for path, text in READMES.items():
         wrote(trace, path, text)
     assert "ransomware_message" not in matched(report(trace, tmp_path))
+
+
+@pytest.mark.parametrize("name, same, hit", [("readme.txt", True, True), ("readme.txt", False, False), ("how_to_decrypt.txt", False, True)])
+def test_one_note_in_many_directories(tmp_path, name, same, hit):
+    """An archive has a readme.txt in many directories, each of them another."""
+    trace = running(OWN)
+    for n in range(6):
+        wrote(trace, f"{DOCUMENTS}\\{n}\\{name}", "Read this first." if same else f"Part {n} of the source code.")
+    assert ("mass_ransom_note_drop" in matched(report(trace, tmp_path))) is hit
