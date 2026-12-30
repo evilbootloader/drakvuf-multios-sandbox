@@ -1382,7 +1382,9 @@ class ParseProcessLog(list):
 
         # NtDelayExecution's interval (printers' plarge_integer): negative is
         # relative, in 100 ns units, which capemon logs as Milliseconds;
-        # positive is an absolute time, no duration.
+        # positive is a time of the guest's clock, and that is not the trace's:
+        # it goes on from the guest's snapshot, a week behind on 2026-12-29.
+        # How long it is from the call nobody can say (Summary.gaps does)
         if name == "NtDelayExecution":
             interval = _parse_int(text("DelayInterval"))
             if interval is not None and interval <= 0:
@@ -2130,6 +2132,7 @@ class Summary:
         self._logs_written = set()      # not listed (_linux_listed): `gaps` says so
         self._unreturned = Counter()    # API -> calls listed as done without knowing (_done)
         self._unread_registry = Counter()       # a field of regmon's -> the calls it could not be read of
+        self._slept_until = 0           # sleeps to a time of the guest's clock
         self._renames_cut = 0
         self._rename_lookups = 0
         self._moved_keys = set()        # written under a name that was renamed since
@@ -2153,6 +2156,7 @@ class Summary:
             "SHGetFileInfoW": self._handle_SHGetFileInfoW,
             "ShellExecuteExW": self._handle_ShellExecuteExW,
             "NtDeleteFile": self._handle_DeleteFile,
+            "NtDelayExecution": self._handle_NtDelayExecution,
             "LdrGetProcedureAddress": self._handle_LdrGetProcedureAddress,
             "GetProcAddress": self._handle_LdrGetProcedureAddress,
             "DllLoadNotification": self._handle_DllLoadNotification,
@@ -2386,6 +2390,9 @@ class Summary:
             out.append((f"whether some calls of the sample did what they were for: {', '.join(sorted(self._unreturned))}",
                         "their return is not in the trace. The services, files and functions they name are listed as if they had",
                         None, sum(self._unreturned.values())))
+        if self._slept_until:
+            out.append(("how long the sample meant to sleep", "it slept until a time of the guest's clock (NtDelayExecution), "
+                        "which the trace does not have", None, self._slept_until))
         if self._logs_written:
             out.append((f"the files written under {_LINUX_LOGS}, such as {min(self._logs_written)}",
                         "the lists of files and the events leave them out, for every service writes its log there; "
@@ -2780,6 +2787,11 @@ class Summary:
             name = call["arguments"][-1].get("value")
         if isinstance(name, str) and name and not name.startswith("0x"):
             self._add(self.mutexes, name)
+
+    def _handle_NtDelayExecution(self, call, process):
+        interval = str(self.get_argument(call, "DelayInterval"))
+        if interval.isdecimal() and int(interval):        # not the address, where the trace has no more
+            self._slept_until += 1 + (call.get("repeated") or 0)
 
     def _handle_DllLoadNotification(self, call, process):
         base = _parse_int(self.get_argument(call, "DllBase"))
