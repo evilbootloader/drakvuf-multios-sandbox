@@ -399,7 +399,9 @@ class _WindowsEvidence:
       executable -- allocated so (NtAllocateVirtualMemory[Ex]), protected so
       (NtProtectVirtualMemory), or executable already where the bytes landed
       (`TargetExecutable`, the engine's reading of the page);
-    * an executable section mapped into another process (NtMapViewOfSection[Ex]).
+    * an executable section mapped into another process (NtMapViewOfSection[Ex]),
+      an image among them whatever protection the call asks for; any other
+      section where it is made executable afterwards.
 
     Each call counts once it returned success, or as made in a trace without
     sysret, and of each pair of processes the first and the last time are
@@ -513,7 +515,6 @@ class _WindowsEvidence:
     # and until the review of 2026-12-27 none of them was read
     _METHOD = re.compile(rb'"Method":\s*"([^"\\]*)"')
     _OWN_PROCESS = re.compile(rb'"ProcessHandle":\s*"0x(?:f{16}|f{8})"')
-    _IMAGE = re.compile(rb'"AllocationAttributes":\s*"0x[0-9a-fA-F]*[13579bdfBDF][0-9a-fA-F]{6}"')
     # filetracer's records of a file given its content or its name
     WRITERS = (b"NtCreateFile", b"NtOpenFile", b"NtSetInformationFile")
     _NAMINGS = frozenset(("FileRenameInformation", "FileRenameInformationEx", "FileLinkInformation",
@@ -561,6 +562,8 @@ class _WindowsEvidence:
         # of PREPARES or SECTIONS that has not returned (for a section, the
         # file in place of the target)
         self.entered: Dict[Tuple[int, int], list] = {}
+        # thread -> whether the section it made last is an image, of a file not Windows' own
+        self.image_made: Dict[Tuple[int, int], bool] = {}
         # (source PID, target PID) -> {what: [first TimeStamp, last, call]}
         self.remote: Dict[Tuple[int, int], Dict[str, list]] = {}
         self.remote_writes: List[Tuple[int, float, int, str]] = []
@@ -591,9 +594,7 @@ class _WindowsEvidence:
             return plugin == b"sysret" and bool(self.pending)
         if method.startswith(self.QUIET):
             if plugin == b"syscall":
-                if method.startswith(b"NtCreateSection"):
-                    return self._IMAGE.search(line) is not None
-                return self._OWN_PROCESS.search(line) is None
+                return method.startswith(b"NtCreateSection") or self._OWN_PROCESS.search(line) is None
             if plugin == b"sysret":
                 return bool(self.entered)
             return plugin == b"memdump"     # apimon's record of the same call says nothing more
@@ -767,19 +768,32 @@ class _WindowsEvidence:
 
         [call, TimeStamp, target, what, whether the target is the engine's
         reading (None: memdump's record alone)]"""
+        thread = (pid, rec.get("TID"))
         if method in self.SECTIONS:
             attributes, name = _hex(rec.get("AllocationAttributes")) or 0, rec.get("FileName")
-            if attributes & self.SEC_IMAGE and not attributes & self.SEC_NOCACHE and isinstance(name, str) and name:
-                return [method, ts, _basename(rec.get("ProcessName")), on_disk(name), True]
-            return None
+            image = bool(attributes & self.SEC_IMAGE and not attributes & self.SEC_NOCACHE)
+            file = on_disk(name) if isinstance(name, str) else ""
+            self.image_made[thread] = image and not file.startswith(_WINDOWS_DIRS)
+            return [method, ts, _basename(rec.get("ProcessName")), file, True] if image and file else None
         what, protection = self.PREPARES[method]
         target, read = self._named(rec, pid, "ProcessHandle")
         if target is None and not read:
             target = memdumps
-        if target == pid or (protection is not None and not (_hex(rec.get(protection)) or 0) & self.EXECUTABLE):
+        if target == pid:
             return None
-        if what == "section" and target is not None:
-            self.prepared.setdefault((pid, target), set()).add(f"an executable section mapped ({method})")
+        if protection is not None and not (_hex(rec.get(protection)) or 0) & self.EXECUTABLE:
+            if what != "section":
+                return None
+            # A view of an image has the protection the image says, whatever
+            # the call asks for. No record says which section a handle is, so
+            # it is the one the thread made last. Any other view is data until
+            # it is made executable: the bytes need no write into the other
+            # process, for they go in through the caller's own view
+            if not self.image_made.get(thread):
+                what = "data"
+        if self.PREPARES[method][0] == "section" and target is not None:
+            self.prepared.setdefault((pid, target), set()).add(
+                f"{'an executable' if what == 'section' else 'a'} section mapped ({method})")
         if what == "write":
             if _hex(rec.get("BufferSize")) == 0:
                 return None     # nothing is written, whatever the engine says of the page the address is in
@@ -1033,7 +1047,9 @@ class _WindowsEvidence:
                 # 2026-12-27), memory a service host had allocated in its own
                 # right made code of the plain data the sample wrote there
                 times = [ts for ts in found["executable"][:2] if ts >= found["data"][0]]
-                how = f"memory of it written (NtWriteVirtualMemory) and made executable ({found['executable'][2]})"
+                put = found["data"][2]
+                how = (f"{'memory of it written' if put == 'NtWriteVirtualMemory' else 'a section mapped into it'} ({put}) "
+                       f"and made executable ({found['executable'][2]})")
             elif "section" in found:
                 times, how = found["section"][:2], f"an executable section mapped into it ({found['section'][2]})"
             else:
