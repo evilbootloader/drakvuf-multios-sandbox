@@ -526,3 +526,40 @@ def test_a_dump_that_cannot_be_read_costs_the_others_nothing_and_is_said(tmp_pat
     # and when it was the only one, the search failed: it did not find nothing
     (dumps / "procdump.0.metadata").unlink()
     assert searched(tmp_path, "core", dumps, trace, sample, "/root/sample") == ([], None)
+
+
+def test_dumps_past_the_limit_are_said(tmp_path, monkeypatch):
+    dumps, trace, sample = H.linux_job(tmp_path, 0x400000)
+    monkeypatch.setattr(stagehints, "MAX_DUMPS", 2)
+    for n, limit in ((1, None), (2, "memory dumps past the newest 2: 1")):
+        with trace.open("a") as f:
+            f.write(json.dumps({"Plugin": "libmon", "Event": "executable", "PID": 77 + n, "Path": "/root/sample", "Base": "0x400000"}) + "\n")
+        H.sidecar(dumps, 77 + n, H.core([(0x400000, 4, H.elf_page())]), n=n)
+        assert searched(tmp_path, "core", dumps, trace, sample, "/root/sample")[1]["cut"] == limit
+
+
+@pytest.mark.parametrize("flags", [6, 7])
+def test_memory_in_front_of_the_code_does_not_take_its_place(tmp_path, monkeypatch, flags):
+    """A low range as large as what is read of a process, data or code itself."""
+    monkeypatch.setattr(stagehints, "MAX_IMAGE", 0x8000)
+    dumps, trace, sample = H.linux_job(tmp_path, 0x400000)
+    parts = [(0x10000, flags, bytes(0x8000)), (0x400000, 4, H.elf_page()), (0x401000, 5, H.CODE)]
+    H.sidecar(dumps, 77, H.core(parts))
+    lines, told = searched(tmp_path, "core", dumps, trace, sample, "/root/sample")
+    assert [line.split(",")[1:3] for line in lines] == [["connect", "1040"]] and told["cut"].startswith("memory of one process past ")
+    H.sidecar(dumps, 77, H.core(parts[1:]))
+    assert searched(tmp_path, "core", dumps, trace, sample, "/root/sample")[1]["cut"] is None
+
+
+def test_a_core_that_ends_early_and_a_large_windows_image_are_said(tmp_path, monkeypatch):
+    dumps, trace, sample = H.linux_job(tmp_path, 0x400000)
+    whole = H.core([(0x400000, 4, H.elf_page()), (0x401000, 5, H.CODE), (0x402000, 4, bytes(0x1000))])
+    H.sidecar(dumps, 77, whole[:-0x800])
+    lines, told = searched(tmp_path, "core", dumps, trace, sample, "/root/sample")
+    assert len(lines) == 1 and told["cut"] == "a memory dump that ends before the memory it lists"
+
+    monkeypatch.setattr(stagehints, "MAX_IMAGE", 0x2000)
+    (tmp_path / "w").mkdir()
+    dumps, sample = H.windows_job(tmp_path / "w", BASE)
+    lines, told = searched(tmp_path / "w", "minidump", dumps, H.windows_trace(tmp_path / "w", BASE), sample, EXE)
+    assert len(lines) == 1 and told["cut"].startswith("memory of one process past ")

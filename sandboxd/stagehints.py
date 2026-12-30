@@ -71,6 +71,7 @@ SPAN = 1 << 30
 #: unpacks (0x400000, below the packed file). Libraries, other mmaps, the
 #: stack and the vDSO are above.
 LOW_MEMORY = 0x7F0000000000
+_TOO_LARGE = f"memory of one process past {MAX_IMAGE >> 20} MiB"
 #: Dumps of the sample's processes read per job, and bytes of a function a
 #: hint waits for
 MAX_DUMPS = 16
@@ -220,31 +221,49 @@ def program_ranges(rows: list, files: list, base: int, path: str) -> list:
     return sorted(wanted)
 
 
-def read_core(opener: Callable, base: int, path: str = "") -> tuple:
+def read_core(opener: Callable, base: int, path: str = "", said: Callable[[str], None] = lambda why: None) -> tuple:
     """(data, [(virtual address, offset in data, size, executable)]) of the
     program's memory in a core (program_ranges). `opener` gives the dump
     from its start, once for its file map and once for its memory. procdump2
-    writes ELF64 whatever the process, its memory in program-header order."""
+    writes ELF64 whatever the process, its memory in program-header order.
+    `said`: told of memory that is not in what is returned."""
     with opener() as stream:
         files = core_files(stream)
     with opener() as stream:
-        return _read_ranges(stream, base, path, files)
+        return _read_ranges(stream, base, path, files, said)
 
 
-def _read_ranges(stream, base: int, path: str, files: list) -> tuple:
+def _within_limit(ranges: list) -> tuple:
+    """(the program_ranges() that are read, how many bytes are not). The
+    process chooses where its memory is and how much of it there is: code
+    before data, and the small ranges before the large, so that a large one
+    takes the room of no other. One that does not fit is read as far as it does."""
+    room, chosen = MAX_IMAGE, []
+    for offset, vaddr, size, executable in sorted(ranges, key=lambda r: (not r[3], r[2], r[0])):
+        if room:
+            chosen.append((offset, vaddr, min(size, room), executable))
+        room -= min(size, room)
+    return sorted(chosen), sum(r[2] for r in ranges) - sum(r[2] for r in chosen)
+
+
+def _read_ranges(stream, base: int, path: str, files: list, said: Callable[[str], None]) -> tuple:
     found = _core_headers(stream)
     if found is None:
         return b"", []
     rows, at = found
-    wanted = program_ranges(rows, files, base, path)
+    wanted, left = _within_limit(program_ranges(rows, files, base, path))
+    if left:
+        said(_TOO_LARGE)
     data, ranges = bytearray(), []
-    for offset, vaddr, size, executable in sorted(wanted):
-        if len(data) + size > MAX_IMAGE or not _skip_to(stream, offset, at):
-            break
-        chunk = stream.read(size)
+    for offset, vaddr, size, executable in wanted:
+        chunk = stream.read(size) if _skip_to(stream, offset, at) else b""
         at = offset + len(chunk)
-        ranges.append((vaddr, len(data), len(chunk), executable))
-        data += chunk
+        if chunk:
+            ranges.append((vaddr, len(data), len(chunk), executable))
+            data += chunk
+        if len(chunk) < size:
+            said("a memory dump that ends before the memory it lists")
+            break
     return bytes(data), ranges
 
 
@@ -545,8 +564,10 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
             path, base = executables.get(pid, ("", 0))
             return bool(base) and is_module(path, guest_path) is not None
         return not images or pid in images
-    picked = [dump for dump in sidecars(procdumps) if wanted(dump[0])][:MAX_DUMPS]
-
+    picked = [dump for dump in sidecars(procdumps) if wanted(dump[0])]
+    if len(picked) > MAX_DUMPS:
+        said(f"memory dumps past the newest {MAX_DUMPS}: {len(picked) - MAX_DUMPS}")
+    picked = picked[:MAX_DUMPS]
     failed: list = []
 
     def search(pid: int, dump: Path, compression: str) -> None:
@@ -560,7 +581,7 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
         if how == "core":
             path, base = executables[pid]
             module = is_module(path, guest_path)
-            data, ranges = read_core(lambda: _open(dump, compression), base, path)
+            data, ranges = read_core(lambda: _open(dump, compression), base, path, said)
             image = core_image(data, ranges, base, own if module == guest_path else None)
         else:
             module = sh.module_name(sh.Image("pe", facts["bits"]), guest_path)
@@ -571,6 +592,8 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                     report.append({**entry, "module": module, "base": images[pid],
                                    "skipped": "the image is not in the dump"})
                 return
+            if len(data) == MAX_IMAGE:
+                said(_TOO_LARGE)
             image = minidump_image(base, data, facts, header)
         # The report is text: a path's bytes that are none are shown as such
         entry.update(module=module.encode(errors="replace").decode(), base=base)
