@@ -518,10 +518,8 @@ class RunSignatures:
         `run`, or `on_complete` for one that calls itself evented and has no
         `on_call`. Ten are like that, seven of them for discovery commands;
         CAPE passes over them, and so did this until 2026-12-29. One that has
-        neither `run` nor the mark (disables_security, modify_proxy,
-        antivm_generic_cpu) CAPE never runs. Two of these raise on every job
-        and one matches a key WinINet itself writes in any program that uses it
-        (ZoneMap\\ProxyBypass): they are in `statistics.signatures_not_run`."""
+        neither `run` nor the mark CAPE never runs: it is in
+        `statistics.signatures_not_run`."""
         def own(method):
             return getattr(type(signature), method) is not getattr(Signature, method)
         return signature.on_complete if signature.evented and own("on_complete") and not own("run") else signature.run
