@@ -356,3 +356,31 @@ def test_a_second_symbol_of_a_name_is_hooked_too(tmp_path):
     sample = with_symbols(tmp_path / "s", b"\x90" * 64, {0: b"connect", 8: b"connect", 16: b"send"})
     text, told = located(sample, "/tmp/s", tmp_path)
     assert text.count("/tmp/s,connect,") == told["hooked"] == 2 and told["cut"] is None
+
+
+# --- Rust -------------------------------------------------------------------------------
+
+RUST = {"std::fs::read": "no-retval,log"}
+#: `std::fs::read` as rustc writes it, both ways
+MANGLED = ["_ZN3std2fs4read17h0123456789abcdefE", "_RNvNtCsgEmMMaR7Bfr_3std2fs4read"]
+
+
+def rust_lines(names: list) -> tuple:
+    image = elf(toolchain="rust")
+    found = [sh.Located(name, 0x401000 + 16 * i, "symtab") for i, name in enumerate(names)]
+    return sh.lines_for(image, found, {}, "/tmp/s", rust=RUST), image.cut
+
+
+@pytest.mark.skipif(not shutil.which("c++filt"), reason="no c++filt")
+@pytest.mark.parametrize("odd", ["_R\x0b", "_ZN\x0c", "_R\x1c", "_R\x85", "_R\u2028", "_R\udcff"])
+def test_one_odd_symbol_does_not_take_the_rust_names_away(odd):
+    lines, cut = rust_lines(MANGLED + [odd])
+    assert [line.split(",")[1] for line in lines] == ["std::fs::read"] * 2 and cut == ""
+
+
+def test_rust_names_that_cannot_be_read_are_said(monkeypatch, tmp_path):
+    monkeypatch.setattr(sh.shutil, "which", lambda name: None)
+    assert rust_lines(MANGLED) == ([], "its Rust names could not be read, and none of Rust's functions is hooked (c++filt is not installed)")
+    assert rust_lines(["std::fs::read"])[1] == ""
+    monkeypatch.setattr(sh.shutil, "which", lambda name: sys.executable)     # exits 2 on c++filt's option
+    assert "CalledProcessError" in rust_lines(MANGLED)[1]

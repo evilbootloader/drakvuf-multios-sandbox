@@ -1090,33 +1090,41 @@ def _rust_hook_path(decoded: str) -> str:
     return decoded
 
 
-def _rust_paths(located: list, hooks: dict) -> dict:
+def _rust_paths(located: list, hooks: dict, said: Callable[[str], None] = lambda why: None) -> dict:
     """Raw Rust symbol -> allowlisted demangled path (or none).
 
     Rust v0 mangling isn't equivalent to removing an `_ZN` prefix. Binutils'
     Rust demangler handles both v0 and legacy symbols. If it isn't installed,
-    accept already-demangled paths only; never guess a mangled symbol's name.
+    or fails, accept already-demangled paths only; never guess a mangled
+    symbol's name. `said`: told of that.
     """
     raw = sorted({f.name for f in located
                   if f.name.startswith(("__R", "__ZN", "_R", "R", "_ZN", "ZN", "std::"))
-                  and "\n" not in f.name and "\r" not in f.name
+                  # A line each to c++filt and back. No compiler writes these
+                  and not re.search(r"[\x00-\x1f\x7f]", f.name)
                   and len(f.name) < 4096})
     if not raw:
         return {}
-    demangled = raw
+    demangled, why = raw, ""
     filt = shutil.which("c++filt")
-    if filt is not None:
+    if filt is None:
+        why = "c++filt is not installed"
+    else:
         try:
             result = subprocess.run([filt, "--format=rust"],
                                     input="\n".join(n[1:] if n.startswith(("__R", "__ZN"))
                                                     else n for n in raw) + "\n",
-                                    capture_output=True, text=True, timeout=15,
-                                    check=True)
-            rows = result.stdout.splitlines()
+                                    capture_output=True, encoding="utf-8", errors="replace",
+                                    timeout=15, check=True)
+            rows = result.stdout.removesuffix("\n").split("\n")
             if len(rows) == len(raw):
                 demangled = rows
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
+            else:
+                why = "c++filt gave another number of names"
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            why = f"c++filt: {type(exc).__name__}"
+    if why and not all(name.startswith("std::") for name in raw):
+        said(f"its Rust names could not be read, and none of Rust's functions is hooked ({why})")
     result = {}
     for symbol, decoded in zip(raw, demangled):
         decoded = _rust_hook_path(decoded)
@@ -1158,7 +1166,7 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     if base is None or not _MODULE_OK.fullmatch(module):
         return []
     rows, places, seen, disputed, unlike = [], {}, {}, set(), 0
-    rust_names = _rust_paths(located, rust) if rust else {}
+    rust_names = _rust_paths(located, rust, said) if rust else {}
     go = go or {}
     go_spelled = {ida_go_name(name): name for name in go}
 
