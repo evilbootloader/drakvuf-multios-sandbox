@@ -111,6 +111,13 @@ def test_a_thread_and_an_apc_in_another_process(tmp_path):
     assert not {THREAD, APC} & set(signed(tmp_path, opened(0x20, VICTIM), allocated(0x21), threads(0x23, handle=HANDLE), apc)[0])
 
 
+def test_an_exception_handler_in_such_memory(tmp_path):
+    """By the name that is hooked: AddVectoredExceptionHandler is ntdll's RtlAddVectoredExceptionHandler. The one of .NET is in clr.dll."""
+    for handler, does in ((BASE + 0x100, True), (0x7FF6A0001234, False)):
+        adds = called(0x22, 130, "RtlAddVectoredExceptionHandler", ret=0x1C0, First=1, Handler=handler)
+        assert ("unbacked_veh_registration" in signed(tmp_path, allocated(0x21), adds)[0]) is does
+
+
 # -- protections --------------------------------------------------------------------------------------------------------------
 
 
