@@ -153,3 +153,45 @@ def test_the_recycle_bin_of_this_windows(tmp_path):
     name = "ransomware_recyclebin"
     assert name in matched(report(disposed(running(OWN), SAMPLE, "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$RABCDEF.docx"), tmp_path))
     assert name not in matched(report(disposed(running(OWN), SAMPLE, DOCUMENTS + "\\recycler.docx"), tmp_path))
+
+
+# --- the note --------------------------------------------------------------------------------------------------------------
+
+NOTE = ("All of your files are encrypted. To get them back, install Tor Browser and pay with Bitcoin. Do not rename anything. "
+        "Write to the address below within three days, or the price doubles.")
+
+
+def utf16(text):
+    return "".join(c + "\\x00" for c in text)
+
+
+@pytest.mark.parametrize("where, pieces", [
+    (DESKTOP + "\\note.txt", [NOTE]), (DESKTOP + "\\note.txt", [utf16(NOTE)]), (DESKTOP + "\\note.txt", [NOTE[n:n + 9] for n in range(0, len(NOTE), 9)]),
+    ("\\Device\\Harddisk0\\DR0", [NOTE]), ("\\??\\PhysicalDrive1", [NOTE])], ids=["whole", "utf-16", "pieces", "disk", "second disk"])
+def test_a_note_however_it_is_written(tmp_path, where, pieces):
+    trace = running(OWN)
+    for text in pieces:
+        wrote(trace, where, text)
+    found = matched(report(trace, tmp_path))["ransomware_message"]
+    assert [e["beginning_of_ransom_message"] for e in found["data"] if "beginning_of_ransom_message" in e][0].startswith("All of your files are encr")
+
+
+@pytest.mark.parametrize("coding", ["utf-8", "utf-16"])
+def test_a_note_that_only_the_copy_of_the_file_has(tmp_path, coding):
+    path = DESKTOP + "\\note.txt"
+    results = report(wrote(touched(running(OWN), path, found=False), path), tmp_path, extracted=[(device(path), NOTE.encode(coding))])
+    assert "ransomware_message" in matched(results)
+
+
+READMES = {
+    DOCUMENTS + "\\7-zip\\readme.txt": "7-Zip is an archiver. It can encrypt and decrypt archives with AES-256. Keep the key: a private key or a code cannot be recovered. " * 2,
+    "C:\\Program Files\\App\\privacy.html": "Your data is encrypted before it leaves your computer, and so are your files. Bitcoin is accepted as a payment. " * 2,
+    "C:\\Users\\user\\AppData\\Local\\Temp\\is-1A2B.tmp\\license.txt": "Your data is yours. A payment is due at once. We encrypt your documents. " * 3,
+}
+
+
+def test_control_the_documentation_of_ordinary_programs(tmp_path):
+    trace = running(OWN)
+    for path, text in READMES.items():
+        wrote(trace, path, text)
+    assert "ransomware_message" not in matched(report(trace, tmp_path))
