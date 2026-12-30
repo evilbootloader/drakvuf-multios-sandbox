@@ -679,6 +679,8 @@ def parse_kernel_clone(pstree: ProcessTree, entry: Dict[str, Any]) -> None:
     records, under the number it has."""
     if "CLONE_THREAD" in entry.get("Flags", ""):
         return
+    if not isinstance(entry["NewPid"], int):
+        raise TypeError("a clone's record without a number")    # counted (ProcessTree.unread)
     process_pid = cloned_pid(entry)
     if process_pid is None:
         return
