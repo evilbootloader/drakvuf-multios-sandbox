@@ -1,0 +1,200 @@
+# Corrections of falcosecurity's rules (sandboxd/data/falco-rules, a submodule
+# in which nothing is changed), in Falco's own syntax: an item here with the
+# name of one there replaces it, a rule its condition only.
+#
+# The line over each has the sha256 of what it replaces. test_falco_local.py
+# fails when that one has changed or is gone after an update of the submodule:
+# read what it says now, then drop the item here or correct it, with the new
+# hash. What has no such line is this file's own, and named sandbox_*.
+
+# --- exceptions by the name of a process ------------------------------------
+#
+# `proc.name` is the task's own: the name of the file it executed, or what it
+# told prctl. `proc.exe` and `proc.args` are the argument vector its caller
+# made up. Falco's exceptions for sshd, cron, sudo or a shell go by them, so a
+# sample that takes one of the names is excepted. Here the name counts only in
+# the program of that name: `proc.exepath` is the kernel's path of the file.
+#
+# Limits: a sample that runs as root can write over a program in /usr/bin, and
+# a shell of the system that runs the sample's script is a shell.
+
+# The kernel cuts a task's name after 15 characters, hence `startswith`; the
+# pairs are links whose name the task keeps.
+- macro: sandbox_system_program
+  condition: >
+    ((proc.exepath startswith /usr/bin/ or proc.exepath startswith /usr/sbin/ or
+      proc.exepath startswith /usr/lib/ or proc.exepath startswith /usr/libexec/ or
+      proc.exepath startswith /snap/snapd/ or proc.exepath startswith /system/bin/) and
+     (basename(proc.exepath) startswith val(proc.name) or
+      (proc.name = sh and proc.exepath = /usr/bin/dash) or
+      (proc.name = sg and proc.exepath = /usr/bin/newgrp) or
+      (proc.name = vigr and proc.exepath = /usr/sbin/vipw) or
+      (proc.name = iptables and proc.exepath = /usr/sbin/xtables-nft-multi) or
+      (proc.name = "(systemd)" and proc.exepath startswith /usr/lib/systemd/systemd)))
+
+# adduser, pam-auth-update, debconf's frontend, unattended-upgrade: the program
+# is the interpreter, and the script its first argument after the options.
+- macro: sandbox_system_script
+  condition: >
+    (proc.exepath regex "^/usr/bin/(perl|python3[.0-9]*|dash|bash)$" and
+     proc.args regex "^(-[^ ]+ )*(/usr)?/(s?bin|share/debconf|lib/apt)/")
+
+# Missing data is UNKNOWN in this evaluator, never the text "<NA>": a task of
+# that name is one that chose it.
+# Instead of falcosecurity's, sha256
+# 3243d03e4b772e6c544669907b7cce49a3e75875f7d8720e99892d19aeadce07.
+- macro: proc_name_exists
+  condition: (evt.num >= 0)
+
+# Without the exceptions for products that no guest has (Ansible, Chef, Qualys,
+# Plesk, Centrify, Veritas, Google's and nginx's agents): each is a name too.
+# Instead of falcosecurity's, sha256
+# 8b96e0e417d9fbe41b0b67802b2c6a14d019823e9afdcddf51ec26948ef46f55.
+- rule: Read sensitive file untrusted
+  condition: >
+    open_read
+    and sensitive_files
+    and not (proc.name in (user_mgmt_binaries, userexec_binaries, package_mgmt_binaries,
+                           cron_binaries, read_sensitive_file_binaries, shell_binaries, hids_binaries,
+                           vpn_binaries, mail_config_binaries, postgres_mgmt_binaries, mandb, runuser)
+             and (sandbox_system_program or sandbox_system_script))
+    and not (mandb_postinst and proc.exepath = /usr/bin/perl and
+             proc.pargs startswith "/var/lib/dpkg/info/man-db.postinst ")
+    and not user_known_read_sensitive_files_activities
+    and not systemd_sensitive_file_readers
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# ab2a88fd9c3328df8f93989eb317a4f7e49e3a3ce639a8cf5bae7a4bbdc96f25.
+- rule: Modify Shell Configuration File
+  condition: >
+    open_write
+    and (fd.filename in (shell_config_filenames) or
+         fd.name in (shell_config_files) or
+         fd.directory in (shell_config_directories))
+    and not (proc.name in (shell_binaries) and sandbox_system_program)
+    and not user_known_shell_config_modifiers
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# cd2c2af7d3137586b9724bc8e3c75d88afa78eb31cb12d7b897bf77d22749152.
+- rule: Read ssh information
+  condition: >
+    (open_read or open_directory)
+    and (user_ssh_directory or fd.name startswith /root/.ssh)
+    and not user_known_read_ssh_information_activities
+    and not (proc.name in (ssh_binaries) and sandbox_system_program)
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# 12a9fbb9b431dd973588930a7e702d90871753e977a294d1f2bbcb216ad91d36.
+- rule: Adding ssh keys to authorized_keys
+  condition: >
+    open_write
+    and (user_ssh_directory or fd.name startswith /root/.ssh)
+    and fd.name endswith authorized_keys
+    and not (proc.name in (ssh_binaries) and sandbox_system_program)
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# fe8968525cea18f58473ae5a2615dc9778be0c0aba06cc88b6ea3bdc641ef68a.
+- rule: System procs network activity
+  condition: >
+    inbound_outbound
+    and fd.sockfamily = ip
+    and (system_procs or proc.name in (shell_binaries))
+    and not (proc.name in (known_system_procs_network_activity_binaries) and sandbox_system_program)
+    and not (login_doing_dns_lookup and sandbox_system_program)
+    and not user_expected_system_procs_network_activity_conditions
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# 43a78f815327fd0b5e9da61329676f68d1c91ae1c253053c892b46515a893634.
+- rule: Non sudo setuid
+  condition: >
+    evt.type=setuid
+    and (known_user_in_container or not container)
+    and not (user.name=root or user.uid=0)
+    and not somebody_becoming_themselves
+    and not (proc.name in (known_setuid_binaries, userexec_binaries, mail_binaries) and sandbox_system_program)
+    and not user_known_non_sudo_setuid_conditions
+  override:
+    condition: replace
+
+# The two maintainer scripts are systemd's and udev's own.
+- macro: sandbox_started_by_the_system
+  condition: >
+    ((proc.pname in (cron_binaries, systemd, run-parts) and
+      (proc.pexepath startswith /usr/bin/ or proc.pexepath startswith /usr/sbin/ or
+       proc.pexepath startswith /usr/lib/systemd/) and
+      basename(proc.pexepath) startswith val(proc.pname)) or
+     (proc.pname in (systemd.postins, udev.postinst) and proc.pexepath in (/usr/bin/dash, /usr/bin/bash) and
+      proc.pargs regex "^(-[^ ]+ )*/var/lib/dpkg/info/(systemd|udev)[.]postinst "))
+
+# Instead of falcosecurity's, sha256
+# a39789f145ed68619dd32e1d5b0d930513da4f32fcedfc65b230b30dbf0064b2.
+- rule: User mgmt binaries
+  condition: >
+    spawned_process
+    and not container
+    and proc.name in (user_mgmt_binaries)
+    and not (proc.name in (su, sudo, lastlog, nologin, unix_chkpwd) and sandbox_system_program)
+    and not sandbox_started_by_the_system
+    and not proc.cmdline startswith "passwd -S"
+    and not proc.cmdline startswith "useradd -D"
+    and not proc.cmdline startswith "systemd --version"
+    and not chage_list
+    and not user_known_user_management_activities
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# b184a998b44ccb442fcd7b264b2afe6af1a3a2be9af408266103d82441cb66e6.
+- macro: bpf_profiled_procs
+  condition: (proc.name in (bpf_profiled_binaries) and sandbox_system_program)
+
+# `exe` and `pause` are among docker_binaries, and no guest has a container
+# runtime. The rules on shell history, setns and chmod except them by name.
+# Instead of falcosecurity's, sha256
+# 5b409f8243d679e18f3d460cc7b5b69bddfe51c67c4f3bd78f686daa010bf771.
+- list: docker_binaries
+  items: []
+
+# Instead of falcosecurity's, sha256
+# 11c0f4ebaba0b6fa4e8205d854152426c59f0a33962928652e17d0ebf2e460cb.
+- macro: exe_running_docker_save
+  condition: (never_true)
+
+# Instead of falcosecurity's, sha256
+# 1454f09ed4b707a9b7a4c88a37bfe664ff02389e84eb8435c8e483ba1a1039cb.
+- list: user_known_chmod_applications
+  items: []
+
+# Instead of falcosecurity's, sha256
+# 5e226023094408f9af6bc6a125549e094a84d70f0289ea79cc009ae78721abcb.
+- rule: Change thread namespace
+  condition: >
+    evt.type=setns
+    and not (proc.name in (lxd_binaries, nsenter) and sandbox_system_program)
+    and not user_known_change_thread_namespace_activities
+  override:
+    condition: replace
+
+# Instead of falcosecurity's, sha256
+# 6cdeae93421c0447b488db759b9f0e7cd2b601a1b843ae8190f1cc2dd16c6a28.
+- rule: Create files below dev
+  condition: >
+    (evt.type = creat or (evt.type in (open,openat,openat2)))
+    and evt.arg.flags contains O_CREAT
+    and fd.directory = /dev
+    and not (proc.name in (dev_creation_binaries) and sandbox_system_program)
+    and not fd.name in (allowed_dev_files)
+    and not fd.name startswith /dev/tty
+    and not user_known_create_files_below_dev_activities
+  override:
+    condition: replace

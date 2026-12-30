@@ -144,14 +144,14 @@ def test_a_directory_entered_by_fchdir(tmp_path):
     assert SHADOW in alerts(g.report(tmp_path))
 
 
-def test_the_samples_own_process_is_undetermined(tmp_path):
-    """/etc/shadow opened by the sample itself. The rule has exceptions on proc.pcmdline, and the parent, PID 1, was
-    running before the trace: its record has no command line."""
+def test_the_samples_own_process_is_judged_too(tmp_path):
+    """/etc/shadow opened by the sample itself. The parent, PID 1, was running before the trace, and its record has no command
+    line: the rule's exceptions do not ask for it."""
     g = Guest(cwd="/tmp", env=["PWD=/tmp"])
     g.openat("/etc/shadow", 0)
     results = g.report(tmp_path)
     [rule] = [r for r in results["falco"]["coverage"]["rules"] if r["rule"] == SHADOW]
-    assert (rule["matched"], rule["undetermined"], list(rule["missing"])) == (0, 1, ["proc.pcmdline"])
+    assert (rule["matched"], rule["undetermined"], list(rule["missing"])) == (1, 0, [])
 
 
 def test_proc_cwd_follows_a_chdir_and_is_a_threads_own(tmp_path):

@@ -103,6 +103,18 @@ A field in none of these is not supported: the rule that uses it is marked
   is the function, `api.arg[Name]` an argument by the hook list's name,
   `api.ret` the return value. An argument the hook list calls a string
   (`lpcstr`) and libmon printed as a number is unknown: nobody could read it.
+- `sandboxd/data/falco-rules-local/corrections.yaml` replaces rules, macros and
+  lists of falcosecurity's that a sample could switch off, or that never matched
+  (2026-12-29). Each has the hash of what it replaces, and `test_falco_local.py`
+  names those that an update of the submodule has changed.
+  - **An exception for a program goes by its file, not by its name alone.**
+    `proc.name`, `proc.pname` and `argv[0]` are what a process says of itself;
+    `proc.exepath` is the kernel's. `sandbox_system_program` is true when the
+    program of that name in `/usr/bin`, `/usr/sbin`, `/usr/lib`, ... runs, and
+    `sandbox_system_script` for adduser, pam-auth-update and the like, which an
+    interpreter runs. The exceptions for products no guest has are gone. What is
+    left: a sample that is root and writes over a program there, and one that
+    has a shell of the system do it.
 - **The clone's own /24 is the only local network.** `falco_analysis.py`
   replaces `rfc_1918_addresses` with the job's `egress.vlan_subnet(vlan)`, so a
   sample reaching any other private address counts as outbound.
@@ -112,7 +124,11 @@ list, macro or rule (`override: {items: append}`), or set `enabled: false`.
 
 ## Checked against
 
-- unit tests: `sandboxd/tests/test_falco.py`;
+- unit tests: `sandboxd/tests/test_falco.py`, and `test_falco_local.py` for this
+  project's rules: each correction with the sample it is for and with the
+  program that the exception keeps quiet;
+- the traces of two benign programs of 2026-12-29: the same alerts with the
+  corrections as without, also over every process;
 - the 2026-10-23 Ubuntu benchmark trace, all plugins: 41k events in the
   workload's scope, 3.6 s, no alerts; over every process, no alerts but the
   desktop's Wayland memfds, now excepted in `libmon.yaml`;
