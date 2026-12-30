@@ -254,3 +254,12 @@ def test_a_file_known_with_and_without_its_drive_is_counted_once():
     for name in ("\\Users\\u\\a.exe", "C:\\Users\\u\\a.exe", "/tmp/a", "C:relative"):
         names.add(name)
     assert [name for _, name in names.seen.values()] == ["C:\\Users\\u\\a.exe", "/tmp/a", "C:relative"]
+
+
+def test_a_deleted_file_whose_name_came_late_is_in_the_list(tmp_path):
+    """The syscalls plugin has the call without a name, and filetracer the name, read where the call returned."""
+    record = rec("syscall", 0x40, 130, method="NtDeleteFile", ObjectAttributes="0x20000")
+    late = rec("filetracer", 0x41, 130, method="NtDeleteFile", FileName="\\??\\C:\\Users\\u\\payload.exe", ObjectAttributes="OBJ_CASE_INSENSITIVE")
+    results = windows(tmp_path, record, late)
+    assert [name for name in results["behavior"]["summary"]["delete_files"] if name.endswith("payload.exe")]
+    assert "incomplete" not in results
