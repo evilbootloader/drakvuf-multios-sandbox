@@ -799,6 +799,10 @@ class ParseProcessLog(list):
         return (
             ("api" in a) == ("api" in b)
             and (a.get("api") or a.get("syscall")) == (b.get("api") or b.get("syscall")) and a["return"] == b["return"] and a["arguments"] == b["arguments"]
+            # What a socket call sent is an argument up to 2048 bytes, and how
+            # much it was is not: a small message and large ones that begin
+            # with it (sendmmsg) were the small one, some times over
+            and a.get("size") == b.get("size")
         )
 
     def wait_for_lastcall(self):
