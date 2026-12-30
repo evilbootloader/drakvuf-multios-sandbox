@@ -136,3 +136,27 @@ def test_control_other_commands_of_fcntl_copy_nothing(tmp_path, fresh_loader):
         trace.syscall("fcntl", fd="0x3", cmd=command, ret=hex(ret))
     trace.exec(trace.pid, "/bin/sh -i", "/bin/sh")
     assert not {"linux_reverse_shell", "linux_bind_shell"} & set(run(trace, tmp_path))
+
+
+# --- a file by its history --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("decoy", ["mv /tmp/evil /nonexistent/x", "mv /tmp/evil /tmp/other"])
+def test_an_mv_that_moved_nothing(tmp_path, fresh_loader, decoy):
+    trace = Trace()
+    trace.syscall("chmod", pathname="/tmp/evil", mode="0x1ed", filetracer={"FileName": "/tmp/evil"})
+    execs(trace, trace.pid, "/usr/bin/mv", decoy)
+    trace.syscall("rename", ret="0xfffffffffffffffe", oldpath="/tmp/evil", newpath=decoy.split()[-1],
+                  filetracer={"FileName": "/tmp/evil", "newpath": decoy.split()[-1]})
+    execs(trace, trace.pid, "/tmp/evil", "/tmp/evil")
+    assert run(trace, tmp_path)["linux_chmod_then_exec"]["data"][0]["executed"] == "/tmp/evil"
+
+
+@pytest.mark.parametrize("traced", [True, False])
+def test_control_an_mv_that_did(tmp_path, fresh_loader, traced):
+    trace = Trace()
+    trace.syscall("chmod", pathname="/tmp/a", mode="0x1ed", filetracer={"FileName": "/tmp/a"})
+    execs(trace, trace.pid, "/usr/bin/mv", "mv /tmp/a /tmp/b")
+    if traced:
+        renames(trace, "/tmp/a", "/tmp/b")
+    execs(trace, trace.pid, "/tmp/b", "/tmp/b")
+    assert [d["executed"] for d in run(trace, tmp_path)["linux_chmod_then_exec"]["data"] if "executed" in d] == ["/tmp/b"]
