@@ -23,8 +23,9 @@ def test_a_program_kept_in_the_registry(tmp_path):
 
 @pytest.mark.parametrize("name", ["\u2400Run", "a\u2400b"])
 def test_a_name_with_a_nul_that_regedit_does_not_show(tmp_path, name):
-    """regmon prints a NUL in a counted name as its symbol (NUL_SYMBOL, libdrakvuf/private.h)."""
-    assert "creates_nullvalue" in found(tmp_path, (HKCU + WINDOWS + "\\Run", name, "x"))
+    """regmon prints a NUL in a counted name as its symbol (NUL_SYMBOL, libdrakvuf/private.h; job w-probe2)."""
+    match = found(tmp_path, (HKCU + WINDOWS + "\\Run", name, "x"))["creates_nullvalue"]
+    assert [row["keyval"] for row in match["data"] if "keyval" in row] == ["HKEY_CURRENT_USER" + WINDOWS + "\\Run\\" + name]
     assert "creates_nullvalue" in found(tmp_path, (HKCU + WINDOWS + "\\Run", name, "x"), through_the_api=False)
     assert "creates_nullvalue" not in found(tmp_path, (HKCU + WINDOWS + "\\Run", "a\\x00b", "x"))
 
