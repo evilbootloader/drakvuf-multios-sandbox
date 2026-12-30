@@ -181,3 +181,25 @@ def test_a_name_that_a_process_gives_itself_excepts_it_from_nothing(tmp_path, ru
 @pytest.mark.parametrize("rule,records", SYSTEM, ids=lambda v: v if isinstance(v, str) else "")
 def test_the_program_that_the_exception_is_for_stays_excepted(tmp_path, rule, records):
     assert rule not in alerts(tmp_path, *records)
+
+
+# --- argv[0], and runc -----------------------------------------------------------------------------------------------------
+
+SHM, FILELESS = "Execution from /dev/shm", "Fileless execution via memfd_create"
+MEMFD = "/memfd:x (deleted)"
+
+
+@pytest.mark.parametrize("rule,records", [
+    (SHM, program("/dev/shm/x", argv0="bash")),
+    (SHM, program("/dev/shm/x")),
+    (FILELESS, program(MEMFD, file="/proc/self/fd/3", argv0="memfd:runc_cloned:/proc/self/exe")),
+    (FILELESS, program(MEMFD, file="/tmp/runc", argv0="ls")),
+    (FILELESS, program("/tmp/runc") + [("procmon", clone(0x18, 100, 50, 101))]
+     + program(MEMFD, file="/proc/self/fd/3", argv0="ls", pid=101, ppid=100, uid=0x30)),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_what_runs_from_memory_is_told_by_the_file_and_not_by_argv0_or_a_name(tmp_path, rule, records):
+    assert rule in alerts(tmp_path, *records)
+
+
+def test_a_program_of_the_system_does_not_run_from_memory(tmp_path):
+    assert not {SHM, FILELESS} & alerts(tmp_path, *program("/usr/bin/ls", "/dev/shm/x"))

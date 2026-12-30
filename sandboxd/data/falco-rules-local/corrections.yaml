@@ -198,3 +198,29 @@
     and not user_known_create_files_below_dev_activities
   override:
     condition: replace
+
+# --- execution from memory --------------------------------------------------
+
+# `proc.exe` is argv[0]. `proc.exepath` is the file that runs.
+# Instead of falcosecurity's, sha256
+# 4f51a80e8815108a70543fcafcde866934929058b5794ab6d0ff0c93496de6fe.
+- rule: Execution from /dev/shm
+  condition: >
+    spawned_process
+    and (proc.exepath startswith "/dev/shm/" or
+        proc.exe startswith "/dev/shm/" or
+        (proc.cwd startswith "/dev/shm/" and proc.exe startswith "./" ) or
+        (shell_procs and proc.args startswith "-c /dev/shm") or
+        (shell_procs and proc.args startswith "-i /dev/shm") or
+        (shell_procs and proc.args startswith "/dev/shm") or
+        (proc.cwd startswith "/dev/shm/" and proc.args startswith "./" ))
+    and not container.image.repository in (falco_privileged_images, trusted_images)
+  override:
+    condition: replace
+
+# runc runs itself from a memfd. No guest has it, and its name, its parent's
+# and argv[0] are anybody's.
+# Instead of falcosecurity's, sha256
+# 51fe19e3b7df38537ed219a30e7b64254d35db46fb9e6cbba82cb89f8feed1e7.
+- macro: known_memfd_execution_processes
+  condition: (never_true)
