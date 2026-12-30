@@ -379,6 +379,7 @@ accurate as dated evidence.
 
 | Stale value | Where it appears | Actual value |
 |---|---|---|
+| The ID of a commit of this repository from 2026-09-01 to 2026-12-30 | documents, commit messages, Dom0's and the platform's checkouts until they are deployed again | **Another ID since 2026-12-30**: the history was rewritten to take one file out. `docs/commit-ids.md` has old and new |
 | `dom0_max_vcpus=8` | `09-verify-…:735` | **`=6`**, changed at `09-verify-…:2046` and verified by §F7; still so on 2026-12-28. The Makefile says `8` again since 2026-11-23 and has not been applied (§1.2) |
 | Clones pinned to `16-27`, 4 of them at a time | this file until 2026-12-28; `misc/*_sandbox.cfg` | **Not pinned, and 2 at a time** (§1.2, "Capacity"). The configs that carry the pinning are not the ones clones are restored with |
 | `cores: 20` for VM 101 | `09-verify-…:1949` | **12** — and VM 101 itself no longer exists, see §2a |
@@ -468,6 +469,6 @@ accurate as dated evidence.
 |---|---|
 | sandboxd modules | 25 |
 | test files | 242 sandboxd, 86 platform |
-| documents under `docs/` | 51 |
+| documents under `docs/` | 52 |
 
 <!-- END GENERATED -->

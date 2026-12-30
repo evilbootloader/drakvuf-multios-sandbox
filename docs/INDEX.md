@@ -23,11 +23,11 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 - `docs/CURRENT-STATE.md:351` — [2. Superseded facts — do not cite these](CURRENT-STATE.md#2-superseded-facts--do-not-cite-these)
   - `docs/CURRENT-STATE.md:357` — [2a. Superseded by the bare-metal migration, 2026-08-28](CURRENT-STATE.md#2a-superseded-by-the-bare-metal-migration-2026-08-28)
   - `docs/CURRENT-STATE.md:378` — [2b. Superseded for other reasons](CURRENT-STATE.md#2b-superseded-for-other-reasons)
-- `docs/CURRENT-STATE.md:421` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
-    - `docs/CURRENT-STATE.md:427` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
-    - `docs/CURRENT-STATE.md:455` — [How components are started](CURRENT-STATE.md#how-components-are-started)
-    - `docs/CURRENT-STATE.md:461` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
-    - `docs/CURRENT-STATE.md:465` — [Repository size](CURRENT-STATE.md#repository-size)
+- `docs/CURRENT-STATE.md:422` — [3. Derived from the repository](CURRENT-STATE.md#3-derived-from-the-repository)
+    - `docs/CURRENT-STATE.md:428` — [Runbooks, oldest to newest](CURRENT-STATE.md#runbooks-oldest-to-newest)
+    - `docs/CURRENT-STATE.md:456` — [How components are started](CURRENT-STATE.md#how-components-are-started)
+    - `docs/CURRENT-STATE.md:462` — [Environment read by `sandboxd.daemon`](CURRENT-STATE.md#environment-read-by-sandboxddaemon)
+    - `docs/CURRENT-STATE.md:466` — [Repository size](CURRENT-STATE.md#repository-size)
 
 ## `docs/DEVELOPING.md`
 
@@ -876,6 +876,10 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 - `docs/checklists/windows.md:381` — [Phase 0 — Planning spike (M5)](checklists/windows.md#phase-0--planning-spike-m5)
   - `docs/checklists/windows.md:406` — [§0.1 — Profile toolchain](checklists/windows.md#01--profile-toolchain)
   - `docs/checklists/windows.md:477` — [§0.2 — Windows 11 install constraints on Xen](checklists/windows.md#02--windows-11-install-constraints-on-xen)
+
+## `docs/commit-ids.md`
+
+- `docs/commit-ids.md:1` — [Commit IDs from before 2026-12-30](commit-ids.md#commit-ids-from-before-2026-12-30)
 
 ## `docs/drakvuf-on-xen-nested-within-proxmox.md`
 
@@ -1726,4 +1730,4 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
 
 ---
 
-*1566 headings across 50 documents.*
+*1567 headings across 51 documents.*

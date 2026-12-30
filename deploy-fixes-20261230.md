@@ -5,7 +5,7 @@ evidence blocks are empty. What the hosts run today was read from them on
 2026-12-30. It moves to `docs/runbooks/` when the blocks are filled.
 
 **What it brings.** The fixes for the findings of the audit (`git log
-623d146..`), in four repositories: libvmi, DRAKVUF, the signatures
+8af9d3689..`), in four repositories: libvmi, DRAKVUF, the signatures
 (`cape-community`) and this one. The platform and Dom0 both change. No request
 between them has another form, so the order below is only what the Makefile needs.
 Upload URLs are longer now, with a ticket for nginx in them, but Dom0 and the
@@ -16,12 +16,25 @@ refused with 403.
 
 | | Runs on 2026-12-30 | After this |
 |---|---|---|
-| Platform VM | `623d146`, migration `0021` | the pushed commit, migration `0024` |
-| Dom0, checkout | `b74cc95` | the pushed commit |
+| Platform VM | `623d146`, now `8af9d3689`, migration `0021` | the pushed commit, migration `0024` |
+| Dom0, checkout | `b74cc95`, now `e56dfe128` | the pushed commit |
 | Dom0, engine | `v1.1-b8d1f29`, libvmi `63cb128` | `v1.1-09089c4`, libvmi `9602723` |
 | Dom0, signatures | `bc37054d` | this repository's pin |
 
+**The history of this repository was rewritten on 2026-12-30** to take one file out,
+so commits since 2026-09-01 have other IDs (`docs/commit-ids.md`). Both hosts are
+on an old one. Step 3 takes Dom0 over; the platform follows by itself, because
+`make web_sandbox` checks out a commit by its ID.
+
 ## 1. Push, innermost first
+
+GitHub's `master` and `stable` have to be the rewritten ones before anything new
+is pushed. If this prints anything but `ok history`, stop:
+
+```bash
+# DEV CONTAINER, repository root
+git fetch -q origin && git merge-base --is-ancestor origin/master master && git merge-base --is-ancestor 8af9d3689 origin/master && echo "ok history"
+```
 
 After the security review of all four ranges ([CONTRIBUTING.md](CONTRIBUTING.md),
 "Security review gate"). Each pin has to be on its remote before the repository
@@ -73,7 +86,9 @@ first. It does not stop the API before it migrates, so that is done here.
 
 ```bash
 # DOM0 (Xen), as root
-cd /root/drakvuf-multios-sandbox && git pull --ff-only && git log --oneline -1
+# Once: from the old b74cc95 to e56dfe128, the same commit in the rewritten history. The modified .cfg stay
+cd /root/drakvuf-multios-sandbox && git fetch origin && [ "$(git rev-parse --short=7 HEAD)" = b74cc95 ] && git checkout -B master e56dfe128
+git pull --ff-only && git log --oneline -1
 git status --short          # the four .cfg of misc/xen-vms are still modified: never check them out
 ssh root@192.168.1.12 'systemctl stop sandbox-api' ; make web_sandbox 2>&1 | tee /root/make-web-$(date +%Y%m%d-%H%M).log | tail -40
 ```
@@ -166,14 +181,14 @@ one by its score. A finished job keeps the report it has.
 
 ## 6. Back
 
-**The platform** goes back with its dump, because the code of `623d146` was not
+**The platform** goes back with its dump, because the code of `8af9d3689` was not
 tried on the new schema. Jobs submitted after the dump are lost. nginx goes back
 with it: the older API gives out URLs without a ticket, which the new
 `objects.conf` refuses.
 
 ```bash
 # PLATFORM DOMU, as root
-systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 623d146 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform /var/backups/sandbox_platform-pre-0022-<date>.dump && cp -a /root/before-20261230/objects.conf /root/before-20261230/web-front.conf /etc/nginx/conf.d/ && nginx -t && systemctl reload nginx && systemctl start sandbox-api
+systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 8af9d3689 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform /var/backups/sandbox_platform-pre-0022-<date>.dump && cp -a /root/before-20261230/objects.conf /root/before-20261230/web-front.conf /etc/nginx/conf.d/ && nginx -t && systemctl reload nginx && systemctl start sandbox-api
 ```
 
 **Dom0's** engine goes back with the copies, and the Python and the signatures with
@@ -182,7 +197,7 @@ between touches them. The worker token stays the new one.
 
 ```bash
 # DOM0 (Xen), as root, with sandboxd stopped
-B=/root/before-20261230; cd /root/drakvuf-multios-sandbox && git checkout --detach b74cc95 && git submodule update --init sandboxd/data/cape-community && install -m 755 $B/drakvuf $B/injector /usr/local/bin/ && install -m 755 $B/libvmi.so.0.0.15 /usr/local/lib/ && ldconfig && /usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'
+B=/root/before-20261230; cd /root/drakvuf-multios-sandbox && git checkout --detach e56dfe128 && git submodule update --init sandboxd/data/cape-community && install -m 755 $B/drakvuf $B/injector /usr/local/bin/ && install -m 755 $B/libvmi.so.0.0.15 /usr/local/lib/ && ldconfig && /usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'
 ```
 
 `git checkout master` brings the checkout forward again.
