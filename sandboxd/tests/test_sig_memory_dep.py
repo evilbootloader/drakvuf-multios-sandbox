@@ -50,6 +50,27 @@ def test_through_a_library_call(tmp_path, api, given):
     assert len([d for d in found[DEP]["data"] if "process" in d]) == 1 and len([d for d in found[DEP]["data"] if d.get("type") == "call"]) == 1
 
 
+def protects(uid, before, after):
+    """A call through ntdll, in a trace without what a system call returned: as a job's is."""
+    return [*kernel(uid, "MEM_IMAGE", "IMAGE_DATA")[:2],
+            called(uid + 2, 130, "NtProtectVirtualMemory", ProcessHandle=OWN, NewProtection=after, outputs={"OldProtection": before})]
+
+
+@pytest.mark.parametrize("calls, found", [
+    ([(0x04, 0x20)], True), ([(0x08, 0x40)], True), ([(0x104, 0x40)], True), ([(0x02, 0x04), (0x04, 0x20)], True),
+    ([(0x02, 0x20)], False), ([(0x02, 0x40), (0x40, 0x20)], False)],
+    ids=["written", "a copy on write", "a guard page", "made writable first", "wow64cpu.dll", "Chrome"])
+def test_an_images_data_that_the_program_could_write(tmp_path, calls, found):
+    records = [r for n, (before, after) in enumerate(calls) for r in protects(0x20 + 8 * n, before, after)]
+    assert (DEP in signed(tmp_path, *records)[0]) == found
+
+
+def test_an_images_data_past_ntdll(tmp_path):
+    """The next record of the thread is of another call: what the memory was is not known."""
+    records = [*kernel(0x20, "MEM_IMAGE", "IMAGE_DATA")[:2], called(0x23, 130, "NtQueryInformationProcess", ProcessHandle=OWN)]
+    assert DEP in signed(tmp_path, *records)[0]
+
+
 def test_control_no_word_of_the_memory(tmp_path):
     """A trace of an older engine."""
     record = rec("procmon", 0x20, 130, method="NtProtectVirtualMemory", ProcessHandle="0xffffffffffffffff", NewProtectWin32="PAGE_EXECUTE_READWRITE")

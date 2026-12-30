@@ -55,6 +55,16 @@ def test_control_a_word_and_another_name(tmp_path, sent):
     assert beacons(tmp_path, trace)[1] == []
 
 
+@pytest.mark.parametrize("path, found", [("/gate.php?h=DESKTOP&v=1", 1), ("/DESKTOP/up", 1), ("/win32/m365-device-desktop-light-100.png", 0),
+                                         ("/api?form=desktop", 0), ("/DESKTOP2", 0)])
+def test_a_computer_named_by_a_word(tmp_path, path, found):
+    """The Windows guest is called DESKTOP; Word fetched the picture (Dom0, 2026-12-30)."""
+    trace = Trace(direct=True)
+    asks(trace, name="DESKTOP")
+    sends(trace, path=path)
+    assert len(beacons(tmp_path, trace)[1]) == found
+
+
 def test_an_account_with_a_name_of_its_own(tmp_path, monkeypatch):
     monkeypatch.setattr(cape_analysis, "ANALYSIS_USERNAME", "m.huber")
     for n, (path, found) in enumerate((("/g?u=M.Huber", 1), ("/g?u=mxhuber", 0))):

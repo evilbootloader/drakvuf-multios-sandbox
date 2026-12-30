@@ -2955,6 +2955,7 @@ class _CallMerger:
         self.stats = stats
         self.recent: Dict[tuple, deque] = {}                    # thread -> kernel-side records
         self.entry: Dict[tuple, Tuple[Process, dict]] = {}      # Linux filetracer
+        self.protecting: Dict[tuple, Tuple[Process, dict]] = {}     # Windows: _was_protected
         self.paths = Paths(keep_init_root=True)
 
     def _remember(self, rec: dict) -> None:
@@ -3052,9 +3053,26 @@ class _CallMerger:
         if view:
             rec["Kernel"] = view
 
+    @staticmethod
+    def _was_protected(kernel: dict, rec: dict) -> None:
+        """procmon's record of a call that makes an image's data executable is
+        of the call being made. What the memory was before is in the record of
+        ntdll's stub, the next one of the thread: none follows a call that went
+        past ntdll."""
+        if rec.get("Plugin") != "apimon" or rec.get("Event") != "api_called" or rec.get("Method") != kernel.get("Method"):
+            return
+        for argument in rec.get("Arguments") or ():
+            if isinstance(argument, str) and argument.startswith("OldProtection="):
+                kernel["OldProtection"] = argument.partition("=")[2]
+
     def feed(self, proc: Process, rec: dict) -> Iterator[Tuple[Process, dict]]:
         plugin = rec.get("Plugin")
         key = (rec.get("PID"), rec.get("TID"))
+
+        held = self.protecting.pop(key, None) if self.protecting else None
+        if held is not None:
+            self._was_protected(held[1], rec)
+            yield held
 
         if plugin in ("apimon", "libmon"):
             if rec.get("Event") == "api_called":
@@ -3099,6 +3117,9 @@ class _CallMerger:
             # service entered from the kernel): a kernel-side record in its
             # own right.
             self._remember(rec)
+            if rec.get("MemUse") == "IMAGE_DATA":
+                self.protecting[key] = (proc, rec)
+                return
 
         for p, r in self.pairer.feed(proc, rec):
             if r.get("Plugin") == "syscall":
@@ -3111,6 +3132,8 @@ class _CallMerger:
         for entry in self.entry.values():
             yield self._alone(entry)
         self.entry.clear()
+        yield from self.protecting.values()
+        self.protecting.clear()
         yield from self.pairer.flush()
 
 
