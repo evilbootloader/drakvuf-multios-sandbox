@@ -33,3 +33,31 @@ def test_a_driver_that_is_installed_and_deleted_in_one_run(tmp_path, form, kind,
     api(trace, SAMPLE, "DeleteService", "hService=0x5b0", module="advapi32.dll")
     found = matched(report(trace, tmp_path)).get("transient_kernel_driver")
     assert (found["data"][-1]["driver_service"], found["data"][-1]["was_started"]) == ("svc", True) if hit else found is None
+
+
+NLS = "\\REGISTRY\\MACHINE\\SYSTEM\\CONTROLSET001\\CONTROL\\NLS\\"
+HKCU = "\\REGISTRY\\USER\\S-1-5-21-1-2-3-1001\\"
+ASKS = {"queries_locale_api", "queries_keyboard_layout", "language_check_registry"}
+
+
+def asks(trace, pid, *values):
+    api(trace, pid, "GetUserDefaultLCID", ret="0x409")
+    api(trace, pid, "GetKeyboardLayout", "idThread=0x0", ret="0x4090409", module="user32.dll")
+    for key, name in values:
+        trace.add("regmon", pid, "NtQueryValueKey", Key=key, ValueName=name)
+    return trace
+
+
+@pytest.mark.parametrize("value", [(NLS + "Language", "InstallLanguage"), (HKCU + "Control Panel\\International\\Geo", "Nation"),
+                                   (HKCU + "Keyboard Layout\\Preload", "1")], ids=["install", "nation", "keyboard"])
+def test_a_sample_that_asks_for_the_language(tmp_path, value):
+    assert ASKS <= set(matched(report(asks(Trace().launched(OWN, "x"), SAMPLE, value), tmp_path)))
+
+
+def test_control_what_windows_reads_at_the_start_of_every_program(tmp_path):
+    """As in all eight recordings of harmless programs."""
+    trace = Trace().launched(OWN, "x")
+    trace.create(SAMPLE, 7500, "C:\\Windows\\System32\\cmd.exe", "cmd /c dir")
+    trace.loads(7500)
+    asks(trace, 7500, (NLS + "CustomLocale", "en-US"), (NLS + "ExtendedLocale", "en-US"))
+    assert not ASKS & set(matched(report(trace, tmp_path)))
