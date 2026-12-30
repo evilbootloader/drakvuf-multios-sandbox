@@ -150,6 +150,9 @@ class ProcessTree:
         self.unidentified_thread: Dict[int, Tuple[int, Optional[int]]] = {}
         # PID -> a process Windows procmon saw created, until its first record
         self.unnamed: Dict[int, Process] = {}
+        # A thread that created processes, by TID -> {the creation's EventUID:
+        # the process, None for one that failed or names none (Windows)}
+        self.creations: Dict[Any, Dict[int, Optional[Process]]] = {}
         # procmon records no parser here could apply: left out, and said
         self.unread = 0
 
@@ -193,6 +196,25 @@ class ProcessTree:
         if parent:
             parent.children.append(process)
         return process
+
+    def not_yet_numbered(self, entry: Dict[str, Any], evtid: int) -> Optional[Process]:
+        """The process that `entry`, a record with PID 0, is of. Its creator
+        works in the new address space before the kernel gives the process a
+        PID: the record has 0 there, the creator's thread, and the name and
+        the parent of the child (all 45 of two Windows runs, 2026-12-29, 2 to
+        112 ms before the creation's own record). So it is the one this thread
+        created next, where that has the same parent and image; None else, as
+        for a creation that then failed."""
+        made = self.creations.get(entry.get("TID")) if evtid > 0 else None
+        after = min((e for e in made if e > evtid), default=None) if made else None
+        process = made[after] if after is not None else None
+        image = entry.get("ProcessName")
+        if process is None or not isinstance(image, str):
+            return None
+        parents = {process.ppid, process.creator.pid if process.creator is not None else None}
+        same = process.procname == "Unnamed" or on_disk(image) in (on_disk(process.procname), on_disk(process.claimed or ""))
+        soon = process.ts_from - float(entry.get("TimeStamp") or 0) <= CREATED_WITHIN
+        return process if same and soon and entry.get("PPID") in parents else None
 
     def get_process(self, pid: int) -> Optional[Process]:
         """
@@ -348,10 +370,19 @@ def name_by_kernel(process: Process, entry: Dict[str, Any]) -> None:
         process.claimed, process.procname = process.procname, image
 
 
+# How long before the record of a creation its own work can be, in seconds
+CREATED_WITHIN = 5.0
+
+
+def _creation(pstree: ProcessTree, entry: Dict[str, Any], process: Optional[Process] = None) -> None:
+    pstree.creations.setdefault(entry.get("TID"), {})[int(entry["EventUID"], 16)] = process
+
+
 def parse_nt_create_user_process_entry(
     pstree: ProcessTree, entry: Dict[str, Any]
 ) -> None:
     # NtCreateUserProcess method is used to create processes from Vista+.
+    _creation(pstree, entry)
     if int(entry["Status"], 16) != 0 or unidentified_creation(pstree, entry):
         # Ignore unsuccessful entries.
         return
@@ -376,6 +407,7 @@ def parse_nt_create_user_process_entry(
     )
     process = pstree.unnamed[process_pid]
     process.created_by(parent)
+    _creation(pstree, entry, process)
     process.command_by_creator = entry["CommandLine"]
     if "ChildCommandLine" in entry:         # an engine that reads the new process
         process.command_given = _text(entry["ChildCommandLine"])
@@ -431,6 +463,7 @@ def parse_nt_create_process_ex_entry(
     pstree: ProcessTree, entry: Dict[str, Any]
 ) -> None:
     # NtCreateProcessEx method was used to create processes up to Windows XP.
+    _creation(pstree, entry)
     if int(entry["Status"], 16) != 0 or unidentified_creation(pstree, entry):
         # Ignore unsuccessful entries.
         return
@@ -452,6 +485,7 @@ def parse_nt_create_process_ex_entry(
         parent=parent,
     )
     pstree.unnamed[process_pid].created_by(parent)
+    _creation(pstree, entry, pstree.unnamed[process_pid])
 
 
 def parse_mm_clean_process_address_space_entry(

@@ -427,7 +427,12 @@ elevated program and names the one that asked — and never take one out. Until
 2026-12-24 it did: a payload started with `explorer.exe` for its parent was in no
 part of the report. `parent_id` is still the PID Windows shows; `parent_seqid`,
 which the process tree links by, is the creator where that one is the sample's.
-A creation whose returned handles were overwritten names its process by the
+What the creator does in the new address space before the kernel gives the
+process a PID is recorded with PID 0, the creator's thread and the child's name
+and parent; it is the process that thread creates next, where parent and image
+agree (`ProcessTree.not_yet_numbered`, 2026-12-29: 45 of 45 such records of two
+runs). Where none follows, a node with PID 0 keeps them and is never the
+sample's. A creation whose returned handles were overwritten names its process by the
 thread it started; with both handles gone and another parent named, nothing does,
 and the report's `incomplete` says how many. Since the engine of 2026-12-25 the
 record has the process from the kernel (`ChildPid`), whatever the handles say.

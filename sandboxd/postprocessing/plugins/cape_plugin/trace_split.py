@@ -2303,7 +2303,7 @@ def _started_from(root: Process, ts: float) -> Dict[int, float]:
     todo = [c for c in (*root.children, *root.created) if (c.ts_from or 0) >= ts]
     while todo:
         p = todo.pop()
-        if p.seqid in out:
+        if p.seqid in out or p.pid == 0:
             continue
         out[p.seqid] = max(ts, p.ts_from or 0)
         todo += p.children
@@ -2316,12 +2316,14 @@ def descendants(roots: Iterable[Process]) -> Set[int]:
     a reused PID is a different node and does not drag its namesake in. What
     one of them created is under it too, whatever parent it gave the child
     (Process.creator): a payload started with explorer.exe for its parent left
-    the report, and all it did with it (2026-12-24)."""
+    the report, and all it did with it (2026-12-24). Not a node with PID 0,
+    which is made of records of processes that had no number yet
+    (ProcessTree.not_yet_numbered)."""
     out: Set[int] = set()
     todo = list(roots)
     while todo:
         p = todo.pop()
-        if p.seqid in out:
+        if p.seqid in out or p.pid == 0:
             continue
         out.add(p.seqid)
         todo += p.children
@@ -2507,6 +2509,11 @@ class _Attributor:
         pid = rec.get("PID")
         if not isinstance(pid, int):
             return None
+        if pid == 0:
+            child = self.tree.not_yet_numbered(rec, uid)
+            if child is not None:
+                rec["PID"] = child.pid
+                return child
         cached = self.cache.get(pid)
         if cached is not None:
             proc, valid_until = cached
@@ -2538,7 +2545,10 @@ class _Attributor:
         self.stats.nodes_added += 1
         # The sample, for a trace whose procmon never saw it (or that has no
         # procmon): the injected PID's first record makes it a root, and a
-        # process that appears under a sample process is one too.
+        # process that appears under a sample process is one too. PID 0 is
+        # none: what no process created is known for is no process's.
+        if pid == 0:
+            return proc
         if pid in self.pending_roots or (parent is not None and parent.seqid in self.sample):
             if pid in self.injected:
                 self.roots.add(proc.seqid)
@@ -3166,7 +3176,8 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     if scope == "sample":
         skip_pids = frozenset(
             pid for pid, nodes in attribute.by_pid.items()
-            if pid not in pending_roots and not any(p.seqid in sample for p in nodes))
+            if pid not in pending_roots and not any(p.seqid in sample for p in nodes)
+            and (pid != 0 or not prelude.tree.creations))
 
     try:
         aux_dir = out_dir.parent / "aux"
