@@ -594,6 +594,17 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             "roots": sorted(split.roots),
             "sample": sorted(split.sample),
         }
+        for start in split.misnamed:
+            # Both values, and no word of who is to blame: a shortcut's program differs from its file as well.
+            # The names cut, because the page shows 300 characters of a reason (cape.MAX_REASON)
+            file, program = (PureWindowsPath(name or "").name[:60] for name in (start["file"], start["program"]))
+            given = f"DRAKVUF was given PID {start['pid']}, which runs {program or 'an unknown program'}" if start["pid"] else "DRAKVUF was given no process"
+            others = ", ".join(map(str, start["others"][:5])) + (" and more" if start["count"] > 5 else "")
+            incomplete.note(results, "which process is the sample", (
+                f"{given}. The file that was started, {file}, runs in PID {others}. All of them are in this report" if others else
+                f"{given}, and nothing in the trace shows it opening {file}. It did so before the recording began, or a "
+                f"shortcut names it, or the sample is another process and not in this report"))
+        results["trace_split"]["misnamed"] = split.misnamed
         if s.names_unresolved:
             incomplete.note(
                 results, "the directory of some files the sample named",

@@ -236,6 +236,11 @@ class TracePrelude:
     package: Optional[str] = None
     # Injected PID -> the file DRAKVUF was told to start there (`-e`)
     injected_files: Dict[int, str] = field(default_factory=dict)
+    # Every start DRAKVUF reported: (the file, the PID it was given or 0, TimeStamp)
+    starts: List[Tuple[str, int, float]] = field(default_factory=list)
+    # Of those the ones whose PID runs another program than the file, for the
+    # report (_WindowsEvidence._other_than_named)
+    misnamed: List[dict] = field(default_factory=list)
     # PID -> when it first opened a script of the shell's (.bat, .cmd) to read
     # it (Windows): cmd.exe runs one in itself
     scripts: Dict[int, float] = field(default_factory=dict)
@@ -1083,8 +1088,61 @@ class _WindowsEvidence:
         else:
             times[1] = (ts, how, loader)
 
+    # PIDs of processes that run the launched file, listed in the report
+    MAX_OTHERS = 20
+
+    def _other_than_named(self, trace: Path, prelude: TracePrelude, workers: Optional[int]) -> None:
+        """Compare each process DRAKVUF was given for what it started with the
+        file it started, and take the processes that run the file for the
+        sample's too.
+
+        The PID comes from a handle in explorer.exe's memory
+        (win_shellexec.c), which a sample that is started directly can write
+        to while ShellExecuteEx returns: it could name any process, and its
+        own was then in no report. The launch through cmd.exe leaves no time
+        for that, for the sample starts five seconds later.
+
+        A difference is no proof of that. A document opens in the program for
+        it, a script in its host, a shortcut names another program. So both
+        are the report's, and it is told of the difference (`misnamed`) unless
+        the process named the file on its command line or opened it."""
+        by_pid = _instances(prelude.tree)
+        for path, pid, ts in prelude.starts:
+            file = on_disk(path)
+            named = next((p for p in by_pid.get(pid, ()) if p.ts_to is None or p.ts_to >= ts), None)
+            if named is not None and on_disk(named.image or named.procname or "") == file:
+                continue
+            # Windows' own program (the launch's shell, a script's host) runs for others too
+            runs = [] if file.startswith(_WINDOWS_DIRS) else [
+                p for p in prelude.tree.processes
+                if on_disk(p.image or p.procname or "") == file and (p.ts_to is None or p.ts_to >= ts)]
+            for p in runs:
+                prelude.injected.append((p.pid, max(ts, p.ts_from or 0.0)))
+                prelude.injected_files[p.pid] = path
+            if not runs and (named is None or self._reads(named, file, trace, workers)):
+                continue        # nobody to compare with, which the report says elsewhere, or a program that opened it
+            prelude.misnamed.append({
+                "file": path, "pid": pid or None, "program": named and named.procname, "count": len(runs),
+                "others": [p.pid for p in runs[:self.MAX_OTHERS]]})
+
+    @staticmethod
+    def _reads(named: Process, file: str, trace: Path, workers: Optional[int]) -> bool:
+        """Whether the process has `file` on its command line, or opened it."""
+        if any(on_disk(word) == file for word in named.args):
+            return True
+        for kept, _ in linescan.matching(trace, [b"filetracer"], None, workers):
+            for line in linescan.lines(kept):
+                pid = _LINE_PID.search(line) if b"filetracer" in line else None
+                if pid is None or int(pid.group(1)) != named.pid:
+                    continue
+                rec, _ = read_record(line)
+                if rec is not None and rec.get("Plugin") == "filetracer" and on_disk(str(rec.get("FileName") or "")) == file:
+                    return True
+        return False
+
     def finish(self, trace: Path, prelude: TracePrelude, workers: Optional[int]) -> None:
         self.finished = True
+        self._other_than_named(trace, prelude, workers)
         self.has_sysret = self.has_sysret or prelude.has_sysret
         for pid, entered in self.deferred:
             self._made(pid, entered)
@@ -2151,6 +2209,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
     code. procmon lines go to `tree_from_log` in file order."""
     injected: List[Tuple[int, float]] = []
     injected_files: Dict[int, str] = {}
+    starts: List[Tuple[str, int, float]] = []
     transfers: List[Tuple[int, float, int, str]] = []
     has_sysret = False
     unread = 0
@@ -2196,6 +2255,8 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
                     if rec is None:
                         continue
                     pid = rec.get("InjectedPid")
+                    if rec.get("Status") == "Success" and isinstance(pid, int) and isinstance(rec.get("ProcessName"), str):
+                        starts.append((rec["ProcessName"], pid, float(rec.get("TimeStamp") or 0)))
                     if rec.get("Status") == "Success" and isinstance(pid, int) and pid > 0:
                         injected.append((pid, float(rec.get("TimeStamp") or 0)))
                         injected_files[pid] = str(rec.get("ProcessName") or "")
@@ -2209,7 +2270,7 @@ def read_prelude(trace: Path, os_: TargetOs, workers: Optional[int] = None,
 
     tree = tree_from_log(procmon_lines(), os_)
     prelude = TracePrelude(tree, injected, has_sysret, transfers, package=package, injected_files=injected_files,
-                           unread=unread)
+                           starts=starts, unread=unread)
     if evidence is not None:
         evidence.finish(trace, prelude, workers)
         prelude.transfers += evidence.transfers
@@ -3166,6 +3227,8 @@ class SplitResult:
     unread: int = 0
     uses_past: int = 0
     calls_past: int = 0
+    # Starts whose PID runs another program than the file (TracePrelude)
+    misnamed: List[dict] = field(default_factory=list)
 
     @property
     def sample_pids(self) -> Set[int]:
@@ -3349,4 +3412,4 @@ def split_by_process(analysis_dir: Path, out_dir: Path, os_: TargetOs,
     stats.processes = len(files)
     return SplitResult(prelude.tree, sample, files, stats, aux_dir, followed, into_own, attribute.roots,
                        launcher, launch_processes - launcher, unresolved, remote_writes, volumes or Volumes(),
-                       prelude.unread, prelude.uses_past, prelude.calls_past)
+                       prelude.unread, prelude.uses_past, prelude.calls_past, prelude.misnamed)

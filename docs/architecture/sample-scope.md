@@ -250,6 +250,18 @@ them as the sample, as before 2026-11-12.
 **As administrator** (2026-12-26) they are the same too. The consent prompt is
 turned off by the network step, before the trace.
 
+**Which process DRAKVUF was given** (2026-12-30). The PID in the `inject` record
+comes from a handle in explorer.exe's memory (`win_shellexec.c`), which a sample
+that is started directly, without the wait, can write to while `ShellExecuteEx`
+returns. So the program that PID runs is compared with the file DRAKVUF was told
+to start (`_WindowsEvidence._other_than_named`). Where they differ, every process
+that runs the file is the sample's as well, the named one stays, and the report's
+`incomplete` list says what DRAKVUF was given and where the file runs
+(`trace_split.misnamed`). **It is no verdict**: a program that has the file on its
+command line or opened it (Word and a document, `cmd.exe` and a `.bat`) is not
+remarked upon, and one that did neither is described, because a shortcut's program
+looks the same.
+
 **Linux has no launcher.** The shell `exec`s the sample, so the injected pid
 *is* the sample: `GuestPaths.shell_stays` is false for Ubuntu and Android and no
 process of theirs is ever looked at. It used to rest on "no wait child", which
