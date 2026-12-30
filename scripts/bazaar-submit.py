@@ -59,6 +59,7 @@ import getpass
 import json
 import os
 import random
+import re
 import shutil
 import stat
 import struct
@@ -73,6 +74,9 @@ from urllib.parse import urlsplit
 
 MB_API = "https://mb-api.abuse.ch/api/v1/"
 MB_ZIP_PASSWORD = b"infected"
+#: What a row names its file by. It becomes a directory, a file and the state's
+#: key here and in detection-eval.py, so a row with anything else is left out.
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 #: The platform's cap (`catalogue.MAX_TRACE_TIMEOUT`) and the floor this feeder
 #: keeps: below two minutes a Windows sample has barely finished its loader.
 SECONDS_MIN, SECONDS_MAX = 120, 1200
@@ -211,13 +215,17 @@ def _mb_post(client, key: str, form: dict):
 
 
 def mb_query(client, key: str, **form) -> list[dict]:
+    """The rows of a listing whose `sha256_hash` is one."""
     body = _mb_post(client, key, form).json()
     status = body.get("query_status")
     if status == "no_results":
         return []
     if status != "ok":
         raise SystemExit(f"MalwareBazaar refused {form.get('query')}: {status}")
-    return body["data"]
+    rows = [r for r in body["data"] if _SHA256.fullmatch(str(r.get("sha256_hash")))]
+    if len(rows) < len(body["data"]):
+        log(f"{form.get('query')}: {len(body['data']) - len(rows)} row(s) without a SHA-256 left out")
+    return rows
 
 
 def mb_download(client, key: str, sha256: str) -> bytes:

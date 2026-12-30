@@ -93,6 +93,8 @@ WANTED = re.compile(r"(?:^|/)sysroot/(?:usr/)?lib(?:32|64)?/lib(?:c|pthread|m|rt
 #: Most a single static library may be: libc.a is 5 to 30 MB.
 MAX_LIBRARY = 256 << 20
 USER_AGENT = "sandbox-flirt-sets/1"
+#: A version, as a summary may give it: it becomes part of the set's file name
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 
 
 def get(url: str, timeout: float = 120):
@@ -115,7 +117,7 @@ def versions(arch: str, stem: str) -> dict:
 
 def set_name(libc: str, arch: str, found: dict) -> str | None:
     library, compiler = found.get(PACKAGE[libc]), found.get("gcc-final") or found.get("gcc")
-    if not library or not compiler:
+    if not library or not compiler or not (_VERSION.fullmatch(library) and _VERSION.fullmatch(compiler)):
         return None
     # glibc's is `git describe` of its release branch, at times with the
     # project's name in front: glibc-2.26-144-gbbabb868... is 2.26-144
@@ -462,7 +464,8 @@ def fetch_go(
 
             if root is None:
                 try:
-                    tarball = base / archive["filename"]
+                    # by our name, never by the index's
+                    tarball = base / "go.tar.gz"
                     digest = hashlib.sha256()
 
                     with get(
