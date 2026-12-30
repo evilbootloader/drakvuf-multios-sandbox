@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import struct
 from pathlib import Path
+from typing import BinaryIO
 
 # IMAGE_FILE_MACHINE_* / EM_* as file(1) words them
 _PE_MACHINES = {0x014C: "Intel 80386", 0x8664: "x86-64", 0x01C0: "ARM", 0x01C4: "ARMv7 Thumb",
@@ -23,6 +24,8 @@ _ELF_MACHINES = {3: "Intel 80386", 62: "x86-64", 40: "ARM", 183: "ARM aarch64", 
                  20: "PowerPC or cisco 4500", 21: "64-bit PowerPC or cisco 7500", 2: "SPARC",
                  42: "Renesas SH", 4: "Motorola m68k", 243: "UCB RISC-V", 93: "ARC Cores Tangent-A5"}
 _ELF_TYPES = {1: "relocatable", 2: "executable", 3: "shared object", 4: "core file"}
+_ELF_PHENTSIZE = {1: 32, 2: 56}             # by EI_CLASS
+_PT_DYNAMIC, _PT_INTERP = 2, 3
 _PE_SUBSYSTEMS = {1: "native", 2: "GUI", 3: "console", 9: "Windows CE", 10: "EFI application"}
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _LNK = b"L\x00\x00\x00\x01\x14\x02\x00"
@@ -93,29 +96,56 @@ def _pe(head: bytes) -> str:
             f"{' Mono/.Net assembly' if dotnet else ''}, for MS Windows")
 
 
-def _elf(head: bytes) -> str:
+def _at(f: BinaryIO, offset: int, size: int) -> bytes:
+    """Up to `size` bytes from `offset`, which the file says and so can be anywhere."""
+    try:
+        f.seek(offset)
+        return f.read(size)
+    except (OSError, ValueError, OverflowError):
+        return b""
+
+
+def _elf_header(head: bytes) -> tuple:
+    """(EI_CLASS, byte order, type, machine, entry, e_phoff, e_phentsize,
+    e_phnum), read in the class and byte order in which it makes sense: Linux
+    starts a program whatever the two bytes for them say."""
+    said = None
+    for order in "<>" if head[5] != 2 else "><":
+        for bits in (2, 1) if head[4] == 2 else (1, 2):
+            if len(head) < (0x40 if bits == 2 else 0x34):
+                continue
+            kind, machine = struct.unpack_from(order + "HH", head, 16)
+            entry, phoff = struct.unpack_from(order + ("QQ" if bits == 2 else "II"), head, 0x18)
+            phentsize, phnum = struct.unpack_from(order + "HH", head, 0x36 if bits == 2 else 0x2A)
+            read = bits, order, kind, machine, entry, phoff, phentsize, phnum
+            if kind in _ELF_TYPES and phentsize == _ELF_PHENTSIZE[bits]:
+                return read
+            said = said or read
+    return said
+
+
+def _elf(f: BinaryIO, head: bytes) -> str:
     if len(head) < 0x34 or head[:4] != b"\x7fELF":
         return ""
-    bits, order = head[4], "<" if head[5] != 2 else ">"
-    kind, machine = struct.unpack_from(order + "HH", head, 16)
+    bits, order, kind, machine, entry, phoff, phentsize, phnum = _elf_header(head)
+    types = set()
+    if kind in (2, 3) and phentsize == _ELF_PHENTSIZE[bits]:
+        table = _at(f, phoff, phentsize * phnum)
+        types = {struct.unpack_from(order + "I", table, at)[0] for at in range(0, len(table) - phentsize + 1, phentsize)}
+    word = _ELF_TYPES.get(kind, "unknown type")
+    # A program linked position-independent, as compilers do by default, has a
+    # library's type. libmagic tells the two apart by a flag (DF_1_PIE) that
+    # the program can clear and still run, so here it is what starting it
+    # takes: an interpreter, or an entry point. Older linkers gave one to
+    # libraries too (116 of 1,308 of a Debian with Python wheels, 2026-12-29),
+    # and those are called programs here.
+    if kind == 3 and (entry or _PT_INTERP in types):
+        word = "pie executable"
     text = (f"ELF {'64' if bits == 2 else '32'}-bit {'LSB' if order == '<' else 'MSB'} "
-            f"{_ELF_TYPES.get(kind, 'unknown type')}, {_ELF_MACHINES.get(machine, f'unknown arch 0x{machine:x}')}, "
-            f"version 1 (SYSV)")
-    # Statically linked is no PT_INTERP and no PT_DYNAMIC among the program
-    # headers; they sit right after the header, within the bytes read, in
-    # every ELF a linker wrote.
-    try:
-        if bits == 2:
-            phoff, = struct.unpack_from(order + "Q", head, 0x20)
-            phentsize, phnum = struct.unpack_from(order + "HH", head, 0x36)
-        else:
-            phoff, = struct.unpack_from(order + "I", head, 0x1C)
-            phentsize, phnum = struct.unpack_from(order + "HH", head, 0x2A)
-        if kind in (2, 3) and phnum and phoff + phentsize * phnum <= len(head):
-            types = {struct.unpack_from(order + "I", head, phoff + i * phentsize)[0] for i in range(phnum)}
-            text += ", dynamically linked" if types & {2, 3} else ", statically linked"
-    except struct.error:
-        pass
+            f"{word}, {_ELF_MACHINES.get(machine, f'unknown arch 0x{machine:x}')}, version 1 (SYSV)")
+    # Statically linked is no PT_INTERP and no PT_DYNAMIC among the program headers
+    if types:
+        text += ", dynamically linked" if types & {_PT_DYNAMIC, _PT_INTERP} else ", statically linked"
     return text
 
 
@@ -125,10 +155,10 @@ def sniff(path: Path) -> str:
     try:
         with path.open("rb") as f:
             head = f.read(1 << 16)
+            found = _pe(head) or _elf(f, head)
     except OSError:
         return ""
     suffix = path.suffix.lower()
-    found = _pe(head) or _elf(head)
     if found:
         return found
     if head.startswith(_LNK):
