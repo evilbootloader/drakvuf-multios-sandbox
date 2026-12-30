@@ -58,8 +58,13 @@ TIMELINE_PER_CHUNK = 500
 # A member's process counts are kept only while it holds this many processes
 # or fewer: past it the platform reads the member rather than skipping it.
 MAX_SEQIDS_PER_CHUNK = 64
-MAX_VALUE_CHARS = 120
-MAX_TEXT_CHARS = 320
+# Room for a path (MAX_PATH) and for a registry key in the three forms a call
+# has it in: at 120 and 320 a row in twenty of two ordinary Windows runs was
+# cut, nearly all for the user's SID in a key; now 4 and 111 of 42,000 and
+# 45,000, bytes written among them (2026-12-29). With CUT within the 1,024 the
+# platform reads of a row (sandbox_platform/timeline.py)
+MAX_VALUE_CHARS = 260
+MAX_TEXT_CHARS = 1000
 # What stands where text was cut, as in the calls log
 CUT = "…[cut]"
 # A 64-bit number, whichever way it is written but in binary
