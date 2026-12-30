@@ -265,12 +265,17 @@ interface; `cape_results.json`'s `network` is the sample's share of it.
 `hosts`, `tcp`, `udp`, `http`, `tls`, `dns`, `domains` — is dropped when
 socketmon or unixsocketmon attribute its peer, or its name, **only to
 processes outside the sample**. How many went, per kind, is
-**`network.background`**.
+**`network.background`**. A name goes by who was seen to ask for it: the
+resolver's callers (Windows), a question sent to port 53 over a process's own
+socket (Linux, but for `systemd-resolved` and its like, which ask for others),
+a service's request to it. It does not go by the addresses it leads to
+(2026-12-29): whoever owns the name chooses them, so one that led to an address
+Windows' own processes talk to was taken out, and under FakeNet every name does.
 
 **What no plugin attributed to anyone stays.** A flow the instrumentation
 missed is still on the wire, and dropping it would turn a hooking gap into a
 clean report. The report page follows the same rule and marks it
-*unattributed* (`Report._cut_network`, `Report.unattributed` in
+*unattributed* (`unattributed` in `dns` and `domains`; `Report._cut_network`, `Report.unattributed` in
 `platform/sandbox_platform/cape.py`); until 2026-12-24 it listed only far ends
 the sample was seen to use.
 

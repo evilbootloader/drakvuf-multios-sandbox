@@ -127,7 +127,8 @@ def test_every_file_of_a_set_is_the_samples(tmp_path, fakenet):
         *SERVICES, OPENED, service_started(0x20, BITS_PID, "BITS"),
         gave(0x21, 130, ADD_FILE_SET, "http://nv46-set.example/b.txt", "C:\\Users\\Public\\b.txt",
              "https://nv46-tls.example/c?d=1", "C:\\Users\\Public\\c.txt", interface="IBackgroundCopyJob3"),
-        *fetched(0x30, "nv46-set.example", "/b.txt"), *fetched(0x34, "nv46-tls.example", port=443)))
+        *fetched(0x30, "nv46-set.example", "/b.txt"), *fetched(0x34, "nv46-tls.example", port=443),
+        looked_up(0x38, "windowsupdate.example", pid=710)))
     assert of_the_sample(results) == {
         # the second is encrypted on the wire: its URL is the call's
         "http": ["http://nv46-set.example/b.txt", "https://nv46-tls.example/c?d=1"],

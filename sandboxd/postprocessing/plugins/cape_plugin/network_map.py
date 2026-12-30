@@ -612,15 +612,8 @@ class NetworkMap:
 
     def _dns_query(self, value, process, call, source):
         """The names in a DNS query unixsocketmon printed as hex."""
-        try:
-            message = _parse_dns(bytes.fromhex(str(value)))
-        except ValueError:
-            return
-        if not message or message["response"]:
-            return
-        for name, _qtype in message["questions"]:
-            if name:
-                self._dns(name, process, call, source)
+        for name in dns_questions(value):
+            self._dns(name, process, call, source)
 
     def _wininet(self, name, args, call, process, source):
         """InternetOpen -> InternetConnect -> HttpOpenRequest -> HttpSendRequest,
@@ -760,6 +753,16 @@ class NetworkMap:
             "filtered_names": {k: list(v) for k, v in self.filter.named.items()},
             "filtered_unnamed": dict(self.filter.unnamed),
         }
+
+
+def dns_questions(value) -> List[str]:
+    """The names asked for in bytes sent to port 53, which unixsocketmon
+    prints as hex."""
+    try:
+        message = _parse_dns(bytes.fromhex(str(value)))
+    except ValueError:
+        return []
+    return [name for name, _qtype in message["questions"] if name] if message and not message["response"] else []
 
 
 def _addresses(text) -> list:

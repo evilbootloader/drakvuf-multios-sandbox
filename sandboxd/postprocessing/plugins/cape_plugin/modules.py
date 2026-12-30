@@ -50,6 +50,7 @@ from ...process_tree import on_disk
 from .abstracts import Processing
 from .filetype import sniff
 from .incomplete import note
+from .network_map import dns_questions
 from .pcap import MAX_ENTRIES, MORE, Bounded, read_pcap, zone
 from . import bits_jobs, service_transfers
 
@@ -613,6 +614,11 @@ def _path_and_port(url: str) -> Tuple[str, int]:
     return path or "/", port or (443 if url[:6].lower() == "https:" else 80)
 
 
+def _dns_name(name) -> str:
+    """A name as names are compared: without the root's dot, in lower case."""
+    return str(name or "").lower().rstrip(".")
+
+
 class Network(_Module):
     """What the guest's own instrumentation saw of the network, in the keys
     of CAPE's `network`: `tcp`/`udp` connections, `hosts`, `domains`, `dns`,
@@ -623,6 +629,8 @@ class Network(_Module):
 
     key = "network"
     order = 3      # after BehaviorAnalysis: it reads results["behavior"]
+    # Programs that ask for every other one: a name of theirs is nobody's
+    RESOLVERS = ("systemd-resolved", "netd", "nscd", "dnsmasq")
 
     @staticmethod
     def _owner(rec) -> Optional[int]:
@@ -646,7 +654,7 @@ class Network(_Module):
                 # The guest's own addresses are every flow's other end
                 own.add(rec.get("LocalIp"))
                 if rec.get("DnsName") and not self._in_scope(owner, rec.get("TimeStamp")):
-                    other_names.add(str(rec["DnsName"]).lower().rstrip("."))
+                    other_names.add(_dns_name(rec["DnsName"]))
                 # socketmon prints "(null)" where it resolved no peer
                 if not ip or ip == "(null)":
                     continue
@@ -654,6 +662,10 @@ class Network(_Module):
                     continue
                 if not self._in_scope(owner, rec.get("TimeStamp")):
                     others.add(ip)
+                    # A question over a socket of the process's own, as
+                    # systemd-timesyncd's; Windows' are socketmon's DnsName
+                    if rec.get("RemotePort") == 53 and self._process_name(rec.get("ProcessName") or "") not in self.RESOLVERS:
+                        other_names.update(_dns_name(name) for name in dns_questions(rec.get("Value")))
                     continue
                 entry = {
                     "src": rec.get("LocalIp") or "", "sport": rec.get("LocalPort") or 0,
@@ -687,9 +699,9 @@ class Network(_Module):
                 pass
             if not name:
                 return
-            asked.entry(name.lower(), lambda: {
+            asked.entry(_dns_name(name), lambda: {
                 "request": name, "type": "A", "first_seen": ts, "process_id": pid, "process_name": process_name, "source": "behavior",
-                "answers": [{"type": "AAAA" if ":" in a else "A", "data": a} for a in answered.get(name.lower(), [])]}, zone(name))
+                "answers": [{"type": "AAAA" if ":" in a else "A", "data": a} for a in answered.get(_dns_name(name), [])]}, zone(name))
 
         # socketmon's DnsQuery_* records (Windows): the name asked of the
         # resolver, by the process that asked.
@@ -762,22 +774,34 @@ class Network(_Module):
         # A peer the sample reached through a service alone is on this list
         # by the service's own records: the wire's other entries of the
         # address may be anybody's
-        self._drop_background(net, others - direct - own, other_names - asked.keys(), {e["host"] for e in carried},
-                              theirs - {r["uri"] for r in http})
+        # The names a service was asked by the sample to reach
+        wanted = {_dns_name(e["host"]) for e in carried}
+        other_names |= {_dns_name(e["host"]) for e in net.get("services", ())}
+        self._drop_background(net, others - direct - own, other_names - asked.keys(), wanted, theirs - {r["uri"] for r in http})
         for request in net["http"]:
             if request["uri"] in made:
                 for key in ("process_id", "process_name", "service"):
                     request.setdefault(key, made[request["uri"]][key])
-        wire_dns = {d["request"].lower(): d for d in net["dns"]}
+        # One question for each type of a name: an A and an AAAA
+        wire_dns = defaultdict(list)
+        for entry in net["dns"]:
+            wire_dns[_dns_name(entry["request"])].append(entry)
         for entry in dns:
-            seen = wire_dns.get(entry["request"].lower())
-            if seen is None:
+            same = wire_dns.get(_dns_name(entry["request"]))
+            if same is None:
                 net["dns"].append(entry)
-            else:
+            for seen in same or ():
                 seen.setdefault("process_id", entry["process_id"])
                 seen.setdefault("process_name", entry["process_name"])
-        known = {d["domain"].lower() for d in net["domains"]}
-        net["domains"] += [d for d in domains if d["domain"].lower() not in known]
+        known = {_dns_name(d["domain"]) for d in net["domains"]}
+        net["domains"] += [d for d in domains if _dns_name(d["domain"]) not in known]
+        # The rest of the wire's: nobody is credited with asking for it. It can
+        # be the guest's own, and the report does not say that it is the sample's
+        for kind, key in (("dns", "request"), ("domains", "domain")) if not asked.dropped else ():
+            for entry in net[kind]:
+                name = _dns_name(entry[key])
+                if name not in asked and name not in wanted:
+                    entry["unattributed"] = True
         wire_hosts = {h["ip"]: h for h in net["hosts"]}
         # A host's name: the one the guest's resolver gave for its address
         names = {a: domain for domain, addresses in answered.items() for a in addresses}
@@ -862,11 +886,13 @@ class Network(_Module):
         as the sample's (three Windows jobs of 2026-11-12 had 18 hosts and
         11 HTTP requests each, none a sample process's). `addresses` are
         peers a socket plugin saw only processes outside the sample talk
-        to, `names` ones only they asked the resolver for, but `wanted`,
+        to, `names` ones only they were seen to ask for, but `wanted`,
         the names a service was asked by the sample to reach. `uris` are
         requests BITS made for another process. What no plugin
         attributed to anyone stays: a flow the instrumentation missed is
-        still on the wire. How many went is `background`."""
+        still on the wire. A name does not go by the addresses it leads to:
+        who owns the name chooses those, and could choose one that the
+        guest's own processes talk to. How many went is `background`."""
         if getattr(self.options, "scope", "sample") != "sample" or not (addresses or names or uris):
             return
         dropped = Counter()
@@ -877,23 +903,14 @@ class Network(_Module):
                 dropped[kind] = len(entries) - len(kept)
             net[kind] = kept
 
-        def name_of(value):
-            return str(value or "").lower().rstrip(".")
-
-        def resolved_elsewhere(entry):
-            answers = [a.get("data") for a in entry.get("answers") or () if a.get("type") in ("A", "AAAA")]
-            return name_of(entry.get("request")) not in wanted and (name_of(entry.get("request")) in names or (
-                answers and all(a in addresses for a in answers)))
-
         keep("hosts", net.get("hosts", []), lambda e: e.get("ip") in addresses)
         for kind in ("tcp", "udp"):
             keep(kind, net.get(kind, []), lambda e: e.get("dst") in addresses or e.get("src") in addresses)
         keep("http", net.get("http", []), lambda e: e.get("dst") in addresses or e.get("uri") in uris)
         keep("tls", net.get("tls", []), lambda e: e.get("dst") in addresses)
-        keep("dns", net.get("dns", []), resolved_elsewhere)
-        keep("domains", net.get("domains", []),
-             lambda e: name_of(e.get("domain")) not in wanted
-             and (name_of(e.get("domain")) in names or e.get("ip") in addresses))
+        theirs = names - wanted
+        for kind, key in (("dns", "request"), ("domains", "domain")):
+            keep(kind, net.get(kind, []), lambda e: _dns_name(e.get(key)) in theirs)
         if dropped:
             net["background"] = dict(dropped)
 
