@@ -35,6 +35,15 @@ def commands(job: dict) -> list[str]:
     return [line.strip() for step in job["steps"] for line in step.get("run", "").splitlines()]
 
 
+def test_the_projects_workflow_installs_no_package_without_a_hash():
+    installs = [line for _, _, job, _ in jobs(OWN) for line in commands(job) if re.search(r"\bpip3? install\b", line)]
+    assert installs and [line for line in installs if "--require-hashes -r" not in line] == []
+    # what its jobs run and import beside the requirements' own users
+    pinned = (ROOT / "platform" / "requirements.txt").read_text()
+    for package in ("pytest", "boto3"):
+        assert re.search(rf"^{package}==\S+ \\\n +--hash=sha256:", pinned, re.M), package
+
+
 def test_only_code_scanning_may_write_in_the_engines_workflow():
     writers = {name for file, name, _, may in jobs(ENGINE) if file == "ci.yml"
                and (may is None or "write" in (may.values() if isinstance(may, dict) else [may]))}
