@@ -555,9 +555,9 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/result-schema.md:125` — [4. The specification (DRAFT-018)](architecture/result-schema.md#4-the-specification-draft-018)
     - `docs/architecture/result-schema.md:132` — [4.1 Layout](architecture/result-schema.md#41-layout)
     - `docs/architecture/result-schema.md:378` — [4.1a `cape_results.json`: keys added 2026-11-12](architecture/result-schema.md#41a-cape_resultsjson-keys-added-2026-11-12)
-    - `docs/architecture/result-schema.md:450` — [4.2 The manifest](architecture/result-schema.md#42-the-manifest)
-    - `docs/architecture/result-schema.md:505` — [4.3 The capability envelope](architecture/result-schema.md#43-the-capability-envelope)
-    - `docs/architecture/result-schema.md:540` — [4.4 What the engine says of its own limits](architecture/result-schema.md#44-what-the-engine-says-of-its-own-limits)
+    - `docs/architecture/result-schema.md:452` — [4.2 The manifest](architecture/result-schema.md#42-the-manifest)
+    - `docs/architecture/result-schema.md:507` — [4.3 The capability envelope](architecture/result-schema.md#43-the-capability-envelope)
+    - `docs/architecture/result-schema.md:542` — [4.4 What the engine says of its own limits](architecture/result-schema.md#44-what-the-engine-says-of-its-own-limits)
 
 ## `docs/architecture/routed-egress.md`
 
@@ -594,7 +594,7 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
     - `docs/architecture/sample-scope.md:788` — [7.2 `cape_plugin`](architecture/sample-scope.md#72-cape_plugin)
     - `docs/architecture/sample-scope.md:898` — [7.3 Signatures](architecture/sample-scope.md#73-signatures)
   - `docs/architecture/sample-scope.md:942` — [8. Known, and not fixed](architecture/sample-scope.md#8-known-and-not-fixed)
-  - `docs/architecture/sample-scope.md:985` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
+  - `docs/architecture/sample-scope.md:987` — [9. Where this is checked](architecture/sample-scope.md#9-where-this-is-checked)
 
 ## `docs/architecture/screenshots.md`
 
