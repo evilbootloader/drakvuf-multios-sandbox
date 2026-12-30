@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from sandboxd import samplehooks as sh, stagehints, stagehooks as st  # noqa: E402
 from sandboxd.runner import Runner  # noqa: E402
-from sandboxd.tests import test_elf_limits as E, test_stagehints as H  # noqa: E402
+from sandboxd.tests import test_elf_limits as E, test_samplehooks as S, test_stagehints as H  # noqa: E402
 
 CONNECT = {"connect": "log,Fd:int"}
 AT = [sh.Located("connect", 0x401000, "symtab")]
@@ -239,3 +240,44 @@ def test_a_toolchains_string_in_a_c_program_takes_no_signatures_away(tmp_path, m
     assert f"\n/tmp/s,{function}," in (tmp_path / "out.txt").read_text()
     cut = json.loads((tmp_path / "located.json").read_text())["cut"]
     assert ("none of Go's functions was found" in cut) if b"gopanic" in marker else cut is None
+
+
+def with_symbols(path: Path, tail: bytes, names: dict) -> Path:
+    """An ELF of `tail`, its symbol table giving the function at each offset of
+    `tail` a name; `tail` begins at the offset E.elf puts it at."""
+    strings = b"\0" + b"\0".join(names.values()) + b"\0"
+    empty = E.elf(path, [E.symtab(0, 0, link=3), lambda at: E.section(9, 3, 0, at, 0)])
+    at, table = empty.stat().st_size, b""
+    for offset, name in names.items():
+        table += struct.pack("<IBBHQQ", strings.index(b"\0" + name + b"\0") + 1, 0x12, 0, 1, E.TEXT + at + offset, 0)
+    return E.elf(path, [E.symtab(len(tail), len(table), link=3),
+                        lambda at: E.section(9, 3, 0, at + len(tail) + len(table), len(strings))], tail=tail + table + strings)
+
+
+@pytest.mark.parametrize("name,said", [(b"zzz", False), (b"connect", False), (b"__libc_connect", False), (b"memcpy", True)])
+def test_a_name_in_the_symbol_table_does_not_hide_what_the_code_is(tmp_path, name, said):
+    sample = with_symbols(tmp_path / "s", H.CODE, {0x40: name})
+    (tmp_path / "static.txt").write_text(STATIC + "libc.so.6,memcpy,log,Dst:lpvoid\n")
+    assert sh.main([str(sample), "--guest-path", "/tmp/s", "--static", str(tmp_path / "static.txt"), "--out", str(tmp_path / "out.txt"),
+                    "--json", str(tmp_path / "located.json"), "--max-mib", "0", *patterns(tmp_path, ubuntu_libc6_dev_amd64="connect")]) == 0
+    added = (tmp_path / "out.txt").read_text().splitlines()[-1]
+    assert added.startswith("/tmp/s,connect,") and added.endswith(",log,Fd:int")
+    cut = json.loads((tmp_path / "located.json").read_text())["cut"]
+    assert ("another function of the hook list" in cut) if said else cut is None
+
+
+def test_a_go_program_with_a_symbol_table_has_its_go_functions_hooked(tmp_path):
+    """`go build` leaves the symbol table in unless told otherwise."""
+    table = S.go_table("1.20", text=E.TEXT)
+    path = tmp_path / "s"
+    for names in ({}, {0x40: b"net.Dial"}, {0x40: b"zzz"}):
+        # the table's functions are at TEXT + 0x40 ...: the file's own headers here
+        tail = b"runtime.gopanic\0" + table
+        E.elf(path, [], tail=tail)
+        symbols = b"".join(struct.pack("<IBBHQQ", 1, 0x12, 0, 1, E.TEXT + at, 0) for at in names)
+        strings = b"\0" + b"".join(names.values()) + b"\0"
+        E.elf(path, [E.symtab(len(tail), len(symbols), link=3), lambda at: E.section(9, 3, 0, at + len(tail) + len(symbols), len(strings))],
+              tail=(tail + symbols + strings).ljust(0x2000, b"\0"))
+        image, found = sh.locate(path, tmp_path / "none", tmp_path / "none")
+        lines = sh.lines_for(image, found, {}, "/tmp/s", {"net.Dial": "goabi,log,Network:lpvoid"})
+        assert lines == ["/tmp/s,net.Dial,40,goabi,log,Network:lpvoid"], names

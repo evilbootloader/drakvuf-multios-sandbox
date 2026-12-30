@@ -476,9 +476,9 @@ def locate(image: sh.Image, data: bytes, flirt_dir: Path, yara_dir: Path, listin
     if image.toolchain == "go" and moved and not image.go_table:
         linked = sh.Image(image.kind, image.bits, base=image.base - moved)
         linked.code = [(va - moved, start, code) for va, start, code in image.code]
-        seen = {found.offset for found in located}
-        located += [sh.Located(found.name, found.offset + moved, found.how)
-                    for found in sh.from_gopclntab(linked, data) if found.offset + moved not in seen]
+        table = [sh.Located(found.name, found.offset + moved, found.how) for found in sh.from_gopclntab(linked, data)]
+        in_table = {found.offset for found in table}
+        located = [found for found in located if found.offset not in in_table] + table
         # Only a table that was read says the release: else what go_sets
         # said stands (job a900801c, 2026-11-15: garble, UPX, its lines
         # written without Go's convention)

@@ -919,23 +919,31 @@ def locate_in(image: Image, data: bytes, flirt_dir: Path = FLIRT_DIR,
     or a running program's memory (sandboxd/stagehints.py). `data` is the
     bytes `image.code`'s offsets count in; `listing`, which signature sets
     under `flirt_dir` it is matched against."""
-    located = from_symbols(image)
     go_tried: list = []
+    go: list = []
     if image.toolchain == "go":
-        # First of an address: the table has every function, the symbol
-        # table, when there is one, the same names
-        seen = {found.offset for found in located}
-        located += [f for f in from_gopclntab(image, data) if f.offset not in seen]
+        go = from_gopclntab(image, data)
         if not image.go_table:
             # No table read: garble's, or one torn by a packer
-            located += [f for f in go_sets(image, flirt_dir, data, listing) if f.offset not in seen]
+            go = go_sets(image, flirt_dir, data, listing)
             go_tried = image.sets
-    known = {found.offset for found in located}
+    # The symbol table is the sample's to write, and its program runs without:
+    # a name in it takes no other name from its address. Go's own table says
+    # the same names, and what they are (sample_lines); of an address it has,
+    # no C library's function starts there.
+    located = _with(go, from_symbols(image))
+    in_go = {found.offset for found in go}
     sets = load_signatures(flirt_dir, image, data, listing=listing)
     image.sets = [one.name for one in sets] + go_tried
-    located += [f for f in from_flirt(image, sets) if f.offset not in known]
+    located = _with(located, [f for f in from_flirt(image, sets) if f.offset not in in_go])
     located += from_yara(image, data, yara_dir)
     return located
+
+
+def _with(located: list, more: list) -> list:
+    """`located`, and those of `more` that say another name of their address."""
+    have = {(found.offset, plain_name(found.name)) for found in located}
+    return located + [found for found in more if (found.offset, plain_name(found.name)) not in have]
 
 
 # --- the hook list -----------------------------------------------------------
@@ -1108,7 +1116,7 @@ def _rust_paths(located: list, hooks: dict) -> dict:
 
 def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 0,
                  go: Optional[dict] = None, abi: str = "", when=None,
-                 rust: Optional[dict] = None) -> list:
+                 rust: Optional[dict] = None, said: Callable[[str], None] = lambda why: None) -> list:
     """The hook-list lines for what was located and the list knows, one per
     address. [] for a module name the list cannot spell, and for an image
     with no base to count from. A Go function's line says where its arguments
@@ -1121,21 +1129,35 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     `when`: for code that is not in the file (stagehints). Called with a
     function's address, it gives the line's `when:<hex>` marker -- the bytes
     the tracer waits to see there before it places the hook -- or "" for a
-    function that gets no line."""
+    function that gets no line.
+
+    `said`: told of what gets another line than it might, or none.
+
+    Of two names of one address the one its code was recognised by is taken:
+    the other is what the sample's symbol table says. In three ordinary static
+    programs with 6,300 functions named by both, no two were names of the
+    list (2026-12-29)."""
     if base is None or not _MODULE_OK.fullmatch(module):
         return []
-    lines, seen = [], set()
+    lines, seen, disputed = [], {}, set()
     rust_names = _rust_paths(located, rust) if rust else {}
     go = go or {}
     go_spelled = {ida_go_name(name): name for name in go}
-    for found in sorted(located, key=lambda f: (f.offset, f.name)):
+
+    def first(found: Located) -> tuple:
+        return found.offset, found.name not in rust_names, not found.how.startswith("flirt:"), found.name
+    for found in sorted(located, key=first):
         offset = found.offset - base
         # Code a program unpacks may lie below where it was loaded (UPX puts
         # it at 0x400000, under the packed file): counted backwards, as the
         # tracer's 64-bit sum of base and offset wraps to it
         if when is not None and offset < 0:
             offset &= (1 << 64) - 1
-        if offset in seen or offset <= 0:
+        if offset <= 0:
+            continue
+        if offset in seen:
+            if found.how == "symtab" != seen[offset] and (found.name in known or plain_name(found.name) in known):
+                disputed.add(offset)
             continue
         if found.how == "gopclntab" or found.abi:
             name = found.name if found.name in go else ""
@@ -1162,10 +1184,13 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
             if not waits:
                 continue
             rest = f"{waits},{rest}"
-        seen.add(offset)
+        seen[offset] = found.how
         lines.append(f"{module},{name},{offset:x},{rest}")
         if len(lines) >= MAX_HOOKS:
             break
+    if disputed:
+        said("functions that its symbol table calls another function of the hook list than their code is, "
+             f"hooked as what their code is: {len(disputed)}")
     return lines
 
 
@@ -1199,7 +1224,8 @@ def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Opt
         why = "its headers do not say where it is loaded"
     if image.toolchain == "go" and not (image.go_table or image.go_set):
         image.leave_out("it says that it is a Go program, and none of Go's functions was found in it")
-    lines = sample_lines(located, known, "/" if why else module, image.base or 0, go, go_abi(image), when, rust)
+    lines = sample_lines(located, known, "/" if why else module, image.base or 0, go, go_abi(image), when, rust,
+                         (lambda _: None) if why else image.leave_out)
     if why and lines:
         image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lines)}")
     return [] if why else lines
