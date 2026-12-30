@@ -1197,6 +1197,8 @@ def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Opt
         why = "its path has a comma or a control character, which no line of the hook list can hold"
     elif image.base is None:
         why = "its headers do not say where it is loaded"
+    if image.toolchain == "go" and not (image.go_table or image.go_set):
+        image.leave_out("it says that it is a Go program, and none of Go's functions was found in it")
     lines = sample_lines(located, known, "/" if why else module, image.base or 0, go, go_abi(image), when, rust)
     if why and lines:
         image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lines)}")

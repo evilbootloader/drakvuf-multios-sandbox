@@ -29,32 +29,38 @@
 # The bundle has no uClibc: a set for it is scripts/fetch-flirt-sets.py's,
 # named here by its own name.
 
+# The sets of C's libraries are for every program (`*`). The toolchain is read
+# from strings in the file, which anybody can write into a C program: until
+# 2026-12-29 `runtime.gopanic` in one took it all of these sets, and
+# `rust_panic` those of the TLS libraries. And a Go or Rust program can have
+# C linked into it.
+
 # --- Linux, x86-64: the C library, then the libraries whose functions the
 # static hook list has (sandboxd/data/so-hooks-linux.txt)
-linux    64  c,rust,nim,zig  ida/flirt/linux/ubuntu/ubuntu-libc6-dev-amd64
-linux    64  c,rust,nim,zig  ida/flirt/linux/debian/debian-libc6-dev-amd64
-linux    64  c,rust,nim,zig  ida/flirt/linux/ubuntu/ubuntu-musl-dev-amd64
-linux    64  c,rust,nim,zig  ida/flirt/linux/debian/debian-musl-dev-amd64
-linux    64  c,nim,zig       ida/flirt/linux/*/*-libssl-dev-amd64
-linux    64  c,nim,zig       ida/flirt/linux/*/*-libcurl-bundle-amd64
-linux    64  c,nim,zig       ida/flirt/linux/*/*-libgnutls28-dev-amd64
+linux    64  *               ida/flirt/linux/ubuntu/ubuntu-libc6-dev-amd64
+linux    64  *               ida/flirt/linux/debian/debian-libc6-dev-amd64
+linux    64  *               ida/flirt/linux/ubuntu/ubuntu-musl-dev-amd64
+linux    64  *               ida/flirt/linux/debian/debian-musl-dev-amd64
+linux    64  *               ida/flirt/linux/*/*-libssl-dev-amd64
+linux    64  *               ida/flirt/linux/*/*-libcurl-bundle-amd64
+linux    64  *               ida/flirt/linux/*/*-libgnutls28-dev-amd64
 
 # --- Linux, i386
-linux    32  c,rust,nim,zig  ida/flirt/linux/ubuntu/ubuntu-libc6-dev-i386
-linux    32  c,rust,nim,zig  ida/flirt/linux/debian/debian-libc6-dev-i386
-linux    32  c,rust,nim,zig  ida/flirt/linux/ubuntu/ubuntu-musl-dev-i386
-linux    32  c,rust,nim,zig  ida/flirt/linux/debian/debian-musl-dev-i386
-linux    32  c,nim,zig       ida/flirt/linux/*/*-libssl-dev-i386
-linux    32  c,nim,zig       ida/flirt/linux/*/*-libcurl-bundle-i386
-linux    32  c,nim,zig       ida/flirt/linux/*/*-libgnutls28-dev-i386
+linux    32  *               ida/flirt/linux/ubuntu/ubuntu-libc6-dev-i386
+linux    32  *               ida/flirt/linux/debian/debian-libc6-dev-i386
+linux    32  *               ida/flirt/linux/ubuntu/ubuntu-musl-dev-i386
+linux    32  *               ida/flirt/linux/debian/debian-musl-dev-i386
+linux    32  *               ida/flirt/linux/*/*-libssl-dev-i386
+linux    32  *               ida/flirt/linux/*/*-libcurl-bundle-i386
+linux    32  *               ida/flirt/linux/*/*-libgnutls28-dev-i386
 
 # --- Windows: Visual C++'s static runtime (/MT), and the SDKs' static UCRT
-windows  64  c,rust,nim,zig  ida/flirt/windows/vs-channels/CRT-Desktop/Microsoft.CRT-Desktop_x64
-windows  64  c,rust,nim,zig  ida/flirt/windows/vs-channels/Win11SDK/Microsoft.Win11SDK_x64
-windows  64  c,rust,nim,zig  ida/flirt/windows/vs-channels/Win10SDK/Microsoft.Win10SDK_x64
-windows  32  c,rust,nim,zig  ida/flirt/windows/vs-channels/CRT-Desktop/Microsoft.CRT-Desktop_x86
-windows  32  c,rust,nim,zig  ida/flirt/windows/vs-channels/Win11SDK/Microsoft.Win11SDK_x86
-windows  32  c,rust,nim,zig  ida/flirt/windows/vs-channels/Win10SDK/Microsoft.Win10SDK_x86
+windows  64  *               ida/flirt/windows/vs-channels/CRT-Desktop/Microsoft.CRT-Desktop_x64
+windows  64  *               ida/flirt/windows/vs-channels/Win11SDK/Microsoft.Win11SDK_x64
+windows  64  *               ida/flirt/windows/vs-channels/Win10SDK/Microsoft.Win10SDK_x64
+windows  32  *               ida/flirt/windows/vs-channels/CRT-Desktop/Microsoft.CRT-Desktop_x86
+windows  32  *               ida/flirt/windows/vs-channels/Win11SDK/Microsoft.Win11SDK_x86
+windows  32  *               ida/flirt/windows/vs-channels/Win10SDK/Microsoft.Win10SDK_x86
 
 # --- Go's standard library, every release from 1.10 in one set per
 # --- convention: registers on amd64 from 1.17, the stack before and on 386

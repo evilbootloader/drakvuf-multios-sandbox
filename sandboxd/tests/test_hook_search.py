@@ -125,8 +125,7 @@ def located(sample: Path, guest_path: str, tmp_path: Path, *more: str) -> tuple:
     (tmp_path / "static.txt").write_text(STATIC)
     assert sh.main([str(sample), "--guest-path", guest_path, "--static", str(tmp_path / "static.txt"), "--out", str(tmp_path / "out.txt"),
                     "--json", str(tmp_path / "located.json"), "--max-mib", "0", *more]) == 0
-    return (tmp_path / "out.txt").read_text(**{"encoding": "utf-8", "errors": "surrogateescape"}), \
-        json.loads((tmp_path / "located.json").read_text())
+    return (tmp_path / "out.txt").read_bytes().decode(), json.loads((tmp_path / "located.json").read_text())
 
 
 def job(tmp_path: Path, trace: bytes, run) -> st.StageWatcher:
@@ -211,3 +210,32 @@ def test_a_program_that_hides_where_it_is_loaded_is_said(tmp_path):
     sample.write_bytes(data)
     text, told = located(sample, "/tmp/a", tmp_path)
     assert text == STATIC and "do not say where it is loaded" in told["cut"]
+
+
+# --- what the sample says of itself does not end the search --------------------------
+
+def patterns(tmp_path: Path, **sets: str) -> list:
+    """Options for a FLIRT directory with sets of the project's own list, each
+    naming the function of H.CODE: ubuntu_libc6_dev_amd64="connect"."""
+    directory = tmp_path / "sets"
+    for name, function in sets.items():
+        path = directory / "ida/flirt/linux/ubuntu" / (name.replace("_", "-") + ".pat")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{H.BODY.hex().upper()} 00 0000 {len(H.BODY):04X} :0000 {function}\n---\n")
+    return ["--flirt", str(directory)]
+
+
+@pytest.mark.parametrize("marker,library,function", [
+    (b"", "ubuntu_libc6_dev_amd64", "connect"), (b"runtime.gopanic\0", "ubuntu_libc6_dev_amd64", "connect"),
+    (b"runtime.gopanic\0", "ubuntu_libssl_dev_amd64", "SSL_write"), (b"rust_panic\0", "ubuntu_libssl_dev_amd64", "SSL_write"),
+    (b"\0NimMain\0", "ubuntu_libc6_dev_amd64", "connect"), (b"zig_panic", "ubuntu_libcurl_bundle_amd64", "connect")])
+def test_a_toolchains_string_in_a_c_program_takes_no_signatures_away(tmp_path, marker, library, function):
+    static = tmp_path / "static.txt"
+    sample = E.elf(tmp_path / "s", [], tail=H.CODE + marker)
+    options = patterns(tmp_path, **{library: function})
+    static.write_text(STATIC.replace("connect", function))
+    assert sh.main([str(sample), "--guest-path", "/tmp/s", "--static", str(static), "--out", str(tmp_path / "out.txt"),
+                    "--json", str(tmp_path / "located.json"), "--max-mib", "0", *options]) == 0
+    assert f"\n/tmp/s,{function}," in (tmp_path / "out.txt").read_text()
+    cut = json.loads((tmp_path / "located.json").read_text())["cut"]
+    assert ("none of Go's functions was found" in cut) if b"gopanic" in marker else cut is None
