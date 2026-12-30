@@ -112,6 +112,26 @@ def test_a_server_name_given_to_windows(tmp_path, what):
     assert host in names(nmap) + [r["host"] for r in nmap["http_requests"]]
 
 
+@pytest.mark.parametrize("name", ("http://crl.microsoft.com/x", "/r?u=http://crl.microsoft.com/", "https://www.example.org/"))
+@pytest.mark.parametrize("library", ("wininet", "winhttp"))
+def test_a_request_goes_to_the_server_connected_to_whatever_the_object_is_called(tmp_path, library, name):
+    """The URL in the object name was taken for the request's: a harmless server, or the certificate check's, which was left out."""
+    records = {
+        "wininet": (api(0x11, 100, "InternetConnectW", "0xcc0008", hInternet="0xcc0004", lpszServerName='0x2:"c2.example"',
+                        nServerPort="0x1bb", dwService="0x3"),
+                    api(0x12, 100, "HttpOpenRequestW", "0xcc000c", hConnect="0xcc0008", lpszVerb='0x3:"GET"',
+                        lpszObjectName=f'0x4:"{name}"', dwFlags="0x800000"),
+                    api(0x13, 100, "HttpSendRequestW", "0x1", hRequest="0xcc000c", lpszHeaders="0x0", dwHeadersLength="0x0")),
+        "winhttp": (api(0x11, 100, "WinHttpConnect", "0xcc0008", hSession="0xcc0004", pswzServerName='0x2:"c2.example"',
+                        nServerPort="0x1bb"),
+                    api(0x12, 100, "WinHttpOpenRequest", "0xcc000c", hConnect="0xcc0008", pwszVerb='0x3:"GET"',
+                        pwszObjectName=f'0x4:"{name}"', dwFlags="0x800000"),
+                    api(0x13, 100, "WinHttpSendRequest", "0x1", hRequest="0xcc000c", lpszHeaders="0x0", dwHeadersLength="0x0"))}[library]
+    nmap = nmap_of(tmp_path, *BASE, *records, os_=TargetOs.WINDOWS)
+    assert [(r["host"], r["url"]) for r in nmap["http_requests"]] == [("c2.example", "https://c2.example/" + name.lstrip("/"))]
+    assert "requests" not in nmap["filtered_names"]
+
+
 def test_the_cloud_metadata_address_is_an_endpoint(tmp_path):
     """Link-local, but it hands out a cloud machine's credentials and no library of the guest asks it."""
     nmap = nmap_of(tmp_path, *(linux("unixsocketmon", 0x20 + i, "connect", Type="AF_INET", Protocol="TCP", RemoteIp=ip, RemotePort=80)

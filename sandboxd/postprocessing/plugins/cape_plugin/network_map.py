@@ -25,7 +25,6 @@ from . import bits_jobs
 from .api_tables import canonical
 from .pcap import _parse_dns
 from .network_utils import (
-    _extract_first_url,
     _get_call_ret_handle,
     _host_from_url,
     _norm_domain,
@@ -794,12 +793,12 @@ def _bare_host(host: str) -> str:
 
 
 def _url(request) -> str:
-    """A WinINet/WinHTTP request's URL from its connection and path."""
+    """A WinINet/WinHTTP request's URL from its connection and object name.
+    The object name is any text, a URL too: the request goes to the server
+    of the connection all the same."""
     scheme = "https" if request.get("secure") else "http"
     port = request.get("port") or 0
     default = 443 if request.get("secure") else 80
     netloc = request["server"] if port in (0, default) else f"{request['server']}:{port}"
     path = request.get("path") or "/"
-    if _extract_first_url(path):
-        return path
     return f"{scheme}://{netloc}{path if path.startswith('/') else '/' + path}"
