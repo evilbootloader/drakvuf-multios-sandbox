@@ -11,8 +11,8 @@ syscall plugin reports (drakvuf src/plugins/syscalls/win.cpp, `get_origin`):
 * `ParentCaller`, frame 1: what that stub returns to, the code that called it;
 * `FromModule` / `FromParentModule`: the file each address lies in, as
   Windows names it (volume relative, `\\Windows\\System32\\ntdll.dll`); `""`
-  for memory no file backs; left out when it could not be looked up, which
-  decides nothing here. `FromModuleCopy` / `FromParentModuleCopy`: the base
+  for memory no file backs; null when it could not be looked up, which
+  decides nothing here (`undecided`). `FromModuleCopy` / `FromParentModuleCopy`: the base
   of the mapping, when it is a second mapping of a system DLL -- a copy of
   ntdll the sample mapped, or a file of that path on another volume;
 * `StubSyscall`: when frame 0 is in a stub, the service that stub is for,
@@ -208,6 +208,16 @@ def _classify_linux(rec: dict) -> Optional[Origin]:
         return Origin("unbacked", caller.address, "", caller.address,
                       f"the syscall was made at {caller.describe()}")
     return None
+
+
+def undecided(rec: dict, linux: bool = False) -> bool:
+    """`classify` found nothing against a syscall because the engine did not
+    find what is mapped where it was made (`FromModule` null): a file whose
+    name it could not convert, one with half a surrogate pair among them. For
+    the count in the report's `incomplete`; none of 1.4 million calls of two
+    ordinary Windows runs and 19,000 of two Linux ones was (2026-12-29)."""
+    return (isinstance(rec.get("Caller"), str) and not isinstance(rec.get("FromModule"), str)
+            and (linux or rec.get("PreviousMode") == "User") and classify(rec, linux) is None)
 
 
 def classify(rec: dict, linux: bool = False) -> Optional[Origin]:
