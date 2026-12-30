@@ -126,3 +126,12 @@ def test_control_another_value_of_the_same_key_is_not_its_name(tmp_path, module_
     key = HKLM + SCSI.format("SCSI", "SCSI", 0, "SCSI")
     trace = Calls(direct=True).value(key, "Type").value(HKLM + "HARDWARE\\DEVICEMAP\\SERIALCOMM", "Identifier")
     assert not found(trace, tmp_path, "antivm_generic_scsi")
+
+
+@pytest.mark.parametrize("values, severity", (((("WINDOWS NT\\CURRENTVERSION", "ProductId"),), 1), ((("WINDOWS NT\\CURRENTVERSION", "DigitalProductId"),), 1),
+                                              ((("WINDOWS NT\\CURRENTVERSION", "ProductId"), ("CRYPTOGRAPHY", "MachineGuid")), 3)))
+def test_the_number_of_the_product_alone_is_a_weak_sign_and_hides_no_other(tmp_path, module_loader, values, severity):  # noqa: F811
+    trace = Calls(direct=True)
+    for key, name in values:
+        trace.value(HKLM + "SOFTWARE\\MICROSOFT\\" + key, name)
+    assert found(trace, tmp_path, "recon_fingerprint")["severity"] == severity
