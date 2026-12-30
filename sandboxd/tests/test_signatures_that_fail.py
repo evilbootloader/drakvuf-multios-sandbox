@@ -10,7 +10,7 @@ from sandboxd.postprocessing.plugins.cape_plugin import load_signatures, plugins
 from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection, PostprocessContext, PostprocessingConfig
 from sandboxd.tests.test_cape_noise import created, launched, signed
 from sandboxd.tests.test_cape_split import cape_analysis, write_trace
-from sandboxd.tests.windows_records import fresh_loader  # noqa: F401 - a fixture
+from sandboxd.tests.windows_records import Trace, fresh_loader, matched  # noqa: F401 - a fixture
 
 pytestmark = pytest.mark.usefixtures("fresh_loader")
 SYSTEM32 = "C:\\Windows\\System32\\"
@@ -58,3 +58,14 @@ def test_a_host_without_signatures_says_so(tmp_path):
     (tmp_path / "job").mkdir()
     [said] = report(tmp_path / "job", community=tmp_path / "none")["incomplete"]
     assert "signatures" in said["what"]
+
+
+@pytest.mark.parametrize("service", ("NtCreateFile", "NtOpenFile"))
+@pytest.mark.parametrize("ret, found", (("0x0", True), ("0xc0000022", False)))
+def test_an_open_that_was_refused_makes_no_signature_fail(tmp_path, service, ret, found):
+    """It has no handle where the trace has apimon's record alone, without the kernel's (winj-task, 2026-12-30)."""
+    name = "\\??\\C:\\Users\\u\\AppData\\Roaming\\Microsoft\\Protect\\CREDHIST"
+    results = Trace(direct=True).api(service, ["FileHandle=0x5ffd10", "DesiredAccess=0x80100080", "ObjectAttributes=0x5ffd40", f"FileName={name}",
+                                               "IoStatusBlock=0x5ffd20", "CreateDisposition=0x1"], ret).run(tmp_path)
+    assert results["statistics"]["signature_failures"] == []
+    assert ("credential_access_via_windows_credential_history" in matched(results)) is (found and service == "NtCreateFile")
