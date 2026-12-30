@@ -91,6 +91,36 @@ def target(path: Path) -> tuple:
     return _target(TargetOs.WINDOWS, path, "", cut=cut)["file"], cut.get("incomplete", [])
 
 
+def importing(path: Path, *descriptors: tuple) -> Path:
+    """A PE with an import descriptor for each (DLL, function), in this order."""
+    data = bytearray(pe(path, b".text", b".idata").read_bytes())
+    at, rva = 0x600, 0x2000
+    texts = 20 * (len(descriptors) + 1)
+    table = b""
+    rest = bytearray()
+    for dll, function in descriptors:
+        thunk = texts + len(rest)
+        name = thunk + 16
+        rest += struct.pack("<QQ", rva + name, 0) + b"\0\0" + function + b"\0"
+        table += struct.pack("<5L", rva + thunk, 0, 0, rva + texts + len(rest), rva + thunk)
+        rest += dll + b"\0"
+    body = table + bytes(20) + rest
+    data[at:at + len(body)] = body
+    struct.pack_into("<LL", data, 0x40 + 24 + 112 + 8, rva, len(table) + 20)
+    path.write_bytes(data)
+    return path
+
+
+def test_a_dll_named_twice_has_the_functions_of_both(tmp_path):
+    """The second descriptor stood in the place of the first."""
+    info = static.pe_info(importing(tmp_path / "a.exe", (b"KERNEL32.dll", b"CreateRemoteThread"), (b"USER32.dll", b"MessageBoxA"),
+                                    (b"KERNEL32.dll", b"GetTickCount"), (b"USER32.drv", b"Other")))
+    assert {k: (v["dll"], [f["name"] for f in v["imports"]]) for k, v in info["imports"].items()} == {
+        "KERNEL32": ("KERNEL32.dll", ["CreateRemoteThread", "GetTickCount"]), "USER32": ("USER32.dll", ["MessageBoxA"]),
+        "USER32.drv": ("USER32.drv", ["Other"])}
+    assert info["imported_dll_count"] == 3
+
+
 def test_a_signature_that_is_not_read_is_said(tmp_path):
     """The list of signers is empty for it as for a file without one."""
     signed, said = target(pe(tmp_path / "a.exe", b".text", b".rdata", signature=0x100))

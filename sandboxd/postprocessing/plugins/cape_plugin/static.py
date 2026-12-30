@@ -192,9 +192,14 @@ def _pe(pe) -> dict:
     imports = {}
     for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
         dll = _text(entry.dll)
-        imports[dll.rsplit(".", 1)[0]] = {"dll": dll, "imports": [
+        # A DLL can be named by several descriptors, and Windows takes all of
+        # them; and two of them can have one name but for the ending
+        key = dll.rsplit(".", 1)[0]
+        if imports.get(key, {}).get("dll", dll) != dll:
+            key = dll
+        imports.setdefault(key, {"dll": dll, "imports": []})["imports"] += [
             {"address": f"0x{imp.address:x}", "name": _text(imp.name) if imp.name else str(imp.ordinal)}
-            for imp in entry.imports]}
+            for imp in entry.imports]
     exports = [{"address": f"0x{pe.OPTIONAL_HEADER.ImageBase + sym.address:x}",
                 "name": _text(sym.name) if sym.name else "", "ordinal": sym.ordinal}
                for sym in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", [])]
