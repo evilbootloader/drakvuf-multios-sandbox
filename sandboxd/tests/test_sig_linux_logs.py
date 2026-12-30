@@ -76,3 +76,12 @@ def test_a_sample_called_logrotate(tmp_path):
     g = Guest()
     rotates(g, "/home/u/logrotate")
     assert "/var/log/syslog" in files_of(g.report(tmp_path), TAMPERING)
+
+
+@pytest.mark.parametrize("log", ("/var/log/dpkg.log", "/var/log/apt/history.log"))
+def test_the_package_managers_log_replaced_by_the_sample(tmp_path, log):
+    """As mv(1) does it on a real guest: renameat2 that may not replace, and is refused, then rename."""
+    g = Guest(cwd="/tmp/x")
+    g.two("renameat2", "new", log, -100, -100, ret=-17, flags=1)
+    g.two("rename", "new", log)
+    assert log in files_of(g.report(tmp_path), TAMPERING)
