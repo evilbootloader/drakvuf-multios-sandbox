@@ -103,7 +103,7 @@ def test_a_rows_text_keeps_what_a_reader_searches_for():
         {"name": "FileName", "value": "C:\\Users\\u\\upd.exe"},
         {"name": "remoteip", "value": "203.0.113.7"}, {"name": "remoteport", "value": "0x1bb"},
         {"name": "localport", "value": "0x0"}, {"name": "Flags", "value": 3}])
-    assert text == "FileName=C:\\Users\\u\\upd.exe remoteip=203.0.113.7 remoteport=443"
+    assert text == {"text": "FileName=C:\\Users\\u\\upd.exe remoteip=203.0.113.7 remoteport=443"}
 
 
 def test_a_record_is_the_sample_s_when_it_or_its_target_is():

@@ -19,7 +19,10 @@ status and a line of text -- and a call's row names its `cid`, through which
 the platform opens the whole call from the calls log. The text keeps what a
 reader searches a timeline for (paths, names, addresses, keys) and leaves out
 the arguments that are only a number or a pointer; it is what the platform's
-search reads, so it must hold the endpoint a Network row searches for.
+search reads, so it must hold the endpoint a Network row searches for. Text
+that is longer than a row's is cut, which the text says (CUT), the row
+(`cut`: true) and the index (`cut`: {seqid: such rows}, -1 for a row of no
+process): a search that finds nothing has not read what was cut (2026-12-29).
 
 Layout, as the calls log's: TIMELINE_PER_CHUNK rows per gzip member, the
 members end to end in time order, and an index of
@@ -57,6 +60,8 @@ TIMELINE_PER_CHUNK = 500
 MAX_SEQIDS_PER_CHUNK = 64
 MAX_VALUE_CHARS = 120
 MAX_TEXT_CHARS = 320
+# What stands where text was cut, as in the calls log
+CUT = "…[cut]"
 # A 64-bit number, whichever way it is written but in binary
 MAX_NUMBER_CHARS = 24
 
@@ -80,9 +85,17 @@ def _noise(value: str) -> bool:
     return v.lstrip("-").isdigit()
 
 
-def call_text(arguments: Iterable[dict]) -> str:
-    """A call's arguments as one line of `name=value`, the numbers left out."""
-    parts, size = [], 0
+def _shown(text: str, cut: bool = False) -> dict:
+    """A row's `text`, and `cut` for one that does not hold all of it."""
+    if len(text) > MAX_TEXT_CHARS:
+        text, cut = text[:MAX_TEXT_CHARS] + CUT, True
+    return {"text": text, "cut": True} if cut else {"text": text}
+
+
+def call_text(arguments: Iterable[dict]) -> dict:
+    """A call's arguments as one line of `name=value`, the numbers left out
+    (`_shown`)."""
+    parts, size, cut = [], 0, False
     for arg in arguments or ():
         if not isinstance(arg, dict):
             continue
@@ -99,18 +112,20 @@ def call_text(arguments: Iterable[dict]) -> str:
                 port = int(value, 0) if len(value) <= MAX_NUMBER_CHARS else None
             except ValueError:
                 port = None
-            if port:
-                parts.append(f"{name}={port}")
-                size += len(parts[-1]) + 1
+            if not port:
+                continue
+            value = str(port)
+        elif _noise(value):
             continue
-        if _noise(value):
-            continue
-        part = f"{name}={value[:MAX_VALUE_CHARS]}"
-        parts.append(part)
-        size += len(part) + 1
+        elif len(value) > MAX_VALUE_CHARS:
+            value, cut = value[:MAX_VALUE_CHARS] + CUT, True
         if size >= MAX_TEXT_CHARS:
+            parts.append(CUT)       # no room for this one
+            cut = True
             break
-    return " ".join(parts)[:MAX_TEXT_CHARS]
+        parts.append(f"{name}={value}")
+        size += len(parts[-1]) + 1
+    return _shown(" ".join(parts), cut)
 
 
 def _ts(value) -> Optional[float]:
@@ -144,7 +159,7 @@ class _Owner:
 
 
 def _join(*values) -> str:
-    return " ".join(str(v) for v in values if v not in (None, ""))[:MAX_TEXT_CHARS]
+    return " ".join(str(v) for v in values if v not in (None, ""))
 
 
 def _aux_row(plugin: str, rec: dict, owner: _Owner) -> Optional[tuple]:
@@ -186,13 +201,13 @@ def _aux_row(plugin: str, rec: dict, owner: _Owner) -> Optional[tuple]:
                        if k not in ("Plugin", "TimeStamp", "PID", "PPID", "TID", "UserId", "EventUID")
                        and isinstance(v, (str, int)) and v != ""))
         return ts, {"ts": rec.get("TimeStamp"), "seqid": None, "pid": None, "plugin": plugin,
-                    "name": str(name), "category": category, "status": None, "text": text}
+                    "name": str(name), "category": category, "status": None, **_shown(text)}
     proc = owner(pid, ts)
     if proc is None:
         return None
     return ts, {"ts": rec.get("TimeStamp"), "seqid": proc["seqid"], "pid": proc["process_id"],
                 "plugin": plugin, "name": str(name)[:128], "category": category,
-                "status": None, "text": text}
+                "status": None, **_shown(text)}
 
 
 def _falco_rows(results: dict, owner: _Owner) -> Iterator[tuple]:
@@ -205,8 +220,8 @@ def _falco_rows(results: dict, owner: _Owner) -> Iterator[tuple]:
         yield ts, {"ts": str(ts), "seqid": proc["seqid"], "pid": proc["process_id"], "plugin": "falco",
                    "name": str(alert.get("rule") or "falco")[:128], "category": "detection",
                    "status": None,
-                   "text": _join(alert.get("priority"), alert.get("output"),
-                                 f"(×{count})" if count > 1 else "")}
+                   **_shown(_join(alert.get("priority"), alert.get("output"),
+                                  f"(×{count})" if count > 1 else ""))}
 
 
 def _calls(seqid: int, entry: dict, handle) -> Iterator[tuple]:
@@ -229,7 +244,7 @@ def _calls(seqid: int, entry: dict, handle) -> Iterator[tuple]:
                 "ts": call.get("ts"), "seqid": seqid, "pid": pid, "cid": cid,
                 "plugin": call.get("plugin") or "", "name": call.get("api") or "",
                 "category": call.get("category") or "", "status": call.get("status"),
-                "text": call_text(call.get("arguments")),
+                **call_text(call.get("arguments")),
             }
 
 
@@ -251,7 +266,7 @@ def write_timeline(directory: Path, results: dict, sample: set, aux_dir: Optiona
     others.sort(key=lambda r: (r[0], r[2]))
 
     out = (directory / TIMELINE_LOG).open("wb")
-    chunks, plugins, by_seqid = [], Counter(), Counter()
+    chunks, plugins, by_seqid, shortened = [], Counter(), Counter(), Counter()
     batch, batch_seqids, first_ts, offset, count = [], Counter(), None, 0, 0
 
     def flush():
@@ -276,6 +291,8 @@ def write_timeline(directory: Path, results: dict, sample: set, aux_dir: Optiona
             batch.append(orjson.dumps(row))
             batch_seqids[row["seqid"] if row["seqid"] is not None else -1] += 1
             plugins[row["plugin"]] += 1
+            if "cut" in row:
+                shortened[row["seqid"] if row["seqid"] is not None else -1] += 1
             if row["seqid"] is not None:
                 by_seqid[row["seqid"]] += 1
             count += 1
@@ -290,6 +307,7 @@ def write_timeline(directory: Path, results: dict, sample: set, aux_dir: Optiona
         "version": 1, "chunk": TIMELINE_PER_CHUNK, "log": TIMELINE_LOG, "count": count,
         "plugins": dict(plugins.most_common()),
         "processes": {str(k): v for k, v in by_seqid.items()},
+        "cut": {str(k): v for k, v in shortened.items()},
         "chunks": chunks,
     }))
     return count
