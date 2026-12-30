@@ -14,7 +14,7 @@
   <h3><span class="pname">{{ process.basename }}</span> <span class="pid">{{ process.process_id }}</span></h3>
   {%- if process.seqid in report.roots %}<span class="chip" data-kind="sample">sample</span>{% endif %}
   {%- if process.seqid in report.followed_seqids %}<span class="chip" data-kind="followed">taken over</span>{% endif %}
-{% if process.command_line %}<button type="button" class="copy" data-copy="{{ process.command_line }}">copy command line</button>{% endif %}
+{% if process.command_line %}<button type="button" class="copy" data-copy="{{ process.command_line | printable }}">copy command line</button>{% endif %}
 </div>
 
 <dl class="kv">

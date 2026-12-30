@@ -54,9 +54,11 @@
 <a href="/ui/jobs/{{ job.id }}?tab={{ slug }}" hx-get="/ui/jobs/{{ job.id }}/tabs?tab={{ slug }}" hx-target="#job-tabs" hx-push-url="/ui/jobs/{{ job.id }}?tab={{ slug }}">{{ text }}</a>
 {%- endmacro %}
 
-{#- Copies `text`, whole, to the clipboard (static/page.js). -#}
+{#- Copies `text`, whole, to the clipboard (static/page.js). In one line and
+    with its control characters written out, like every `data-copy`: it may be
+    pasted into a terminal, where a newline of the sample's runs a command. -#}
 {% macro copy(text, what='') -%}
-<button type="button" class="copy" data-copy="{{ text }}" aria-label="Copy {{ what or 'this' }}">copy</button>
+<button type="button" class="copy" data-copy="{{ text | printable }}" aria-label="Copy {{ what or 'this' }}">copy</button>
 {%- endmacro %}
 
 {#- An ATT&CK technique as a cell of the matrix: its name, its id. The link is

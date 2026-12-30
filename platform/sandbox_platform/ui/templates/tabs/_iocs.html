@@ -35,7 +35,7 @@
     <td class="mono break">{{ i.value | printable }}{% if i.lab %} <span class="chip">lab address</span>{% endif %}</td>
     <td class="dim small break">{{ i.note | printable }}</td>
     <td class="nowrap">{% for pid in i.pids %}{{ proc(pid=pid) }}{% endfor %}</td>
-    <td class="num">{{ copy(i.value | printable, g.title) }}</td>
+    <td class="num">{{ copy(i.value, g.title) }}</td>
   </tr>
   {% endfor %}
 </tbody></table></div>
