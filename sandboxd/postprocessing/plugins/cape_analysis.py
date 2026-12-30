@@ -231,7 +231,7 @@ def _call_row(call: dict) -> dict:
         if arg.get("pretty_value") not in (None, value):
             row["pretty"] = arg["pretty_value"]
         arguments.append(row)
-    return {
+    out = {
         "ts": call.get("timestamp"), "tid": call.get("thread_id"),
         "api": call.get("api") or call.get("syscall") or "",
         "kernel": "api" not in call, "category": call.get("category") or "",
@@ -240,6 +240,9 @@ def _call_row(call: dict) -> dict:
         "plugin": call.get("plugin"), "sources": call.get("sources"),
         "arguments": arguments,
     }
+    if call.get("caller_known") is False:       # `caller` is not the code that made the call
+        out["caller_known"] = False
+    return out
 
 
 class _CallsLog:

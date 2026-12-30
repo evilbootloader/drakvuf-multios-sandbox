@@ -254,7 +254,12 @@ categories. The page reads one member per page of calls with a ranged GET
 (`platform/sandbox_platform/calls.py`), so a process with a million calls
 costs the bytes of the page shown. A call's position is CAPE's `cid`, which
 is what a signature's `mark_call` names. The guest's other processes'
-calls are not written, whatever the postprocessing scope.
+calls are not written, whatever the postprocessing scope. A call's `status` is
+`true`, `false`, or `null` where the trace does not have its outcome: a call
+that never returned, or one hooked without its return. `caller_known` `false`
+(only then is it there) says that `caller` is the return address inside a
+system DLL and not the code that made the call, as in four of five calls of an
+ordinary Windows program.
 
 **`dumps/` and `dumps.zip` are the same evidence in two states.**
 `compress_dumps` (`plugins/pack_dirs.py`, since 2026-11-13) packs the

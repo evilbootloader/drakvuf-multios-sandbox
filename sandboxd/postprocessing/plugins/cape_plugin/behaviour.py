@@ -488,6 +488,11 @@ class JsonParser:
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
                 self.fd.log_api(context, apiname, caller, parentcaller, arguments, dec.get("Kernel"))
+                if dec.get("CallerKnown") == "no":
+                    # `caller` is where the call returns to, inside a system DLL: the
+                    # code of the program behind it was not found (four of five of a
+                    # program's calls, so no gap to name)
+                    self.fd.lastcall["caller_known"] = False
 
             elif dec.get("Event") in ("dll_loaded", "dll_discovered"):
                 # dll_discovered: a module apimon found mapped, hooked or

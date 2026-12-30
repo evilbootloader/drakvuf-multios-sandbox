@@ -100,3 +100,18 @@ def test_a_program_that_cannot_start_itself_for_want_of_exe_is_seen(tmp_path, fr
     trace.api("CreateProcessInternalW", ["hUserToken=0x0", "lpApplicationName=0x1:\"C:\\\\Users\\\\u\\\\Desktop\\\\sample.exe\"",
                                          "lpCommandLine=0x1:\"sample.exe\""], ret="0x0", module="sample")
     assert "injection_needextension" in matched(trace.run(tmp_path))
+
+
+# --- who made a call -----------------------------------------------------------------------------------------------------------
+
+def test_a_caller_that_is_only_a_return_address_is_marked_and_the_report_makes_no_gap_of_it(tmp_path):
+    trace = Trace(direct=True)
+    trace.api("Sleep", ["dwMilliseconds=0x1"], ret="0x0")
+    trace.api("GetTickCount", [], ret="0x1", module="sample.exe")
+    trace.records[-2]["CallerKnown"] = "no"
+    results = trace.run(tmp_path, signatures=False)
+    with gzip.open(trace.job / cape_analysis.CALLS_LOG, "rt") as f:
+        calls = {r["api"]: r for r in map(json.loads, f)}
+    assert calls["Sleep"]["caller_known"] is False and calls["Sleep"]["caller"] == "0x7ff6a0001234"
+    assert "caller_known" not in calls["GetTickCount"]
+    assert not [n for n in results.get("incomplete", []) if "caller" in (n["what"] + n["why"]).lower()]
