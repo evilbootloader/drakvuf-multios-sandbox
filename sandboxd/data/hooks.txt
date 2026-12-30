@@ -1,8 +1,9 @@
 # Every RPC and COM call of every program goes through one of these two. The
 # argument's type decides which are reported: the ones that give the BITS
-# service a URL, a file, a name or a command, which no other record of the
-# caller has (DRAKVUF's BitsMessagePrinter; docs/architecture/sample-scope.md
-# section 4.1). A DRAKVUF that does not know the type reports them all, a
+# service a URL, a file, a name or a command, and the ones that ask WMI for
+# something, a query or a method with what it is given, which no other record
+# of the caller has (DRAKVUF's RpcMessagePrinter; docs/architecture/
+# sample-scope.md sections 4.1 and 4.2). A DRAKVUF that does not know the type reports them all, a
 # pointer each.
 rpcrt4.dll,I_RpcSend,no-retval,log,Message:bits_rpc_message
 rpcrt4.dll,I_RpcSendReceive,no-retval,log,Message:bits_rpc_message

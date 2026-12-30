@@ -3,7 +3,7 @@
 A BITS job is made through COM: `IBackgroundCopyManager::CreateJob`,
 `IBackgroundCopyJob::AddFile(url, file)`. The service makes the transfer, and
 the URL reaches it in the RPC message of the call. DRAKVUF's
-`BitsMessagePrinter` reads that message where every COM call to another
+`RpcMessagePrinter` reads that message where every COM call to another
 process passes, rpcrt4's I_RpcSend and I_RpcSendReceive, and reports the calls
 that carry a string (hooks.txt):
 

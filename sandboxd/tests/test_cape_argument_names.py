@@ -111,7 +111,7 @@ NO_SUCH_ARGUMENT = {
 # makes up; and what every program calls all the time
 NOT_HOOKABLE = {
     "AddVectoredExceptionHandler", "CDocument_write", "COleScript_Compile", "COleScript_ParseScriptText", "DnsQueryA",
-    "IWbemServices_ExecMethod", "IWbemServices_ExecMethodAsync", "JsEval", "ThemeInitApiHook", "WMI_ExecQuery", "rtcEnvironBstr",
+    "IWbemServices_ExecMethod", "IWbemServices_ExecMethodAsync", "IWbemServices_ExecQuery", "JsEval", "ThemeInitApiHook", "rtcEnvironBstr",
     "syscall", "sysenter", "NtQueryInformationToken",
     # apimon's module records are given to signatures under this name (behaviour.py)
     "DllLoadNotification",

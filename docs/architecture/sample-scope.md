@@ -295,7 +295,7 @@ BITS and nothing says whose job it was.
 two processes alone. apimon reads it there: `hooks.txt` has rpcrt4's
 `I_RpcSend` and `I_RpcSendReceive`, which every COM call to another process
 goes through, with the argument type `bits_rpc_message`. DRAKVUF's
-`BitsMessagePrinter` reports only the calls on a BITS interface that carry a
+`RpcMessagePrinter` reports only the calls on a BITS interface that carry a
 string; every other call costs a breakpoint and two small reads. A method that
 has strings (`AddFile`, `SetNotifyCmdLine`...) with another number of them in
 its message is reported with `Unread`, the message's length: one could not be
@@ -458,7 +458,21 @@ an equality, never a guess:
 | registered a service (`CreateService*` / `ChangeServiceConfig*`, `lpBinaryPathName`) | `services.exe` |
 | ran `schtasks /Create … /TR <command>` | the Schedule service's hosts (`svchost.exe`, `taskeng.exe`, `taskhostw.exe`) |
 | ran `wmic process call create <command>` | `WmiPrvSE.exe` |
+| gave WMI a command (`Win32_Process.Create` through `IWbemServices::ExecMethod`: PowerShell, a script's `GetObject`, its own call; 2026-12-30) | `WmiPrvSE.exe` |
 | gave a BITS job a command (`SetNotifyCmdLine`, by COM or `bitsadmin`; 2026-12-29) | the BITS service's `svchost.exe` |
+
+What a program asks WMI for is in the same two calls as what it gives BITS
+(§4.1), I_RpcSend and I_RpcSendReceive: every client of WMI ends there, a
+script, PowerShell and wmic.exe too. The engine prints the namespace, the query,
+the class or the method of an `IWbemServices` call, and the bytes of the object
+that goes with it, which `wmi_calls.py` decodes (MS-WMIO). The report has them as
+`IWbemServices_ExecQuery`, `IWbemServices_ExecMethod` and so on. The order of an
+object's parts is from Microsoft's specification and was tried on made-up ones
+only; where one cannot be read `incomplete` says so, and so it does where a
+process made WMI's locator and no request of it was seen. DRAKVUF's own `wmimon`
+is not used: it takes its breakpoint out when the first program of the guest has
+made a locator, so it follows that one and no other, and it has nothing for a
+32-bit program on 64-bit Windows.
 
 **…and by the file run, where no record names a command** (Windows since
 2026-12-27; Linux has always worked this way, below). A service set up in the
@@ -948,7 +962,7 @@ nothing).
 | **The UAC prompt costs about a minute** on any sample needing elevation | a golden-image setting; the clock (§5) starts at the first, failed creation, so the minute comes out of the window |
 | `mountpoint_manager_access` and `discover_registry_mount_points` fire on a real installer | nothing — it is true behaviour. A severity question, to settle against benign-run data |
 | **Windows fileextractor names are not device-prefixed**, unlike handle-resolved names elsewhere (§7.1). The report gives a dropped file the volume that the sample's own calls name it on (`Dropped._volumes`, 2026-12-29); one no call names, or that was written on two volumes under one path, stays without | `sandboxd/data/fileextractor-exclusions.txt` is anchored on volume-relative names; prefix the names and the list stops matching. Change both together |
-| **Children started through COM are followed only by the file** (§4.2, 2026-12-27): `IWbemServices::ExecMethod` (PowerShell, a script's `GetObject`), `ITaskService`, `ShellExecute` via explorer or DllHost starting **a program of Windows' own** for the sample (`powershell.exe -enc …` in a task's XML) are not | a record naming the command. None exists; the command-line rule is an equality and has nothing to compare, and the file rule leaves Windows' own files out on purpose |
+| **Children started through COM are followed only by the file** (§4.2, 2026-12-27; WMI's by the command since 2026-12-30): `ITaskService`, `ShellExecute` via explorer or DllHost starting **a program of Windows' own** for the sample (`powershell.exe -enc …` in a task's XML) are not | a record naming the command. None exists; the command-line rule is an equality and has nothing to compare, and the file rule leaves Windows' own files out on purpose |
 | **Code run in another process with nothing written where it may run** is not followed: a pointer or a window message aimed at code the target already has (`SetWindowLongPtr`, `SetProp` and a message; a callback table), and anything a kernel driver of the sample's does | the write is in `trace_split.remote_writes` and `incomplete` says what those processes did afterwards is missing; nothing in a trace tells such a write from data. A driver's calls carry `PreviousMode: Kernel` and are left out |
 | **A library loaded by another process is named and still scores Clean** by itself: `injection_library_loaded_by_other_process` is severity 2 (§7.3), and a `SetWindowsHookEx` injection with nothing else comes to 3.8 | benign-run data on how often an installer's own DLL is loaded by explorer, before raising it |
 | **`transfers_unresolved` has one entry for each call**, on a trace of an engine from before 2026-12-27: fifty APCs through `NtGetNextThread` are fifty entries | operator, 2026-12-27: left as it is — each handle may be another process's |
@@ -974,7 +988,7 @@ nothing).
 | **Linux: a name through a link or a mount that was there before the trace** (`/bin`, or one the sample's archive was unpacked with) stays as the sample gave it, and so does one through a mount made in another mount namespace, or in a tree that is open and mounted nowhere (`open_tree`, `fsmount`) (§7.2) | the kernel's own path of an opened file (`f_path`) in filetracer's record of the open, at its return |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
 | **A Windows file used by an 8.3 short name of a folder outside Windows' own** (`C:\MYFOLD~1\x`) is listed by that name, and a signature that looks for the long one does not match it; `incomplete` counts them | the guest: a golden image without short names (`fsutil 8dot3name set 1`, then `fsutil 8dot3name strip /s` over the profile and Program Files), or the list of them (`dir /x /s`) recorded when the image is made |
-| **Signatures that nothing here feeds** (2026-12-30; they stay as upstream has them, and match nothing): WMI, that is `antivm_wmi`, `win32_process_create`, and `wmi_create_process` and `wmi_script_process` unless `WmiPrvSE.exe` is the sample's; script engines, `browser_scanbox`, `exe_dropper_js`, `suspicious_js_script`, `javascript_timer`; `mimics_icon` (a hash of the icon), `recon_beacon` (the user's and the computer's name), `captures_screenshot` (the module of a function looked up), `antisandbox_check_userdomain` (`msvbvm60`). `per_file_acl_token_check` counts the wrong class of query: with the right one every harmless run has more than its limit | WMI: `wmimon`'s record, or a hook, with the process it was for. Scripts: a hook in `jscript`, `vbscript` and `jscript9`. The rest: the input named |
+| **Signatures that nothing here feeds** (2026-12-30; they stay as upstream has them, and match nothing): script engines, `browser_scanbox`, `exe_dropper_js`, `suspicious_js_script`, `javascript_timer`; `mimics_icon` (a hash of the icon), `recon_beacon` (the user's and the computer's name), `captures_screenshot` (the module of a function looked up), `antisandbox_check_userdomain` (`msvbvm60`). `per_file_acl_token_check` counts the wrong class of query: with the right one every harmless run has more than its limit | Scripts: a hook in `jscript`, `vbscript` and `jscript9`. The rest: the input named |
 | **Memory that the sample makes in a process older than itself** (explorer.exe) is not known to the `unbacked_*` signatures when they read that process's calls: they get one process after another. The injection signatures and `trace_split.followed` have it | what the sample made, in each entry of `followed` |
 | **A program that hooks in itself the functions `CreateProcess` calls** can write up to 16 KiB into its child between the creation and `CreateProcessInternalW`'s return, and that passes for the creation's own (`windows_memory.Creations`) | what Windows writes there, compared by content |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |

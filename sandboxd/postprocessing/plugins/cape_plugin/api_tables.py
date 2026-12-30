@@ -350,4 +350,6 @@ def category(api: str, plugin: str, linux: bool) -> str:
             return "windows"
         if api.startswith("IBackgroundCopy"):       # bits_jobs.read
             return "network"
+        if api.startswith("IWbem"):                 # wmi_calls.read
+            return "com"
     return PLUGIN_FALLBACK.get(plugin, "misc")

@@ -45,7 +45,7 @@ from ...linux_paths import MOUNT_CALLS, OPENS, Paths, named_by, number, open_fla
 from ...process_tree import (
     Process, ProcessTree, confirmed, on_disk, split_commandline, split_linux_commandline, tree_from_log,
 )
-from . import bits_jobs
+from . import bits_jobs, wmi_calls
 from .api_kernel import HANDLE_OWNER_KEYS, OBJECT_NAME_KEYS, VALUE_SERVICES, kernel_services
 from .api_tables import canonical
 from ... import linescan
@@ -318,6 +318,10 @@ def _nt_success(value) -> bool:
 
 # How follow_transfers knows a hand-off to the shell among `started_for`
 SHELL_HANDOFF = "the file of the `explorer.exe <file>` it ran"
+# What a process was asked for through WMI, and what `how` is of one started so: whole, as
+# others have a file's name in them
+WMI_COMMANDS = ("the command of the `wmic process call create` it ran", "the command it gave WMI (Win32_Process.Create)")
+STARTED_BY_WMI = frozenset(f"wmiprvse.exe started {command}" for command in WMI_COMMANDS)
 # Where a Windows guest's own programs are (on_disk): never the sample's file by where it is
 _WINDOWS_DIRS = ("\\windows\\", "\\program files\\", "\\program files (x86)\\", "\\programdata\\microsoft\\")
 # The letter of the volume Windows runs from, on every guest image here (winpaths.Volumes)
@@ -454,7 +458,9 @@ class _WindowsEvidence:
     * a scheduled task: the `/TR` of a `schtasks.exe /Create` the requester
       started, then the Schedule service's svchost.exe (taskeng.exe and
       taskhostw.exe before it);
-    * WMI: the command of a `wmic.exe process call create` the requester
+    * WMI: the CommandLine the requester gave Win32_Process.Create, through
+      IWbemServices::ExecMethod (wmi_calls: PowerShell, a script's GetObject,
+      a program's own call), or that of a `wmic.exe process call create` it
       started, then WmiPrvSE.exe;
     * BITS: the command of a job's SetNotifyCmdLine (bits_jobs), by COM or by
       `bitsadmin /SetNotifyCmdLine`, then the service's svchost.exe;
@@ -467,9 +473,7 @@ class _WindowsEvidence:
     A process started with elevation (AppInfo's svchost) needs no link: its
     records name the requester as its parent and tree_from_log moves it
     there. Not linked, for want of a record naming the command: a task
-    registered through ITaskService, Win32_Process.Create through
-    IWbemServices::ExecMethod (PowerShell, a script's GetObject), and a
-    ShellExecute handed to explorer or DllHost through COM by any other
+    registered through ITaskService, and a ShellExecute handed to explorer or DllHost through COM by any other
     means than explorer.exe's own command line."""
 
     # (the argument holding the target's handle, whether it is a thread's)
@@ -492,7 +496,7 @@ class _WindowsEvidence:
         "service": (frozenset(("services.exe",)), "the service binary it registered ({api})"),
         "task": (frozenset(("svchost.exe", "taskeng.exe", "taskhostw.exe")),
                  "the /TR command of the schtasks.exe it ran"),
-        "wmi": (frozenset(("wmiprvse.exe",)), "the command of the `wmic process call create` it ran"),
+        "wmi": (frozenset(("wmiprvse.exe",)), WMI_COMMANDS[0]),
         "bits": (frozenset(("svchost.exe",)), "the command it gave a BITS job (SetNotifyCmdLine)"),
         "shell": (frozenset(("explorer.exe",)), SHELL_HANDOFF),
     }
@@ -569,6 +573,7 @@ class _WindowsEvidence:
         self.prepared: Dict[Tuple[int, int], Set[str]] = {}
         # (requester PID, TimeStamp, kind, words, how)
         self.asked: List[Tuple[int, float, str, Tuple[str, ...], str]] = []
+        self._wmi_asked: Set[Tuple[int, Tuple[str, ...]]] = set()      # of those, each once
         # thread -> [call, TimeStamp, target PID or None, what it is]: a call
         # of PREPARES or SECTIONS that has not returned (for a section, the
         # file in place of the target)
@@ -923,7 +928,7 @@ class _WindowsEvidence:
         given = [a.split("=", 1) for a in rec.get("Arguments") or () if isinstance(a, str) and "=" in a]
         arguments = dict(given)
         if method in bits_jobs.FUNCTIONS:
-            self._bits(method, given, pid, ts)
+            self._asked_of_a_service(method, given, pid, ts)
             return
         if method in self.SERVICE_APIS:
             found = DRAKVUF_STRING_ARG.match(arguments.get("lpBinaryPathName", ""))
@@ -959,14 +964,21 @@ class _WindowsEvidence:
             entered[2] = self._target(pid, arguments.get(trigger[0]))
         self._made(pid, entered)
 
-    def _bits(self, function: str, given: List[List[str]], pid: int, ts: float) -> None:
-        """What a BITS job is to run when it is done. The service gives
-        CreateProcess the program and the parameters as they are, and the
-        parameters are the whole command line."""
+    def _asked_of_a_service(self, function: str, given: List[List[str]], pid: int, ts: float) -> None:
+        """What WMI is to start, and what a BITS job is to run when it is done.
+        BITS gives CreateProcess the program and the parameters as they are,
+        and the parameters are the whole command line."""
         texts = []
         for name, value in given:
             found = DRAKVUF_ADDRESSED_STRING.match(value)
             texts.append({"name": name, "value": unescape_drakvuf(found.group(1)) if found else value})
+        wmi = wmi_calls.read(function, texts)
+        if wmi is not None:
+            words = _words(wmi_calls.started(*wmi))
+            if any(words) and (pid, words) not in self._wmi_asked:
+                self._wmi_asked.add((pid, words))
+                self.asked.append((pid, ts, "wmi", words, WMI_COMMANDS[1]))
+            return
         call = bits_jobs.read(function, texts)
         if call is None or not call[0].endswith("::SetNotifyCmdLine"):
             return
@@ -2345,6 +2357,8 @@ def follow_transfers(prelude: TracePrelude, sample: Set[int], pending_roots: Set
                     # The file and who loaded it, apart from the words: a
                     # file's name is the sample's to choose, and `how` has it
                     entry["library"], entry["loaded_by"] = prelude.loaded[how]
+                elif how in STARTED_BY_WMI:
+                    entry["started"], entry["broker"] = True, "wmi"
                 elif source != src_pid or (src_pid, acted, ts, target_pid, how) in started or is_launch(src_pid, acted, how):
                     entry["started"] = True
                 followed.append(entry)

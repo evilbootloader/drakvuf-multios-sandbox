@@ -24,7 +24,7 @@ from .api_kernel import (
 from .api_tables import canonical, cape_aliases, cape_numbers, returned_as_argument, settle_outputs
 from .flags import CREATE_OPTIONS, DESIRED_ACCESS, file_access_names, flags_to_int, symbolic_to_hex
 from .incomplete import module_failed, note
-from . import bits_jobs
+from . import bits_jobs, wmi_calls
 from .api_tables import category as api_category
 from .network_map import SOCKADDR_ARGUMENTS, NetworkMap, parse_endpoint
 from .syscall_origin import ORIGIN_API
@@ -526,10 +526,10 @@ class JsonParser:
             if dec.get("Event") == "api_called":
                 apiname, retval, caller, parentcaller = dec["Method"], dec.get("ReturnValue", None), dec.get("Caller", None), dec.get("ParentCaller", None)
                 arguments = self.get_api_arguments(dec.get("Arguments", []))
-                bits = bits_jobs.read(apiname, arguments)
-                if bits is not None:
+                asked = bits_jobs.read(apiname, arguments) or wmi_calls.read(apiname, arguments)
+                if asked is not None:
                     # Reported at the entry: what is there for a return is no HRESULT
-                    (apiname, arguments), retval = bits, None
+                    (apiname, arguments), retval = asked, None
                 context[2] = retval
                 # `Kernel`: the kernel-side records of this same call, from
                 # trace_split._CallMerger.
@@ -2223,6 +2223,9 @@ class Summary:
         # How many calls named a command longer than is kept
         self.commands_cut = 0
         self._bits_types = {}       # process -> the type of the BITS job it made last
+        # The processes that made WMI's locator, and those of them that asked WMI for
+        # something; how many commands given to WMI could not be read
+        self._wmi_located, self._wmi_asked, self._wmi_unread = {}, set(), 0
         self.resolved_apis = _UniqueList()
         self.options = options
         self._names = options.file_names
@@ -2492,6 +2495,14 @@ class Summary:
             out.append((f"whether some calls of the sample did what they were for: {', '.join(sorted(self._unreturned))}",
                         "their return is not in the trace. The services, files and functions they name are listed as if they had",
                         None, sum(self._unreturned.values())))
+        silent = [f"{name} (PID {pid})" for pid, name in self._wmi_located.items() if pid not in self._wmi_asked]
+        if silent:
+            out.append((f"what {', '.join(silent[:5])} asked WMI for",
+                        "it made WMI's locator, and no call of its " + " and ".join(bits_jobs.FUNCTIONS) + " had a request in it: "
+                        "it asked for nothing, it sent the request another way, or the hook does not see it on this Windows", None, len(silent)))
+        if self._wmi_unread:
+            out.append(("what the sample gave to methods it called through WMI", "the object with the values could not be read whole",
+                        None, self._wmi_unread))
         if self._slept_until:
             out.append(("how long the sample meant to sleep", "it slept until a time of the guest's clock (NtDelayExecution), "
                         "which the trace does not have", None, self._slept_until))
@@ -2987,6 +2998,15 @@ class Summary:
         if api.endswith("::SetNotifyCmdLine"):
             self._add(self.executed_commands, bits_jobs.command(arguments))
 
+    def _handle_wmi(self, call, process):
+        """What WMI was asked for (wmi_calls.read): it runs the command."""
+        self._wmi_asked.add(process["process_id"])
+        command = wmi_calls.started(call["api"], call["arguments"])
+        if command:
+            self._add(self.executed_commands, command)
+        elif any(a["name"] in ("ObjectText", "Unread") for a in call["arguments"]) and call["api"].startswith("IWbemServices_ExecMethod"):
+            self._wmi_unread += 1
+
     def _handle_MoveFile(self, call, process):
         origname = self._arg(call, "ExistingFileName", "lpExistingFileName")
         newname = self._arg(call, "NewFileName", "lpNewFileName")
@@ -3053,6 +3073,10 @@ class Summary:
             self._handle_NtCreateProcess(call, process)
         elif api.startswith(bits_jobs.PREFIX):
             self._handle_bits(call, process)
+        elif api.startswith(wmi_calls.PREFIX):
+            self._handle_wmi(call, process)
+        elif api.startswith("CoCreateInstance") and any(wmi_calls.LOCATOR in str(a["value"]).upper() for a in call["arguments"]):
+            self._wmi_located[process["process_id"]] = process["process_name"]
 
         # Check
         """

@@ -1,7 +1,7 @@
 """A file downloaded or sent by the BITS service for a program that asked it
 through COM (IBackgroundCopyManager), and whose it is.
 
-`gave` is the record of DRAKVUF's BitsMessagePrinter: printed by the engine's
+`gave` is the record of DRAKVUF's RpcMessagePrinter: printed by the engine's
 own code for a made-up RPC_MESSAGE (2026-12-25), not yet recorded in a guest.
 The service's side -- its connections, requests and lookups -- has the shape
 of the clone run of 2026-12-24 (46_guest.exe, Windows 11 23H2).
