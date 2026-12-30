@@ -312,8 +312,35 @@ class Dropped(_Module):
     # was the whole budget of the pass, with no report at the end of it.
     MAX_BYTES = 4 << 30
 
+    # A name of the report's file lists: the volume, and the file on it
+    ON_VOLUME = re.compile(r"([A-Za-z]:|\\Device\\HarddiskVolume\d+)(\\.*)\Z", re.IGNORECASE | re.DOTALL)
+
+    def _volumes(self) -> Dict[str, str]:
+        """The file on its volume, in lower case -> the volume, of the files
+        the sample's calls name. fileextractor has the first alone, and the
+        signatures look for a dropped file by the name of a process or of a
+        written file. One that is on two volumes is in here only where it was
+        written on one of them."""
+        summary = (self.results.get("behavior") or {}).get("summary") or {}
+        out: Dict[str, str] = {}
+        for kind in ("files", "write_files"):
+            found: Dict[str, set] = {}
+            for path in summary.get(kind) or ():
+                m = self.ON_VOLUME.match(path)
+                if m:
+                    found.setdefault(m[2].lower(), set()).add(m[1])
+            out.update((path, volumes.pop()) for path, volumes in found.items() if len(volumes) == 1)
+        return out
+
+    def _guest_path(self, path: str, volumes: Dict[str, str]) -> str:
+        names = self.options.file_names
+        on_volume = (names.by_drive("C:" + path) or "")[2:] if path.startswith("\\") else ""
+        volume = volumes.get(on_volume.lower())
+        return volume + on_volume if volume else names.by_drive(path) or names.expand(path)
+
     def _sources(self, directory: Path) -> Iterator[dict]:
         if self.platform == TargetOs.WINDOWS:
+            volumes = self._volumes()
             for sidecar in sorted(directory.glob("file.*.metadata")):
                 try:
                     meta = json.loads(sidecar.read_text(errors="replace"))
@@ -321,9 +348,7 @@ class Dropped(_Module):
                     continue
                 data = sidecar.with_suffix(".mm")
                 if data.exists():
-                    # Its name on the volume, as the sample spelled it
-                    names, path = self.options.file_names, meta.get("FileName") or ""
-                    yield {"file": data, "guest_path": names.by_drive(path) or names.expand(path),
+                    yield {"file": data, "guest_path": self._guest_path(meta.get("FileName") or "", volumes),
                            "pid": meta.get("PID"), "process_path": meta.get("ProcessName") or "",
                            "reason": self.INCOMPLETE if meta.get("Incomplete") else ""}
             return
