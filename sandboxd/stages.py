@@ -1203,7 +1203,8 @@ class Analysis:
                                       "this ran as a first run")
             return None
         (_work_dir(sample) / "hints.json").write_text(
-            json.dumps({"hooked": count, "from_job": earlier, "applied": True}))
+            # Not which job: whoever may read this one's report need not see that one
+            json.dumps({"hooked": count, "applied": True}))
         self._second_pass_note = (f"second run of {earlier}, with {count} "
                                   f"function{'s' if count != 1 else ''} found in its memory to hook. {_NOT_ALL_HOOKED}")
         return out

@@ -148,7 +148,7 @@ def test_what_the_run_cut_is_in_the_report_under_any_name(tmp_path, name):
 @pytest.mark.parametrize("name, content", [
     ("sample.bin", b'{"analysed": true, "functions": [{"name": "SAMPLES-OWN-WORDS"}]}'),
     ("located.json", b'{"analysed": true, "functions": [{"name": "SAMPLES-OWN-WORDS"}]}'),
-    ("hints.json", b'{"hooked": 7, "from_job": "SAMPLES-OWN-WORDS", "applied": true}'),
+    ("hints.json", b'{"hooked": 7, "cut": "SAMPLES-OWN-WORDS", "applied": true}'),
     ("located.stage01.json", b'{"analysed": true, "functions": [{"name": "SAMPLES-OWN-WORDS"}]}'),
     ("located.json", b'["no object: the report was lost"]')])
 def test_the_sample_is_not_read_as_the_daemons_record_of_it(tmp_path, name, content):
