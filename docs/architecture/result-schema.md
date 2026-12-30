@@ -546,6 +546,7 @@ limit of its own. Each says so in `trace.log`:
 
 | Record | Said when |
 |---|---|
+| `libmon`, `Event` `code_writable` (Linux, 2026-12-30) | the process made code of a library writable that has breakpoints (`PID`, `Address`, `Length`, `Protection`), said once. Its hooks follow the pages it copies, so nothing is missing and it is not in `incomplete`; until 2026-12-29 this was a `not_tracked` |
 | `libmon`, `apimon`, `syscall`, `Event` `not_tracked` or `calls_dropped` | `drakvuf/src/plugins/libmon/README.md`, "Limitations" |
 | `unixsocketmon`, `procmon` (Linux), `Event` `calls_dropped` with `Calls` | more than 4096 receives, or clones, execs and signals, have not returned: only a kernel module leaves that many. The oldest 1024 are not reported |
 | `socketmon`, `DnsName` null | the name given to `DnsQuery_*` was in a page that was not in the guest's memory yet. `incomplete` counts the sample's |
