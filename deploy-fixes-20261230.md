@@ -18,7 +18,7 @@ refused with 403.
 |---|---|---|
 | Platform VM | `623d146`, migration `0021` | the pushed commit, migration `0024` |
 | Dom0, checkout | `b74cc95` | the pushed commit |
-| Dom0, engine | `v1.1-b8d1f29`, libvmi `63cb128` | `v1.1-95dbddc`, libvmi `9602723` |
+| Dom0, engine | `v1.1-b8d1f29`, libvmi `63cb128` | `v1.1-09089c4`, libvmi `9602723` |
 | Dom0, signatures | `bc37054d` | this repository's pin |
 
 ## 1. Push, innermost first
@@ -125,7 +125,7 @@ nothing of it was changed.
 
 ```bash
 # DOM0 (Xen), as root. Read-only
-/usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'            # v1.1-95dbddc...
+/usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'            # v1.1-09089c4...
 git submodule status | cut -c1-90                                 # no line begins with +
 vgs vg-root && lvs vg-root | wc -l                                # found with the new filter, as many volumes as before
 systemctl is-active fakenet drakvuf-egress.target drakvuf-tor@1
