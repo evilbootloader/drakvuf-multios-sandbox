@@ -158,6 +158,18 @@ def test_a_file_call_whose_name_was_not_read_is_said_and_names_no_file(tmp_path)
     assert not [name for name in named if not name or "None" in name or "null" in name], named
 
 
+@pytest.mark.parametrize("plugin, says, what", [
+    ("regmon", "CmSetValueKey is not in this Windows' profile: a registry value that is changed during the call, and back before it returns, is not seen",
+     "registry calls"),
+    ("fileextractor", "nothing that was written is found in this Windows' file cache: a buffer that is changed during a write, and back before it returns, "
+     "is not seen", "the content of files"),
+])
+def test_what_drakvuf_cannot_compare_on_this_windows_is_said_whole(tmp_path, plugin, says, what):
+    """As the engine prints it: of no process, `Event` first."""
+    [entry] = windows(tmp_path, {"Plugin": plugin, "Event": "not_tracked", "Reason": says})["incomplete"]
+    assert what in entry["what"] and entry["why"].endswith("is not seen") and entry["count"] == 1
+
+
 def failed(uid, name, pid=130, message="ZwMapViewOfSection failed with status 0xc0000017"):
     return rec("fileextractor_fail", uid, pid, FileName=name, Message=message)
 

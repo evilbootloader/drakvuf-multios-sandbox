@@ -325,7 +325,12 @@ a view of a section, `NtWriteFileGather` or `NtCopyFileChunk`, is copied when it
 last handle is closed (`Reason` `CreateSection` for the first of these). One that
 has a copy already gets a second one then, and so does a file whose end was set
 before what the copy has, and one with a write whose buffer could not be read or
-was not the same at the return as at the call (up to 8 pages of it are compared).
+is not what the kernel took. That is compared with the guest's file cache when
+the write returns, all of it, and with up to 8 pages of the buffer as it was at
+the call. A file written past the cache (none or one in an ordinary trace) has
+nothing to compare with, and is copied a second time as well. Where nothing that
+is written is ever found in the cache, after 64 writes, only those 8 pages are
+compared, and a `fileextractor` record with `Event` `not_tracked` says so.
 Both copies are kept: the first can have what is gone from the file. What is
 written through a view that outlives that handle is not in the copy: then its
 sidecar says `Incomplete`. A program that ends without closing such a file leaves
