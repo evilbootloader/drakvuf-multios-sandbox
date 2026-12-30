@@ -8,7 +8,7 @@ import pytest
 from sandboxd.guests import TargetOs
 from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection, PostprocessContext, PostprocessingConfig
 from sandboxd.tests.windows_records import cape_analysis, fresh_loader, matched  # noqa: F401 - a fixture
-from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, SHELL, TEMP, Trace, device
+from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, SHELL, TEMP, Trace, device, g_strescape
 
 pytestmark = pytest.mark.usefixtures("fresh_loader")
 
@@ -17,10 +17,21 @@ WORD = "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE"
 
 
 def api(trace, pid, method, *arguments, ret="0x1", module="KernelBase.dll"):
-    """apimon's record of a call: `name=value`, by the names in hooks.txt."""
+    """apimon's record of a call: `name=value`, by the names in hooks.txt. A text (`lp...`) is written as in a trace: its address, and in quotes."""
+    pairs = [argument.partition("=")[::2] for argument in arguments]
+    arguments = [f'{key}=0x1af52107fb0:"{g_strescape(value)}"' if key.startswith("lp") and not value.startswith("0x") else f"{key}={value}"
+                 for key, value in pairs]
     trace.add("apimon", pid, method, Event="api_called", CLSID=None, Caller="0x7ff6a0001234", CallerKnown="no", ReturnValue=ret,
               FromModule=module, Arguments=list(arguments))
     return trace
+
+
+def creates(trace, pid, line, image=None):
+    """The API's record of a process that `pid` creates, `image` its lpApplicationName."""
+    return api(trace, pid, "CreateProcessInternalW", "hUserToken=0x0", f"lpApplicationName={image}" if image else 'lpApplicationName=0x0:""',
+               f"lpCommandLine={line}", "lpProcessAttributes=0x0", "lpThreadAttributes=0x0", "bInheritHandles=0x0", "dwCreationFlags=0x80000",
+               "lpEnvironment=0x0", 'lpCurrentDirectory=0x0:""', "lpStartupInfo=0x5ca8ff040", "lpProcessInformation=0x5ca8ff028",
+               "hRestrictedUserToken=0x0")
 
 
 def disposed(trace, pid, path, operation="FileDispositionInformationEx"):

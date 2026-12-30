@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxd.tests.test_sig_commands_deleted import PROGRAM, WORD, api, report
+from sandboxd.tests.test_sig_commands_deleted import PROGRAM, WORD, api, creates, report
 from sandboxd.tests.windows_records import fresh_loader, matched  # noqa: F401 - a fixture
 from sandboxd.tests.windows_trace import CMD, DESKTOP, SAMPLE, TEMP, Trace
 
@@ -58,9 +58,7 @@ def commands(tmp_path, *lines, name="sample.exe", api_too=False):
     for n, line in enumerate(lines):
         image = "C:\\Windows\\System32\\" + line.split()[0].strip('"').rsplit("\\", 1)[-1].removesuffix(".exe") + ".exe"
         if api_too:
-            api(trace, SAMPLE, "CreateProcessInternalW", "hUserToken=0x0", "lpApplicationName=0x0", f"lpCommandLine={line}", "lpProcessAttributes=0x0",
-                "lpThreadAttributes=0x0", "bInheritHandles=0x0", "dwCreationFlags=0x0", "lpEnvironment=0x0", "lpCurrentDirectory=0x0", "lpStartupInfo=0x1",
-                "lpProcessInformation=0x1", "hRestrictedUserToken=0x0")
+            creates(trace, SAMPLE, line)
         trace.create(SAMPLE, 7500 + 8 * n, image, line)
         trace.loads(7500 + 8 * n)
     return set(matched(report(trace, tmp_path, name)))
