@@ -495,8 +495,9 @@ class Settings:
     # access token's hour); this is for clients of the API that do.
     session_max_days: int = _int("SESSION_MAX_DAYS", 30)
 
-    # Telegram is the out-of-band channel for both signup verification and
-    # password reset (DRAFT-061 decisions 1 and 2), chosen over SMS because it
+    # Telegram is the out-of-band channel for signup verification and password
+    # reset (DRAFT-061 decisions 1 and 2), and for the code that turning the
+    # second factor on asks a linked account for; chosen over SMS because it
     # needs no carrier, no per-message cost, and stores a numeric user id
     # instead of a phone number -- a much smaller thing to hold, though still
     # personal data and still in DRAFT-022 scope.
