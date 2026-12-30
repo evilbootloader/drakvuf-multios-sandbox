@@ -279,3 +279,20 @@ def test_a_library_in_a_temporary_directory_is_one_however_its_path_is_written(t
     ("/usr/lib/../lib64/x.so", "/"), ("tmp/x.so", "/opt/app"), ("../lib/x.so", "/tmp"), ("/home/u/dev/shm/x.so", "/")])
 def test_a_library_elsewhere_is_none(tmp_path, path, cwd):
     assert DLOPEN not in alerts(tmp_path, *loads(path, cwd))
+
+
+IN_MEMORY = "Anonymous in-memory file created"
+
+
+def memfd(image, name) -> list:
+    return program(image) + [("libmon", libmon(0x20, 100, 50, "memfd_create", [f'Name=0x55aa00002000:"{name}"', "Flags=0x1"], 5))]
+
+
+def test_the_name_of_a_memfd_excepts_the_desktops_programs_only(tmp_path):
+    def seen(n, *made):
+        (tmp_path / str(n)).mkdir()
+        return IN_MEMORY in alerts(tmp_path / str(n), *memfd(*made))
+    assert seen(1, "/tmp/x", "wayland-cursor")
+    assert seen(2, "/usr/bin/python3.12", "wayland-cursor")      # a script of the sample's
+    assert seen(3, "/usr/bin/update-notifier", "payload")
+    assert not seen(4, "/usr/bin/update-notifier", "wayland-cursor")

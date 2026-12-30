@@ -40,17 +40,24 @@
 # memfds the Ubuntu desktop makes on its own: GTK's Wayland cursor buffers
 # (update-notifier and its helpers, every run of the 2026-10-23 idle-guest
 # trace). Executing from a memfd is the stable rule "Fileless execution via
-# memfd_create"; this one is about creating one at all.
+# memfd_create"; this one is about creating one at all. The name is the
+# program's to choose, so it counts in a program of the system only, and not in
+# an interpreter, which may be running the sample's script.
 - list: sandbox_known_memfd_names
   items: [wayland-cursor]
+
+- macro: sandbox_desktop_memfd
+  condition: >
+    (api.arg[Name] in (sandbox_known_memfd_names) and
+     (proc.exepath startswith /usr/bin/ or proc.exepath startswith /usr/lib/ or proc.exepath startswith /usr/libexec/) and
+     not proc.exepath regex "^/usr/bin/(python|perl|ruby|node|php|lua|gjs)[^/]*$")
 
 - rule: Anonymous in-memory file created
   desc: >
     memfd_create makes a file that has no path, the usual first step of
     running a payload without writing it to disk.
   condition: >
-    evt.type = memfd_create and api.ret >= 0 and
-    not api.arg[Name] in (sandbox_known_memfd_names)
+    evt.type = memfd_create and api.ret >= 0 and not sandbox_desktop_memfd
   output: >
     In-memory file created | name=%api.arg[Name] flags=%api.arg[Flags]
     process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname
