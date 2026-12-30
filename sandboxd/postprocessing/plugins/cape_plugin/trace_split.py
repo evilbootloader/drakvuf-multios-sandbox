@@ -40,7 +40,7 @@ import mslex
 import orjson
 
 from ....guests import TargetOs
-from ...drakvuf_records import DRAKVUF_STRING_ARG, read_record, unescape_drakvuf, unescape_glib
+from ...drakvuf_records import DRAKVUF_ADDRESSED_STRING, DRAKVUF_STRING_ARG, read_record, unescape_drakvuf, unescape_glib
 from ...linux_paths import MOUNT_CALLS, OPENS, Paths, named_by, number, open_flags
 from ...process_tree import (
     Process, ProcessTree, on_disk, split_commandline, split_linux_commandline, tree_from_log,
@@ -453,6 +453,8 @@ class _WindowsEvidence:
       taskhostw.exe before it);
     * WMI: the command of a `wmic.exe process call create` the requester
       started, then WmiPrvSE.exe;
+    * BITS: the command of a job's SetNotifyCmdLine (bits_jobs), by COM or by
+      `bitsadmin /SetNotifyCmdLine`, then the service's svchost.exe;
     * the shell: the file of an `explorer.exe <file>` the requester started,
       then explorer.exe creating a process whose command line has that file
       as one of its words -- the file itself, or the program it opens with.
@@ -488,6 +490,7 @@ class _WindowsEvidence:
         "task": (frozenset(("svchost.exe", "taskeng.exe", "taskhostw.exe")),
                  "the /TR command of the schtasks.exe it ran"),
         "wmi": (frozenset(("wmiprvse.exe",)), "the command of the `wmic process call create` it ran"),
+        "bits": (frozenset(("svchost.exe",)), "the command it gave a BITS job (SetNotifyCmdLine)"),
         "shell": (frozenset(("explorer.exe",)), SHELL_HANDOFF),
     }
     SERVICE_APIS = frozenset(("CreateServiceA", "CreateServiceW", "ChangeServiceConfigA",
@@ -525,10 +528,10 @@ class _WindowsEvidence:
     # A word of a command line that names a file by its whole path
     _WHOLE_PATH = re.compile(r'\A"?(?:[a-z]:\\|\\\\\?\\|\\\?\?\\)', re.I)
     HINTS = (b"NtCreateThread", b"NtQueueApcThread", b"NtSetContextThread", b"NtSetInformationThread",
-             b'"NtClose"', b"CreateService", b"ChangeServiceConfig") + QUIET
+             b'"NtClose"', b"CreateService", b"ChangeServiceConfig", _BITS_RECORD) + QUIET
     # What every line with one of HINTS (or _TRANSFER_HINTS) has: most
     # lines fail these five tests and are spared the eleven
-    COARSE = (b"Thread", b"Nt", b"Service", b"ptracemon", b"heuristic")
+    COARSE = (b"Thread", b"Nt", b"Service", b"ptracemon", b"heuristic", _BITS_RECORD)
     PROCMON = (b'"NtOpenProcess"', b'"NtOpenThread"', b'"NtCreateUserProcess"', b'"ProcessStart"')
     _CLOSE = re.compile(rb'"PID":\s*(\d+),.*"Method":\s*"NtClose".*"Handle":\s*"(0x[0-9a-fA-F]+)"')
 
@@ -887,7 +890,11 @@ class _WindowsEvidence:
         method = rec.get("Method")
         if rec.get("Event") != "api_called" or not isinstance(method, str):
             return
-        arguments = dict(a.split("=", 1) for a in rec.get("Arguments") or () if isinstance(a, str) and "=" in a)
+        given = [a.split("=", 1) for a in rec.get("Arguments") or () if isinstance(a, str) and "=" in a]
+        arguments = dict(given)
+        if method in bits_jobs.FUNCTIONS:
+            self._bits(method, given, pid, ts)
+            return
         if method in self.SERVICE_APIS:
             found = DRAKVUF_STRING_ARG.match(arguments.get("lpBinaryPathName", ""))
             words = _words(unescape_drakvuf(found.group(1))) if found else ()
@@ -916,6 +923,22 @@ class _WindowsEvidence:
         if entered[2] is None and not entered[6]:
             entered[2] = self._target(pid, arguments.get(trigger[0]))
         self._made(pid, entered)
+
+    def _bits(self, function: str, given: List[List[str]], pid: int, ts: float) -> None:
+        """What a BITS job is to run when it is done. The service gives
+        CreateProcess the program and the parameters as they are, and the
+        parameters are the whole command line."""
+        texts = []
+        for name, value in given:
+            found = DRAKVUF_ADDRESSED_STRING.match(value)
+            texts.append({"name": name, "value": unescape_drakvuf(found.group(1)) if found else value})
+        call = bits_jobs.read(function, texts)
+        if call is None or not call[0].endswith("::SetNotifyCmdLine"):
+            return
+        command = {a["name"]: a["value"] for a in call[1]}
+        words = _words(command.get("Parameters") or "") or _words(f'"{command.get("Program") or ""}"')
+        if any(words):
+            self.asked.append((pid, ts, "bits", words, self.BROKERS["bits"][1]))
 
     def _made(self, pid: int, entered: list) -> None:
         """Count a call that was made, once."""

@@ -440,6 +440,7 @@ an equality, never a guess:
 | registered a service (`CreateService*` / `ChangeServiceConfig*`, `lpBinaryPathName`) | `services.exe` |
 | ran `schtasks /Create … /TR <command>` | the Schedule service's hosts (`svchost.exe`, `taskeng.exe`, `taskhostw.exe`) |
 | ran `wmic process call create <command>` | `WmiPrvSE.exe` |
+| gave a BITS job a command (`SetNotifyCmdLine`, by COM or `bitsadmin`; 2026-12-29) | the BITS service's `svchost.exe` |
 
 **…and by the file run, where no record names a command** (Windows since
 2026-12-27; Linux has always worked this way, below). A service set up in the
@@ -565,7 +566,7 @@ program per Windows technique, each with a payload that only leaves a marker
 file). In clones, with a private build of the engine and a private copy of
 `sandboxd`; nothing is deployed. Each way in the tables above was followed
 there but two: an executable section mapped into another process, and the
-three brokers of the command-line table, which have synthetic tests only
+brokers of the command-line table, which have synthetic tests only
 (`test_follow_injection.py`, `test_cape_noise.py`); a task registered from XML
 ran through the file rule. On Windows the marker was left by the target
 itself in every job whose technique runs something. Three controls: a benign
