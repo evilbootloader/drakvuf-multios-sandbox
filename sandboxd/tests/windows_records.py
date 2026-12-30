@@ -36,8 +36,8 @@ NR = {"NtReadFile": 6, "NtWriteFile": 8, "NtSetInformationFile": 39, "NtOpenFile
 
 
 class Trace:
-    """trace.log of one sample process, PID 100. `direct`: started without the launch's shell, as a sample is whose name cmd.exe
-    cannot be given (guests._windows_launch), so that no process of the report runs from \\Windows."""
+    """trace.log of one sample process, PID 100. `direct`: started without the launch's shell, as a sample whose name cmd.exe
+    would read was until 2026-12-30, so that no process of the report runs from \\Windows."""
 
     def __init__(self, direct=False, sysret=False, image=SAMPLE):
         self.uid = 0x100

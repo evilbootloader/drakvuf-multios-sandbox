@@ -111,9 +111,10 @@ def test_a_program_that_never_opened_the_file_is_told_of_as_what_it_is(tmp_path)
     assert written(results) == {"ByTheNamed"}
 
 
-@pytest.mark.parametrize("make", [lambda t: t.handed_off(DESKTOP + "\\s.exe"), lambda t: t.launched(DESKTOP + "\\s.exe", "/S")])
-def test_a_launch_through_the_shell_is_not_remarked_upon(tmp_path, make):
-    results = make(Trace()).run(tmp_path, "s.exe")
+@pytest.mark.parametrize("name", ["s.exe", "50% & x.exe", "a^b!.exe", "%TEMP%.exe"])
+@pytest.mark.parametrize("make", [lambda t, path: t.handed_off(path), lambda t, path: t.launched(path, '/S "a & b"')])
+def test_a_launch_through_the_shell_is_not_remarked_upon(tmp_path, make, name):
+    results = make(Trace(), DESKTOP + "\\" + name).run(tmp_path, name)
     assert said(results) == [] and misnamed(results) == [] and written(results) == {"ByTheSample"}
 
 

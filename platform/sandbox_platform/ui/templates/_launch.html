@@ -110,10 +110,7 @@
     pipes or redirection. Each word reaches the sample as its own argument.
     {% else %}
     Arguments follow the file name exactly as typed, and the program splits
-    them itself. One containing any of <code>{{ launch.cmd_special }}</code>
-    still reaches the sample unchanged, but the sample is then started without
-    the few seconds' delay that lets the plugins arm first, so its first
-    moments may go unrecorded.
+    them itself: nothing expands, and no variable, pipe or redirection works.
     {% endif %}
   </p>
   <p>

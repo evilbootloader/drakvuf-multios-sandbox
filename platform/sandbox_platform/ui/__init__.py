@@ -200,7 +200,6 @@ def _launch(os_: TargetOs) -> dict:
                    for key in launch.RUN_AS[os_]],
         "sep": sep,
         "splits_arguments": launch.SPLITS_ARGUMENTS[os_],
-        "cmd_special": " ".join(launch.CMD_SPECIAL),
         "max_subdir": launch.MAX_SUBDIR_BYTES,
         "max_arguments": launch.MAX_ARGUMENT_BYTES,
         "subdir_example": sep.join(("tools", "x64")),

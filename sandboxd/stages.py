@@ -1742,11 +1742,7 @@ class Analysis:
             if cut:
                 self._incomplete.append({"what": "the trace", "why": cut, "limit": limit, "count": None})
             self._fell_short = cut if not stopped and traced < job.options.timeout else None
-            caveat = guests.launch_caveat(job)
-            if caveat and job.kind is not SampleKind.APK:
-                self._incomplete.append({"what": "the sample's first seconds", "why": caveat, "limit": None, "count": None})
-                caveat = None
-            elif not (cut or stopped or size_watch.ended_the_trace or self._saw_start(job, marker, started)):
+            if not (cut or stopped or size_watch.ended_the_trace or self._saw_start(job, marker, started)):
                 self._incomplete.append({
                     "what": "the sample's start", "limit": None, "count": None,
                     "why": "the trace has no record of it. The sample began before the plugins were in place, or it "
@@ -1785,7 +1781,7 @@ class Analysis:
                     + f"; see {TRACE_STDERR}"
                 )
             # A launch that is not what the job asked for, said on the job.
-            if caveat:
+            if caveat := guests.launch_caveat(job):
                 notes.append(caveat)
             if (self._device is not None and self._screens is not None
                     and _NO_VGA.search(self._cfg.domain_config(job.target_os).read_text())):

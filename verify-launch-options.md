@@ -158,9 +158,9 @@ EVIDENCE D
 1. Choose **windows**, **ProgramData**, subfolder `Vendor (x86)`, arguments
    `/S /D=C:\x`. Expect the sample under `C:\ProgramData\Vendor (x86)\` and a
    child of `cmd.exe` (the delayed form). The job has no launch note.
-2. Same, but arguments `--out "C:\a b"`. Expect the sample started directly,
-   with the quote intact in its command line. The job's notes say "started
-   without the 5s launch delay".
+2. Same, but arguments `--out "C:\a b" 50% & x`. Expect the sample as a child of
+   `cmd.exe` as well, with all of that intact in its command line. The job has no
+   launch note.
 3. A benign `.ps1` that writes its arguments to a file, arguments
    `-Mode quiet`. Expect `powershell.exe` as a child of `cmd.exe` (the
    delayed form, new for `.ps1` on 2026-11-01), `-Mode quiet` reaching the

@@ -127,15 +127,10 @@ _SUBDIR_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _WINDOWS_DEVICE = re.compile(r"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?\Z",
                              re.IGNORECASE)
 
-#: The characters cmd.exe re-parses inside a quoted command. A Windows command
-#: line holding one is still accepted -- it reaches the sample byte-exact --
-#: but the host then starts the sample without its launch delay
-#: (`guests._windows_launch`), and the form says so before submission.
+#: `guests._CMD_UNSAFE`: what cmd.exe reads in the text it is given. The host
+#: quotes a sample's path and its command line past it. In a launch command,
+#: which is the submitter's own text for cmd.exe, it cannot.
 CMD_SPECIAL = '"%&<>|^!'
-
-#: `guests._ELEVATES_ITSELF`: what Windows starts as administrator without
-#: cmd.exe, which is how a name or command line with one of those must go
-ELEVATES_ITSELF = (".exe", ".com", ".bat", ".cmd", ".ps1")
 
 #: What stands for the sample's path in a launch command
 SAMPLE_TOKEN = "{sample}"
@@ -167,25 +162,20 @@ def check_location(os_: TargetOs, key: DropLocation | None) -> None:
         )
 
 
-def check_run_as(os_: TargetOs, run_as: RunAs | None, file: str, arguments: str | None,
-                 command: str | None) -> None:
+def check_run_as(os_: TargetOs, run_as: RunAs | None, file: str, command: str | None) -> None:
     """`file` is the sample's name, or its path in the archive."""
     if run_as is None:
         return
     if run_as not in RUN_AS[os_]:
         raise ValueError(f"running the sample as {run_as.value!r} is not offered on {os_.value}; "
                          f"choose one of {[r.value for r in RUN_AS[os_]]}")
-    if os_ is not TargetOs.WINDOWS or run_as is not RunAs.ADMIN:
+    if os_ is not TargetOs.WINDOWS or run_as is not RunAs.ADMIN or not command:
         return
-    # What cmd.exe is given to read: for a command the folder it starts in, else
-    # all of it, unless the file can do without cmd.exe
-    text = (file.replace("\\", "/").rpartition("/")[0] if command
-            else "" if file.lower().endswith(ELEVATES_ITSELF) else file + (arguments or ""))
-    if bad := sorted(set(CMD_SPECIAL) & set(text)):
+    # cmd.exe goes there before it runs the command
+    if bad := sorted(set(CMD_SPECIAL) & set(file.replace("\\", "/").rpartition("/")[0])):
         raise ValueError(
-            f"{file!r} cannot be started as administrator: its path or its command line has "
-            f"{''.join(bad)!r}, which cmd.exe would read, and Windows elevates only a program "
-            f"directly. Rename it, or change the command line")
+            f"a launch command as administrator cannot start in the folder of {file!r}: its path has "
+            f"{''.join(bad)!r}, which cmd.exe would read. Rename the folder")
 
 
 def run_as_label(os_: TargetOs, run_as: str | None, user: str) -> str:

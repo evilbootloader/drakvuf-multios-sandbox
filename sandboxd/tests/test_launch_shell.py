@@ -1,8 +1,8 @@
 """A guest whose shell execs the sample has no launcher, and neither has a sample started directly.
 
 guests._linux_launch runs `/usr/bin/sleep 5; exec "$1"` in the injected shell, so the injected process IS the sample and
-every later exec of it, and every child, is the sample's doing. guests._windows_launch starts a sample directly when its
-name or command line has a character cmd.exe would read (_CMD_UNSAFE)."""
+every later exec of it, and every child, is the sample's doing. Until 2026-12-30 guests._windows_launch started a sample
+directly when its name or command line had a character cmd.exe would read: the reports of such traces are made again."""
 from __future__ import annotations
 
 import json
@@ -55,7 +55,7 @@ def test_control_the_launch_guests_makes():
     assert argv == ["-e", "/usr/bin/sh", "-f", "-c", "-f", '/usr/bin/sleep 5; exec "$1"', "-f", "sh",
                     "-f", "/home/user/Desktop/s"]
     argv = guests._windows_launch(PATHS[TargetOs.WINDOWS], DESKTOP + "\\cmd.exe", '"C:\\some path"')
-    assert argv == ["-e", DESKTOP + "\\cmd.exe", "-f", '"C:\\some path"']
+    assert argv == ["-e", PATHS[TargetOs.WINDOWS].shell, "-f", f'/c {PING} {WAIT} >nul & "{DESKTOP}\\cmd.exe" "C:\\some path"']
 
 
 def test_control_a_sample_with_a_sleeping_child(tmp_path, fresh_loader):

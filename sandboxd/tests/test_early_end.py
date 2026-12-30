@@ -95,8 +95,8 @@ def test_nothing_is_said_where_no_record_is_to_be_expected(tmp_path, monkeypatch
     assert analyse(tmp_path, monkeypatch, **lease)[0] == []
 
 
-@pytest.mark.parametrize("name,says", [("SteamSetup.exe", "the sample's start"), ("50% & x.exe", "the sample's first seconds")])
-def test_a_windows_sample_that_began_before_the_trace_is_said_to_have(tmp_path, name, says):
+@pytest.mark.parametrize("name", ["SteamSetup.exe", "50% & x.exe"])
+def test_a_windows_sample_that_began_before_the_trace_is_said_to_have(tmp_path, name):
     j = windows(tmp_path, submitted_filename=name)
     j = S.replace(j, result_dir=tmp_path / "out", options=S.replace(j.options, timeout=1))
     j.result_dir.mkdir()
@@ -113,5 +113,5 @@ def test_a_windows_sample_that_began_before_the_trace_is_said_to_have(tmp_path, 
 
     a = S.Analysis(TS.FakeApi(), Dom0(), TS.config(tmp_path))
     a._trace(j, None, S.Heartbeat(TS.FakeApi(), "j"))
-    assert [cut["what"] for cut in a._incomplete] == [says]
-    assert j.kind is SampleKind.PE and j.target_os is TargetOs.WINDOWS and bool(G.launch_caveat(j)) == ("first" in says)
+    assert [cut["what"] for cut in a._incomplete] == ["the sample's start"]
+    assert j.kind is SampleKind.PE and j.target_os is TargetOs.WINDOWS and G.launch_caveat(j) is None

@@ -135,14 +135,11 @@ consequences of `cmd.exe`:
    to it, with the sample as its child. The child's creation is now *inside*
    the traced window, which it was not before.
 2. **The staged filename is spliced into a command string.** The only such
-   place in `sandboxd/guests.py`: `/c` takes one string it re-parses and `%1`
-   in a batch file is substituted before parsing, so the
-   `sh -c '…' sh "$1"` idiom the Linux guests use has no equivalent. A name
-   containing any of `"%&<>|^!` (`guests._CMD_UNSAFE`) is therefore launched
-   the old way — directly, no wrapper, no delay — keeping its bytes and its
-   analysis. **A mechanism rather than a quoting trick would close this
-   properly**: a process created suspended and resumed after
-   `start_plugins()`, which is a change to the fork's injector.
+   place in `sandboxd/guests.py`: `/c` takes one string it parses, so the
+   `sh -c '…' sh "$1"` idiom the Linux guests use has no equivalent. A name or a
+   command line with one of `"%&<>|^!` is quoted for `cmd.exe`
+   (`guests._cmd_line`); until 2026-12-30 it was launched the old way, directly
+   and with no delay. **Candidate**: no guest has run one since.
 3. **A console window exists** for the trace's duration. Ordinary for Windows,
    and a more plausible parent than the anchor process, but it is a difference
    from the previous behaviour and a sample can see it.

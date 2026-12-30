@@ -217,8 +217,8 @@ The rules, in `cape_plugin/launch.py` (one definition, read by
 
 1. **A process is a launcher only when DRAKVUF was told to start the launch's
    shell in it (the `inject` record's file, by its whole path) *and* it started
-   the wait.** A job launched directly (a name `guests._CMD_UNSAFE` refused)
-   marks nothing, whatever the file is called: until 2026-12-24 the rule
+   the wait.** A job launched directly (until 2026-12-30, a name `cmd.exe` would
+   read) marks nothing, whatever the file is called: until 2026-12-24 the rule
    compared names, and a sample submitted as `cmd.exe` could be the launch.
 2. **Then so are the wait and the shell's `conhost.exe`, and the
    `explorer.exe` of the hand-off** — each by its whole path (`System32`, or

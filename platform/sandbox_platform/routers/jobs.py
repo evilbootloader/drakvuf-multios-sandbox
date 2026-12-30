@@ -356,8 +356,7 @@ class CreateJobRequest(BaseModel):
             self.target_os, self.launch_command, self.archive_member or self.filename) or None
         if self.launch_command and self.arguments:
             raise ValueError("a launch command replaces the command line: give one of the two")
-        launch.check_run_as(self.target_os, self.run_as, self.archive_member or self.filename,
-                            self.arguments, self.launch_command)
+        launch.check_run_as(self.target_os, self.run_as, self.archive_member or self.filename, self.launch_command)
         return self
 
 

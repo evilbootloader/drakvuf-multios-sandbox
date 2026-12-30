@@ -13,6 +13,7 @@ it, by removing every failure a desk check can find first.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -570,25 +571,71 @@ def test_windows_hands_a_sample_with_no_command_line_to_the_shell(tmp_path):
         assert "explorer.exe" not in text and f'& "{sample}"' in text
 
 
-@pytest.mark.parametrize("name", [
-    'quote".exe', "percent%var.exe", "amp&.exe", "caret^.exe", "pipe|.exe",
-    "bang!.exe", "lt<.exe", "gt>.exe",
-])
-def test_a_cmd_hostile_name_loses_the_delay_and_not_the_analysis(tmp_path, name):
-    """The one place a sample-chosen name reaches a guest shell as text.
+def cmd_runs(line, environment=("temp", "path", "a", "var")):
+    """The commands cmd.exe makes of what it is given after `/c`, as far as a launch uses its language: variables first,
+    whatever is quoted; then `^`, quotes, `&` and redirection; then the variable of a FOR, which nothing reads again.
+    A model written from what is documented of it, and no proof: injected on a guest by the launches of
+    `docs/architecture/analysis-pipeline.md`. An environment variable is `<name>` where it is put in."""
+    assert line.startswith("/c ")
+    text, at, read = line[3:], 0, ""
+    while at < len(text):
+        name = re.match(r"%([^%:]+)(?:%|:[^%]*%)", text[at:])
+        if name and name[1].lower() in environment:
+            read, at = read + f"<{name[1]}>", at + name.end()
+        else:
+            read, at = read + text[at], at + 1
+    commands, quoted, escaped = [""], False, False
+    for c in read:
+        if escaped:
+            commands[-1], escaped = commands[-1] + c, False
+        elif c == "^" and not quoted:
+            escaped = True
+        elif c == "&" and not quoted:
+            commands.append("")
+        else:
+            quoted ^= c == '"'
+            assert quoted or c not in "<|" and (c != ">" or commands[-1].startswith("C:\\Windows\\System32\\PING")), line
+            commands[-1] += c
+    commands = [c.strip(" ") for c in commands]
+    loop = re.match(r"for %(.) in \(%\) do ", commands[1])
+    if loop:
+        commands[1:] = [c.removeprefix(loop[0]).replace("%" + loop[1], "%") for c in commands[1:]]
+    return commands
 
-    `cmd.exe /c` has no `sh -c '…' sh "$1"` equivalent, so a name cmd would
-    re-parse is launched the way it was before this change -- directly, with
-    no wrapper and no delay. It keeps its bytes (C5, DRAFT-030) and keeps its
-    analysis; it loses only the wait.
-    """
-    (tmp_path / name).write_bytes(b"MZ")
-    argv = G.argv_trace(job(tmp_path, TargetOs.WINDOWS, SampleKind.PE,
-                            filename=name))
 
-    assert argv[argv.index("-e") + 1] == f"C:\\Users\\user\\Desktop\\{name}"
-    assert not any("ping.exe" in a for a in argv)
-    assert not any(a.startswith("/c ") for a in argv)
+CMD_HOSTILE = ["percent%var.exe", "amp&.exe", "50% & x.exe", "caret^.exe", "bang!.exe", "a^&b!%.exe", "%TEMP%.exe", "%a%b%.exe", "%#%.exe",
+               "%~n#%~dp0.exe", "100%%.exe", "a & calc & b.exe", "(a) , ; = b.exe", "x' `$(id)`.exe"]
+
+
+@pytest.mark.parametrize("name", CMD_HOSTILE)
+def test_a_name_cmd_would_read_waits_as_every_other_and_keeps_its_bytes(tmp_path, name):
+    """The one place a sample-chosen name reaches a guest shell as text. Until 2026-12-30 one of these started the
+    sample directly, before the plugins were armed: the sample's author chooses its name."""
+    j = job(tmp_path, TargetOs.WINDOWS, SampleKind.PE, filename=name)
+    argv, paths = G.argv_trace(j), G.PATHS[TargetOs.WINDOWS]
+    assert argv[argv.index("-e") + 1] == paths.shell and j.guest_sample == f"C:\\Users\\user\\Desktop\\{name}"
+    wait, start = cmd_runs(argv[argv.index("-e") + 3])
+    assert wait == paths.delay
+    # Two `%` may be a variable to explorer.exe, so that one is cmd.exe's child
+    assert start == f'"{j.guest_sample}"' if name.count("%") > 1 else f'C:\\Windows\\explorer.exe "{j.guest_sample}"'
+    assert G.launch_caveat(j) is None
+
+
+def test_the_model_of_cmd_sees_what_is_not_quoted():
+    """Else the tests with it say nothing."""
+    wait = "/c C:\\Windows\\System32\\PING.EXE >nul & "
+    assert cmd_runs(wait + '"%TEMP%.exe"')[1] == '"<TEMP>.exe"'
+    assert cmd_runs(wait + '"x" "%PATH:~0,3%"')[1] == '"x" "<PATH>"'
+    assert cmd_runs(wait + '"x" a & calc')[1:] == ['"x" a', "calc"]
+    assert cmd_runs(wait + '"x" a ^& b^')[1:] == ['"x" a & b']
+    with pytest.raises(AssertionError):
+        cmd_runs(wait + '"x" a | b')
+
+
+def test_a_name_with_a_quote_is_no_file_of_windows(tmp_path):
+    """The one character the quotes round a path do not hold. NTFS has no such name, so nothing was delivered under it."""
+    with pytest.raises(ValueError, match="no file of Windows"):
+        G.argv_trace(job(tmp_path, TargetOs.WINDOWS, SampleKind.PE, filename='quote" & calc & ".exe'))
 
 
 def test_the_apk_launch_is_not_delayed(tmp_path):
@@ -1372,18 +1419,22 @@ def test_windows_arguments_follow_the_name_inside_the_delayed_command(tmp_path):
     assert G.launch_caveat(j) is None
 
 
-@pytest.mark.parametrize("arguments", [
-    '--out "C:\\a b"', "50%", "a & calc", "a | b", "a > b", "a ^ b", "a!",
-])
-def test_windows_arguments_cmd_would_reparse_go_to_a_direct_launch(tmp_path, arguments):
-    """Byte-exact, as `lpParameters` no shell parses -- losing the delay, and
-    saying so on the job rather than leaving it to be noticed."""
+CMD_HOSTILE_ARGUMENTS = [
+    '--out "C:\\a b"', "50%", "a & calc", "a | b", "a > b 2>&1", "a ^ b", "a!", "%TEMP%", '"%TEMP%" %PATH:~0,3%', '"a & b" & c "d | e" | f',
+    '"never closed & calc', '^" & calc', '\\"a & b\\" & c', "%#%%", '"50%" ^%a^%', "/S /D=C:\\x (y) , ; ="]
+
+
+@pytest.mark.parametrize("name", ["setup.exe", "50% & x.exe", "%TEMP%.bat", "run!.ps1"])
+@pytest.mark.parametrize("arguments", CMD_HOSTILE_ARGUMENTS)
+def test_windows_arguments_cmd_would_read_wait_and_reach_the_sample_unchanged(tmp_path, name, arguments):
     launch = G.resolve_launch(TargetOs.WINDOWS, None, None, arguments)
-    j = job(tmp_path, os_=TargetOs.WINDOWS, filename="setup.exe", launch=launch)
+    j = job(tmp_path, os_=TargetOs.WINDOWS, filename=name, launch=launch)
     argv = G.argv_trace(j)
     i = argv.index("-e")
-    assert argv[i:i + 4] == ["-e", j.guest_sample, "-f", arguments]
-    assert "without the" in G.launch_caveat(j)
+    assert argv[i + 1] == G.PATHS[TargetOs.WINDOWS].shell
+    before = f"{G._POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File " if name.endswith(".ps1") else ""
+    assert cmd_runs(argv[i + 3])[1:] == [f'{before}"{j.guest_sample}" {arguments}']
+    assert G.launch_caveat(j) is None
 
 
 @pytest.mark.parametrize("arguments", ["", "-Mode quiet"])
@@ -1402,23 +1453,6 @@ def test_a_powershell_script_waits_like_any_other_sample(tmp_path, arguments):
         expected += f" {arguments}"
     assert argv[i:i + 4] == ["-e", paths.shell, "-f", expected]
     assert G.launch_caveat(j) is None
-
-
-@pytest.mark.parametrize("filename,arguments", [
-    ("50%.ps1", ""),                  # the name cmd would re-parse
-    ("run.ps1", '-Path "C:\\a b"'),   # the command line it would
-])
-def test_a_powershell_script_cmd_would_reparse_starts_directly(tmp_path,
-                                                              filename, arguments):
-    launch = G.resolve_launch(TargetOs.WINDOWS, None, None, arguments)
-    j = job(tmp_path, os_=TargetOs.WINDOWS, filename=filename, launch=launch)
-    argv = G.argv_trace(j)
-    i = argv.index("-e")
-    ps_args = f'-NoProfile -ExecutionPolicy Bypass -File "{j.guest_sample}"'
-    if arguments:
-        ps_args += f" {arguments}"
-    assert argv[i:i + 4] == ["-e", G._POWERSHELL, "-f", ps_args]
-    assert "without the" in G.launch_caveat(j)
 
 
 def test_an_apk_ignores_a_command_line_and_says_so(tmp_path):
@@ -1562,7 +1596,6 @@ def test_the_platform_offers_exactly_the_rights_this_host_gives():
     launch = _platform_launch()
     for os_, paths in G.PATHS.items():
         assert list(launch.RUN_AS[launch.TargetOs(os_.value)]) == [r.value for r in paths.run_as], os_
-    assert launch.ELEVATES_ITSELF == G._ELEVATES_ITSELF
 
 
 @pytest.mark.parametrize("os_,run_as", [(TargetOs.ANDROID, "user"), (TargetOs.UBUNTU, "root"), (TargetOs.WINDOWS, "system"),
@@ -1676,19 +1709,20 @@ def test_a_job_as_administrator_starts_in_its_folder_all_the_same(tmp_path):
         assert _tail(G.argv_trace(j)) == ["-e", "C:\\Windows\\System32\\cmd.exe", "-f",
                                           f'/c {delay} & cd /d "{folder}" & ' + runs.format(path=j.guest_sample), "-V", "runas"]
         assert G.launch_caveat(j) is None
-    # Started without cmd.exe there is nothing to go there with, and the job says so
-    assert "System32 instead" in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "admin", member=("app", "50%.exe")))
-    assert "System32" not in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "admin", "50%.exe")).partition("so the sample")[2]
-    assert "System32" not in G.launch_caveat(_as(tmp_path, TargetOs.WINDOWS, "user", member=("app", "50%.exe"))).partition("so the sample")[2]
+    # Whatever the folder and the file are called
+    j = _as(tmp_path, TargetOs.WINDOWS, "admin", member=("R&D 50%", "%a%.js"))
+    folder = j.guest_sample.rpartition("\\")[0]
+    argv = _tail(G.argv_trace(j))
+    assert cmd_runs(argv[3])[1:] == [f'cd /d "{folder}"', f'"{j.guest_sample}"'] and argv[4:] == ["-V", "runas"]
 
 
 @pytest.mark.parametrize("name,asked,ok", [
     ("a&b/x.dll", {"command": "dir"}, False), ("a&b/x.exe", {}, True), ("a b/x.dll", {"command": "dir"}, True),
     ("50% & x.exe", {}, True), ("50%.ps1", {}, True), ("a.exe", {"arguments": "a|b"}, True),
-    ("50%.js", {}, False), ("a.js", {"arguments": "a|b"}, False), ("a.js", {}, True), ("50%.js", {"command": "dir"}, True)])
-def test_what_windows_cannot_elevate_is_refused_on_both_sides(name, asked, ok):
+    ("50%.js", {}, True), ("a.js", {"arguments": "a|b"}, True), ("a.js", {}, True), ("50%.js", {"command": "dir"}, True)])
+def test_a_command_as_administrator_in_a_folder_cmd_would_read_is_refused_on_both_sides(name, asked, ok):
     launch = _platform_launch()
-    for rule in (lambda: launch.check_run_as(launch.TargetOs.WINDOWS, launch.RunAs.ADMIN, name, asked.get("arguments"), asked.get("command")),
+    for rule in (lambda: launch.check_run_as(launch.TargetOs.WINDOWS, launch.RunAs.ADMIN, name, asked.get("command")),
                  lambda: G.resolve_launch(TargetOs.WINDOWS, None, None, asked.get("arguments"), asked.get("command"), tuple(name.split("/")), "admin")):
         if ok:
             rule()

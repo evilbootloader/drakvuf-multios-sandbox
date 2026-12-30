@@ -240,7 +240,8 @@ arming happens while it sleeps.
 | BlissOS (ELF) | `/system/bin/sleep 5` | `exec "$1"`, or `exec "$@"` as above |
 | BlissOS (APK) | not delayed | `am start -n` is already slower than arming |
 | Windows | `ping.exe -n 5 127.0.0.1 >nul` | `& "<sample>"`, a child of `cmd.exe` |
-| Windows (`.ps1`) | the same | `& powershell.exe -File "<script>"`, by absolute path. **Delayed only since 2026-11-01**: until then the `"` check counted the quotes `guests.py` itself puts round the path, so every script started before the plugins had armed |
+| Windows (`.ps1`) | the same | `& powershell.exe -File "<script>"`, by absolute path. **Delayed only since 2026-11-01** |
+| Windows, a name or a command line with one of `"%&<>\|^!` | the same | the same, quoted for `cmd.exe` (point 3). **Delayed only since 2026-12-30** |
 
 Four properties, each of which something depends on:
 
@@ -255,9 +256,18 @@ Four properties, each of which something depends on:
    `sample_name_admissible()` relies on when it admits `"`, `$`, a backtick
    and `;`.
 3. **`cmd.exe` has no equivalent**, so the Windows form is the one place a
-   sample-chosen name reaches a guest shell as text. It is admitted only if it
-   contains none of `"%&<>|^!` (`guests._CMD_UNSAFE`); a name that fails is
-   launched directly, losing its delay and nothing else. `timeout /t` is not
+   sample-chosen name reaches a guest shell as text. It is quoted so that
+   `cmd.exe` reads it byte for byte (`guests._cmd_line` and the comment above
+   it): a path between double quotes, where only `%` still means anything;
+   `& < > | ^` outside the quotes of a command line with a `^` before them; and
+   each `%` as the variable of `for %# in (%) do ...`, which `cmd.exe` puts in
+   after it has read the line. **Checked against a model of `cmd.exe` in
+   `test_guests.py`; CANDIDATE on the guest.** Until 2026-12-30 a name or a
+   command line with one of `"%&<>|^!` was launched directly, without the wait.
+   What that cost, from 15 kept recordings: DRAKVUF pauses the guest while it arms
+   (0.17 to 0.48 s after the injection), but the injected program has run before
+   that, until `ShellExecuteEx` was back in explorer.exe. In 10 of the 15 it had
+   its console by then, in none had it started a child. `timeout /t` is not
    usable in its place — it reads the console for a keypress and aborts with
    "ERROR: Input redirection is not supported" when it has none, which is the
    normal case under `/c` from an injected `ShellExecuteEx`.
@@ -352,13 +362,8 @@ The rules, and why each holds:
    parsed by a guest shell. A job with no arguments keeps `exec "$1"`, byte
    for byte.
 5. **On Windows the text follows the file name**, which is what
-   `ShellExecuteEx` itself does. Text containing any of `"%&<>|^!` goes as
-   `lpParameters` to a direct launch that no shell parses. It arrives
-   byte-exact but without `LAUNCH_DELAY`, and `guests.launch_caveat` says so in
-   the job's notes and the report's `incomplete` list. A file name with one of
-   those characters is launched in the same way. KNOWN GAP: what such a sample
-   does before the plugins are in place is not recorded. A `.ps1` follows the same rule, through
-   `powershell.exe -File "<path>"` (see the launch-delay table).
+   `ShellExecuteEx` itself does, whatever is in it (the launch delay's point 3).
+   A `.ps1` follows the same rule, through `powershell.exe -File "<path>"`.
 6. **An APK ignores a command line**, since `am start -n` takes none, and the
    job's notes say so.
 7. **Checked twice, before any clone.** The API refuses with a 422 and no
@@ -498,15 +503,9 @@ Ubuntu now finds the display (point 3).
 6. **A folder or an archive of a user's job is made by the user**, or the
    sample could not write beside itself.
 7. **Refused with a 422, and again by sandboxd before a clone exists**: rights
-   the guest does not offer, and on Windows as administrator a file that is not
-   a program (`.js`, a document) whose path or command line has one of
-   `"%&<>|^!`, or a launch command in a folder that has one. Such text cannot go
-   through `cmd.exe`, and Windows has no "run as administrator" for the file
-   itself. A program with such a name is started directly, without the launch
-   delay, as it always was; out of an archive it then starts in `System32`, and
-   the notes say so. **Known false positive**: such a program also gets
-   `injection_rwx`, because Windows' own `apphelp.dll` patches a program elevated
-   that way (Dom0 2026-12-26, not with default rights or through `cmd.exe`).
+   the guest does not offer, and on Windows a launch command as administrator in
+   a folder whose name has one of `"%&<>|^!`: `cmd.exe` goes there first, in one
+   line with the submitter's own text.
 
 An older `sandboxd` ignores the field and runs the default without saying so:
 Dom0 is updated before the platform.

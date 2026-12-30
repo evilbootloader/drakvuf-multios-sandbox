@@ -966,44 +966,69 @@ def resolve_launch(os_: TargetOs, location: str | None, subdir: str | None,
             # As administrator the folder is in the line once more (`_windows_launch`, `cd`)
             if len(fill_sample(os_, line, path)) + (len(path) if run_as is RunAs.ADMIN else 0) > MAX_CMD_LINE:
                 raise ValueError(f"launch command exceeds {MAX_CMD_LINE} characters with the path filled in")
-    if paths.elevate and run_as is RunAs.ADMIN and file:
-        # What cmd.exe is given to read: for a command the folder it starts in,
-        # else all of it, unless the file can do without cmd.exe
-        text = (paths.sep.join((drop_dir, *file[:-1])) if line
-                else "" if file[-1].lower().endswith(_ELEVATES_ITSELF) else paths.sep.join((drop_dir, *file)) + raw)
-        if bad := sorted(_CMD_UNSAFE & set(text)):
+    if paths.elevate and run_as is RunAs.ADMIN and file and line:
+        # cmd.exe goes there before it runs the command, which is not ours to quote (`_cmd_line`)
+        if bad := sorted(_CMD_UNSAFE & set(paths.sep.join((drop_dir, *file[:-1])))):
             raise ValueError(
-                f"{file[-1]!r} cannot be started as administrator: its path or its command line has "
-                f"{''.join(bad)!r}, which cmd.exe would read, and Windows elevates only a program "
-                f"directly. Rename it, or change the command line")
+                f"a launch command as administrator cannot start in the folder of {file[-1]!r}: its path has "
+                f"{''.join(bad)!r}, which cmd.exe would read. Rename the folder")
     return Launch(drop_dir=drop_dir, subdir=parts, arguments=raw, command=line, file=file, run_as=run_as)
 
 
-# **What makes a staged filename stop being one argument to `cmd.exe /c`.**
+# **What cmd.exe reads in the text it is given, and how a path or a command line gets past it.**
 #
 # The Linux launch hands the untrusted name to the guest as a separate `execve`
 # element (`sh -c '<script>' sh "$1"`), which is what CLAUDE.md requires and
 # what `sample_name_admissible()` leans on when it admits `"`, `$`, a backtick
-# and `;`. **cmd.exe has no equivalent**: `/c` takes one string it re-parses,
-# and `%1` in a batch file is substituted before parsing rather than after. So
-# the Windows delay is the one place in this module where a sample-chosen name
-# does reach a guest shell as text, and it is admitted only after this check.
+# and `;`. **cmd.exe has no equivalent**: `/c` takes one string it parses, so
+# the Windows launch is the one place in this module where a sample-chosen name
+# reaches a guest shell as text.
 #
-# A name that fails it keeps the direct `ShellExecuteEx` the trace used before
-# this change -- so it loses its launch delay, not its analysis, and never its
-# byte-exact name (C5, DRAFT-030).
+# Until 2026-12-30 a name or a command line with one of these was started
+# directly instead, without the launch delay. Such a sample ran before the
+# plugins were armed, and while DRAKVUF was reading out of explorer.exe which
+# process it was. The sample's author chooses the name. Now cmd.exe is given all
+# of them in a form it reads byte for byte:
 #
-# Inside a double-quoted argument cmd stops processing `& < > | ^`, and `!`
-# needs delayed expansion, which is off by default -- so `"` and `%` are the
-# two that actually escape the quoting. The rest are rejected anyway: reviewing
-# this should not require knowing that.
+# * A path goes between double quotes (`_cmd_path`). There `& < > | ^` are
+#   characters like any other, and so is `!`, which needs delayed expansion, off
+#   by default. No file of Windows has a `"` in its name.
+# * A command line keeps its quotes, which open and close for cmd.exe where they
+#   do for the program. Outside them `& < > | ^` get a `^` (`_cmd_arguments`).
+# * `%` is read before the quotes are, so no quoting holds it. A FOR variable is
+#   put in after all that, and what it holds is not read again: each `%` becomes
+#   `%#`, the variable of a loop over one `%` (`_cmd_line`). No environment
+#   variable's name begins with `#`, so no two `%` of that text have one between.
 _CMD_UNSAFE = frozenset('"%&<>|^!')
+_PERCENT = "%#"
 
-# What `ShellExecuteEx` starts elevated by itself, for a launch that cannot go
-# through cmd.exe: the types with a `runas` verb, and a script given to
-# powershell.exe. A document or a .js has none, and the call fails
-# (Dom0 2026-12-26).
-_ELEVATES_ITSELF = (".exe", ".com", ".bat", ".cmd", ".ps1")
+
+def _cmd_path(path: str) -> str:
+    """`path` as one quoted word of a `_cmd_line`."""
+    if '"' in path:
+        raise ValueError(f"no file of Windows is called {path!r}")
+    return '"' + path.replace("%", _PERCENT) + '"'
+
+
+def _cmd_arguments(text: str) -> str:
+    """A command line as the rest of a `_cmd_line`, after a closed quote."""
+    out, quoted = [], False
+    for c in text:
+        if c == '"':
+            quoted = not quoted
+        elif c == "%":
+            c = _PERCENT
+        elif c in "&<>|^" and not quoted:
+            c = "^" + c
+        out.append(c)
+    return "".join(out)
+
+
+def _cmd_line(delay: str, body: str) -> str:
+    """What cmd.exe is given: the wait, then `body`, made of the two above. The
+    loop is there only for a `%`, and has all of `body` in it, a `&` included."""
+    return f"/c {delay} & " + (f"for {_PERCENT} in (%) do " if _PERCENT in body else "") + body
+
 
 # Windows PowerShell 5.1, which every Windows 10 and 11 ships at this path.
 # Absolute for the reason the `PATHS` rows give: the injected process inherits
@@ -1806,9 +1831,9 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
 
     `shellexec` reaches `ShellExecuteEx` with `-e` as `lpFile` and **only the
     first `-f` as `lpParameters`** (`win_injector.c` uses `args[0]` and ignores
-    the rest), so the whole command is one string cmd.exe re-parses. `_CMD_UNSAFE`
-    is what keeps the staged name out of that string when the name would not
-    survive it; a rejected name is launched directly, as before this change.
+    the rest), so the whole command is one string cmd.exe parses. Above
+    `_CMD_UNSAFE` is how a path and a command line get through that unchanged,
+    whatever is in them: **no sample is started without the wait**.
 
     **`&`, not `&&`.** `ping` to loopback should always succeed, but a guest
     whose loopback is broken would skip the sample entirely under `&&` -- a
@@ -1831,16 +1856,13 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
     still names cmd.exe, and post-processing finds the sample by the path the
     hand-off named (cape_plugin/trace_split.py, `started_for`; launch.py).
     Not for a command line, which explorer.exe does not pass on, nor for a
-    `.bat`/`.cmd`, which cmd.exe runs in itself, nor for a `.ps1`: those keep
-    cmd.exe as their parent.
+    `.bat`/`.cmd`, which cmd.exe runs in itself, nor for a `.ps1`, nor for a
+    path with two `%`, which explorer.exe may take for a variable (nobody has
+    looked): those keep cmd.exe as their parent.
 
     **A job's command line follows the sample as typed**, which is what
     Windows itself does: `ShellExecuteEx` builds `"<file>" <parameters>` and
-    the program splits that string however it chooses. It is held to the same
-    `_CMD_UNSAFE` test as the name, because in the delayed form it is cmd.exe
-    text too. One that fails it is passed as `lpParameters` to a direct launch,
-    which no shell parses -- byte-exact, but without the delay, and
-    `launch_caveat` says so on the job.
+    the program splits that string however it chooses.
 
     **`command` is the submitter's own cmd.exe line** (2026-12-26): it follows
     the wait as typed, so `&&`, a pipe and `%TEMP%` do what they do at a prompt.
@@ -1856,77 +1878,26 @@ def _windows_launch(paths: GuestPaths, target: str, arguments: str = "", *,
     verb `runas` Windows ignores `lpDirectory` and starts everything in
     `System32` (Dom0 2026-12-26). `resolve_launch` has checked it.
     """
-    there = f'cd /d "{cd}" & ' if cd else ""
+    there = f"cd /d {_cmd_path(cd)} & " if cd else ""
     if command:
         return ["-e", paths.shell, "-f",
                 f"/c {paths.delay} & {there}{fill_sample(TargetOs.WINDOWS, command, target)}"]
 
-    execute_string = target
-
-    # **The test is on the text this module did not write** -- the staged path
-    # and the job's command line -- never on the assembled command. It tested
-    # `ps_args` until 2026-11-01, which holds the `"` this function puts round
-    # the path itself, so every `.ps1` failed it and none ever got the delay.
-    # The quotes are ours and are the quoting; only what goes between them,
-    # and after them, can escape it.
-    unsafe = bool(_CMD_UNSAFE & set(target + arguments))
-
+    sample = _cmd_path(target)
     if target.lower().endswith(".ps1"):
-        ps_args = (
-            f'-NoProfile -ExecutionPolicy Bypass -File "{target}"'
-        )
-        if arguments:
-            ps_args += f" {arguments}"
-
-        if not paths.delay or unsafe:
-            return ["-e", _POWERSHELL, "-f", ps_args]
-
-        return [
-            "-e",
-            paths.shell,
-            "-f",
-            f"/c {paths.delay} & {there}{_POWERSHELL} {ps_args}",
-        ]
-
-    if not paths.delay or unsafe:
-        return ["-e", execute_string] + (["-f", arguments] if arguments else [])
-
-    if hand_off and not arguments and not target.lower().endswith(_CMD_SCRIPTS):
-        return ["-e", paths.shell, "-f",
-                f'/c {paths.delay} & {_EXPLORER} "{execute_string}"']
-
-    return [
-        "-e",
-        paths.shell,
-        "-f",
-        f'/c {paths.delay} & {there}"{execute_string}"'
-        + (f" {arguments}" if arguments else ""),
-    ]
+        sample = f"{_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File {sample}"
+    elif hand_off and not arguments and target.count("%") < 2 and not target.lower().endswith(_CMD_SCRIPTS):
+        sample = f"{_EXPLORER} {sample}"
+    return ["-e", paths.shell, "-f",
+            _cmd_line(paths.delay, there + sample + (f" {_cmd_arguments(arguments)}" if arguments else ""))]
 
 
 def launch_caveat(job: Job) -> str | None:
-    """A sentence for the job when the launch is not what was asked.
-
-    Said on the job rather than left to be noticed: both cases change what the
-    trace contains, and neither fails anything. A lost launch delay is in the
-    report's `incomplete` list as well (`stages._trace`).
-    """
-    if job.kind is SampleKind.APK:
-        if job.arguments or job.command:
-            return (f"{'launch command not used' if job.command else 'command line not passed'}: "
-                    "an APK is started by its launcher activity, which takes none")
-        return None
-    # Read off the argv itself rather than re-deriving the rule, so this
-    # cannot disagree with what `argv_trace` actually runs: a guest with a
-    # delay runs it through its shell, and anything else skipped it. What
-    # drops root goes before that shell, one word to an option.
-    paths = PATHS[job.target_os]
-    if paths.delay and _launch(job)[1 + 2 * len(job.become_user)] != paths.shell:
-        return (f"started without the {LAUNCH_DELAY}s launch delay: the "
-                f"command it would have run through {paths.shell} contains "
-                f"one of {''.join(sorted(_CMD_UNSAFE))}, so the sample's "
-                f"first seconds may precede the plugins"
-                + (", and in System32 instead of its own folder" if job.elevate and job.starts_in else ""))
+    """A sentence for the job when the launch is not what was asked: said on
+    the job rather than left to be noticed, for nothing fails by it."""
+    if job.kind is SampleKind.APK and (job.arguments or job.command):
+        return (f"{'launch command not used' if job.command else 'command line not passed'}: "
+                "an APK is started by its launcher activity, which takes none")
     return None
 
 
