@@ -158,6 +158,18 @@ runs, preserving the agentless design.
 >   entries is immutable once published: hooks point into it from callbacks
 >   that run on several vCPU threads. Not reached: payloads that never touch
 >   the disk, and the calls a stage makes before its lines are read.
+> - **What the search does not find or hook is in the report** (2026-12-29,
+>   tests only). `located.cut`, the same field of each of `located.stages` and
+>   of `located.second_pass`, holds the reasons, and `incomplete` a line for
+>   each: a limit reached, a function recognised at several places, a path no
+>   line can hold (a comma, a control character), a program that could not be
+>   read, dumps past the sixteenth. What a sample says of itself takes nothing
+>   away: C's signatures are tried on what calls itself Go or Rust, a symbol
+>   table's name does not replace what the code was recognised as nor what
+>   Go's own table says, and an ELF is read as Linux loads it, whatever class
+>   and byte order it claims. Not covered: a whole forged Go function table,
+>   whose addresses C's signatures are not tried at, and code made to look like
+>   no library's.
 > - **.NET** (same date, same standing). No new plugin: managed methods are
 >   hook lines like any other, made per deployment by
 >   `scripts/dotnet-index.py` into `profiles/hooks-dotnet.txt`, which

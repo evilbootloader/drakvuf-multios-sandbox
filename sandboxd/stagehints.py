@@ -672,7 +672,7 @@ def main(argv: Optional[list] = None) -> int:
                               rust=rust, listing=args.flirt_sets, said=cut.append)
     except Exception as exc:  # noqa: BLE001 - no hints is one run, as every job was
         # Not 0, which says that the memory was searched and had none
-        print(f"stagehints: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"stagehints: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         return 1
     if lines:
         args.out.write_text("\n".join(lines) + "\n", **sh.LIST_TEXT)

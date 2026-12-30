@@ -1806,6 +1806,19 @@ keep the name their bytes give. On that bot it dropped `net/http.Get`,
 `os.Rename` and `os/exec.(*Cmd).Run`; on a Go 1.22 program whose names are
 known it kept 24 of its 26 listed functions, as before.
 
+### A Go program has `located.go.table` and hundreds of functions, and `hooked` is 0
+
+**Symptom.** The report's `located` names the program's Go functions with
+`"how": "symtab"`, none is hooked, and the trace has no `api_called` record of
+`net.Dial` or `os.Rename`. The same program stripped has them.
+
+**Cause.** `go build` leaves the symbol table in. `samplehooks` took a name
+from it first and dropped what Go's own function table says of the same
+address, and only that table's entries are looked up in `go-hooks.txt`.
+
+**Fix.** 2026-12-29: Go's table comes first (`samplehooks.locate_in`). A report
+made before has no such calls of an unstripped Go sample; run it again.
+
 ### pafish reports mouse clicks, double clicks and both dialog checks "traced!" with hidsim selected
 
 **Symptom.** Mouse presence, movement and speed pass; click activity, double

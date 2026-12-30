@@ -1198,9 +1198,9 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     `said`: told of what gets another line than it might, or none.
 
     Of two names of one address the one its code was recognised by is taken:
-    the other is what the sample's symbol table says. In three ordinary static
-    programs with 6,300 functions named by both, no two were names of the
-    list (2026-12-29)."""
+    the other is what the sample's symbol table says. Of the 6,300 functions
+    the signatures named in three ordinary static programs with symbols, none
+    had one name of the list by its code and another by its symbol (2026-12-29)."""
     if base is None or not _MODULE_OK.fullmatch(module):
         return []
     rows, places, seen, disputed, unlike = [], {}, {}, set(), 0
@@ -1209,7 +1209,7 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     go_spelled = {ida_go_name(name): name for name in go}
 
     def first(found: Located) -> tuple:
-        return found.offset, found.name not in rust_names, not found.how.startswith("flirt:"), found.name
+        return found.offset, found.name not in rust_names, found.how == "symtab", found.name
     for found in sorted(located, key=first):
         offset = found.offset - base
         # Code a program unpacks may lie below where it was loaded (UPX puts
