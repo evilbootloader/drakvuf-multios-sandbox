@@ -148,3 +148,40 @@ def test_control_what_a_program_clears_away_of_its_own_is_not_counted(tmp_path):
     deletes(trace, *(f"{TEMP}\\nsa1.tmp\\{n}.dll" for n in range(12)), *(f"C:\\Program Files\\App\\old\\{n}.dll" for n in range(12)),
             *(f"C:\\Users\\user\\AppData\\Local\\App\\app-1.0\\{n}.dll" for n in range(12)), *MANY[:3])
     assert "anomalous_deletefile" not in matched(report(trace, tmp_path, "setup.exe"))
+
+
+# --- a name in another letter case -----------------------------------------------------------------------------------------
+
+HISTORY = "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt"
+
+
+def test_a_program_that_was_run_is_deleted_under_another_spelling(tmp_path):
+    trace = Trace().launched(DESKTOP + "\\sample.exe", "x")
+    trace.create(SAMPLE, 7500, DESKTOP + "\\Stage2.exe", f'"{DESKTOP}\\Stage2.exe" /q')
+    trace.loads(7500)
+    deletes(trace, DESKTOP.lower() + "\\stage2.EXE")
+    assert "deletes_executed_files" in matched(report(trace, tmp_path))
+
+
+def test_control_a_file_that_a_command_only_reads(tmp_path):
+    trace = Trace().launched(DESKTOP + "\\sample.exe", "x")
+    trace.create(SAMPLE, 7500, "C:\\Windows\\System32\\tar.exe", f"tar -xf {DESKTOP}\\Data.TAR")
+    trace.loads(7500)
+    deletes(trace, DESKTOP + "\\data.tar")
+    assert "deletes_executed_files" not in matched(report(trace, tmp_path))
+
+
+@pytest.mark.parametrize("how", ["DeleteFileW", "by its handle", "started without a shell"])
+def test_the_history_of_powershell_is_deleted(tmp_path, how):
+    if how == "started without a shell":
+        # A name cmd.exe cannot be given: the sample is the root of the trace
+        trace = Trace(injected_file=DESKTOP + "\\sample.exe", injected=SAMPLE)
+    else:
+        trace = Trace().launched(DESKTOP + "\\sample.exe", "x")
+    disposed(trace, SAMPLE, HISTORY) if how == "by its handle" else deletes(trace, HISTORY.lower())
+    assert "deletes_consolehost_history" in matched(report(trace, tmp_path))
+
+
+def test_control_another_file_of_that_folder(tmp_path):
+    trace = Trace().launched(DESKTOP + "\\sample.exe", "x")
+    assert "deletes_consolehost_history" not in matched(report(deletes(trace, HISTORY.replace("ConsoleHost", "Other")), tmp_path))
