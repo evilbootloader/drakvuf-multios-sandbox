@@ -14,6 +14,10 @@ rpcrt4.dll,I_RpcSendReceive,no-retval,log,Message:bits_rpc_message
 # every program calls all the time. AddVectoredExceptionHandler is a forwarder:
 # the function is ntdll's. RaiseException does not return.
 advapi32.dll,LookupPrivilegeValueA,log,lpSystemName:lpcstr,lpName:lpcstr,lpLuid:lpvoid
+advapi32.dll,QueryServiceConfig2W,log,hService:lpvoid,dwInfoLevel:dword,lpBuffer:lpvoid,cbBufSize:dword,pcbBytesNeeded:lpvoid
+advapi32.dll,QueryServiceConfigW,log,hService:lpvoid,lpServiceConfig:lpvoid,cbBufSize:dword,pcbBytesNeeded:lpvoid
+# ole32's is a forwarder, on which no breakpoint is ever placed
+combase.dll,CoCreateInstance,log,rclsid:refiid,pUnkOuter:lpvoid,dwClsContext:dword,riid:refiid,ppv:lpvoid
 kernel32.dll,OpenFileMappingA,log,dwDesiredAccess:dword,bInheritHandle:bool,lpName:lpcstr
 kernelbase.dll,DebugActiveProcess,log,dwProcessId:dword
 kernelbase.dll,DebugBreak,log
