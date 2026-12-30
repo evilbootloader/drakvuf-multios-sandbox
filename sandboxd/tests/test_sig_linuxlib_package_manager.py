@@ -188,3 +188,112 @@ def test_a_process_tool_that_loads_the_samples_library(tmp_path, fresh_loader, l
     maps(trace, top, library)
     sweeps(trace, on=top)
     assert ("linux_proc_killer_scan" in run(trace, tmp_path)) == whose
+
+
+# --- in the file it is, and in what it was told to install and where from: what a rename, a link or a mount put there ---------
+
+def mounts(trace, source, target, flags="0x1000", on=None):
+    trace.syscall("mount", on=on, source=source, target=target, filesystemtype="", mountflags=flags, data="0x0")
+
+
+def move_mounts(trace, target, to=-100):
+    trace.syscall("move_mount", from_dfd="0x6", from_path="", to_dfd=hex(to & 0xffffffff), to_path=target, ms_flags="0x4")
+
+
+@pytest.mark.parametrize("wrote, moved, image, asked", [
+    ("/tmp/d/dpkg", ("/tmp/d", "/opt/d"), "/opt/d/dpkg", "/opt/d/dpkg"),
+    ("/tmp/b/dpkg", ("/tmp/b", "/usr/bin"), DPKG, DPKG),
+    ("/bin/dpkg", None, DPKG, DPKG),            # /bin links to usr/bin, and did before the trace
+    (DPKG, None, DPKG, "/bin/dpkg"),
+    ("/proc/self/root/usr/bin/dpkg", None, DPKG, DPKG),
+], ids=["directory", "all-of-usr-bin", "bin", "asked-as-bin", "proc-root"])
+def test_a_program_the_sample_put_there(tmp_path, fresh_loader, wrote, moved, image, asked):
+    trace = Trace(image=SAMPLE)
+    writes(trace, wrote)
+    if moved:
+        renames(trace, *moved)
+    persists(trace, on=runs(trace, 101, asked, "dpkg --configure -a", image))
+    assert BOTH <= set(run(trace, tmp_path))
+
+
+@pytest.mark.parametrize("mount", [
+    lambda t: move_mounts(t, DPKG),
+    lambda t: mounts(t, "/tmp/evil", "/bin/dpkg"),
+    lambda t: mounts(t, "/tmp/evil", "/proc/self/root/usr/bin/dpkg"),
+    lambda t: mounts(t, "/tmp/evil", DPKG, "0x41000"),          # MS_BIND | MS_PRIVATE is a bind
+    lambda t: mounts(t, "/tmp/evil", DPKG, "0xc0ed1000"),       # MS_MGC_VAL
+], ids=["move_mount", "bin", "proc-root", "bind-private", "magic"])
+def test_a_program_the_sample_mounted_there(tmp_path, fresh_loader, mount):
+    trace = Trace(image=SAMPLE)
+    mount(trace)
+    persists(trace, on=runs(trace, 101, DPKG, "dpkg --configure -a"))
+    assert BOTH <= set(run(trace, tmp_path))
+
+
+@pytest.mark.parametrize("steer, why", [
+    (lambda t: mounts(t, "/tmp/x", "/etc/apt"), "it mounted something on /etc/apt"),
+    (lambda t: mounts(t, "/tmp/x", "/etc"), "it mounted something on /etc"),
+    (lambda t: mounts(t, "/tmp/x", "/etc/apt/sources.list"), "it mounted something on /etc/apt/sources.list"),
+    (lambda t: (writes(t, "/tmp/x/sources.list"), renames(t, "/tmp/x", "/etc/apt")), "it wrote /etc/apt"),
+    (lambda t: (writes(t, "/tmp/x/a.gpg"), renames(t, "/tmp/x", "/usr/share/keyrings")), "it wrote /usr/share/keyrings"),
+    (lambda t: move_mounts(t, "/etc/apt"), "it mounted something on /etc/apt"),
+], ids=["mount", "above", "file", "rename", "keyrings", "move_mount"])
+def test_sources_the_sample_brought_as_a_whole(tmp_path, fresh_loader, steer, why):
+    trace = Trace(image=SAMPLE)
+    steer(trace)
+    runs(trace, 101, "/usr/bin/apt-get", "apt-get install -y x")
+    unpacks(trace, runs(trace, 102, DPKG, f"{DPKG} --unpack /var/cache/apt/archives/x.deb", by=101), SSHD)
+    found = run(trace, tmp_path)
+    assert says(found, SSHD) == [STEERED] and because(found) == [why]
+
+
+@pytest.mark.parametrize("put, why", [
+    (lambda t: mounts(t, "/tmp/evil.deb", "/var/lib/vendor/x.deb"), "it mounted something on /var/lib/vendor/x.deb"),
+    (lambda t: mounts(t, "/tmp/evil", "/var/lib/vendor"), "it mounted something on /var/lib/vendor"),
+    (lambda t: renames(t, "/tmp/evil", "/var/lib/vendor"), "it wrote /var/lib/vendor"),
+], ids=["file", "directory", "rename"])
+def test_a_package_the_sample_put_where_the_systems_are(tmp_path, fresh_loader, put, why):
+    trace = Trace(image=SAMPLE)
+    put(trace)
+    unpacks(trace, runs(trace, 101, DPKG, "dpkg -i /var/lib/vendor/x.deb"), CRON)
+    found = run(trace, tmp_path)
+    assert says(found, CRON) == [STEERED] and because(found) == [why]
+
+
+def test_control_what_scripts_mount_move_and_link(tmp_path, fresh_loader):
+    """None of it is above a program of the system's or a source: `mount --make-rprivate /`, a remount, a tmpfs, a program of its
+    own in /usr/local, `cp tool /usr/bin` (whose words name the directory)."""
+    trace = Trace(image=SAMPLE)
+    mounts(trace, "none", "/", "0x44000")
+    mounts(trace, "none", "/", "0xc0ed0020")
+    mounts(trace, "tmpfs", "/mnt/x", "0x0")
+    renames(trace, "/tmp/foo-1.2", "/usr/local/foo")
+    trace.syscall("symlink", target="/usr/local/foo/bin/foo", linkpath="/usr/bin/own-tool")
+    runs(trace, 150, "/usr/bin/cp", "cp tool /usr/bin", cwd="/tmp")
+    writes(trace, "/usr/bin/tool", on=150)
+    apt_installs(trace, 200, by=trace.pid)
+    assert quiet(run(trace, tmp_path)) == []
+
+
+def test_control_the_next_install_after_one_of_the_samples_package(tmp_path, fresh_loader):
+    """`apt-get install ./vendor.deb` locks and fills apt's cache as every run does."""
+    trace = Trace(image=SAMPLE)
+    writes(trace, "/tmp/vendor.deb")
+    runs(trace, 101, "/usr/bin/apt-get", "apt-get install -y /tmp/vendor.deb")
+    writes(trace, "/var/cache/apt/archives/lock", on=101)
+    http = runs(trace, 102, "/usr/lib/apt/methods/http", "/usr/lib/apt/methods/http", by=101)
+    writes(trace, "/var/cache/apt/archives/partial/dep.deb", on=http)
+    unpacks(trace, runs(trace, 103, DPKG, f"{DPKG} --unpack /tmp/vendor.deb", by=101), "/etc/cron.d/vendor")
+    apt_installs(trace, 200, by=trace.pid)
+    found = run(trace, tmp_path)
+    assert says(found, "/etc/cron.d/vendor") == [STEERED] and quiet(found) == []
+
+
+def test_the_next_install_after_one_whose_package_brought_a_source(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    writes(trace, "/tmp/vendor.deb")
+    unpacks(trace, runs(trace, 101, DPKG, "dpkg -i /tmp/vendor.deb"), "/etc/apt/sources.list.d/vendor.list")
+    runs(trace, 102, "/usr/bin/apt-get", "apt-get install -y more")
+    unpacks(trace, 102, CRON)
+    found = run(trace, tmp_path)
+    assert says(found, CRON) == [STEERED] and because(found) == ["it wrote /tmp/vendor.deb"]
