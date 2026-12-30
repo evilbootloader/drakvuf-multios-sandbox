@@ -120,6 +120,29 @@ def test_what_each_segment_had_is_still_there(tmp_path):
     assert [u for _, u, _, _ in seen(tmp_path, syn(), *cut(request(), 3)[:1], syn(), *cut(request("/new"), 3))[0]] == ["http://c2.example/new"]
 
 
+@pytest.mark.parametrize("at", [(), (2,), (7,)], ids=["whole", "EH", "word"])
+def test_mail_and_irc_are_named(tmp_path, at):
+    """The two lists were always empty, which their signatures read as a no."""
+    mail, chat = b"EHLO victim-pc\r\n", b"NICK [DEU]x64|4711\r\nUSER bot 0 * :bot\r\n"
+    frames = [syn(port=587), *cut(mail, *at, port=587), syn(port=6667), *cut(chat, *at, port=6667)]
+    net, said = read(write(tmp_path / "c.pcap", *frames))
+    assert [(m["dst"], m["dport"], m["raw"]) for m in net["smtp"]] == [(C2, 587, "EHLO victim-pc")]
+    assert [(m["dst"], m["dport"], m["command"], m["params"]) for m in net["irc"]] == [(C2, 6667, "NICK", "[DEU]x64|4711")]
+    assert said == []
+
+
+def test_what_is_neither_mail_nor_irc_is_not(tmp_path):
+    """A login to an FTP or POP3 server, a page that has the words, and a client of a server in the guest."""
+    login = [syn(port=21), segment(0, b"USER anonymous\r\n", port=21), segment(16, b"PASS NICK\r\n", port=21)]
+    page = [syn(), segment(0, request("/", b"EHLO x\r\nNICK y\r\n"))]
+    served = [syn(), segment(0, b"EHLO scanner\r\n", src=C2, dst=GUEST, port=25, sport=999)]
+    net, said = read(write(tmp_path / "c.pcap", *login, *page, *served))
+    assert (net["smtp"], net["irc"], said) == ([], [], [])
+    # an IRC client may give a password and its other names first
+    first = segment(0, b"PASS x\r\nCAP LS 302\r\nUSER a 0 * :b\r\nNICK c\r\n", port=6667)
+    assert [m["params"] for m in read(write(tmp_path / "d.pcap", first))[0]["irc"]] == ["c"]
+
+
 def test_every_name_an_address_was_asked_for_by_is_listed(tmp_path):
     """The latest one replaced the others; under FakeNet all names have one address."""
     frames = [f for n, name in enumerate(("c2.example", "www.example.org", "c2.example")) for f in (syn(sport=n), segment(0, hello(name), sport=n))]

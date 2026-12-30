@@ -907,7 +907,8 @@ class Network(_Module):
         for kind in ("tcp", "udp"):
             keep(kind, net.get(kind, []), lambda e: e.get("dst") in addresses or e.get("src") in addresses)
         keep("http", net.get("http", []), lambda e: e.get("dst") in addresses or e.get("uri") in uris)
-        keep("tls", net.get("tls", []), lambda e: e.get("dst") in addresses)
+        for kind in ("tls", "smtp", "irc"):
+            keep(kind, net.get(kind, []), lambda e: e.get("dst") in addresses)
         theirs = names - wanted
         for kind, key in (("dns", "request"), ("domains", "domain")):
             keep(kind, net.get(kind, []), lambda e: _dns_name(e.get(key)) in theirs)

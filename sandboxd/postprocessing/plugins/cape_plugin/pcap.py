@@ -30,6 +30,10 @@ from .incomplete import note
 _DNS_TYPES = {1: "A", 2: "NS", 5: "CNAME", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV"}
 _HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ",
                  b"CONNECT ")
+# How a client begins with a mail server and with an IRC server; an IRC client
+# can say up to three other things first
+_LINES = (b"EHLO ", b"HELO ", b"NICK ")
+_IRC = re.compile(rb"(?:(?:PASS|CAP|USER) [^\r\n]{0,500}\r?\n){0,3}NICK +([^\r\n ]{1,100})")
 # Seconds of processor time for one capture, of the postprocessing child's
 # 1800. A small packet takes 1.5 us, one that opens a connection 3.2
 # (2026-12-29), so the 60 million of them that a capture can hold
@@ -302,8 +306,11 @@ def _need(data: bytes, looked: int, resolver: bool) -> Optional[int]:
             # Not looked for at every byte: `_unfinished` finds it too
             return last + 5 if last >= 0 else min(size + 256, body + MAX_BODY)
         return min(size, body + MAX_BODY) if length else body
-    elif size < 8 and any(method.startswith(bytes(data)) for method in _HTTP_METHODS):
+    elif size < 8 and any(word.startswith(bytes(data)) for word in _HTTP_METHODS + _LINES):
         return size + 1
+    elif data.startswith(_LINES) or _IRC.match(data):
+        end = data.find(b"\n", max(0, looked - 1))
+        return size if end >= 0 else size + 1
     if resolver:
         if size < 14:
             return 14
@@ -552,7 +559,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
     if not path.is_file() or path.stat().st_size < 24:
         return {}
     sha = hashlib.sha256()
-    tcp, udp, http, queries, sni = (Bounded(MAX_ENTRIES) for _ in range(5))
+    tcp, udp, http, queries, sni, smtp, irc = (Bounded(MAX_ENTRIES) for _ in range(7))
     hosts = Bounded(MAX_ENTRIES, lambda known: add_ports(-len(known)))
     # What network_icmp leaves out (echo replies, unreachables) has a table of
     # its own: a thousand of them hid the ping it looks for
@@ -625,7 +632,17 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             if known is not request:
                 known["count"] += 1
             return
-        if data[0] == 0x16:
+        nick = _IRC.match(data)
+        # What the guest sends, not what is sent to a server of its own
+        if (nick or data.startswith(_LINES)) and dst not in locals_:
+            ends = {"src": src, "sport": sport, "dst": dst, "dport": dport}
+            if nick:
+                irc.entry((dst, dport, nick[1]), lambda: {
+                    **ends, "type": "client", "command": "NICK", "params": nick[1].decode("latin-1")}, dst)
+            else:
+                line = data.splitlines()[0][:MAX_NAME + 5].decode("latin-1")
+                smtp.entry((dst, dport, line), lambda: {**ends, "raw": line}, dst)
+        elif data[0] == 0x16:
             name = _tls_sni(_hello(data)[0])
             if name:
                 sni.entry((dst, name), lambda: name, zone(name))
@@ -769,7 +786,8 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             add_host(flow["dst"], flow["dport"])
 
     for table, what in ((tcp, "TCP connections"), (udp, "UDP flows"), (http, "HTTP requests"), (queries, "DNS questions"),
-                        (hosts, "hosts"), (sni, "TLS names"), (locals_, "addresses of the guest")):
+                        (hosts, "hosts"), (sni, "TLS names"), (smtp, "greetings to mail servers"), (irc, "names given to IRC servers"),
+                        (locals_, "addresses of the guest")):
         if table is http and table.dropped and len(table) < MAX_ENTRIES:
             note(results, "HTTP requests of the capture", "they are longer together than what is kept (bytes)", MAX_HTTP_BYTES)
         elif table.dropped:
@@ -810,5 +828,5 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
         "tcp": list(tcp.values()), "udp": list(udp.values()), "icmp": pings,
         "dns": list(queries.values()), "http": list(http.values()),
         "tls": [{"dst": ip, "sni": name} for ip, name in sorted(sni, key=lambda known: known[0])],
-        "smtp": [], "irc": [], "dead_hosts": [],
+        "smtp": list(smtp.values()), "irc": list(irc.values()), "dead_hosts": [],
     }
