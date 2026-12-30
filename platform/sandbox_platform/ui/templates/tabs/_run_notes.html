@@ -1,0 +1,14 @@
+{#
+  What limits this run, from the manifest (`host_text.run_notes`): a recording
+  that ended badly, a step of the report that failed, files that are not there.
+  Above the tabs and on every one, for the reason _incomplete.html gives. The
+  host's own line has names in it that the sample chose, and is the owner's:
+  nobody else's `job.manifest` has it.
+#}
+{% set line = (job.manifest or {}).get('notes') %}
+<div class="note danger incomplete" role="note">
+  <strong>Read this run with care.</strong>
+  <ul>{% for note in job.run_notes %}<li>{{ note }}</li>{% endfor %}</ul>
+  {% if line %}<details><summary>As the analysis host wrote it</summary>
+  <p class="filename">{{ line | string | printable }}</p></details>{% endif %}
+</div>

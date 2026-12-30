@@ -474,6 +474,11 @@ class JobDetail(JobSummary):
     # which is what makes a malformed one diagnosable at all.
     manifest_error: str | None = None
 
+    # What the manifest's `notes` say of the run, in plain sentences for every
+    # reader (host_text.py). The notes themselves are the host's words and are
+    # in `manifest`, for the owner.
+    run_notes: list[str] = []
+
     # Set when a human drove this run through the live console (DRAFT-056).
     # Permanent, and rendered on the report: an interactive run is not
     # comparable to an automated one, so two reports that look alike must not
@@ -1178,6 +1183,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
         plugins=row["plugins"] or [],
         artifacts=artifacts,
         manifest_error=parsed.error,
+        run_notes=host_text.run_notes(row["manifest"]),
         manifest_legacy=parsed.legacy,
         reserved_ahead=reserved_ahead,
         artifacts_expired=expired,

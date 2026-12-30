@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from .enums import JobState, RejectReason
-from .manifest import Manifest
+from .manifest import Manifest, parse
 
 #: Written as `failure_reason` by this platform (queries.py, routers/): codes that say what happened, nothing of a host
 CODES = frozenset(r.value for r in RejectReason) | {
@@ -55,6 +55,63 @@ def failure(stage: str | None, reason: str | None) -> tuple[str | None, str | No
 def error(text: str) -> str:
     """A reason in the report that ends in an exception of the host's, up to its name."""
     return _RAISED.sub(r"\1", text)
+
+
+#: The manifest's `notes` (sandboxd/stages.py `_collect` joins them with "; "), by how each begins, and what the page says of
+#: it to every reader. "" for what is no limit of the run: a line that every run gets is not read. The first that fits.
+_NOTES = tuple((re.compile(pattern, re.DOTALL), said) for pattern, said in (
+    (r"the sample was not seen to start", "The sample was not seen to start. It may not have run, or have begun before the recording did: "
+                                          "a report with little in it says nothing then."),
+    (r"drakvuf exited None", "DRAKVUF, which records the sample, did not end as it should (it left no exit code). "
+                             "The recording may have stopped early, or files may be missing."),
+    (r"drakvuf exited (-?\d+)", "DRAKVUF, which records the sample, did not end as it should (exit code {0}). "
+                                                       "The recording may have stopped early, or files may be missing."),
+    (r"postprocessing stopped at its", "Making the report took too long and was stopped: parts of it may be missing."),
+    (r"postprocessing(: | exited )", "A step of making the report failed: parts of it may be missing, or all of it."),
+    (r"not complete: (\d+) of (\d+) files not uploaded", "{0} of the {1} files of this run were not uploaded and are not among its artifacts."),
+    (r"not complete: ", ""),            # the report has a list of these: see `run_notes`
+    (r"archive: (\d+) files? left out", "{0} of the files in the submitted archive did not reach the virtual machine."),
+    (r"second pass: the second run ", "The second run failed or was not whole. This is the report of the first."),
+    (r"second pass: not made, the first run's memory showed no", ""),
+    (r"second pass: not made", "The second run that was asked for was not made. This is the report of the first."),
+    (r"second run of \S+: its hints could not be read|second run: the functions .* were not hooked",
+     "This was to be a second run, with functions hooked that the first one's memory showed. They were not hooked."),
+    (r"the desktop was on the display card only", "The desktop was on the graphics card only: the screenshots do not show it."),
+    (r"started without the \d+s launch delay", "The sample was started without the usual delay: what it did in its first seconds may be missing."),
+    (r"command line not passed|launch command not used", "The app was started without the command line that was asked for."),
+    (r"second pass: this is the second run|second run available: |second run of \S+, with |procdumps: |display card: ", ""),
+))
+_UNKNOWN_NOTE = "The analysis host left a note on this run that this page has no words for. The owner of the job sees it."
+_CUT_NOTE = "Something of this run was cut or left out while the sample ran, and there is no report that says what."
+_REPORT = "cape_results.json"
+
+
+def run_notes(manifest: object) -> list[str]:
+    """What limits a run, as its manifest has it, in sentences for every
+    reader. Numbers are all that is taken from the host's text, in which names
+    are that the sample chose."""
+    if not isinstance(manifest, dict):
+        return []
+    notes, said = manifest.get("notes"), []
+    notes = notes[:4096] if isinstance(notes, str) else ""
+    # A note can have "; " in it: one begins where a known one does. So an
+    # unknown one is seen at the start only, and else taken for the end of the
+    # note before it.
+    for at in (0, *(m.end() for m in re.finditer("; ", notes))) if notes.strip() else ():
+        found = next(((m, text) for pattern, text in _NOTES if (m := pattern.match(notes, at))), None)
+        if found:
+            said.append(found[1].format(*found[0].groups()))
+            if found[0][0] == "not complete: " and _REPORT not in _names(manifest):
+                said.append(_CUT_NOTE)
+        elif at == 0:
+            said.append(_UNKNOWN_NOTE)
+    if manifest.get("truncated") is True and "files not uploaded" not in notes:
+        said.append("Not every file of this run was uploaded.")
+    return [text for text in dict.fromkeys(said) if text]
+
+
+def _names(manifest: dict) -> set[str]:
+    return {a.name for a in parse(manifest).artifacts}
 
 
 def withhold(job) -> None:

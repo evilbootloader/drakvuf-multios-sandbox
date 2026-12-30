@@ -14,6 +14,7 @@
   that read the bar both expect the label first. The space is inside the
   span, where a screen reader hears it and the badge's padding swallows it.
 #}
+{% if job.run_notes %}{% include "tabs/_run_notes.html" %}{% endif %}
 {% if report and report.incomplete %}{% include "tabs/_incomplete.html" %}{% endif %}
 {% set counts = report.tab_counts() if report else {} %}
 {% if job.artifacts %}{% set counts = dict(counts, artifacts=job.artifacts | length) %}{% endif %}

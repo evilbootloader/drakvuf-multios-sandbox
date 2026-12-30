@@ -476,6 +476,16 @@ until DRAFT-018, the most it did.
 must also appear in `artifacts` — claiming a document that was never uploaded
 lights a tab whose content 404s, which is worse than an empty tab.
 
+`notes` is one line of the host's own words, at most 4,096 characters: how
+DRAKVUF ended, whether the sample was seen to start, which postprocessing step
+failed, how many files were not uploaded, what became of a second run. **The job
+page says each in a plain sentence above every tab** since 2026-12-29
+(`host_text.run_notes`, `run_notes` in the API), with the line itself for the
+job's owner; until then it was only in the manifest's JSON on the Artifacts tab.
+A note of a new kind needs its sentence there: until it has one, the page says
+only that there is a note, and not even that where another note is before it in
+the line.
+
 `truncated` is what makes a bound safe. A run that hit the cap says so, and a
 reader that knows the list is incomplete is in a different position from one
 that believes it is looking at everything.
