@@ -139,7 +139,9 @@ consequences of `cmd.exe`:
    `sh -c '…' sh "$1"` idiom the Linux guests use has no equivalent. A name or a
    command line with one of `"%&<>|^!` is quoted for `cmd.exe`
    (`guests._cmd_line`); until 2026-12-30 it was launched the old way, directly
-   and with no delay. **Candidate**: no guest has run one since.
+   and with no delay. Run on guests on 2026-12-30 with three such names and two
+   such command lines, one of them as administrator
+   (`docs/architecture/analysis-pipeline.md`).
 3. **A console window exists** for the trace's duration. Ordinary for Windows,
    and a more plausible parent than the anchor process, but it is a difference
    from the previous behaviour and a sample can see it.

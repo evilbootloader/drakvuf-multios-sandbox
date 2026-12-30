@@ -50,7 +50,7 @@ With no job queued or running and `sandboxd` stopped in its own terminal:
 ```bash
 # DOM0 (Xen), as root
 pgrep -af 'sandboxd[.]daemon' ; xl list          # no daemon, and only Domain-0 and platform
-B=/root/before-20261230; mkdir -p $B && cp -a /usr/local/bin/drakvuf /usr/local/bin/injector /usr/local/lib/libvmi.so.0.0.15 /etc/sandboxd/sandboxd.env /etc/lvm/lvmlocal.conf /etc/fakenet.ini /etc/systemd/system/fakenet.service $B/ && ls -la $B
+B=/root/before-20261230; mkdir -p $B && cp -a /usr/local/bin/drakvuf /usr/local/bin/injector /usr/local/lib/libvmi.so.0.0.15 /etc/sandboxd/sandboxd.env /etc/lvm/lvmlocal.conf /etc/fakenet.ini /etc/systemd/system/fakenet.service /etc/systemd/system/drakvuf-tor@.service /etc/tor/drakvuf.torrc $B/ && ls -la $B
 ```
 
 ```bash
@@ -117,12 +117,20 @@ section 6). A line added to that file by hand is in the copy of step 2 only.
 It makes the analysis bridge `xenbr1` if there is none and leaves an existing one
 alone, so it can be run again.
 
+New in it: `mdadm` no longer makes an array of a clone's volume
+(`automation/mdadm-dom0.conf`), which writes the initramfs again, and each tor's
+ports are closed to the LAN before it starts (`automation/tor-ports.sh`). If the
+output says `NOT protected: mdadm`, the host has settings of its own there and
+nothing of it was changed.
+
 ```bash
 # DOM0 (Xen), as root. Read-only
 /usr/local/bin/drakvuf -h 2>&1 | grep -m1 -o 'v1[^ ]*'            # v1.1-95dbddc...
 git submodule status | cut -c1-90                                 # no line begins with +
 vgs vg-root && lvs vg-root | wc -l                                # found with the new filter, as many volumes as before
-systemctl is-active fakenet drakvuf-egress.target
+systemctl is-active fakenet drakvuf-egress.target drakvuf-tor@1
+iptables -w 5 -S DRAKVUF_TOR_PORTS | grep -c -- '-j DROP'          # 4
+lsinitramfs /boot/initrd.img-$(uname -r) | grep mdadm.conf.d/drakvuf.conf
 diff <(cut -d= -f1 /root/before-20261230/sandboxd.env | sort) <(cut -d= -f1 /etc/sandboxd/sandboxd.env | sort) && echo "the same settings"
 ```
 
@@ -143,7 +151,9 @@ EVIDENCE 4
    open: the process tree has the sample, a screenshot shows the desktop, and the
    notes have no `drakvuf exited`.
 3. One Windows job with egress `simulated` and one with `tor`: FakeNet's unit and
-   its patches changed, and `tor` was not tried in a clone with these fixes.
+   its patches changed, and `tor` was not tried in a clone with these fixes. If the
+   `tor` job shows no connection at all while `drakvuf-tor@N` runs, the new rules
+   stop the clones: `iptables -w 5 -D INPUT -j DRAKVUF_TOR_PORTS` takes them out.
 4. `lvs vg-root` after them: no clone is left.
 
 ```

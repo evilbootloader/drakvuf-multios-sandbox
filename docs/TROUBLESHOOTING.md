@@ -2842,6 +2842,18 @@ ordinary client, and everybody behind it shares its five attempts.
 
 # Guest execution and samples
 
+### `injector writefile exited 1` for a sample named after a variable
+
+**Symptom.** A Windows job fails within seconds with `injector writefile exited 1`.
+The sample's name has a variable of Windows in it, such as `%TEMP%.exe`.
+
+**Cause.** `injector` expands variables in the path it writes to, so the file would
+go to a directory that does not exist. Seen on 2026-12-30 with the installed engine
+and with the one of the audit's fixes. A name with percent signs and no such
+variable, `%nv6%.exe`, is copied and starts.
+
+**Do.** Submit the file under another name. Nothing ran in the guest.
+
 ### `can't execute: Permission denied` for a file staged in Android external storage
 
 **Symptom.** `injector -m writefile` succeeds, the file is present, `chmod 755`

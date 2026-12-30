@@ -316,6 +316,7 @@ has neither.
 |---|---|---|
 | `ubuntu_sandbox` restore | **evidenced** — `xl restore` succeeded and `vmi-process-list` read the guest through `profiles/linux.json` | 2026-08-28 |
 | DRAKVUF throughput | **evidenced** — six configurations, `12-baremetal-trial.md` Part H | 2026-08-28 |
+| Speed of the engine with the fixes of audit run-3, against the installed `b8d1f29` | **measured**, four runs of each in turn, one clone at a time, all of a job's plugins: writing registry values on Windows takes 24 % longer (medians of a run 281 to 328 ms against 204 to 264 ms, no overlap). In nine other kinds of work, reading and opening keys, files, memory, API calls, and on Ubuntu files, memory, sockets and processes, the runs of the two overlap. The likely cause, not measured apart: a value's name and data are read again where the kernel stores them. The installed engine missed 85 of 300 values that a program swapped during the call, this one none | 2026-12-30 |
 | platform DomU serving | **evidenced** — five listeners, cloudflared connected, Access verified | 2026-08-28 |
 | `sandboxd` registered | **yes** | operator, 2026-08-29 |
 | **End-to-end analysis through the platform** | **yes, on both Ubuntu and Android** | operator, 2026-08-29 |

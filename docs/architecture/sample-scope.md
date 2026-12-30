@@ -154,8 +154,12 @@ does not depend on AMSI being left alone: a page that is written is copied again
 and its breakpoint put back, so a patched `AmsiScanBuffer` still shows its text,
 and the return it was patched to give is what `amsi_scan_refused` reads. Kept out
 of it is what is never scanned: `amsi.dll` not loaded, or the engine told not to
-ask. **UNMEASURED: whether AMSI starts at all in a guest where Defender is off**;
-where no scan is seen though an engine was loaded, `incomplete` says so.
+ask. **In today's Windows image it is never started** (2026-12-30, on a guest):
+`AmsiInitialize` returns `0x80070103`, because Defender is off and no other
+provider is registered, so PowerShell, JScript and VBScript ran and no text of
+theirs was scanned. A program that called AMSI itself was read, also after it had
+patched `AmsiScanBuffer`. The two lines give script text once the image has a
+provider; until then `incomplete` says so for each engine that was loaded.
 
 **2026-12-29: 29 lines added** for calls that CAPE's signatures filter on and
 capa's rules do not name (`DebugActiveProcess`, `EnumDisplayDevicesW`,

@@ -261,8 +261,13 @@ Four properties, each of which something depends on:
    it): a path between double quotes, where only `%` still means anything;
    `& < > | ^` outside the quotes of a command line with a `^` before them; and
    each `%` as the variable of `for %# in (%) do ...`, which `cmd.exe` puts in
-   after it has read the line. **Checked against a model of `cmd.exe` in
-   `test_guests.py`; CANDIDATE on the guest.** Until 2026-12-30 a name or a
+   after it has read the line. Checked against a model of `cmd.exe` in
+   `test_guests.py`, **and on guests on 2026-12-30**: `50% & x.exe`, `a^b!.exe` and
+   `%nv6%.exe` started after the wait and were followed, and
+   `--out "C:\a b" 50% & x ^ | > < ! %PATH%` and, as administrator,
+   `"a & b" %TEMP%` reached the program as typed. Not `%TEMP%.exe`: it is not
+   copied into the guest at all (`docs/TROUBLESHOOTING.md`, "`injector writefile
+   exited 1` for a sample named after a variable"). Until 2026-12-30 a name or a
    command line with one of `"%&<>|^!` was launched directly, without the wait.
    What that cost, from 15 kept recordings: DRAKVUF pauses the guest while it arms
    (0.17 to 0.48 s after the injection), but the injected program has run before
