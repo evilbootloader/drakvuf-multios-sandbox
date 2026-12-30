@@ -329,3 +329,30 @@ def test_a_function_no_hint_can_wait_for_is_said():
     image = sh.Image("pe", 64, base=0x1000, code=[(0x2000, 0, H.BODY)], relocated=set(range(0x1000, 0x1010)))
     assert sh.lines_for(image, [sh.Located("connect", 0x2000, "flirt:x")], CONNECT, "\\a.exe", when=stagehints.when(image, H.BODY)) == []
     assert image.cut.endswith("for a hook to wait for: 1")
+
+
+# --- a function that is there twice -----------------------------------------------------
+
+def test_a_second_copy_of_a_library_function_is_said(tmp_path):
+    """Two places with connect's code, both called: which is connect is not
+    known, and the reader is told that neither is hooked."""
+    twice = bytearray(H.CODE)
+    twice[0x100:0x105] = b"\xe8" + (0x200 - 0x105).to_bytes(4, "little")
+    twice[0x200:0x200 + len(H.BODY)] = H.BODY
+    for tail, hooks, said in ((H.CODE, 1, None), (bytes(twice), 0, "at several places and hooked at none: connect")):
+        text, told = located(E.elf(tmp_path / "s", [], tail=tail), "/tmp/s", tmp_path, *patterns(tmp_path, ubuntu_libc6_dev_amd64="connect"))
+        assert told["hooked"] == hooks and (told["cut"] is None if said is None else said in told["cut"])
+    # a function no hook is for is nothing lost, and one its symbols name is hooked
+    text, told = located(tmp_path / "s", "/tmp/s", tmp_path, *patterns(tmp_path, ubuntu_libc6_dev_amd64="qsort"))
+    assert told["cut"] is None
+    text, told = located(with_symbols(tmp_path / "s", bytes(twice), {0x200: b"connect"}), "/tmp/s", tmp_path,
+                         *patterns(tmp_path, ubuntu_libc6_dev_amd64="connect"))
+    assert told["hooked"] == 1 and told["cut"] is None
+
+
+def test_a_second_symbol_of_a_name_is_hooked_too(tmp_path):
+    """Local symbols come first in a symbol table: a local `connect` that is
+    never called hid the library's."""
+    sample = with_symbols(tmp_path / "s", b"\x90" * 64, {0: b"connect", 8: b"connect", 16: b"send"})
+    text, told = located(sample, "/tmp/s", tmp_path)
+    assert text.count("/tmp/s,connect,") == told["hooked"] == 2 and told["cut"] is None

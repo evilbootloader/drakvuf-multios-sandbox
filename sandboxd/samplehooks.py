@@ -124,6 +124,10 @@ class Image:
     #: (virtual address, file offset, bytes) of each executable range
     code: list = field(default_factory=list)
     symbols: dict = field(default_factory=dict)  # name -> virtual address
+    #: (name, virtual address) of a symbol whose name another one had before it
+    symbols_again: list = field(default_factory=list)
+    #: Plain names the signatures gave at several addresses, and so at none (_one_place)
+    several: set = field(default_factory=set)
     stripped: bool = True
     static: bool = False
     toolchain: str = ""
@@ -247,7 +251,8 @@ def _read_symbols(elf, image: Image) -> None:
                 return
             if (symbol["st_info"]["type"] == "STT_FUNC" and symbol["st_value"]
                     and symbol["st_shndx"] != "SHN_UNDEF" and symbol.name):
-                image.symbols.setdefault(symbol.name, symbol["st_value"])
+                if image.symbols.setdefault(symbol.name, symbol["st_value"]) != symbol["st_value"]:
+                    image.symbols_again.append((symbol.name, symbol["st_value"]))
 
 
 def read_pe(path: Path, data: bytes) -> Optional[Image]:
@@ -301,7 +306,9 @@ def read_image(path: Path) -> Optional[Image]:
 # --- the locators ------------------------------------------------------------
 
 def from_symbols(image: Image) -> list:
-    return [Located(name, address, "symtab") for name, address in image.symbols.items()]
+    """Every function the symbol table names, and one name at each of its
+    addresses: the first is not the function because it is the first."""
+    return [Located(name, address, "symtab") for name, address in (*image.symbols.items(), *image.symbols_again)]
 
 
 # Go keeps a table of every function for its own stack traces and garbage
@@ -753,7 +760,10 @@ def from_flirt(image: Image, sets: list, candidates: Optional[Iterable[int]] = N
         if not settled:
             break
         undecided = [item for item in undecided if item not in settled]
-    return _one_place(_backed_by_calls(image, found, named, verdict) if calls else found)
+    found = _backed_by_calls(image, found, named, verdict) if calls else found
+    kept = _one_place(found)
+    image.several |= {plain_name(f.name) for f in found} - {plain_name(f.name) for f in kept}
+    return kept
 
 
 #: GCC's cold partition of a function (`fflush.cold`, `f.cold.3`): reached
@@ -770,7 +780,11 @@ def _one_place(found: list) -> list:
     function calls to tell them apart (go_calls), and every release's
     shapes in one set: os.Getenv's was found at os.Stat, os.Lstat and
     os.openDir too, and a stub of glibc's set, _ZGVeN16vv___powf_finite, at
-    55 places of a Rust program with no glibc in it (2026-11-23)."""
+    55 places of a Rust program with no glibc in it (2026-11-23).
+
+    A sample can have a function twice on purpose. Which of the two it calls
+    is not known here either, so what the hook list loses by it is said
+    (Image.several, lines_for)."""
     places: dict = {}
     for f in found:
         places.setdefault(plain_name(f.name), set()).add(f.offset)
@@ -854,6 +868,7 @@ def go_sets(image: Image, directory: Path, data: bytes = b"", listing: Path = FL
         named, _, best = scored[0]
         if named and named >= GO_MIN_NAMED * len(trial) // max(1, GO_TRIAL):
             used.append(best)
+    image.several.clear()       # of the trial, on a part of the program
     if not used:
         return []
     image.go_set = ", ".join(one.name for one in used)
@@ -1246,7 +1261,12 @@ def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Opt
         image.leave_out(f"functions the hook list knows, not hooked because its symbol table has them where it has no code: {len(lost)}")
     located = [found for found in located if inside(found.offset)]
     if not why:
-        return lines(located, module, image.leave_out)
+        hooked = lines(located, module, image.leave_out)
+        listed = {plain_name(name) for name in (*known, *map(ida_go_name, go or {}))}
+        if lost := sorted(image.several & listed - {plain_name(line.split(",")[1]) for line in hooked}):
+            image.leave_out("functions the hook list knows, each recognised at several places and hooked at none: "
+                            + ", ".join(lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else ""))
+        return hooked
     if lost := lines(located, "/"):
         image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lost)}")
     return []
