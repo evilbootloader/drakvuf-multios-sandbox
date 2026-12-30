@@ -2079,8 +2079,8 @@ class Summary:
         # The lists again, per process: what the platform's Summary shows,
         # one section per process of the sample. seqid (as text, a JSON key)
         # -> list name -> items, each process's own in the order it made
-        # them. `files` and `keys` -- every file and key touched -- are the
-        # read/write/delete lists over again, so not kept twice.
+        # them. `files` and `keys` are not kept so: they have what these
+        # lists have, and what was only opened or asked for.
         self.by_process = {}
         self._attributed = set()
         self._process = None
@@ -2493,6 +2493,9 @@ class Summary:
         FileName is the link. A call that failed touched the file and changed
         nothing.
 
+        A file opened for writing counts as written, as on Windows: what is
+        changed through a shared mapping of it is in no other record.
+
         **A file the process tried to read and could not is in the read
         list** (2026-11-14, operator): an open that failed and was not to
         create the file, a read that failed, a probe (access, stat) that
@@ -2536,8 +2539,8 @@ class Summary:
         elif api in self._LINUX_FILE_READ:
             kinds = ("read_files",)
         elif api in self._LINUX_FILE_OPEN:
-            flags = call.get("open_flags")      # linux_paths.open_flags; None: may have been to write
-            if flags & (os.O_CREAT | os.O_TRUNC) if flags is not None else not failed:
+            flags = call.get("open_flags") or 0
+            if _linux_opened_to_write(call) or flags & (os.O_CREAT | os.O_TRUNC):
                 kinds = ("write_files",)
             else:
                 # opened and read is the read's record; not opened is this one
@@ -3298,6 +3301,8 @@ class Enhanced:
                     return []
                 return [("move", "file", {"from": old, "to": new})]
             found = self._LINUX_FILE_EVENTS.get(service)
+            if service in Summary._LINUX_FILE_OPEN and _linux_opened_to_write(call):
+                found = ("write", "file")
             if failed or not found:
                 return []
             if filename.startswith(Summary._LINUX_EXCLUDED) and not (
@@ -3853,6 +3858,20 @@ def _call_failed(call):
     returns has too."""
     status = _parse_int(_call_argument(call, "Status"))
     return call.get("status") is False or (status is not None and (status & 0xFFFFFFFF) >= 0x80000000)
+
+
+def _linux_opened_to_write(call):
+    """Whether a Linux open that succeeded made or emptied its file, or gave a
+    descriptor to write to. O_PATH gives none, whatever else is asked, and the
+    name given with O_TMPFILE is the directory of a file that has none."""
+    if call.get("status") is False:
+        return False
+    flags = call.get("open_flags")      # linux_paths.open_flags
+    if flags is None:                   # not known: may have been to write
+        return True
+    if flags & os.O_PATH or flags & os.O_TMPFILE == os.O_TMPFILE:
+        return False
+    return bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC))
 
 
 def _opens_to_delete(call):
