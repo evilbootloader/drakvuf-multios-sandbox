@@ -66,7 +66,7 @@ class Sample(windows_records.Trace):
         """A process opened: procmon's record (procmon/win.cpp, open_process_return_hook_cb)."""
         self.records.append(self._record(
             "procmon", "NtOpenProcess", Status=status, ProcessHandle=handle if status == "0x0" else "0x0", DesiredAccess=hex(access),
-            ObjectAttributes="0x5ff930", ClientID=hex(pid), ClientName=VOLUME + path[2:]))
+            ObjectAttributes="0x5ff930", ClientID=pid, ClientName=VOLUME + path[2:]))
         return self
 
     def service_call(self, method, number, **arguments):
