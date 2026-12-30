@@ -1,13 +1,12 @@
 """A signature that says nothing is not one that says no: the report names those that failed, and runs those it can."""
 from __future__ import annotations
 
-import base64
 import json
 
 import pytest
 
 from sandboxd.guests import TargetOs
-from sandboxd.postprocessing.plugins.cape_plugin import plugins
+from sandboxd.postprocessing.plugins.cape_plugin import load_signatures, plugins
 from sandboxd.postprocessing.plugins.plugin_base import CapeConfigSection, PostprocessContext, PostprocessingConfig
 from sandboxd.tests.test_cape_noise import created, launched, signed
 from sandboxd.tests.test_cape_split import cape_analysis, write_trace
@@ -18,10 +17,12 @@ SYSTEM32 = "C:\\Windows\\System32\\"
 POWERSHELL = SYSTEM32 + "WindowsPowerShell\\v1.0\\powershell.exe"
 
 
-def test_a_command_that_makes_a_signature_raise_is_in_incomplete(tmp_path):
-    # UTF-16 as PowerShell wants it, and half a character: strict decoders raise
-    script = base64.b64encode("iex $x".encode("utf-16-le") + b"\x00").decode()
-    _, results = signed(tmp_path, created(0x20, 130, 140, POWERSHELL, f"powershell -enc {script}"))
+def test_a_command_that_makes_a_signature_raise_is_in_incomplete(tmp_path, monkeypatch):
+    # A strict decoder and half a character, which the sample can write into any command
+    load_signatures(CapeConfigSection().community)
+    [fails] = [s for s in plugins.list_plugins("signatures") if s.name == "powershell_command_suspicious"]
+    monkeypatch.setattr(fails, "run", lambda self: b"\x00".decode("utf-16-le"))
+    _, results = signed(tmp_path, created(0x20, 130, 140, POWERSHELL, "powershell -enc AAAA"))
     failed = {f["name"] for f in results["statistics"]["signature_failures"]}
     assert failed
     [said] = [e for e in results["incomplete"] if "signatures" in e["what"]]

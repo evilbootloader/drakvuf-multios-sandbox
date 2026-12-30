@@ -17,10 +17,10 @@ ROOT = Path(cape_analysis.__file__).resolve().parents[3]
 CAPE = ROOT / "sandboxd" / "postprocessing" / "plugins" / "cape_plugin"
 # Asked for by a signature that has another name for it, or another way to match
 ALTERNATIVES = {
-    "Javascript", "MemType", "ObjectAttributesName", "ExistedBefore", "VectorHandler", "lpDriverName", "pwszTaskFolderName", "pwszTaskName",
+    "Javascript", "MemType", "ObjectAttributesName", "VectorHandler", "lpDriverName", "pwszTaskFolderName", "pwszTaskName",
 }
 # The signatures' to mend: what they ask for is in the calls under another name, or could be hooked
-SIGNATURES_OWN = {"antisandbox_check_userdomain", "dllload_suspicious_directory", "modify_zoneid_ads", "stealth_system_procname"}
+SIGNATURES_OWN = {"antisandbox_check_userdomain", "dllload_suspicious_directory", "stealth_system_procname"}
 READ = re.compile(r"""get_(?:raw_)?argument\(\s*call,\s*["'](\w+)["']""")
 
 

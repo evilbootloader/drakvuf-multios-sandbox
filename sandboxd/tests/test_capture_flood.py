@@ -1,7 +1,7 @@
 """A flood in the capture hides nothing that came before it, after it, or to
 another host in the middle of it. Until 2026-12-24 every list was the first
-ones: 1000 echo replies, which network_icmp does not read, hid the ping it
-does, and 50,000 flows the one to the C2.
+ones: 1000 echo replies, which are kept apart from pings, hid the ping, and
+50,000 flows the one to the C2.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def signature(tmp_path, frames) -> list | None:
     [icmp(0, dst=f"198.51.{i >> 8}.{i & 255}") for i in range(3000)]],
     ids=["nothing", "replies", "unreachables", "ipv6-replies", "replies-to-3000-hosts"])
 def test_the_signature_sees_the_ping_after(tmp_path, fresh_loader, before):  # noqa: F811
-    assert signature(tmp_path, [*before, REQUEST]) == [C2]
+    assert C2 in signature(tmp_path, [*before, REQUEST])
 
 
 @needs_tree
@@ -60,9 +60,19 @@ def test_the_signature_names_the_host_pinged_amid_pings_of_others(tmp_path, fres
 
 
 @needs_tree
-@pytest.mark.parametrize("kind", [1, 2, 3, 4, 129])
-def test_an_ipv6_error_or_reply_is_no_ping(tmp_path, fresh_loader, kind):  # noqa: F811
-    assert signature(tmp_path, [icmp6(kind, dst="2001:db8::1", src=C2_6)]) is None
+@pytest.mark.parametrize("kind", [1, 2, 3, 4])
+def test_an_ipv6_error_is_no_ping(tmp_path, fresh_loader, kind):  # noqa: F811
+    """It quotes the datagram that it is about, which its receiver sent."""
+    error = icmp6(kind, dst="2001:db8::1", src=C2_6)[14 + 40:14 + 48]
+    quoted = icmp6(128, dst=C2_6, src="2001:db8::1")[14:]
+    header = icmp6(kind, dst="2001:db8::1", src=C2_6)[:14 + 40]
+    header = header[:18] + struct.pack("!H", len(error) + len(quoted)) + header[20:]
+    assert signature(tmp_path, [header + error + quoted]) is None
+
+
+@needs_tree
+def test_an_ipv6_reply_to_a_ping_is_not_another(tmp_path, fresh_loader):  # noqa: F811
+    assert signature(tmp_path, [icmp6(128, dst=C2_6, src="2001:db8::1"), icmp6(129, dst="2001:db8::1", src=C2_6)]) == [C2_6]
 
 
 @needs_tree

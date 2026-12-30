@@ -73,7 +73,8 @@ def test_the_disk_and_the_scsi_probes_are_found(tmp_path):
     # a 32-bit process: HKEY_LOCAL_MACHINE is not sign-extended
     found, _ = signed(tmp_path,
                       called(0x20, 130, "RegOpenKeyExW", hKey=0x80000002, lpSubKey=SCSI, outputs={"phkResult": 0x1B8}),
-                      called(0x21, 130, "RegQueryValueExW", hKey=0x1B8, lpValueName="Identifier"))
+                      called(0x21, 130, "RegQueryValueExW", hKey=0x1B8, lpValueName="Identifier",
+                             resolved={"hKey": ["Key=\\REGISTRY\\MACHINE\\" + SCSI]}))
     assert "antivm_generic_scsi" in found
 
 

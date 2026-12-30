@@ -116,10 +116,12 @@ def test_files_deleted_and_moved_by_an_installer_and_by_ransomware(tmp_path):
 
     def renamed(old, new):
         """SetFileInformationByHandle: what filetracer resolves of it."""
-        return [on_file(0x100 + i, "NtSetInformationFile", f"{VOLUME}\\{i}{old}", FileInformationClass=10, kernel=[
-            rec("filetracer", 0x100 + i, 130, Method="NtSetInformationFile", Operation="FileRenameInformation",
-                FileSrc=f"{VOLUME}\\{i}{old}", FileDst=f"\\??\\C:\\Users\\u\\Documents\\{i}{new}", FileHandle="0x2c0")])
-                for i in range(30)]
+        records = []
+        for i in range(30):
+            kernel = rec("filetracer", 0x100 + 2 * i, 130, Method="NtSetInformationFile", Operation="FileRenameInformation",
+                         FileSrc=f"{VOLUME}\\{i}{old}", FileDst=f"\\??\\C:\\Users\\u\\Documents\\{i}{new}", FileHandle="0x2c0")
+            records += [kernel, on_file(0x101 + 2 * i, "NtSetInformationFile", f"{VOLUME}\\{i}{old}", FileInformationClass=10, kernel=[kernel])]
+        return records
     name = "ransomware_file_modifications"
     assert name in signed(tmp_path, *renamed(".docx", ".docx.locked"))[0]
     assert name not in signed(tmp_path, *renamed(".tmp", ".dll"))[0]
