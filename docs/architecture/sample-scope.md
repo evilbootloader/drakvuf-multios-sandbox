@@ -392,11 +392,14 @@ nothing made executable are data and are not followed**: they are listed in
 **`trace_split.remote_writes`**, and `incomplete` says that what those
 processes did afterwards is not in the report. Where a write came before a
 thread made to run in the same target, the thread is the transfer and `how`
-names both. **Of each pair of processes the first and the last time are
-kept**, and of a pair that also had a thread made to run, only what came after
-it: a service host writes into a service it hosts and starts a thread there in
-its own right, and that must not stand for what it writes there once the
-sample is in it. **Bytes written where they could run already**
+names both. The process is the sample's from the moment the bytes could run, not from
+that thread on (2026-12-29): a queue of the target's own can run them long
+before, and an APC a minute later, for nothing, had what it did in between
+left out as done before the sample was in it. **Of each pair of processes the
+first and the last time are kept**, and each counts only where the source was
+the sample's by then: a service host writes into a service it hosts and starts
+a thread there in its own right, and that must not stand for what it writes
+there once the sample is in it. **Bytes written where they could run already**
 (`TargetExecutable` 1) are kept whatever thread came later, and are the moment
 the process is the sample's: a function of the shell's written over runs when
 the shell next calls it, and an APC queued twenty seconds later for nothing

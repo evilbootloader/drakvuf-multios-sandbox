@@ -1017,18 +1017,21 @@ class _WindowsEvidence:
         for thread in list(self.entered):
             self._returned(thread, None)
 
-        # The sample's code put into a process that no thread was then seen
-        # made to run in: the first time and the last, and of a pair that had
-        # a thread only what came after it (but for memory that could run
-        # as it was written, below). Until the review of 2026-12-27
-        # the first time alone, and nothing of a pair with a thread: svchost
-        # writing into a service it hosts and starting a thread there, as
-        # itself, hid what it wrote there once the sample was in it
-        last_thread: Dict[Tuple[int, int], float] = {}
-        for source, ts, target, _ in self.transfers:
-            last_thread[(source, target)] = max(ts, last_thread.get((source, target), ts))
+        # The sample's code put into a process: the first time and the last.
+        # Where a thread was made to run there afterwards, that is the
+        # transfer and says how -- from the moment the code could run, for a
+        # queue of the target's own may have run it long before: until
+        # 2026-12-29 an APC queued later for nothing moved the moment the
+        # process was the sample's, and what it did in between was left out
+        # as "before the sample was in it". Whose the source was at each time
+        # is follow_transfers' to ask: svchost writes into a service it hosts
+        # and starts a thread there as itself, before the sample is in it
+        threads: Dict[Tuple[int, int], List[Tuple[float, str]]] = {}
+        for source, ts, target, how in self.transfers:
+            threads.setdefault((source, target), []).append((ts, how))
         for (source, target), found in self.remote.items():
-            after = last_thread.get((source, target), float("-inf"))
+            started = sorted(threads.get((source, target), ()))
+            after = started[-1][0] if started else float("-inf")
             if "code" in found:
                 # What may run already needs no thread made to run it: from
                 # the write on, whatever thread came later. With "only what
@@ -1058,7 +1061,9 @@ class _WindowsEvidence:
                     times = {min(w[0] for w in wrote), max(w[1] for w in wrote)}
                     self.remote_writes += [(source, ts, target, wrote[0][2]) for ts in sorted(times) if ts > after]
                 continue
-            self.transfers += [(source, ts, target, f"{how}: {NO_TRIGGER}") for ts in sorted(set(times)) if ts > after]
+            for ts in sorted(set(times)):
+                then = next((what for when, what in started if when >= ts), None) if ts <= after else None
+                self.transfers.append((source, ts, target, then or f"{how}: {NO_TRIGGER}"))
         prelude.remote_writes = self.remote_writes
 
         # The process a creation made is the tree's to say: NewPid is another
