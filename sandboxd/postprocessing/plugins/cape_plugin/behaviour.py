@@ -1472,8 +1472,9 @@ class ParseProcessLog(list):
         NtOpenProcess / OpenProcess or by creating the process, until it
         closes it or has it closed by NtDuplicateObject: the number is given
         out again. Of any other, one that was duplicated or inherited, the
-        engine's own reading of the handle table (`TargetPID`) says it; a call
-        without that gets no ProcessId."""
+        engine's own reading of the handle table (`TargetPID`) says it, for that
+        call and for later ones through the handle that it reads nothing for
+        (NtReadVirtualMemory); a call without that gets no ProcessId."""
         def number(*names):
             for n in names:
                 value = _parse_int(by_name[n]["value"]) if n in by_name else None
@@ -1530,7 +1531,9 @@ class ParseProcessLog(list):
                 return
             # NtTerminateProcess(NULL) is the caller too
             pid = own if handle == 0 and name == "NtTerminateProcess" else owner(handle)
-            pid = number("TargetPID") if pid is None else pid
+            read = number("TargetPID")
+            if read is not None and handle and handle not in _OWN_PROCESS_HANDLES:
+                pid = self._process_handles[handle] = read      # at the time of this very call
             if pid is not None:
                 put("ProcessId", str(pid))
 

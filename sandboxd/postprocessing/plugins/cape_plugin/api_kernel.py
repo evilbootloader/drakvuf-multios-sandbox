@@ -92,6 +92,19 @@ KERNEL_SERVICES = {
     "TerminateProcess": ("NtTerminateProcess",),
     "OpenThread": ("NtOpenThread",),
     "AdjustTokenPrivileges": ("NtAdjustPrivilegesToken",),
+    # -- another process's memory and threads: the syscall plugin, for whose
+    #    the handle is (HANDLE_OWNER_KEYS) ------------------------------------
+    "ReadProcessMemory": ("NtReadVirtualMemory",),
+    "WriteProcessMemory": ("NtWriteVirtualMemory",),
+    "VirtualAllocEx": ("NtAllocateVirtualMemory",),
+    "VirtualAllocExNuma": ("NtAllocateVirtualMemory", "NtAllocateVirtualMemoryEx"),
+    "VirtualProtectEx": ("NtProtectVirtualMemory",),
+    "CreateRemoteThread": ("NtCreateThreadEx",),
+    "CreateRemoteThreadEx": ("NtCreateThreadEx",),
+    "QueueUserAPC": ("NtQueueApcThread", "NtQueueApcThreadEx", "NtQueueApcThreadEx2"),
+    "ResumeThread": ("NtResumeThread",),
+    "SuspendThread": ("NtSuspendThread",),
+    "SetThreadContext": ("NtSetContextThread",),
 }
 
 # glibc function -> the Linux syscalls it issues that filetracer resolves a

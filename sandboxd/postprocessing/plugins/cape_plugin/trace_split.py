@@ -2782,6 +2782,17 @@ def _value_name(rec: dict):
     return None
 
 
+_HANDLE_ARGUMENTS = ("hProcess=", "hThread=")
+
+
+def _api_handle(rec: dict) -> Optional[int]:
+    """The process or thread handle an API record was given."""
+    for arg in rec.get("Arguments") or ():
+        if isinstance(arg, str) and arg.startswith(_HANDLE_ARGUMENTS):
+            return number(arg.partition("=")[2], 64)
+    return None
+
+
 def _api_value_name(rec: dict):
     """The registry value an API record names, lowercased; None when its
     arguments name none."""
@@ -2825,7 +2836,7 @@ class _CallMerger:
       are listed in `api_kernel.KERNEL_SERVICES`; the nearest such record
       on the thread that no earlier call of the same API took is its own.
       A record naming a registry value is taken only by an API naming the
-      same one.
+      same one, and one of a process's or a thread's handle by one given it.
 
     Linux: filetracer hooks the syscall entry and shares its EventUID; it is
     held until the syscall of that EventUID and attached to it, and libmon's
@@ -2902,9 +2913,11 @@ class _CallMerger:
         # finds already taken was the first one's. The mark goes on the
         # remembered dict, which was serialised when it was written.
         claim = None if stub else canonical(api)
-        value_name = None
+        value_name = handle = None
         if claim is not None and not VALUE_SERVICES.isdisjoint(wanted):
             value_name = _api_value_name(rec)
+        elif claim is not None and not self.linux:
+            handle = _api_handle(rec)
         found: List[dict] = []
         for i in range(len(recent) - 1, -1, -1):
             kernel = recent[i]
@@ -2913,6 +2926,9 @@ class _CallMerger:
             if mine and value_name is not None:
                 named = _value_name(kernel)
                 mine = named is None or named == value_name
+            if mine and handle is not None:
+                given = number(kernel.get("ProcessHandle", kernel.get("ThreadHandle")), 64)
+                mine = given is None or given == handle
             if mine:
                 found.append(kernel)
                 if kernel.get("Plugin") == "syscall":
