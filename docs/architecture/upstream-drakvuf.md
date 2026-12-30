@@ -208,7 +208,10 @@ runs, preserving the agentless design.
 >   `second_pass` through the API, both runs in one job). Until
 >   the code is there the address holds the packer's data or the packer's
 >   running code, and a breakpoint inside another instruction corrupts it,
->   so the bytes are the condition and not a courtesy.
+>   so the bytes are the condition and not a courtesy. Each such hook that
+>   apimon places has a record, `hook_placed` (`DllName`, `Function`, `Rva`;
+>   2026-12-30, tests only), as every hook of libmon's has: a packed
+>   program's come after its `dll_loaded`.
 >   - libmon: such an entry skips the "is it in the file's mapping" check
 >     (unpacked code is in none), is compared in `place_cold()` -- through
 >     the process's page tables, or on the page-cache frame of a program run

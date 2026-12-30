@@ -89,6 +89,10 @@ _BITS_RECORD = b'"' + bits_jobs.FUNCTIONS[0].encode()
 # which are of no call: `<out>/../aux/engine_limits.log`
 LIMITS_LOG = "engine_limits"
 _LIMIT_EVENTS = re.compile(rb'\s*,\s*"Event":\s*"(?:not_tracked|calls_dropped)"')
+# And which functions of the hook list were hooked: libmon's for every one, apimon's
+# for those that waited for their code (hints_placed): `<out>/../aux/hook_placed.log`
+PLACED_LOG = "hook_placed"
+_PLACED_EVENT = re.compile(rb'\s*,\s*"Event":\s*"hook_placed"')
 
 # 2026-11-03, job 88b44209: the worst EventUID out of place in a per-plugin
 # log was 110; `falco/events.py::TraceConfig.reorder_window` has the numbers.
@@ -2538,7 +2542,8 @@ def _records_of(trace, stats, aux_dir, aux, last_uid, last_rank, skip_pids=None)
             # each of rootkitmon's is a kernel structure changed
             log_name = LIMITS_LOG if plugin.endswith(("_fail", "_skip")) or _LIMIT_EVENTS.match(line, m.end()) else (
                 plugin if plugin in AUX_PLUGINS else
-                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else None)
+                bits_jobs.LOG if plugin == "apimon" and _BITS_RECORD in line else
+                PLACED_LOG if _PLACED_EVENT.match(line, m.end()) else None)
             if aux_dir is not None and log_name:
                 handle = aux.get(log_name)
                 if handle is None:

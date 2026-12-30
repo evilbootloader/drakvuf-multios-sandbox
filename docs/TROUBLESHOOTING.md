@@ -1771,7 +1771,9 @@ is a standalone test against a fake server (how to build it is at its top).
 **Symptom.** The job's notes say "second run of …, with N functions … hooked"
 and `located.second_pass.applied` is true, but apimon's `dll_loaded` for the
 sample has `"Rva": { }` and no `api_called` record names a hinted function
-(job 3a17acfb, a UPX-packed 32-bit Go program, 2026-11-15).
+(job 3a17acfb, a UPX-packed 32-bit Go program, 2026-11-15). Since 2026-12-30
+the report says how many were hooked, `located.second_pass.placed`, from
+apimon's and libmon's `hook_placed`, and `incomplete` names those that were not.
 
 **Cause.** A hint's `when:` bytes are the function's first 16 as the first run
 had them. 32-bit Go's functions begin `mov ecx, [tls_g]` with the slot's

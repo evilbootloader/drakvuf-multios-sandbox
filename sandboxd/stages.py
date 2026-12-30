@@ -2342,8 +2342,8 @@ class Analysis:
 
 #: Said with every number of functions a second run was given. A hook waits for
 #: the first bytes the function had (`when:`), and a packer can write others.
-#: How many were placed cannot be counted: apimon records none that is placed
-#: after its module was loaded, which is when unpacked code is there.
+#: How many were placed is in the report, from the trace: `located.second_pass.placed`
+#: (cape_analysis._hints_placed), and a line of `incomplete` where some were not.
 _NOT_ALL_HOOKED = "One whose code is not the same in this run is not hooked, and its calls are not in the report"
 
 #: Bytes read of a file that came out of the guest: its last, where the

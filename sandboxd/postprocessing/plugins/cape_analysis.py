@@ -15,7 +15,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import logging
 import tempfile
@@ -34,12 +34,12 @@ from .cape_plugin import (
 )
 from .cape_plugin import incomplete
 from .cape_plugin.filetype import package
-from .cape_plugin.modules import FileInfo, Scans
+from .cape_plugin.modules import FileInfo, Scans, aux_records
 from .cape_plugin.service_transfers import hosts_of
 from .cape_plugin import shorten
 from .cape_plugin.static import elf_info, file_static, pe_info
 from .cape_plugin.timeline import TIMELINE_INDEX, TIMELINE_LOG, write_timeline
-from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT
+from .cape_plugin.trace_split import CREATIONS, MAX_FILE_USES, MAX_RETURNS_KEPT, PLACED_LOG
 from .cape_plugin.winpaths import FileNames
 from .pack_dirs import archive_limits, left_out
 from .plugin_base import CapeConfigSection, PostprocessContext
@@ -171,6 +171,40 @@ def _cut_during_the_run(results: dict, work_dir: Optional[Path]) -> None:
         return
     for entry in said:
         incomplete.note(results, **entry)
+
+
+def _hints_placed(results: dict, work_dir: Optional[Path], aux_dir: Optional[Path]) -> None:
+    """How many of the functions a second run was given (`located.second_pass`,
+    `hooked`) were hooked: `placed`. One is where the code it starts with is
+    at its address, which a packer decides anew in each run."""
+    second = ((results["target"].get("file") or {}).get("located") or {}).get("second_pass")
+    if not isinstance(second, dict) or not second.get("applied") or work_dir is None:
+        return
+    try:
+        # <module>,<label>,<hex offset>,when:<hex bytes>,...: how many have that name in that module
+        lines = [line.split(",") for line in (work_dir / "hints.txt").read_text(errors="replace").splitlines() if ",when:" in line]
+    except OSError:
+        return
+    wanted = Counter((_file_name(line[0]), line[1]) for line in lines)
+    where = defaultdict(set)
+    for rec in aux_records(aux_dir, PLACED_LOG):
+        name = (_file_name(str(rec.get("DllName") or rec.get("Library") or "")), rec.get("Function"))
+        if name in wanted:
+            # apimon says the offset in the module, libmon the address in the process
+            where[name].add(rec["Rva"] if "Rva" in rec else (rec.get("PID"), rec.get("Address")))
+    placed = 0
+    for name, places in where.items():
+        by_process = Counter(place[0] for place in places if isinstance(place, tuple))
+        placed += min(wanted[name], max(by_process.values()) if by_process else len(places))
+    second["placed"] = placed
+    if placed < len(lines):
+        incomplete.note(results, f"the calls of {len(lines) - placed} of the {len(lines)} functions found in the first run's memory",
+                        "they were not hooked in this run: the code they started with was not at its address, or no program with them ran",
+                        count=len(lines) - placed)
+
+
+def _file_name(path: str) -> str:
+    return path.replace("\\", "/").rpartition("/")[2].lower()
 
 
 def _not_in_its_archive(results: dict, context: PostprocessContext) -> None:
@@ -628,6 +662,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         )
         RunProcessing(context=context, results=results, options=options, logs_path=logs,
                       aux_path=split.aux_dir).run()
+        _hints_placed(results, work_dir, split.aux_dir)
         scans.note_on(results)
 
         # Inside the `with`: evented signatures iterate the same lazy calls.
