@@ -105,3 +105,34 @@ def test_control_a_name_of_a_service_with_a_blank(tmp_path, fresh_loader):
     for i in range(20):
         sends(trace, query([b"My Printer", b"_ipp", b"_tcp", b"local"], qtype=12), 5353, ip="224.0.0.251", protocol="UDP")
     assert run(trace, tmp_path) == {}
+
+
+# --- descriptors ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", ["0x0", "0x406"], ids=["F_DUPFD", "F_DUPFD_CLOEXEC"])
+@pytest.mark.parametrize("accepted", [False, True], ids=["reverse", "bind"])
+def test_a_shell_over_a_socket_copied_with_fcntl(tmp_path, fresh_loader, command, accepted):
+    trace = Trace()
+    if not accepted:
+        trace.socketmon("connect", Type="AF_INET", Protocol="TCP", RemoteIp="6.6.6.6", RemotePort=4444)
+    trace.syscall("socket", domain="0x2", type="0x1", protocol="0x0", ret="0x3")
+    NR.setdefault("accept", 43)
+    if accepted:
+        trace.syscall("accept", sockfd="0x3", ret="0x3")
+    else:
+        trace.syscall("connect", sockfd="0x3", addr="0x1", addrlen="0x10")
+    for fd in (0, 1, 2):
+        trace.syscall("close", fd=hex(fd))
+        trace.syscall("fcntl", fd="0x3", cmd=command, ret=hex(fd))
+    trace.exec(trace.pid, "/bin/sh -i", "/bin/sh")
+    assert ("linux_bind_shell" if accepted else "linux_reverse_shell") in run(trace, tmp_path)
+
+
+def test_control_other_commands_of_fcntl_copy_nothing(tmp_path, fresh_loader):
+    """F_GETFD, F_SETFD, F_GETFL return a small number too."""
+    trace = Trace()
+    trace.syscall("socket", domain="0x2", type="0x1", protocol="0x0", ret="0x3")
+    for ret, command in ((0, "0x2"), (1, "0x1"), (2, "0x3")):
+        trace.syscall("fcntl", fd="0x3", cmd=command, ret=hex(ret))
+    trace.exec(trace.pid, "/bin/sh -i", "/bin/sh")
+    assert not {"linux_reverse_shell", "linux_bind_shell"} & set(run(trace, tmp_path))
