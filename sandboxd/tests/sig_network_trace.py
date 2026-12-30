@@ -100,5 +100,5 @@ class Sample(windows_records.Trace):
     def matched(self, tmp_path, *frames):
         """{name: signature} of what matches; none may raise."""
         results = self.results(tmp_path, *frames)
-        assert results["statistics"]["signature_failures"] == []
+        assert results["statistics"]["signature_failures"] == [], results["statistics"]["signature_failures"]
         return windows_records.matched(results)
