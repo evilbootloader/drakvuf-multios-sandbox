@@ -270,7 +270,6 @@ def _is_text(value):
     return isinstance(value, _Text) or isinstance(value, str) and value != "" and not _ADDRESS.match(value)
 
 
-
 def _created_ids(rec):
     """capemon's `ProcessId` and `ThreadId` for what a creation made (procmon's
     NewPid/NewTid), in decimal as capemon logs them (format `i`): CAPE's
