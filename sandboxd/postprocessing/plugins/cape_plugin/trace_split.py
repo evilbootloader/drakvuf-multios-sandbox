@@ -521,6 +521,7 @@ class _WindowsEvidence:
     # and until the review of 2026-12-27 none of them was read
     _METHOD = re.compile(rb'"Method":\s*"([^"\\]*)"')
     _OWN_PROCESS = re.compile(rb'"ProcessHandle":\s*"0x(?:f{16}|f{8})"')
+    _FAILED = re.compile(rb'"ReturnValue":\s*"0x[89a-fA-F][0-9a-fA-F]{7}"')
     # filetracer's records of a file given its content or its name
     WRITERS = (b"NtCreateFile", b"NtOpenFile", b"NtSetInformationFile")
     _NAMINGS = frozenset(("FileRenameInformation", "FileRenameInformationEx", "FileLinkInformation",
@@ -576,6 +577,8 @@ class _WindowsEvidence:
         self.image_made: Dict[Tuple[int, int], bool] = {}
         # (source PID, target PID) -> {what: [first TimeStamp, last, call]}
         self.remote: Dict[Tuple[int, int], Dict[str, list]] = {}
+        # The same of calls that the program was told failed (_returned)
+        self.told: Dict[Tuple[int, int], Dict[str, list]] = {}
         self.remote_writes: List[Tuple[int, float, int, str]] = []
         self.scripts: Dict[int, float] = {}         # TracePrelude.scripts
         # file -> {PID: [(TimeStamp, how, the program where it loaded it)]}: a
@@ -608,7 +611,9 @@ class _WindowsEvidence:
                 return method.startswith(b"NtCreateSection") or self._OWN_PROCESS.search(line) is None
             if plugin == b"sysret":
                 return bool(self.entered)
-            return plugin == b"memdump"     # apimon's record of the same call says nothing more
+            if plugin == b"apimon":     # of the same call: nothing more, but that it failed where no sysret says so
+                return bool(self.entered) and not self.has_sysret and self._FAILED.search(line) is not None
+            return plugin == b"memdump"
         if plugin == b"filetracer":
             return method in (b"NtCreateFile", b"NtOpenFile")
         if self.SHELL in line and not any(h in line for h in self.CALLS + _TRANSFER_HINTS):
@@ -837,9 +842,12 @@ class _WindowsEvidence:
         # it tells apart
         return [method, ts, target, what, read] if target is not None or read else None
 
-    def _returned(self, thread: Tuple[int, int], success: Optional[bool]) -> None:
+    def _returned(self, thread: Tuple[int, int], success: Optional[bool], told: Optional[str] = None) -> None:
         """What a PREPARES or SECTIONS call did, now that it returned;
-        `success` None for one whose return no record has."""
+        `success` None for one whose return no record has. `told`: what
+        apimon saw it return to the program, a failure. That is read in the
+        program, which can put any value there before it is: the call is
+        followed as one whose return nobody has, and its `how` says it."""
         entered = self.entered.pop(thread, None)
         if entered is None or not (success if success is not None else not self.has_sysret):
             return
@@ -851,7 +859,10 @@ class _WindowsEvidence:
             if read:        # else a write of an older trace nothing named: the caller's own, as likely as not
                 self.unresolved.append((pid, ts, method))
         else:
-            self.remote.setdefault((pid, target), {}).setdefault(what, [ts, ts, method])[1] = ts
+            calls = self.remote
+            if told is not None:
+                calls, method = self.told, f"{method}, which returned {told} to the program"
+            calls.setdefault((pid, target), {}).setdefault(what, [ts, ts, method])[1] = ts
 
     def _syscall(self, rec: dict, pid: int, ts: float) -> None:
         method = rec.get("Method")
@@ -924,11 +935,16 @@ class _WindowsEvidence:
             return
         if method.startswith("Zw"):
             method = "Nt" + method[2:]
+        thread = (pid, rec.get("TID"))
+        if method in self.PREPARES:
+            entered = self.entered.get(thread)
+            if entered is not None and entered[0] == method and not self.has_sysret:
+                self._returned(thread, None, rec.get("ReturnValue"))
+            return
         trigger = self.TRIGGERS.get(method)
         if trigger is None or (method == "NtSetInformationThread" and _hex(
                 arguments.get("ThreadInformationClass")) != self.THREAD_WOW64_CONTEXT):
             return
-        thread = (pid, rec.get("TID"))
         entered = self.pending.get(thread)
         if entered is not None and entered[0] == method:
             del self.pending[thread]
@@ -1071,7 +1087,9 @@ class _WindowsEvidence:
         threads: Dict[Tuple[int, int], List[Tuple[float, str]]] = {}
         for source, ts, target, how in self.transfers:
             threads.setdefault((source, target), []).append((ts, how))
-        for (source, target), found in self.remote.items():
+        for source, target in dict.fromkeys((*self.remote, *self.told)):
+            # One that worked goes before one the program was told failed
+            found = {**self.told.get((source, target), {}), **self.remote.get((source, target), {})}
             started = sorted(threads.get((source, target), ()))
             after = started[-1][0] if started else float("-inf")
             ways: List[Tuple[Iterable[float], str]] = []
@@ -1086,11 +1104,11 @@ class _WindowsEvidence:
                 # came after the last thread" a function of the shell's
                 # written over, and an APC queued to it twenty seconds later
                 # for nothing, left out what the shell did in between
-                times, how = found["code"][:2], "memory of it that may run written (NtWriteVirtualMemory)"
+                times, how = found["code"][:2], f"memory of it that may run written ({found['code'][2]})"
                 after = float("-inf")
             elif "write" in found and "executable" in found:
                 times = [max(found["write"][i], found["executable"][i]) for i in (0, 1)]
-                how = f"memory of it written (NtWriteVirtualMemory) and made executable ({found['executable'][2]})"
+                how = f"memory of it written ({found['write'][2]}) and made executable ({found['executable'][2]})"
             elif "data" in found and "executable" in found and found["executable"][1] >= found["data"][0]:
                 # Written where it could not run and made executable after
                 # that. Not by what was made executable before: with the last
@@ -1099,7 +1117,7 @@ class _WindowsEvidence:
                 # right made code of the plain data the sample wrote there
                 times = [ts for ts in found["executable"][:2] if ts >= found["data"][0]]
                 put = found["data"][2]
-                how = (f"{'memory of it written' if put == 'NtWriteVirtualMemory' else 'a section mapped into it'} ({put}) "
+                how = (f"{'memory of it written' if put.startswith('NtWriteVirtualMemory') else 'a section mapped into it'} ({put}) "
                        f"and made executable ({found['executable'][2]})")
             elif ways:
                 times, how = (), ""
