@@ -147,3 +147,9 @@ def test_files_that_are_emptied(tmp_path, size, found, hit):
         touched(trace, path, found)
         trace.add("filetracer", SAMPLE, "NtSetInformationFile", Operation="FileEndOfFileInformation", FileHandle="0x2c0", FileName=device(path), FileSize=int(size, 16))
     assert ("wiper_file_eof_truncation" in matched(report(trace, tmp_path))) is hit
+
+
+def test_the_recycle_bin_of_this_windows(tmp_path):
+    name = "ransomware_recyclebin"
+    assert name in matched(report(disposed(running(OWN), SAMPLE, "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$RABCDEF.docx"), tmp_path))
+    assert name not in matched(report(disposed(running(OWN), SAMPLE, DOCUMENTS + "\\recycler.docx"), tmp_path))
