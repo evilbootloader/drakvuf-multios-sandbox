@@ -530,10 +530,12 @@ class _WindowsEvidence:
     _MADE = frozenset((2, 3))
     # A word of a command line that names a file by its whole path
     _WHOLE_PATH = re.compile(r'\A"?(?:[a-z]:\\|\\\\\?\\|\\\?\?\\)', re.I)
-    # A file name that ends as a script of the shell's does, in the spellings people type
-    SCRIPTS = tuple(form.encode() + b'"' for end in SHELL_SCRIPTS for form in (end, end.upper()))
-    HINTS = (b"NtCreateThread", b"NtQueueApcThread", b"NtSetContextThread", b"NtSetInformationThread",
-             b'"NtClose"', b"CreateService", b"ChangeServiceConfig", _BITS_RECORD) + QUIET + SCRIPTS
+    # The shell's records, for the script it opens (`_filetracer`): not the
+    # script's name, which whoever packed it spells as he likes (`Run.Bat`)
+    SHELL = b'cmd.exe"'
+    CALLS = (b"NtCreateThread", b"NtQueueApcThread", b"NtSetContextThread", b"NtSetInformationThread",
+             b'"NtClose"', b"CreateService", b"ChangeServiceConfig", _BITS_RECORD) + QUIET
+    HINTS = CALLS + (SHELL,)
     # What every line with one of HINTS (or _TRANSFER_HINTS) has: most
     # lines fail these five tests and are spared the eleven
     COARSE = (b"Thread", b"Nt", b"Service", b"ptracemon", b"heuristic", _BITS_RECORD)
@@ -609,6 +611,8 @@ class _WindowsEvidence:
             return plugin == b"memdump"     # apimon's record of the same call says nothing more
         if plugin == b"filetracer":
             return method in (b"NtCreateFile", b"NtOpenFile")
+        if self.SHELL in line and not any(h in line for h in self.CALLS + _TRANSFER_HINTS):
+            return False
         return plugin in (b"syscall", b"sysret", b"apimon", b"memdump")
 
     def feed(self, plugin: bytes, line: bytes) -> None:

@@ -18,7 +18,7 @@ def opens(trace, path, access="FILE_READ_ATTRIBUTES | SYNCHRONIZE | GENERIC_READ
               IoStatusBlock=1, DesiredAccess=access, Status=status)
 
 
-@pytest.mark.parametrize("script", (SCRIPT, DESKTOP + "\\x\\RUN.CMD"))
+@pytest.mark.parametrize("script", (SCRIPT, DESKTOP + "\\x\\RUN.CMD", DESKTOP + "\\x\\Run.Bat"))
 def test_what_the_script_does_in_the_shell_is_the_samples(tmp_path, script):
     trace = Trace().waits()
     opens(trace, script)
