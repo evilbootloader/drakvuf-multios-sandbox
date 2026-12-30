@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from sandboxd.postprocessing.plugins.cape_plugin import signatures as loader
-from sandboxd.tests.windows_records import NR, VOLUME, Trace, fresh_loader, matched, summary  # noqa: F401 - a fixture
+from sandboxd.tests.windows_records import NR, VOLUME, Trace, matched, summary
 
 for _name, _number in {"NtOpenKey": 18, "NtQueryValueKey": 23, "NtQueryAttributesFile": 61, "NtShutdownSystem": 460, "NtRaiseHardError": 360,
                        "NtSetSystemPowerState": 442, "NtQueryDirectoryObject": 323, "NtOpenDirectoryObject": 88, "NtDelayExecution": 52}.items():
@@ -43,7 +43,7 @@ class Asks(Trace):
 
 @pytest.fixture(scope="module")
 def module_loader():
-    """`fresh_loader`, for the tests of a module that share one run."""
+    """`fresh_loader` once for a module: loading the signatures is most of the time of a run."""
     yield
     loader._loaded_from = None
     loader.list_plugins("signatures").clear()
@@ -111,7 +111,7 @@ ORDINARY_KEYS = [HKLM + "SOFTWARE\\MICROSOFT\\WINDOWS\\CURRENTVERSION\\App Paths
                  HKLM + "SYSTEM\\CONTROLSET001\\SERVICES\\BITS", HKLM + "SOFTWARE\\MICROSOFT\\ESENT\\PROCESS\\setup"]
 
 
-def test_control_an_installer_that_asks_for_its_own_names_has_none(tmp_path, fresh_loader):  # noqa: F811
+def test_control_an_installer_that_asks_for_its_own_names_has_none(tmp_path, module_loader):  # noqa: F811
     trace = Asks(direct=True)
     for key in ORDINARY_KEYS:
         trace.key(key)
@@ -126,7 +126,7 @@ CACHE = "\\Users\\u\\AppData\\Local\\Microsoft\\Windows\\"
 
 @pytest.mark.parametrize("folder", ("Temporary Internet Files\\Content.IE5", "INetCache\\IE"))
 @pytest.mark.parametrize("deleted, found", ((12, True), (3, False)))
-def test_a_cleared_browser_cache_is_reported_and_a_few_downloads_taken_back_are_not(tmp_path, fresh_loader, folder, deleted, found):  # noqa: F811
+def test_a_cleared_browser_cache_is_reported_and_a_few_downloads_taken_back_are_not(tmp_path, module_loader, folder, deleted, found):  # noqa: F811
     trace = Trace(direct=True)
     for n in range(deleted):
         trace.open(f"{VOLUME}{CACHE}{folder}\\A1B2C3D4\\page[{n}].htm")
