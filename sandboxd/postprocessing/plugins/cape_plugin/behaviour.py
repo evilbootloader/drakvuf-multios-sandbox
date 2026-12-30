@@ -186,9 +186,10 @@ _REGMON_DATA_ARGUMENT = {
 }
 
 # regmon's fields of the few calls that have more to say (result-schema.md):
-# what a text has behind its first NUL, what could not be read, and the name and
-# the data at the call's entry where others were there when it returned
-_REGMON_RARE = ("ValueAfterNul", "Unread", "ValueNameAtEntry", "ValueAtEntry")
+# what a text has behind its first NUL, what could not be read, the name and the
+# data at the call's entry where the kernel took others, or others were there when
+# it returned, and which of the two it was
+_REGMON_RARE = ("ValueAfterNul", "Unread", "ValueNameAtEntry", "ValueAtEntry", "ReadFrom")
 
 # Where an API names the registry key it works under, the sub-key and the
 # value, in Microsoft's prototypes (hooks.txt) and the Nt* services'.
