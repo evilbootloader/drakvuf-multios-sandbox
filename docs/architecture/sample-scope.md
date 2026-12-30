@@ -770,7 +770,13 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   `sandboxd/postprocessing/linux_paths.py`, for the Summary, the signatures and
   the Falco rules: the directory the kernel had at that call (filetracer's
   `Cwd`), else the one followed through `chdir`, `fchdir`, the descriptors and
-  the clones. Never the `PWD` of an exec, which the sample chooses. Where the
+  the clones. Never the `PWD` of an exec, which the sample chooses. From there
+  the name is looked up as the kernel does it (2026-12-29): through the links
+  the trace shows being made, `/proc/<pid>/root`, `cwd` and `fd/N`, a chroot, a
+  bind mount and a second procfs, so `/proc/self/root/etc/shadow` is
+  `/etc/shadow` in the lists, the signatures and the Falco rules; the arguments
+  keep what was passed. Only `/proc/1/root/…` stays in what is no read, for
+  `linux_container_escape` knows it by that. Where the
   trace does not say the directory, the name stays relative, no rule takes it
   for a full path, and the report counts it (`trace_split.names_unresolved`
   and its "not complete" box).
@@ -919,6 +925,7 @@ nothing).
 | **Linux: a library without executable segments in its file, loaded by musl's or bionic's loader**, is not seen: neither sets `MAP_DENYWRITE` | the file mappings of a process that has the loader's code at the call (`FromModule`) |
 | **More than 32 thread numbers to look up in one trace** (ptrace or a memory file aimed at threads that are not their process's first) resolve none; `incomplete` says so | a second pass over procmon's records keyed by number |
 | **A record with a field of the wrong type still ends the report in two places this change did not touch**: a thread number that is no number on a `syscall` record (pass 2), and a creation whose `ImagePathName` is a number (`cape_analysis.py`). The engine prints neither; the readers of §4.2's evidence leave such a record out and `incomplete` counts it | the same guard in pass 2 and in `hosts_of` |
+| **Linux: a name through a link or a mount that was there before the trace** (`/bin`, or one the sample's archive was unpacked with) stays as the sample gave it, and so does one through a mount made in another mount namespace, or in a tree that is open and mounted nowhere (`open_tree`, `fsmount`) (§7.2) | the kernel's own path of an opened file (`f_path`) in filetracer's record of the open, at its return |
 | **A program of the guest's own that cron, at, a unit or a timer runs for the sample is not followed** (`* * * * * curl … \| sh`), nor one run by a relative name or a file descriptor (Linux) | the command: it is in the crontab, the unit or the D-Bus message, and no record has their content |
 | **A Windows file used by an 8.3 short name of a folder outside Windows' own** (`C:\MYFOLD~1\x`) is listed by that name, and a signature that looks for the long one does not match it; `incomplete` counts them | the guest: a golden image without short names (`fsutil 8dot3name set 1`, then `fsutil 8dot3name strip /s` over the profile and Program Files), or the list of them (`dir /x /s`) recorded when the image is made |
 | `socketcall` is not decoded in the syscalls plugin | by design: network belongs to unixsocketmon. Recorded so an i386 sample's bare `socketcall` records are not read as a defect |

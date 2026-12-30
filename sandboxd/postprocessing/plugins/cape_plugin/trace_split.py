@@ -2639,7 +2639,7 @@ class _CallMerger:
         self.stats = stats
         self.recent: Dict[tuple, deque] = {}                    # thread -> kernel-side records
         self.entry: Dict[tuple, Tuple[Process, dict]] = {}      # Linux filetracer
-        self.paths = Paths()
+        self.paths = Paths(keep_init_root=True)
 
     def _remember(self, rec: dict) -> None:
         key = (rec.get("PID"), rec.get("TID"))
