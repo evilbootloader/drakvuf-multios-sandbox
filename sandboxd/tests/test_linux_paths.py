@@ -197,3 +197,14 @@ def test_a_thread_seen_before_its_process_keeps_its_directory(tmp_path):
     g.fs[g.pid] = main
     g.openat("y")
     assert summary(g.report(tmp_path), "write_files") == ["/etc/cron.d/x", "/tmp/y"]
+
+
+@pytest.mark.parametrize("flags", (0xC0ED0000, 0xC0ED000E, 0), ids=("old-mount", "old-mount-nosuid", "today"))
+def test_the_magic_number_of_an_old_mount_is_no_change_of_propagation(tmp_path, flags):
+    """util-linux put it into the upper half of the flags until 2.35, where MS_SLAVE and MS_PRIVATE are."""
+    from sandboxd.tests.linux_guest import NR
+    NR["mount"] = 165
+    g = Guest(cwd="/")
+    g.syscall("mount", source="proc", target="/home/u/m", filesystemtype="proc", mountflags=flags, data=0)
+    g.openat("/home/u/m/60/mem")
+    assert "/proc/60/mem" in str(g.report(tmp_path)["behavior"]["summary"])

@@ -20,6 +20,13 @@ def created(g):
     g.syscall("creat", 5, None, dict(name="/home/u/.sh", mode=0o6755), pathname="/home/u/.sh", mode=0o6755)
 
 
+def opened_by_openat2(g):
+    """Flags and mode are in a struct, which filetracer read."""
+    NR["openat2"] = 437
+    g.syscall("openat2", 5, None, dict(name="/home/u/.sh", dirfd=-100, how_flags=hex(WRITE), how_mode=hex(0o4755), how_resolve="0x0"),
+              dfd=-100, filename="/home/u/.sh", how=0x7FFC0000, size=24)
+
+
 def made_as_a_node(g):
     g.one("mknod", "/home/u/.sh", mode=0o104755, dev=0)
 
@@ -39,7 +46,7 @@ def given_capabilities_by_descriptor(g):
     g.syscall("fsetxattr", fd=5, name=CAPS, value=0x7FFC0000, size=20, flags=0)
 
 
-@pytest.mark.parametrize("steps", (opened, created, made_as_a_node, with_a_bit_the_kernel_drops, given_capabilities,
+@pytest.mark.parametrize("steps", (opened, created, opened_by_openat2, made_as_a_node, with_a_bit_the_kernel_drops, given_capabilities,
                                    given_capabilities_by_descriptor), ids=lambda f: f.__name__)
 def test_a_privileged_file_made_without_chmod(tmp_path, steps):
     g = Guest()

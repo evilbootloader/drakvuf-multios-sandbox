@@ -53,6 +53,7 @@ O_ACCMODE, O_WRONLY, O_CREAT, O_TRUNC, O_CLOEXEC = 0o3, 0o1, 0o100, 0o1000, 0o20
 AT_SYMLINK_NOFOLLOW, AT_SYMLINK_FOLLOW, O_EXCL, O_NOFOLLOW = 0x100, 0x400, 0o200, 0o400000
 RESOLVE_IN_ROOT = 0x10
 MS_REMOUNT, MS_BIND, MS_MOVE, MS_SHARED, MS_OWN = 0x20, 0x1000, 0x2000, 0x100000, 0xE0000   # private, slave, unbindable
+MS_MGC_VAL = 0xC0ED0000
 RENAME_EXCHANGE = 2
 F_DUPFD, F_DUPFD_CLOEXEC = 0, 1030
 CLONE_FS, CLONE_FILES, CLONE_NEWNS, CLONE_NEWUSER = 0x200, 0x400, 0x20000, 0x10000000
@@ -410,7 +411,8 @@ class Paths:
     def entered(self, pid, tid, call: str, args: dict, kernel: Optional[dict] = None) -> Dict[str, str]:
         """{"filename": ..., "newname": ...}: the files a call names, absolute
         where it is known what they are relative to; of a mount `cwd`, where a
-        relative mount point starts. `args` is the syscall
+        relative mount point starts, and `point`, what the mount point is once
+        its links are followed. `args` is the syscall
         plugin's record, `kernel` filetracer's of the same call; one of them
         may be missing."""
         task = self._task(pid, tid)
@@ -459,6 +461,10 @@ class Paths:
             start = self._start(task, goes_by("to_dfd"), args, kernel)
             if start:
                 out["cwd"] = start      # of the mount point; as an exec's
+            target = _read(args.get("to_path", args.get("target"))) or ("." if call == "move_mount" else "")
+            point = self._from(task, pid, target, start, last=True, onto=True) if target else ""
+            if point.startswith("/"):
+                out["point"] = point
         return out
 
     def _start(self, task: _Task, which: str, args: dict, kernel: dict) -> Optional[str]:
@@ -601,6 +607,8 @@ class Paths:
         target, there = _read(args.get("to_path", args.get("target", args.get("name")))), None
         if call == "mount":
             flags = number(args.get("mountflags"), 64) or 0
+            if flags & 0xFFFF0000 == MS_MGC_VAL:    # an old mount(8)'s, in the bits of MS_SLAVE and MS_PRIVATE
+                flags &= 0xFFFF
             source = _read(args.get("source"))
             if flags & MS_REMOUNT or flags & MS_SHARED and not flags & MS_BIND:
                 return

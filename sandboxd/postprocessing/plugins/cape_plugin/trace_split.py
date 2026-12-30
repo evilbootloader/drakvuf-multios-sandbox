@@ -2858,6 +2858,8 @@ class _CallMerger:
             files = self.paths.entered(rec.get("PID"), rec.get("TID"), call, args, kernel)
             if call in OPENS:
                 files["open_flags"] = open_flags(call, args, kernel)
+                if call == "openat2" and number(kernel.get("how_mode")) is not None:
+                    files["open_mode"] = number(kernel["how_mode"])     # in the struct too
             if files:
                 # On filetracer's record where there is one: an API's copy of
                 # it (_kernel_view) has them too

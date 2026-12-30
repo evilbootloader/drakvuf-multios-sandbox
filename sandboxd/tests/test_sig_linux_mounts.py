@@ -40,8 +40,18 @@ def by_the_new_calls(g):        # mount(8) of util-linux 2.39
     g.syscall("move_mount", from_dfd=4, from_path="", to_dfd=-100, to_path="/proc/1234", flags=4)
 
 
+def by_a_link(g):
+    g.two("symlink", "/proc/1234", "/home/u/l")
+    bind(g, "/home/u/l")
+
+
+def by_a_link_and_the_new_calls(g):
+    g.two("symlink", "/proc", "/home/u/p")
+    g.syscall("move_mount", from_dfd=4, from_path="", to_dfd=-100, to_path="/home/u/p/1234", flags=4)
+
+
 @pytest.mark.parametrize("steps", (by_a_relative_name, by_a_name_with_dots, by_a_way_round, by_a_name_with_two_slashes,
-                                   its_own_directory, by_the_new_calls), ids=lambda f: f.__name__)
+                                   its_own_directory, by_the_new_calls, by_a_link, by_a_link_and_the_new_calls), ids=lambda f: f.__name__)
 def test_a_process_hidden_by_a_mount(tmp_path, steps):
     g = Guest(cwd="/home/u")
     steps(g)
