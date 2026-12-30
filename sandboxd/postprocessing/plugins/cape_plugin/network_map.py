@@ -612,7 +612,7 @@ class NetworkMap:
 
     def _dns_query(self, value, process, call, source):
         """The names in a DNS query unixsocketmon printed as hex."""
-        for name in dns_questions(value):
+        for name in dns_questions(value, call.get("protocol")):
             self._dns(name, process, call, source)
 
     def _wininet(self, name, args, call, process, source):
@@ -755,14 +755,23 @@ class NetworkMap:
         }
 
 
-def dns_questions(value) -> List[str]:
+def dns_questions(value, protocol) -> List[str]:
     """The names asked for in bytes sent to port 53, which unixsocketmon
-    prints as hex."""
+    prints as hex. Over TCP each message has its length before it, and there
+    can be several."""
     try:
-        message = _parse_dns(bytes.fromhex(str(value)))
+        data = bytes.fromhex(str(value))
     except ValueError:
         return []
-    return [name for name, _qtype in message["questions"] if name] if message and not message["response"] else []
+    out: List[str] = []
+    tcp = str(protocol or "").upper().startswith("TCP")
+    while data:
+        end = 2 + int.from_bytes(data[:2], "big") if tcp else len(data)
+        message = _parse_dns(data[2:end] if tcp else data)
+        if message and not message["response"]:
+            out += [name for name, _qtype in message["questions"] if name]
+        data = data[end:]
+    return out
 
 
 def _addresses(text) -> list:

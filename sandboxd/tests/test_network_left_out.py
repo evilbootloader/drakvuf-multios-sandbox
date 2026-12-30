@@ -77,6 +77,9 @@ def test_a_name_asked_of_the_samples_own_resolver(tmp_path):
     labels = b"".join(bytes([len(p)]) + p.encode() for p in ("c2", "local")) + b"\0"
     query = struct.pack("!6H", 7, 0x100, 1, 0, 0, 0) + labels + struct.pack("!HH", 1, 1)
     assert names(nmap_of(tmp_path, sends(0x20, query.hex(), port=53, proto="UDP"))) == ["c2.local"]
+    # over TCP, two at once: each has its length before it
+    two = b"".join(struct.pack("!H", len(q)) + q for q in (query, query.replace(b"\2c2", b"\2c3")))
+    assert names(nmap_of(tmp_path, sends(0x20, two.hex(), port=53, proto="TCP"))) == ["c2.local", "c3.local"]
 
 
 @pytest.mark.parametrize("host", ["evil-c2.example", "crl.microsoft.com", "crl.microsoft.com:80", "wpad.evil-c2.example", "localhost"])

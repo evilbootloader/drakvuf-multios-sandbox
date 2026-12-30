@@ -665,7 +665,7 @@ class Network(_Module):
                     # A question over a socket of the process's own, as
                     # systemd-timesyncd's; Windows' are socketmon's DnsName
                     if rec.get("RemotePort") == 53 and self._process_name(rec.get("ProcessName") or "") not in self.RESOLVERS:
-                        other_names.update(_dns_name(name) for name in dns_questions(rec.get("Value")))
+                        other_names.update(_dns_name(n) for n in dns_questions(rec.get("Value"), rec.get("Protocol")))
                     continue
                 entry = {
                     "src": rec.get("LocalIp") or "", "sport": rec.get("LocalPort") or 0,

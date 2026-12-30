@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import struct
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from socket import inet_ntoa
 from typing import Callable, Dict, Optional, Tuple
@@ -30,9 +31,10 @@ _DNS_TYPES = {1: "A", 2: "NS", 5: "CNAME", 12: "PTR", 15: "MX", 16: "TXT", 28: "
 _HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ",
                  b"CONNECT ")
 # Seconds of processor time for one capture, of the postprocessing child's
-# 1800. A small packet takes 1.5 us (2026-12-24), so the 60 million of them
-# that a capture can hold (config.CAPTURE_MAX_MIB) take 90 s. It was 2,000,000
-# packets until then, which a clone sends in 8 s, and what it did after them
+# 1800. A small packet takes 1.5 us, one that opens a connection 3.2
+# (2026-12-29), so the 60 million of them that a capture can hold
+# (config.CAPTURE_MAX_MIB) take 90 to 190 s. It was 2,000,000
+# packets until 2026-12-24, which a clone sends in 8 s, and what it did after them
 # was not in the report.
 MAX_SECONDS = 300
 # Entries of one kind the report lists: a sample chooses how many ports, names
@@ -54,6 +56,15 @@ MAX_NAME = 255              # a DNS name's length, and so a TLS server's
 MAX_FRAGMENT_BYTES = 4 << 20
 FRAGMENT_BYTES = 700        # what one takes beside its bytes, the first of a datagram
 FRAGMENT_SECONDS = 30
+# Of a TCP connection, the beginning of a request, of a TLS greeting or of a
+# question to a resolver that waits for its end: of one (a DNS message can have
+# 65,535 bytes) and of all of them, with what a piece takes beside its bytes
+MAX_MESSAGE = (1 << 16) + 1
+MAX_HELD_BYTES = 16 << 20
+HELD_BYTES = 500
+MAX_EARLY = 64              # segments of a connection that came before the one they follow
+MAX_BODY = 4096             # of a request's body
+MAX_HELLO_RECORDS = 16
 MORE = "there are more than are listed: the first and the latest are"
 
 
@@ -103,7 +114,7 @@ class Fragments:
 
     def __init__(self, read: Callable[[tuple, bytes, float], None]):
         self._read = read
-        self._waiting: Dict[tuple, list] = {}      # key -> [since, pieces by offset, their bytes, the datagram's length]
+        self._waiting: OrderedDict = OrderedDict()  # key -> [since, pieces by offset, their bytes, the datagram's length]
         self._held = 0
         self.lost, self.first = 0, ""
 
@@ -247,8 +258,242 @@ def _parse_dns(data: bytes) -> Optional[dict]:
             "questions": questions, "answers": answers}
 
 
+def _hello(data: bytes) -> Tuple[bytes, int]:
+    """The TLS ClientHello that `data` begins with, in one record whatever
+    number it was sent in, and how many bytes it takes: more than there are
+    where its end is not there yet."""
+    hello, at, need = b"", 0, MAX_MESSAGE + 1
+    for _ in range(MAX_HELLO_RECORDS):
+        if len(data) < at + 5:
+            need = at + 5
+            break
+        size = struct.unpack_from("!H", data, at + 3)[0]
+        # A record of another kind: there is no more of it, or it was none
+        if data[at] != 0x16:
+            need = at
+            break
+        hello += bytes(data[at + 5:at + 5 + size])
+        at += 5 + size
+        if len(data) < at or len(hello) >= 4 and len(hello) >= 4 + int.from_bytes(hello[1:4], "big"):
+            need = at
+            break
+    return bytes(data[:3]) + struct.pack("!H", len(hello) & 0xFFFF) + hello, need
+
+
+def _need(data: bytes, looked: int, resolver: bool) -> Optional[int]:
+    """How many bytes the message at the beginning of `data` takes, more than
+    there are where its end is not there yet; None where nothing that is read
+    here begins like this. The first `looked` bytes were looked at before.
+    `resolver`: one end is port 53."""
+    size = len(data)
+    if data[0] == 0x16:
+        if (size < 2 or data[1] == 3) and (size < 6 or data[5] == 1) and (size < 10 or data[9] == 3):
+            return _hello(data)[1]
+    elif data.startswith(_HTTP_METHODS):
+        end = data.find(b"\r\n\r\n", max(0, looked - 3))
+        if end < 0:
+            return size + 1
+        body = end + 4
+        length = _BODY_LENGTH.search(data, 0, body)
+        if length and length[1]:
+            return body + min(int(length[1]), MAX_BODY)
+        if length and size < body + MAX_BODY:       # in chunks, the last one empty
+            last = data.find(b"0\r\n\r\n", body)
+            # Not looked for at every byte: `_unfinished` finds it too
+            return last + 5 if last >= 0 else min(size + 256, body + MAX_BODY)
+        return min(size, body + MAX_BODY) if length else body
+    elif size < 8 and any(method.startswith(bytes(data)) for method in _HTTP_METHODS):
+        return size + 1
+    if resolver:
+        if size < 14:
+            return 14
+        length, _, _, questions = struct.unpack_from("!4H", data)
+        if length >= 12 and 0 < questions <= 8:
+            return 2 + length
+    return None
+
+
+class _Stream:
+    """One direction of a TCP connection: the number of the next byte; the
+    beginning of a message that waits for its end, how much of it was looked
+    at and how long it has to be; segments that came early, by their number;
+    how much of a request's body is still to come."""
+    __slots__ = ("next", "begun", "looked", "need", "early", "body")
+
+    def __init__(self, first: int):
+        self.next, self.begun, self.looked, self.need, self.early, self.body = first, bytearray(), 0, 0, {}, 0
+
+
+class Streams:
+    """What TCP connections carry, by the order of its bytes and not by the
+    segments the sender cut them into. `read` gets each message (`_need`) once
+    it is whole. `lost` counts those that began and were given up, with what
+    there is of them read; `first` is the receiver of the first.
+
+    Bytes that are sent again are not compared with the first ones: which of
+    two the other end took is not in the capture. What is whole in a segment
+    of its own is read each time it comes."""
+
+    def __init__(self, read: Callable[[tuple, bytes, float], None]):
+        self._read = read
+        self._streams: OrderedDict = OrderedDict()      # (source, port, destination, port) -> _Stream
+        self._holding: OrderedDict = OrderedDict()      # those of them that hold something
+        self._held, self._now = 0, 0.0
+        self.lost, self.first = 0, ""
+
+    def add(self, flow: tuple, number: int, data: bytes, syn: bool, ts: float) -> None:
+        self._now = ts
+        stream = self._streams.get(flow)
+        if syn:
+            if stream is not None:
+                self._end(flow, stream)                 # another connection between the same ports
+            number = (number + 1) & 0xFFFFFFFF
+        if syn or stream is None:
+            stream = self._streams[flow] = _Stream(number)
+            if len(self._streams) > MAX_ENTRIES:
+                self._end(*self._streams.popitem(last=False))
+        if not data:
+            return
+        ahead = (number - stream.next) & 0xFFFFFFFF
+        if not ahead:
+            self._take(flow, stream, data)
+        elif ahead < 1 << 31:
+            before = stream.early.get(number)
+            if before is None or len(before) < len(data):
+                stream.early[number] = data
+                self._hold(flow, len(data) + HELD_BYTES if before is None else len(data) - len(before))
+            if len(stream.early) > MAX_EARLY or ahead > MAX_MESSAGE:
+                self._pass_gap(flow, stream)
+        else:
+            self._read_all(flow, data)                  # sent again, all of it or the first bytes
+            data = data[(1 << 32) - ahead:]
+            if data:
+                self._take(flow, stream, data)
+        if stream.early:
+            self._catch_up(flow, stream)
+        while self._held > MAX_HELD_BYTES and self._holding:
+            flow = next(iter(self._holding))
+            self._end(flow, self._streams[flow])
+
+    def _take(self, flow: tuple, stream: _Stream, data: bytes) -> None:
+        """The next bytes of a connection."""
+        stream.next = (stream.next + len(data)) & 0xFFFFFFFF
+        if stream.body:
+            body, data = data[:stream.body], data[stream.body:]
+            stream.body -= len(body)
+            self._read_all(flow, body)
+            if not data:
+                return
+        if stream.begun:
+            stream.begun += data
+            self._hold(flow, len(data))
+            if len(stream.begun) < min(stream.need, MAX_MESSAGE):
+                return
+            data = stream.begun
+        left, need, stream.body = self._read_all(flow, data, stream.looked)
+        if left and len(left) < MAX_MESSAGE:
+            if left is not stream.begun:
+                self._drop(flow, stream)
+                stream.begun = bytearray(left)
+                self._hold(flow, len(left) + HELD_BYTES)
+            # Up to where there is no end of a head
+            stream.looked = len(left) if left.find(b"\r\n\r\n", max(0, stream.looked - 3)) < 0 else 0
+            stream.need = need
+            return
+        self._drop(flow, stream)
+        if left:
+            self._give_up(flow, left)
+
+    def _read_all(self, flow: tuple, data: bytes, looked: int = 0) -> Tuple[bytes, int, int]:
+        """Read the messages that are whole at the beginning of `data`. Returns
+        what is left where another one begins, how many bytes that one needs,
+        and how many of the last request's body are still to come."""
+        resolver = 53 in (flow[1], flow[3])
+        while data:
+            need = _need(data, looked, resolver)
+            if need is None:
+                break
+            if need > len(data):
+                return data, need, 0
+            looked, to_come = 0, 0
+            message, data = bytes(data[:need]), data[need:]
+            if message.startswith(_HTTP_METHODS):
+                length = _BODY_LENGTH.search(message) if need > MAX_BODY else None
+                more = message.index(b"\r\n\r\n") + 4 + int(length[1]) - need if length and length[1] else 0
+                # Of a long body, or one whose head does not say how long it is
+                if more > 0:
+                    to_come = max(0, more - len(data))
+                    data = data[more:]
+                elif data and _need(data, 0, False) is None:
+                    message, data = message + bytes(data[:MAX_BODY]), b""
+            self._read(flow, message, self._now)
+            if to_come:
+                return b"", 0, to_come
+        return b"", 0, 0
+
+    def _catch_up(self, flow: tuple, stream: _Stream) -> None:
+        """Take what came early, as far as it follows."""
+        while stream.early:
+            number = min(stream.early, key=lambda n: (n - stream.next + (1 << 31)) & 0xFFFFFFFF)
+            ahead = (number - stream.next) & 0xFFFFFFFF
+            if 0 < ahead < 1 << 31:
+                return
+            data = stream.early.pop(number)
+            self._held -= len(data) + HELD_BYTES
+            data = data[(1 << 32) - ahead:] if ahead else data
+            if data:
+                self._take(flow, stream, data)
+        if not stream.begun:
+            self._holding.pop(flow, None)
+
+    def _pass_gap(self, flow: tuple, stream: _Stream) -> None:
+        """What is missing does not come, or not in time: read on after it."""
+        self._unfinished(flow, stream)
+        stream.body = 0
+        stream.next = min(stream.early, key=lambda n: (n - stream.next) & 0xFFFFFFFF)
+        self._catch_up(flow, stream)
+
+    def _unfinished(self, flow: tuple, stream: _Stream) -> None:
+        begun = stream.begun
+        if begun:
+            self._drop(flow, stream)
+            left = self._read_all(flow, begun)[0]
+            if left:
+                self._give_up(flow, left)
+
+    def _give_up(self, flow: tuple, data: bytes) -> None:
+        """Read what there is of a message without its end. Not counted: a few
+        bytes, which may begin anything, and a request that lacks some of its body."""
+        if len(data) >= 14 and not (data.startswith(_HTTP_METHODS) and b"\r\n\r\n" in data):
+            self.lost += 1
+            self.first = self.first or flow[2]
+        self._read(flow, bytes(data), self._now)
+
+    def _hold(self, flow: tuple, size: int) -> None:
+        self._held += size
+        self._holding[flow] = None
+
+    def _drop(self, flow: tuple, stream: _Stream) -> None:
+        if stream.begun:
+            self._held -= len(stream.begun) + HELD_BYTES
+            stream.begun, stream.looked, stream.need = bytearray(), 0, 0
+            if not stream.early:
+                self._holding.pop(flow, None)
+
+    def _end(self, flow: tuple, stream: _Stream) -> None:
+        self._unfinished(flow, stream)
+        while stream.early:
+            self._pass_gap(flow, stream)
+        self._unfinished(flow, stream)
+
+    def end(self) -> None:
+        while self._holding:
+            flow = next(iter(self._holding))
+            self._end(flow, self._streams[flow])
+
+
 def _tls_sni(payload: bytes) -> Optional[str]:
-    """The server_name of a TLS ClientHello that starts this segment."""
+    """The server_name of a TLS ClientHello in one record."""
     try:
         if len(payload) < 43 or payload[0] != 0x16 or payload[5] != 0x01:
             return None
@@ -272,6 +517,10 @@ def _tls_sni(payload: bytes) -> Optional[str]:
     return None
 
 
+# A request's `Content-Length`, or without a number that it comes in chunks
+_BODY_LENGTH = re.compile(rb"\r\n(?:content-length:[ \t]*(\d{1,9})|transfer-encoding:[ \t]*chunked)", re.IGNORECASE)
+
+
 def _parse_http(payload: bytes, dst: str, dport: int) -> Optional[dict]:
     if not payload.startswith(_HTTP_METHODS):
         return None
@@ -292,7 +541,7 @@ def _parse_http(payload: bytes, dst: str, dport: int) -> Optional[dict]:
     return {"count": 1, "host": host, "dst": dst, "port": dport, "method": method, "path": path,
             "uri": f"http://{host}{path}" if path.startswith("/") else path,
             "version": version.replace("HTTP/", ""), "user-agent": headers.get("user-agent", ""),
-            "data": head.decode("latin-1") + "\r\n\r\n", "body": body[:4096].decode("latin-1")}
+            "data": head.decode("latin-1") + "\r\n\r\n", "body": body[:MAX_BODY].decode("latin-1")}
 
 
 def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
@@ -331,11 +580,66 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             else:
                 ports_left_out = True
 
+    def dns(payload: bytes, src: str, ts: float) -> None:
+        nonlocal answer_bytes
+        message = _parse_dns(payload)
+        if message is None:
+            return
+        for name, qtype in message["questions"]:
+            key = (name.lower(), qtype)
+            if not message["response"]:
+                locals_.entry(src, lambda: True)
+            entry = by_id.get((message["id"], name.lower())) if message["response"] else None
+            entry = entry or queries.entry(key, lambda: {
+                "request": name, "type": qtype, "answers": [], "first_seen": ts}, zone(name))
+            if not message["response"]:
+                if len(by_id) >= MAX_ENTRIES:
+                    by_id.clear()       # a later answer finds its entry by name and type
+                by_id[(message["id"], name.lower())] = entry
+            else:
+                if message["rcode"] == 3 and not entry["answers"]:
+                    entry["answers"].append({"type": "NXDOMAIN", "data": ""})
+                for answer in message["answers"]:
+                    if answer in entry["answers"]:
+                        continue
+                    if len(entry["answers"]) >= MAX_ANSWERS:
+                        note(results, "DNS answers of the capture",
+                             "a name has more than are listed", MAX_ANSWERS)
+                        break
+                    if len(entry["answers"]) >= ANSWERS_ALWAYS or len(answer["data"]) > MAX_NAME:
+                        answer_bytes += ANSWER_BYTES + len(answer["data"])
+                        if answer_bytes > MAX_ANSWER_BYTES:
+                            note(results, "DNS answers of the capture", "they are longer together than what "
+                                 "is kept (bytes): of each name the first addresses are there", MAX_ANSWER_BYTES)
+                            continue
+                    entry["answers"].append(answer)
+
+    def message(flow: tuple, data: bytes, ts: float) -> None:
+        """What a TCP connection carries, from the beginning of a message on."""
+        src, sport, dst, dport = flow
+        request = _parse_http(data, dst, dport)
+        if request:
+            key = (request["host"], request["path"], request["method"])
+            known = http.entry(key, lambda: request, dst, 1 + len(data) * MAX_ENTRIES // MAX_HTTP_BYTES)
+            if known is not request:
+                known["count"] += 1
+            return
+        if data[0] == 0x16:
+            name = _tls_sni(_hello(data)[0])
+            if name:
+                sni.entry(dst, lambda: name)
+                if dst in sni:
+                    sni[dst] = name
+        elif 53 in (sport, dport):
+            dns(data[2:], src, ts)
+
+    streams = Streams(message)
+
     def packet(proto: int, src: str, dst: str, l4: bytes, ts: float) -> None:
         """What a datagram carries, from its own header on."""
-        nonlocal messages, answer_bytes
+        nonlocal messages
         if proto == 6 and len(l4) >= 20:
-            sport, dport = struct.unpack_from("!HH", l4, 0)
+            sport, dport, number = struct.unpack_from("!HHI", l4, 0)
             flags = l4[13]
             payload = l4[(l4[12] >> 4) * 4:]
             if flags & 0x02 and not flags & 0x10:     # SYN: the connection
@@ -344,18 +648,8 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
                     "src": src, "sport": sport, "dst": dst, "dport": dport,
                     "offset": 0, "time": round(ts - first_ts, 6)}, dst)
                 add_host(dst, dport)
-            if payload:
-                request = _parse_http(payload, dst, dport)
-                if request:
-                    key = (request["host"], request["path"], request["method"])
-                    known = http.entry(key, lambda: request, dst, 1 + len(payload) * MAX_ENTRIES // MAX_HTTP_BYTES)
-                    if known is not request:
-                        known["count"] += 1
-                name = _tls_sni(payload)
-                if name:
-                    sni.entry(dst, lambda: name)
-                    if dst in sni:
-                        sni[dst] = name
+            if payload or flags & 0x02:
+                streams.add((src, sport, dst, dport), number, payload, bool(flags & 0x02), ts)
         elif proto == 17 and len(l4) >= 8:
             sport, dport = struct.unpack_from("!HH", l4, 0)
             payload = l4[8:]
@@ -363,37 +657,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
                 "src": src, "sport": sport, "dst": dst, "dport": dport,
                 "offset": 0, "time": round(ts - first_ts, 6)}, dst)
             if 53 in (sport, dport) or 5355 in (sport, dport):
-                message = _parse_dns(payload)
-                if message is None:
-                    return
-                for name, qtype in message["questions"]:
-                    key = (name.lower(), qtype)
-                    if not message["response"]:
-                        locals_.entry(src, lambda: True)
-                    entry = by_id.get((message["id"], name.lower())) if message["response"] else None
-                    entry = entry or queries.entry(key, lambda: {
-                        "request": name, "type": qtype, "answers": [], "first_seen": ts}, zone(name))
-                    if not message["response"]:
-                        if len(by_id) >= MAX_ENTRIES:
-                            by_id.clear()       # a later answer finds its entry by name and type
-                        by_id[(message["id"], name.lower())] = entry
-                    else:
-                        if message["rcode"] == 3 and not entry["answers"]:
-                            entry["answers"].append({"type": "NXDOMAIN", "data": ""})
-                        for answer in message["answers"]:
-                            if answer in entry["answers"]:
-                                continue
-                            if len(entry["answers"]) >= MAX_ANSWERS:
-                                note(results, "DNS answers of the capture",
-                                     "a name has more than are listed", MAX_ANSWERS)
-                                break
-                            if len(entry["answers"]) >= ANSWERS_ALWAYS or len(answer["data"]) > MAX_NAME:
-                                answer_bytes += ANSWER_BYTES + len(answer["data"])
-                                if answer_bytes > MAX_ANSWER_BYTES:
-                                    note(results, "DNS answers of the capture", "they are longer together than what "
-                                         "is kept (bytes): of each name the first addresses are there", MAX_ANSWER_BYTES)
-                                    continue
-                            entry["answers"].append(answer)
+                dns(payload, src, ts)
         elif proto in (1, 58) and len(l4) >= 4:
             # ICMPv6's housekeeping is every IPv6 interface's, not a
             # ping: multicast listener reports (130-132, 143) and
@@ -491,6 +755,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             except (struct.error, IndexError, ValueError, OSError):
                 continue        # OSError: inet_ntoa's, of an address cut short
         fragments.end()
+        streams.end()
 
     # The guest is whoever opened connections or asked DNS; a host is what it
     # sent to, broadcast and multicast aside. A capture in which it did
@@ -516,6 +781,9 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
         note(results, f"datagrams of the capture sent in fragments, among them one to {fragments.first}",
              "they were not put together: a piece is not there, two do not fit each other, or there were more at once than are "
              "kept (bytes)", MAX_FRAGMENT_BYTES, fragments.lost)
+    if streams.lost:
+        note(results, f"requests, TLS names and DNS questions of the capture's TCP connections, among them one to {streams.first}",
+             "one began and its end is not there, or is further on than is read (bytes)", MAX_MESSAGE, streams.lost)
     if unread:
         note(results, f"packets of the capture that are neither TCP, UDP nor ICMP, among them one to {next(iter(unread.values()))[0]}",
              "what they carry is not read, and who they went to is in no list: IP protocol "
