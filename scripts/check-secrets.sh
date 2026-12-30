@@ -204,7 +204,8 @@ scan() {
     if [ -n "$hits" ]; then
         fail ""
         fail "SECRET PATTERN: $label"
-        printf '%s\n' "$hits" | sed 's/^/    /' >&2
+        # file:line and not the value, for report()'s reason: CI keeps this log.
+        printf '%s\n' "$hits" | cut -d: -f1,2 | sed 's/^/    /' >&2
     fi
 }
 
