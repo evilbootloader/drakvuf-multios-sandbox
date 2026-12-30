@@ -47,6 +47,7 @@ def scan(tmp_path):
     ("Garage access key id", "id: " + "GK" + HEX[:24], "GK" + HEX[:24]),
     ("Cloudflare Access AUD", "ACCESS_" + "AUD=" + HEX, HEX),
     ("crypt(3) password hash", "hash: $" + "6$" + VALUE, VALUE),
+    ("private key block", "-----BEGIN RSA " + "PRIVATE KEY-----" + VALUE, VALUE),
 ])
 def test_a_planted_secret_stops_the_push_and_is_not_repeated(scan, shell, label, line, secret):
     status, said = scan({"notes.md": f"first\n{line}\n", "a name with: signs.txt": f"{line}\n"}, shell)
@@ -75,3 +76,17 @@ def test_what_trufflehog_finds_is_not_repeated_either(scan, tmp_path):
         pytest.skip("the temporary directory is noexec")
     status, said = scan({"notes.md": "nothing\n"})
     assert status == 1 and "Made  notes.md:2" in said and VALUE not in said
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+def test_an_audits_files_are_left_out_only_where_git_ignores_them(scan, tmp_path, ignored):
+    """Its downloaded dependencies stopped a push with 66 made-up keys. A clone that does not ignore the directory would commit it."""
+    stub = tmp_path / ".local" / "bin" / "trufflehog"
+    stub.parent.mkdir(parents=True)
+    stub.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in --exclude-paths=*) cat "${a#*=}" > "$HOME/left-out" ;; esac; done\n')
+    stub.chmod(0o755)
+    if not os.access(stub, os.X_OK):
+        pytest.skip("the temporary directory is noexec")
+    status, _ = scan({".gitignore": "/audits/\n" if ignored else "/other/\n"})
+    left_out = (tmp_path / "left-out").read_text().splitlines()
+    assert status == 0 and ("^audits/" in left_out) is ignored and "^profiles/" in left_out

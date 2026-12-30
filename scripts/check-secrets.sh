@@ -106,6 +106,14 @@ __pycache__/
 ^sandboxd/data/cape-community/data/mitre/enterprise_attck_json\.json$
 ^sandboxd/tests/test_linux_environment.py$
 EOF
+    # audits/ is where a security audit writes, the sources of every dependency
+    # with it, whose tests are full of made-up keys: 66 findings stopped a push
+    # on 2026-12-30, none of them a secret. Left out of the tree scan only, and
+    # only where git ignores it. A file of it that was committed all the same is
+    # for the history scan, which looks there.
+    TREE_EXCLUDES="$(mktemp)"
+    cat "$EXCLUDES" > "$TREE_EXCLUDES"
+    if git check-ignore -q audits/; then echo '^audits/' >> "$TREE_EXCLUDES"; fi
 
     # What was found, as detector and file:line -- never the value. CI runs this
     # too, and a real secret must not be copied into its log on the way to being
@@ -131,7 +139,7 @@ EOF
 
     note "trufflehog: scanning the working tree..."
     rc=0
-    "$TH" filesystem . --exclude-paths="$EXCLUDES" \
+    "$TH" filesystem . --exclude-paths="$TREE_EXCLUDES" \
         --results=verified,unknown --no-update --fail --json >"$THOUT" 2>/dev/null || rc=$?
     trufflehog_result "$rc" "the working tree"
 
@@ -186,7 +194,7 @@ note "project patterns: scanning what git would take..."
 ALLOWED='REDACTED|<TEAM>|<AUD>|EXAMPLE|example\.com|xxxx|devrootkey|devrootpassphrase'
 
 FILES="$(mktemp)"
-trap 'rm -f "$FILES" "${EXCLUDES:-}" "${THOUT:-}"' EXIT INT TERM
+trap 'rm -f "$FILES" "${EXCLUDES:-}" "${TREE_EXCLUDES:-}" "${THOUT:-}"' EXIT INT TERM
 # NUL-separated: filenames here contain spaces on purpose -- `benign sample.sh`
 # is a deliberate test case for the hostile-filename path.
 git ls-files --cached --others --exclude-standard -z | tr '\0' '\n' > "$FILES"
@@ -198,7 +206,8 @@ scan() {
                 [ -f "$f" ] || continue
                 # This script contains every pattern it searches for.
                 case "$f" in scripts/check-secrets.sh) continue ;; esac
-                grep -InHE "$pattern" -- "$f" 2>/dev/null || true
+                # -e: the private key pattern begins with dashes
+                grep -InHE -e "$pattern" -- "$f" 2>/dev/null || true
             done < "$FILES" \
             | grep -vE "$ALLOWED" || true)"
     if [ -n "$hits" ]; then
