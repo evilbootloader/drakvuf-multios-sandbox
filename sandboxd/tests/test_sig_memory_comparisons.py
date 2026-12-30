@@ -7,6 +7,7 @@ from sandboxd.tests.apimon_records import called
 from sandboxd.tests.test_cape_noise import SAMPLE, created, key_opened, signed
 from sandboxd.tests.test_cape_split import rec
 from sandboxd.tests.test_sig_memory_creation import CHILD, TOOL, child, got_into, opened
+from sandboxd.tests.windows_records import SAMPLE as IMAGE
 from sandboxd.tests.windows_records import VOLUME, Trace, fresh_loader, matched  # noqa: F401 - a fixture
 
 OWN = 0xFFFFFFFFFFFFFFFF
@@ -104,11 +105,21 @@ def test_a_dll_this_run_wrote_where_windows_is(tmp_path, fresh_loader):  # noqa:
 
 
 def test_control_the_dlls_of_windows_and_of_programs(tmp_path):
-    """And the program itself, a module of its process as well."""
+    """And the program itself, a module of its process and of its console host as well."""
     ordinary = ["\\Windows\\System32\\winhttp.dll", "\\Windows\\SysWOW64\\msi.dll", "\\Windows\\WinSxS\\x86_c\\comctl32.dll",
                 "\\Program Files\\App\\app.dll", "\\Program Files (x86)\\App\\app.dll", SAMPLE[2:],
                 "\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18\\MpOAV.dll"]
     assert not matches(tmp_path, "dllload_suspicious_directory", *(module(0x20 + i, path) for i, path in enumerate(ordinary)))
+
+
+def test_control_a_program_mapped_by_its_console_host(tmp_path, fresh_loader):  # noqa: F811
+    """For the icon of the window (w-d3, w-probe3)."""
+    for path, does in ((IMAGE, False), ("\\Users\\u\\Desktop\\other.dll", True)):
+        trace = Trace(direct=True)
+        trace.ran("C:\\Windows\\System32\\conhost.exe")
+        [console] = [r["NewPid"] for r in trace.records if r.get("NewPid")]
+        trace.records += by("C:\\Windows\\System32\\conhost.exe", module(0x900, path, console))
+        assert ("dllload_suspicious_directory" in matched(trace.run(tmp_path))) is does
 
 
 def test_control_windows_dlls_in_a_process_that_was_injected_into(tmp_path):
