@@ -49,6 +49,10 @@ CRC_MAX = 255
 MIN_BYTES = 8
 #: Bytes of a function no relocation covers, at least: fewer name nothing.
 MIN_FIXED = 16
+#: An object's tables, names, code and relocations are parts of one file, so
+#: together they are no more than it. Where they overlap, the same bytes are
+#: read, and written into patterns, once for each.
+OVERLAP = 2
 #: Bytes a relocation of each type rewrites. Types not listed are taken for 4,
 #: the size of every x86 relocation but the 64-bit absolute ones.
 WIDTH_64 = frozenset(("R_X86_64_64", "R_X86_64_PC64", "R_X86_64_GOTOFF64", "R_X86_64_RELATIVE64"))
@@ -148,6 +152,28 @@ def members(path: Path):
         yield name.decode("utf-8", "replace"), body
 
 
+class _Parts:
+    """What is read of one object, up to OVERLAP times the object."""
+
+    def __init__(self, obj: bytes):
+        self.left = OVERLAP * len(obj)
+
+    def take(self, size: int) -> None:
+        self.left -= size
+        if self.left < 0:
+            raise ValueError("its parts are larger than the object")
+
+
+def function_bytes(obj: bytes, section, start: int, size: int) -> bytes:
+    """A function's code, b"" where its section has none. Out of the object
+    itself: a section's data() is a copy of all of it for each function, is
+    inflated when it is compressed, and is made up when it is SHT_NOBITS."""
+    if section["sh_type"] != "SHT_PROGBITS" or section["sh_flags"] & 0x800 or start + size > section["sh_size"]:
+        return b""
+    at = section["sh_offset"] + start
+    return obj[at:at + size]
+
+
 def outbound_branches(code: bytes, start: int) -> set:
     """Offsets (from the section's start) of the operand of every `call
     rel32` and `jmp rel32` in a function's bytes that goes outside it. An E8
@@ -175,18 +201,24 @@ def patterns(obj: bytes, local: bool = False):
     elf = ELFFile(io.BytesIO(obj))
     if elf["e_type"] != "ET_REL" or elf["e_machine"] not in ("EM_X86_64", "EM_386"):
         return
-    symtab = next((s for s in elf.iter_sections() if isinstance(s, SymbolTableSection)), None)
+    parts = _Parts(obj)
+    symtab, relocations = None, []
+    for section in elf.iter_sections():
+        parts.take(40 + len(section.name))
+        if symtab is None and isinstance(section, SymbolTableSection):
+            symtab = section
+        elif isinstance(section, RelocationSection):
+            relocations.append(section)
     if symtab is None:
         return
     from elftools.elf.descriptions import describe_reloc_type
 
     # section index -> bytes a relocation rewrites
     masked: dict = {}
-    for section in elf.iter_sections():
-        if not isinstance(section, RelocationSection):
-            continue
+    for section in relocations:
         holes = masked.setdefault(section["sh_info"], set())
         for reloc in section.iter_relocations():
+            parts.take(8)
             kind = describe_reloc_type(reloc["r_info_type"], elf)
             before, after = RELAXED.get(kind, (0, 0))
             width = 8 if kind in WIDTH_64 else 4
@@ -195,6 +227,7 @@ def patterns(obj: bytes, local: bool = False):
     # (section, offset) -> names; a function's aliases share its bytes
     functions: dict = {}
     for symbol in symtab.iter_symbols():
+        parts.take(16 + len(symbol.name))
         if (symbol["st_info"]["type"] == "STT_FUNC" and isinstance(symbol["st_shndx"], int)
                 and symbol["st_size"] >= MIN_BYTES and symbol.name
                 # a line's fields are cut at spaces: Go's `type:.eq.struct { ... }`
@@ -202,11 +235,14 @@ def patterns(obj: bytes, local: bool = False):
                 and (local or symbol["st_info"]["bind"] in ("STB_GLOBAL", "STB_WEAK"))):
             functions.setdefault((symbol["st_shndx"], symbol["st_value"], symbol["st_size"]), []).append(symbol.name)
 
+    parts.take(sum(size for _, _, size in functions))
+    of = None
     for (index, start, size), names in sorted(functions.items()):
-        section = elf.get_section(index)
+        if index != of:
+            of, section = index, elf.get_section(index)
         if not section["sh_flags"] & 0x4:       # SHF_EXECINSTR
             continue
-        code = section.data()[start:start + size]
+        code = function_bytes(obj, section, start, size)
         if len(code) != size:
             continue
         holes = masked.get(index, set())
@@ -242,15 +278,22 @@ def outbound_calls(obj: bytes) -> dict:
     symtab = next((s for s in elf.iter_sections() if isinstance(s, SymbolTableSection)), None)
     if symtab is None:
         return {}
+    parts = _Parts(obj)
     starts: dict = {}
     for symbol in symtab.iter_symbols():
+        parts.take(16 + len(symbol.name))
         if (symbol["st_info"]["type"] == "STT_FUNC" and isinstance(symbol["st_shndx"], int)
                 and symbol["st_size"] >= MIN_BYTES and symbol.name
                 and not any(c.isspace() for c in symbol.name)):
             starts.setdefault((symbol["st_shndx"], symbol["st_value"]), (symbol["st_size"], []))[1].append(symbol.name)
     found: dict = {}
+    of = None
     for (index, start), (size, names) in starts.items():
-        code = elf.get_section(index).data()[start:start + size]
+        parts.take(size)
+        if index != of:
+            of, section = index, elf.get_section(index)
+            parts.take(len(section.name))
+        code = function_bytes(obj, section, start, size)
         calls = []
         for at in range(len(code) - 4):
             if code[at] == 0xE8:
@@ -332,6 +375,7 @@ def coff_object(obj: bytes, local: bool = False):
     if strings_len and (strings_len < 4 or strings_at + strings_len > len(obj)):
         raise ValueError("invalid COFF string table")
     strings = obj[strings_at:strings_at + strings_len] if strings_len else b""
+    parts = _Parts(obj)
 
     def name_of(raw: bytes, section=False):
         if section and raw.startswith(b"/") and raw[1:].rstrip(b"\0").isdigit():
@@ -342,7 +386,10 @@ def coff_object(obj: bytes, local: bool = False):
             return raw.split(b"\0", 1)[0].decode("utf-8", "replace")
         if pos < 4 or pos >= len(strings):
             return ""
-        return strings[pos:].split(b"\0", 1)[0].decode("utf-8", "replace")
+        end = strings.find(b"\0", pos)
+        raw = strings[pos:end if end >= 0 else len(strings)]
+        parts.take(len(raw))
+        return raw.decode("utf-8", "replace")
 
     sections = {}
     for index in range(1, nsec + 1):
@@ -354,6 +401,7 @@ def coff_object(obj: bytes, local: bool = False):
         code = obj[data_at:data_at + size] if data_at and data_at + size <= len(obj) else b""
         if flags & COFF_EXECUTE and len(code) != size:
             raise ValueError("truncated COFF executable section")
+        parts.take(40 + len(code))
         sections[index] = {
             "name": name_of(raw[:8], section=True), "code": code, "flags": flags,
             "reloc_at": reloc_at, "nreloc": nreloc,
@@ -433,6 +481,7 @@ def coff_object(obj: bytes, local: bool = False):
             start_at += 10
         if count < 0 or start_at + count * 10 > len(obj):
             raise ValueError("truncated COFF relocations")
+        parts.take(count * 10)
         records = []
         for k in range(count):
             va, target, kind = struct.unpack_from("<IIH", obj, start_at + k * 10)
@@ -461,6 +510,7 @@ def coff_patterns(obj: bytes, local: bool = False):
                 or (storage != 2 and not (local and storage == 3))):
             continue
         groups.setdefault((section, start, size), set()).add(name)
+    _Parts(obj).take(sum(size for _, _, size in groups))
     for (section, start, size), names in sorted(groups.items()):
         code = coff["sections"][section]["code"][start:start + size]
         if len(code) != size:

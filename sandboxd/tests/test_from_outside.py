@@ -398,3 +398,81 @@ def test_a_manifest_that_is_no_manifest_is_left_out():
             info.size = len(data)
             t.addfile(info, io.BytesIO(data))
     assert [a.name for a in de.scoop_apps(buf.getvalue())] == ["a"]
+
+
+# --- static libraries (gen-flirt-pats.py) ---------------------------------------------
+
+pats = fetch.pats
+CODE = bytes(range(1, 65))
+
+
+def elf_object(functions, code: bytes = CODE, kind: int = 1, flags: int = 0x6, size: int | None = None) -> bytes:
+    """A relocatable x86-64 object: .text and a symbol per (name, start, size)."""
+    names, symbols = b"\0", bytes(24)
+    for name, start, length in functions:
+        symbols += struct.pack("<IBBHQQ", len(names), 0x12, 0, 1, start, length)
+        names += name.encode() + b"\0"
+    titles = b"\0.text\0.symtab\0.strtab\0"
+    at, bodies, headers = 64, b"", bytes(64)
+    for title, sh_type, sh_flags, body, link, entry in (
+            (1, kind, flags, code, 0, 0), (7, 2, 0, symbols, 3, 24), (15, 3, 0, names, 0, 0), (15, 3, 0, titles, 0, 0)):
+        length = size if size is not None and title == 1 else len(body)
+        headers += struct.pack("<IIQQQQIIQQ", title, sh_type, sh_flags, 0, at + len(bodies), length, link, 1, 1, entry)
+        bodies += body
+    return (b"\x7fELF\2\1\1" + bytes(9)
+            + struct.pack("<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, at + len(bodies), 0, 64, 0, 0, 64, 5, 4) + bodies + headers)
+
+
+def coff_object(functions, code: bytes = CODE) -> bytes:
+    """An amd64 COFF object: .text and an external function per (name of at most 8 letters, start, size)."""
+    symbols = b"".join(struct.pack("<8sIhHBB", name.encode(), start, 1, 0x20, 2, 1) + struct.pack("<IIIIH", 0, size, 0, 0, 0)
+                       for name, start, size in functions)
+    return (struct.pack("<HHIIIHH", 0x8664, 1, 0, 60 + len(code), 2 * len(functions), 0, 0)
+            + struct.pack("<8sIIIIIIHHI", b".text", 0, 0, len(code), 60, 0, 0, 0, 0, 0x60000020) + code + symbols
+            + struct.pack("<I", 4))
+
+
+FORMATS = pytest.mark.parametrize("build, read", [(elf_object, pats.patterns), (coff_object, pats.coff_patterns)])
+
+
+@FORMATS
+def test_an_objects_functions_have_a_pattern_each(build, read):
+    found = list(read(build([("one", 0, 32), ("two", 32, 32)])))
+    assert [line.split(" ")[5] for line in found] == ["one", "two"]
+    assert all(line.split(" ")[3] == "0020" for line in found)
+
+
+@FORMATS
+def test_functions_that_lie_over_each_other_are_not_written_out(build, read):
+    """4000 of them, each a byte shorter than the last: 16 kB of code are 40 MB of patterns."""
+    code = bytes(i % 251 + 1 for i in range(16000))
+    obj = build([(f"f{i}", 0 if build is coff_object else i, 16000 - 2 * i) for i in range(4000)], code)
+    with pytest.raises(ValueError, match="larger than the object"):
+        list(read(obj))
+
+
+def test_a_large_function_of_an_ordinary_object_keeps_its_pattern():
+    """OpenSSL's AES-GCM for AVX-512 is 337 kB in one function."""
+    code = bytes(i % 251 + 1 for i in range(340000))
+    found = list(pats.patterns(elf_object([("huge", 0, 339000), ("last", 339000, 64)], code)))
+    assert [line.split(" ")[5] for line in found] == ["huge", "last"]
+
+
+@pytest.mark.parametrize("kind, flags", [(8, 0x6), (1, 0x806)])      # SHT_NOBITS, SHF_COMPRESSED
+def test_code_that_is_not_in_the_object_is_not_made_up(kind, flags):
+    """A section that says 256 MiB and has none of them, or inflates to them."""
+    packed = struct.pack("<IIQQ", 1, 0, 256 << 20, 1) + zlib.compress(bytes(256 << 20), 1) if flags & 0x800 else b""
+    obj = elf_object([("f", 0, 64)], packed, kind, flags, None if packed else 256 << 20)
+    tracemalloc.start()
+    try:
+        assert list(pats.patterns(obj)) == []
+        assert tracemalloc.get_traced_memory()[1] < 32 << 20
+    finally:
+        tracemalloc.stop()
+
+
+def test_what_one_object_holds_does_not_cost_the_library(tmp_path, capsys):
+    (tmp_path / "bad.o").write_bytes(elf_object([(f"f{i}", i, 16000 - 2 * i) for i in range(4000)], bytes(16000)))
+    (tmp_path / "good.o").write_bytes(elf_object([("one", 0, 32)]))
+    assert pats.write_set("s", [tmp_path / "bad.o", tmp_path / "good.o"], tmp_path / "out") == 1
+    assert "bad.o" in capsys.readouterr().err
