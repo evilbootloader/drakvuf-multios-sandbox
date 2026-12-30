@@ -20,9 +20,12 @@ def sends(t, size=0x4000, times=1, port=80, protocol="TCP", ip=HOST, value="00",
 
 # --- a cloud's metadata service ----------------------------------------------------------------------------------------------
 
+REQUEST = b"GET /computeMetadata/v1/ HTTP/1.1\r\nHost: metadata.google.internal\r\n\r\n"
+
+
 @pytest.mark.parametrize("steps", (
     lambda t: ask(t, "127.0.0.53", "metadata.google.internal"), lambda t: ask(t, "127.0.0.53", "Metadata.Google.Internal"),
-    lambda t: sends(t, value=b"GET /computeMetadata/v1/ HTTP/1.1\r\nHost: metadata.google.internal\r\n\r\n".hex()),
+    lambda t: sends(t, len(REQUEST), value=REQUEST.hex()),
     lambda t: sends(t, method="connect", ip="::ffff:169.254.169.254", family="AF_INET6"),
     lambda t: sends(t, method="connect", ip="169.254.169.254")), ids=("dns", "dns-other-case", "http-host", "mapped-address", "address"))
 def test_the_metadata_service_by_its_name_or_by_either_form_of_its_address(tmp_path, fresh_loader, steps):  # noqa: F811
