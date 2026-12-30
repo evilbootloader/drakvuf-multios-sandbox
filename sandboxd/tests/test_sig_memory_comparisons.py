@@ -6,7 +6,7 @@ import pytest
 from sandboxd.tests.apimon_records import called
 from sandboxd.tests.test_cape_noise import SAMPLE, created, key_opened, signed
 from sandboxd.tests.test_cape_split import rec
-from sandboxd.tests.test_sig_memory_creation import CHILD, TOOL, child, opened
+from sandboxd.tests.test_sig_memory_creation import CHILD, TOOL, child, got_into, opened
 from sandboxd.tests.windows_records import VOLUME, Trace, fresh_loader, matched  # noqa: F401 - a fixture
 
 OWN = 0xFFFFFFFFFFFFFFFF
@@ -109,6 +109,13 @@ def test_control_the_dlls_of_windows_and_of_programs(tmp_path):
                 "\\Program Files\\App\\app.dll", "\\Program Files (x86)\\App\\app.dll", SAMPLE[2:],
                 "\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18\\MpOAV.dll"]
     assert not matches(tmp_path, "dllload_suspicious_directory", *(module(0x20 + i, path) for i, path in enumerate(ordinary)))
+
+
+def test_control_windows_dlls_in_a_process_that_was_injected_into(tmp_path):
+    """They are Windows' there too; so in a sample the shell started for the launch, which is found as one that was (w-d3)."""
+    found, results = signed(tmp_path, *got_into(0x20, 50), module(0x24, "\\Windows\\System32\\InputSwitch.dll", 50))
+    assert [f["target_pid"] for f in results["trace_split"]["followed"]] == [50]
+    assert "dllload_suspicious_directory" not in found
 
 
 # -- shared memory and Explorer's window ---------------------------------------------------------------------------------------

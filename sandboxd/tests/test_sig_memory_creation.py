@@ -4,7 +4,8 @@ from __future__ import annotations
 import pytest
 
 from sandboxd.tests.apimon_records import called
-from sandboxd.tests.test_cape_noise import created, signed
+from sandboxd.tests.test_cape_noise import created, service, signed
+from sandboxd.tests.test_cape_noise import opened as process_opened
 from sandboxd.tests.test_cape_split import rec
 
 WRITTEN, RESUMED = "injection_write_process", "resumethread_remote_process"
@@ -42,6 +43,13 @@ def resumed(uid, pid=130, handle=THREAD, of=CHILD):
 def opened(uid, of, handle=0x1A4):
     return called(uid, 130, "NtOpenProcess", DesiredAccess=0x1FFFFF, ClientId=f"{of}:0", outputs={"ProcessHandle": handle}, kernel=[
         rec("procmon", uid, 130, Method="NtOpenProcess", ProcessHandle=hex(handle), DesiredAccess="0x1fffff", ClientID=of)])
+
+
+def got_into(uid, target):
+    """The engine's records of a thread started in `target`: trace_split then follows it."""
+    return [process_opened(uid, 130, "0x1c4", target),
+            rec("memdump", uid + 1, 130, method="NtWriteVirtualMemory", DumpReason="NtWriteVirtualMemory called", DumpPID=130, TargetPID=target),
+            *service(uid + 2, 130, "NtCreateThreadEx", ProcessHandle="0x1c4", StartRoutine="0x1000")]
 
 
 def of(found):

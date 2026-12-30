@@ -6,7 +6,7 @@ import pytest
 from sandboxd.tests.apimon_records import called
 from sandboxd.tests.test_cape_noise import created, signed
 from sandboxd.tests.test_cape_split import rec
-from sandboxd.tests.test_sig_memory_creation import CHILD, PROCESS, TOOL, child, opened
+from sandboxd.tests.test_sig_memory_creation import CHILD, PROCESS, TOOL, child, got_into, opened
 
 BASE, OWN, VICTIM, HANDLE = 0x1F0000, 0xFFFFFFFFFFFFFFFF, 50, 0x1A4
 DECOMMIT, RELEASE = 0x4000, 0x8000
@@ -155,6 +155,14 @@ def compiled(uid, runtime, caller=CLR + 0x2340):
 @pytest.mark.parametrize("runtime", [FRAMEWORK, DOTNET, JAVA])
 def test_control_the_code_of_a_dotnet_and_a_java_program(tmp_path, runtime):
     assert not loud(signed(tmp_path, *compiled(0x21, runtime), *calls_out(0x24), threads(0x28))[0])
+
+
+def test_control_the_code_of_a_dotnet_program_that_was_injected_into(tmp_path):
+    """The compiler in it is still the guest's own."""
+    there = [{**r, "PID": VICTIM} for r in (*compiled(0x21, FRAMEWORK), *calls_out(0x24), threads(0x28))]
+    found, results = signed(tmp_path, *got_into(0x18, VICTIM), *there)
+    assert [f["target_pid"] for f in results["trace_split"]["followed"]] == [VICTIM]
+    assert not {LOADS, SENDS, MUTEX} & set(found)
 
 
 def test_control_a_runtime_that_maps_its_code_twice(tmp_path):
