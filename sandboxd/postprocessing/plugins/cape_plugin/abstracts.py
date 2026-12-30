@@ -252,6 +252,7 @@ class Signature:
 
         # These are set during the iteration of evented signatures
         self.pid = None
+        self.seqid = None
         self.cid = None
         self.call = None
 
@@ -1018,19 +1019,26 @@ class Signature:
         return None
 
     def get_name_from_pid(self, pid):
-        """Retrieve a process name from a supplied pid
+        """Retrieve a process name from a supplied pid. Windows and Linux give a
+        PID out again: of several processes that had it, the one that had it at
+        the call being looked at, and after the calls the names of them all.
         @param pid: a Process PID observed in the analysis
         @return: basestring name of the process or None
         """
-        if pid:
-            if isinstance(pid, str) and pid.isdigit():
-                pid = int(pid)
-            if self.results.get("behavior", {}).get("processes", []):
-                for proc in self.results["behavior"]["processes"]:
-                    if proc["process_id"] == pid:
-                        return proc["process_name"]
-
-        return None
+        if isinstance(pid, str) and pid.isdigit():
+            pid = int(pid)
+        if not pid:
+            return None
+        found = [p for p in self.results.get("behavior", {}).get("processes", []) if p["process_id"] == pid]
+        names = list(dict.fromkeys(p["process_name"] for p in found))
+        if len(names) < 2:
+            return names[0] if names else None
+        if self.call is None:
+            return " or ".join(map(str, names))
+        now = float(self.call.get("timestamp") or 0)
+        # In the order they started. One made by this very call starts after it
+        there = [p for p in found if (p.get("exited_ts") or now) >= now] or found
+        return ([p for p in there if (p.get("started_ts") or 0) <= now] or there[:1])[-1]["process_name"]
 
     def get_raw_argument(self, call, name):
         """Retrieves the raw value of a specific argument from an API call.
@@ -1080,6 +1088,9 @@ class Signature:
             "pid": self.pid,
             "cid": self.cid,
         }
+        # `cid` counts the calls of one process, and a PID can have been several
+        if self.seqid is not None:
+            mark["seqid"] = self.seqid
 
         if args or kwargs:
             log.warning("You have provided extra arguments to the mark_call() method which does not support doing so.")

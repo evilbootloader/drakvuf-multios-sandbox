@@ -253,7 +253,8 @@ calls as CAPE parsed them, one gzip member per 200 calls of one process, and
 categories. The page reads one member per page of calls with a ranged GET
 (`platform/sandbox_platform/calls.py`), so a process with a million calls
 costs the bytes of the page shown. A call's position is CAPE's `cid`, which
-is what a signature's `mark_call` names. The guest's other processes'
+is what a signature's `mark_call` names, with the `seqid` of its process (since
+2026-12-29; a PID can have been several processes). The guest's other processes'
 calls are not written, whatever the postprocessing scope. A call's `status` is
 `true`, `false`, or `null` where the trace does not have its outcome: a call
 that never returned, or one hooked without its return. `caller_known` `false`

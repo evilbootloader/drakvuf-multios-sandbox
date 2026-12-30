@@ -642,6 +642,7 @@ class RunSignatures:
                         sig.cid = idx
                         sig.call = call
                         sig.pid = process_id
+                        sig.seqid = proc.get("seqid")
 
                         if sig.matched or sig in stopped:
                             continue
@@ -713,6 +714,7 @@ class RunSignatures:
 
                 # Give it the path to the analysis results folder.
                 sig.set_path(self.analysis_path)
+                sig.call = None         # it is asked about all of them now
                 try:
                     pretime = timeit.default_timer()
                     result = self.watch.run(SIGNATURE_SECONDS, sig.on_complete)
