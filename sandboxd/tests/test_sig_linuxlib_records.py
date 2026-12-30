@@ -64,3 +64,44 @@ def test_the_bytes_are_those_that_were_sent(tmp_path, fresh_loader, data):
     # Of a long one the first 2048 are printed (l-probe2 has both), and of one half paged out what could be read
     assert payload({"value": "a" * 2048, "size": 65536}) == b"a" * 2048 and payload({"value": "aa" * 2048, "size": 65536}) == b"\xaa" * 2048
     assert payload({"value": "abcd", "size": 6, "unread": 2}) == b"abcd" and payload({"value": "abcd", "size": 6, "unread": 4}) == b"\xab\xcd"
+
+
+# --- addresses and DNS names -------------------------------------------------------------------------------------------
+
+def query(name: list, qtype=1, number=7):
+    return number.to_bytes(2, "big") + b"\1\0\0\1\0\0\0\0\0\0" + b"".join(bytes([len(x)]) + x for x in name) + b"\0" + bytes([0, qtype, 0, 1])
+
+
+@pytest.mark.parametrize("v6", [False, True])
+def test_an_ipv4_peer_of_an_ipv6_socket(tmp_path, fresh_loader, v6):
+    trace = Trace()
+    for i in range(12):
+        ip = ("8.8.8.8", "1.1.1.1", "9.9.9.9")[i % 3]
+        sends(trace, query([b"c2", b"example", b"org"], number=i), 53, ip=f"::ffff:{ip}" if v6 else ip, protocol="UDP",
+              kind="AF_INET6" if v6 else "AF_INET")
+    found = run(trace, tmp_path)
+    assert found["linux_dns_resolver_rotation"]["data"][0]["examples"] == ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+    assert found["linux_hardcoded_dns_resolver"]["data"][0]["public_resolver"] is True
+
+
+def test_kinds_of_mapped_addresses(tmp_path, fresh_loader):
+    Trace().run(tmp_path)
+    from modules.signatures.drakvuf_utils import ip_kind
+    assert [ip_kind(a) for a in ("::ffff:8.8.8.8", "::FFFF:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.1.1", "::ffff:0.0.0.0", "::1", "::",
+                                 "2606:4700::1111", "fe80::1", "fd00::1", "8.8.8.8", "x")] == \
+        ["public", "loopback", "private", "linklocal", "unspecified", "loopback", "unspecified", "public", "linklocal", "private", "public", None]
+
+
+def test_a_tunnel_of_labels_with_any_byte(tmp_path, fresh_loader):
+    trace = Trace()
+    for i in range(16):
+        sends(trace, query([bytes(range(0x80 + i, 0xa0 + i)), b"t", b"example"]), 53, protocol="UDP")
+    [entry] = run(trace, tmp_path)["linux_dns_tunneling"]["data"]
+    assert entry["domain"] == "t.example" and entry["distinct_subdomains"] == 16 and entry["examples"][0].startswith("\\128\\129")
+
+
+def test_control_a_name_of_a_service_with_a_blank(tmp_path, fresh_loader):
+    trace = Trace(image="/usr/bin/avahi-browse")
+    for i in range(20):
+        sends(trace, query([b"My Printer", b"_ipp", b"_tcp", b"local"], qtype=12), 5353, ip="224.0.0.251", protocol="UDP")
+    assert run(trace, tmp_path) == {}
