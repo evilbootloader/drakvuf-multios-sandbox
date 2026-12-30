@@ -7,7 +7,8 @@ The PE part follows CAPEv2 lib/cuckoo/common/integrations/parse_pe.py
 `sections` (the most-read field: the packer signatures), `imports`,
 `exports`, `versioninfo`, `overlay`, `imphash`, `timestamp`, `entrypoint`,
 `imagebase`, `osversion`, `pdbpath`. Not ported: the Authenticode signers
-(`digital_signers` is an empty list, which reads as "unsigned" -- KNOWN GAP),
+(`digital_signers` is an empty list, which reads as "unsigned" -- KNOWN GAP,
+which `incomplete` says of a file that has a signature),
 PEiD signatures, resources, the icon fields, the two checksums, and the data
 directories (`dirents`): without them `pe_deep_entrypoint` cannot tell a .NET
 program, whose entry point is always at the end of its code, and
@@ -136,6 +137,11 @@ def pe_info(path: Path, results: dict | None = None) -> dict:
             pe = watch.run(MAX_PE_SECONDS, lambda: pefile.PE(str(path), fast_load=False))
             info = watch.run(MAX_PE_SECONDS, _pe, pe)
         _section_entropy(pe, info["sections"], results)
+        # The certificate table: `digital_signers` is empty for this file as
+        # for one without a signature
+        if any(d.Size for d in pe.OPTIONAL_HEADER.DATA_DIRECTORY[4:5]):
+            note(results, "who signed the sample's PE, and the signatures of this report that ask for it",
+                 "the file has a signature (Authenticode), and it is neither read nor checked here")
         return info
     except TimeUp:
         why = f"reading them was ended after {MAX_PE_SECONDS} s"

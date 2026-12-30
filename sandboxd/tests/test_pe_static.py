@@ -27,7 +27,7 @@ PACKAGE = Path(static.__file__).resolve().parents[3]
 PDB = b"C:\\build\\Release\\tool.pdb"
 
 
-def pe(path: Path, *names: bytes, osversion=(6, 1), pdb: bytes = PDB) -> Path:
+def pe(path: Path, *names: bytes, osversion=(6, 1), pdb: bytes = PDB, signature: int = 0) -> Path:
     """A PE32+ with a section of each name, as a linker writes it: padded with NULs to eight bytes."""
     debug_at = 0x1000
     codeview = b"RSDS" + bytes(16) + struct.pack("<L", 1) + pdb + b"\0"
@@ -35,6 +35,7 @@ def pe(path: Path, *names: bytes, osversion=(6, 1), pdb: bytes = PDB) -> Path:
     body = (directory + codeview).ljust(0x200, b"\0")
     directories = [(0, 0)] * 16
     directories[6] = (debug_at, 28)
+    directories[4] = (0x600, signature)
     optional = struct.pack("<HBBLLLLLQLLHHHHHHLLLLHHQQQQLL", 0x20B, 14, 0, 0x200, 0, 0, 0x1000, 0x1000, 0x140000000, 0x1000,
                            0x200, *osversion, 0, 0, 6, 0, 0, 0x1000 * (len(names) + 1), 0x400, 0, 3, 0,
                            0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
@@ -88,6 +89,13 @@ def target(path: Path) -> tuple:
     """The sample's own fields as the report has them, and what `incomplete` says."""
     cut: dict = {}
     return _target(TargetOs.WINDOWS, path, "", cut=cut)["file"], cut.get("incomplete", [])
+
+
+def test_a_signature_that_is_not_read_is_said(tmp_path):
+    """The list of signers is empty for it as for a file without one."""
+    signed, said = target(pe(tmp_path / "a.exe", b".text", b".rdata", signature=0x100))
+    assert signed["pe"]["digital_signers"] == [] and ["who signed" in e["what"] for e in said] == [True]
+    assert target(pe(tmp_path / "b.exe", b".text", b".rdata"))[1] == []
 
 
 def overlapping(path: Path, sections: int, content: bytes) -> Path:
