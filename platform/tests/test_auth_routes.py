@@ -369,6 +369,7 @@ def test_the_masthead_offers_a_way_out(client, conn, account):
     body = client.get("/ui/account", cookies=cookies).text
     assert 'id="sign-out"' in body
     assert "signout.js" in body, "the control is there with nothing driving it"
+    assert 'id="sign-out-failed"' in body, "the script has nowhere to say that it did not work"
 
 
 def test_the_sign_in_page_offers_no_way_out(client):

@@ -27,26 +27,30 @@
     if (!btn) { return; }
 
     btn.addEventListener("click", async function () {
+        var failed = document.getElementById("sign-out-failed"), done = false;
         btn.disabled = true;
+        failed.hidden = true;
         try {
-            /* 204 whether or not there was a session: logout is idempotent, so
-             * there is no failure here worth branching on. The route clears
-             * both cookies and ends every session of the owner.
+            /* 204 whether or not there was a session, and nothing else when it
+             * worked. The route clears both cookies and ends every session of
+             * the owner.
              *
              * Below /refresh because that is the only place the browser sends
              * the refresh cookie to, and after an hour on one page it is the
              * only cookie left that says whose sessions to end. */
-            await fetch("/api/v1/auth/refresh/logout", {
+            done = (await fetch("/api/v1/auth/refresh/logout", {
                 method: "POST",
                 headers: { "X-Sandbox-Request": "1" }
-            });
-        } catch (e) {
-            /* Swallowed on purpose. A network failure must still take the user
-             * to the sign-in page: leaving them on a page that looks signed in
-             * because the sign-out request did not land is the worse of the two
-             * outcomes, and /ui/login is the one place that can tell them
-             * whether they still have a session. */
+            })).status === 204;
+        } catch (e) { /* no answer: not done */ }
+        if (done) {
+            window.location.assign("/ui/login");
+            return;
         }
-        window.location.assign("/ui/login");
+        /* The session is still there, for whoever sits here next, and the
+         * sign-in page would look as if it were not. So the user stays, is
+         * told, and can press again. */
+        btn.disabled = false;
+        failed.hidden = false;
     });
 }());

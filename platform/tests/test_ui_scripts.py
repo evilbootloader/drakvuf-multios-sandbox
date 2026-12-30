@@ -191,6 +191,35 @@ def test_a_refused_fragment_says_so_where_it_was_to_go():
                             "note danger: Could not load this: the server is busy."], "again": True}
 
 
+LOGOUT = "POST /api/v1/auth/refresh/logout"
+
+
+@pytest.mark.parametrize("answers, went", [
+    ({LOGOUT: [204, ""]}, True),
+    ({LOGOUT: [500, {}]}, False),
+    ({LOGOUT: [403, {}]}, False),
+    ({LOGOUT: [200, "<html>the proxy's own page</html>"]}, False),
+    (None, False),              # no answer at all
+])
+def test_signing_out_leaves_the_page_only_when_the_session_is_gone(answers, went):
+    out = run("signout.js", f"""
+        const localStorage = {{ removeItem() {{}} }}, to = [];
+        window.location.assign = (url) => to.push(url);
+        answers = {json.dumps(answers)};        // null: fetch throws
+        $("sign-out-failed").hidden = true;
+        """, f"""
+        $("sign-out").fire("click");
+        await settle();
+        const first = [to.length, $("sign-out-failed").hidden, $("sign-out").disabled];
+        answers = {{ "{LOGOUT}": [204, ""] }};
+        $("sign-out").fire("click");
+        await settle();
+        print({{ first, to, hidden: $("sign-out-failed").hidden }});
+        """)
+    assert out["first"] == [int(went), went, went]
+    assert out["to"] == ["/ui/login"] * (1 + went) and out["hidden"] is True, "a second try that works is a sign-out"
+
+
 ACCOUNT = "/api/v1/auth/totp/"
 
 

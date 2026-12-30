@@ -66,7 +66,8 @@
        control on the sign-in page is either a no-op or a reload, and reads as
        broken either way. A button rather than a link because signing out is a
        POST -- `signout.js` sends it with the X-Sandbox-Request header the auth
-       router requires, then navigates here. #}
+       router requires, then navigates here. When that fails it stays on the
+       page and says so (`sign-out-failed`, in <main>). #}
     {# **Only for a session THIS platform issued.** While an external provider
        is in front, every request carries its assertion and is re-authenticated
        regardless of what we do with our cookies -- so logout returns 204,
@@ -84,6 +85,9 @@
 </header>
 
 <main>
+{% if view != 'login' and own_session %}
+<p class="note danger" id="sign-out-failed" role="alert" hidden><strong>Signing out did not work.</strong> You may still be signed in: try again before you leave this computer.</p>
+{% endif %}
 {% block content %}{% endblock %}
 </main>
 
