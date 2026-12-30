@@ -142,6 +142,22 @@ def test_the_limit_of_the_trace_is_said_whoever_came_to_it(tmp_path):
     assert "late in the trace" in entry["what"]
 
 
+def test_a_file_call_whose_name_was_not_read_is_said_and_names_no_file(tmp_path):
+    """filetracer prints the call with a null name, and beside it what it could not read."""
+    calls = {"NtWriteFile": {"FileHandle": "0x44"}, "NtQueryAttributesFile": {"Status": "0x0"}, "NtOpenDirectoryObject": {},
+             "NtOpenFile": {"FileHandle": "0x48", "DesiredAccess": "FILE_WRITE_DATA", "Status": "0x0", "IoStatusBlock": 1}}
+    records = []
+    for n, (method, fields) in enumerate(calls.items()):
+        records += [rec("filetracer_fail", 0x40 + n, 130, method=method, Message="The name that a file call was given could not be read"),
+                    rec("filetracer", 0x40 + n, 130, method=method, FileName=None, **fields)]
+    results = windows(tmp_path, *records)
+    [entry] = results["incomplete"]
+    assert entry["what"] == "what filetracer records of the sample" and entry["count"] == 4
+    summary = results["behavior"]["summary"]
+    named = [name for kind in ("files", "read_files", "write_files", "delete_files") for name in summary.get(kind) or ()]
+    assert not [name for name in named if not name or "None" in name or "null" in name], named
+
+
 def failed(uid, name, pid=130, message="ZwMapViewOfSection failed with status 0xc0000017"):
     return rec("fileextractor_fail", uid, pid, FileName=name, Message=message)
 
