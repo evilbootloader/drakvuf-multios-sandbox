@@ -49,6 +49,11 @@ ANSWER_BYTES = 300
 ANSWERS_ALWAYS = 8
 MAX_HTTP_BYTES = 32 << 20   # of all requests, as they were on the wire
 MAX_NAME = 255              # a DNS name's length, and so a TLS server's
+# Pieces of datagrams sent in fragments that wait for the rest of theirs: Linux
+# keeps 4 MiB too, for 30 s
+MAX_FRAGMENT_BYTES = 4 << 20
+FRAGMENT_BYTES = 700        # what one takes beside its bytes, the first of a datagram
+FRAGMENT_SECONDS = 30
 MORE = "there are more than are listed: the first and the latest are"
 
 
@@ -87,6 +92,85 @@ class Bounded(dict):
                 self._room += freed
                 self.dropped += 1
         return found
+
+
+class Fragments:
+    """Datagrams that were sent in fragments, put together as Linux does it: a
+    piece that comes twice is one, pieces that lie over each other are no
+    datagram. `read` gets each that is whole, and of one that is given up the
+    first piece, which has the ports. `lost` counts those, `first` is the
+    receiver of the first."""
+
+    def __init__(self, read: Callable[[tuple, bytes, float], None]):
+        self._read = read
+        self._waiting: Dict[tuple, list] = {}      # key -> [since, pieces by offset, their bytes, the datagram's length]
+        self._held = 0
+        self.lost, self.first = 0, ""
+
+    def add(self, key: tuple, offset: int, last: bool, piece: bytes, ts: float) -> None:
+        """`key` begins with the protocol and the two addresses."""
+        if key in self._waiting and ts - self._waiting[key][0] > FRAGMENT_SECONDS:
+            self._give_up(key)
+        waiting = self._waiting.setdefault(key, [ts, {}, 0, None])
+        pieces = waiting[1]
+        if last:
+            waiting[3] = offset + len(piece)
+        else:
+            piece = piece[:len(piece) & ~7]
+        if pieces.get(offset) == piece:
+            return
+        if offset in pieces or waiting[2] + len(piece) > 0xFFFF:
+            self._give_up(key)
+            return
+        pieces[offset] = piece
+        waiting[2] += len(piece)
+        self._held += len(piece) + FRAGMENT_BYTES
+        if waiting[3] is not None and waiting[2] >= waiting[3]:
+            end = 0
+            for at in sorted(pieces):
+                if at != end:
+                    self._give_up(key)
+                    return
+                end += len(pieces[at])
+            self._forget(key)
+            self._read(key, b"".join(pieces[at] for at in sorted(pieces)), ts)
+        while self._held > MAX_FRAGMENT_BYTES:
+            self._give_up(next(iter(self._waiting)))
+
+    def _forget(self, key: tuple) -> list:
+        waiting = self._waiting.pop(key)
+        self._held -= sum(len(piece) + FRAGMENT_BYTES for piece in waiting[1].values())
+        return waiting
+
+    def _give_up(self, key: tuple) -> None:
+        since, pieces, _, _ = self._forget(key)
+        self.lost += 1
+        self.first = self.first or key[2]
+        if 0 in pieces:
+            self._read(key, pieces[0], since)
+
+    def end(self) -> None:
+        while self._waiting:
+            self._give_up(next(iter(self._waiting)))
+
+
+def _ipv6_payload(proto: int, data: bytes, at: int) -> tuple:
+    """(protocol, offset, fragment header) of what follows IPv6's extension
+    headers from `at` on, of which there may be any number; the third is None
+    where it is not a fragment."""
+    while True:
+        if proto == 44:
+            field, ident = struct.unpack_from("!HI", data, at + 2)
+            if field & 0xFFF9:
+                return data[at], at + 8, (field, ident)
+            size = 8                                # the only piece there is
+        elif proto in (0, 43, 60, 135):             # options, routing, mobility
+            size = (data[at + 1] + 1) * 8
+        elif proto == 51:                           # AH
+            size = (data[at + 1] + 2) * 4
+        else:
+            return proto, at, None
+        proto, at = data[at], at + size
 
 
 def zone(name: str) -> str:
@@ -228,6 +312,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
     ports_left_out = False
     by_id: Dict[tuple, dict] = {}       # (DNS id, name) -> its entry in `queries`
     locals_ = Bounded(MAX_ENTRIES)      # addresses, as keys
+    unread: Dict[int, list] = {}        # an IP protocol nothing here reads -> its first receiver, and how many
     until = time.process_time() + MAX_SECONDS
 
     def add_ports(n: int) -> None:
@@ -246,6 +331,97 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             else:
                 ports_left_out = True
 
+    def packet(proto: int, src: str, dst: str, l4: bytes, ts: float) -> None:
+        """What a datagram carries, from its own header on."""
+        nonlocal messages, answer_bytes
+        if proto == 6 and len(l4) >= 20:
+            sport, dport = struct.unpack_from("!HH", l4, 0)
+            flags = l4[13]
+            payload = l4[(l4[12] >> 4) * 4:]
+            if flags & 0x02 and not flags & 0x10:     # SYN: the connection
+                locals_.entry(src, lambda: True)
+                tcp.entry((src, sport, dst, dport), lambda: {
+                    "src": src, "sport": sport, "dst": dst, "dport": dport,
+                    "offset": 0, "time": round(ts - first_ts, 6)}, dst)
+                add_host(dst, dport)
+            if payload:
+                request = _parse_http(payload, dst, dport)
+                if request:
+                    key = (request["host"], request["path"], request["method"])
+                    known = http.entry(key, lambda: request, dst, 1 + len(payload) * MAX_ENTRIES // MAX_HTTP_BYTES)
+                    if known is not request:
+                        known["count"] += 1
+                name = _tls_sni(payload)
+                if name:
+                    sni.entry(dst, lambda: name)
+                    if dst in sni:
+                        sni[dst] = name
+        elif proto == 17 and len(l4) >= 8:
+            sport, dport = struct.unpack_from("!HH", l4, 0)
+            payload = l4[8:]
+            udp.entry((src, sport, dst, dport), lambda: {
+                "src": src, "sport": sport, "dst": dst, "dport": dport,
+                "offset": 0, "time": round(ts - first_ts, 6)}, dst)
+            if 53 in (sport, dport) or 5355 in (sport, dport):
+                message = _parse_dns(payload)
+                if message is None:
+                    return
+                for name, qtype in message["questions"]:
+                    key = (name.lower(), qtype)
+                    if not message["response"]:
+                        locals_.entry(src, lambda: True)
+                    entry = by_id.get((message["id"], name.lower())) if message["response"] else None
+                    entry = entry or queries.entry(key, lambda: {
+                        "request": name, "type": qtype, "answers": [], "first_seen": ts}, zone(name))
+                    if not message["response"]:
+                        if len(by_id) >= MAX_ENTRIES:
+                            by_id.clear()       # a later answer finds its entry by name and type
+                        by_id[(message["id"], name.lower())] = entry
+                    else:
+                        if message["rcode"] == 3 and not entry["answers"]:
+                            entry["answers"].append({"type": "NXDOMAIN", "data": ""})
+                        for answer in message["answers"]:
+                            if answer in entry["answers"]:
+                                continue
+                            if len(entry["answers"]) >= MAX_ANSWERS:
+                                note(results, "DNS answers of the capture",
+                                     "a name has more than are listed", MAX_ANSWERS)
+                                break
+                            if len(entry["answers"]) >= ANSWERS_ALWAYS or len(answer["data"]) > MAX_NAME:
+                                answer_bytes += ANSWER_BYTES + len(answer["data"])
+                                if answer_bytes > MAX_ANSWER_BYTES:
+                                    note(results, "DNS answers of the capture", "they are longer together than what "
+                                         "is kept (bytes): of each name the first addresses are there", MAX_ANSWER_BYTES)
+                                    continue
+                            entry["answers"].append(answer)
+        elif proto in (1, 58) and len(l4) >= 4:
+            # ICMPv6's housekeeping is every IPv6 interface's, not a
+            # ping: multicast listener reports (130-132, 143) and
+            # neighbour discovery (133-137). A router solicitation to
+            # ff02::2 made network_icmp (severity 3) fire on every
+            # Linux job.
+            if proto == 58 and (130 <= l4[0] <= 137 or l4[0] == 143):
+                return
+            messages += 1
+            kind = _ICMP6.get(l4[0], l4[0]) if proto == 58 else l4[0]
+            (icmp_other if kind in (0, 3) else icmp).entry((src, dst, l4[0]), lambda: {
+                "src": src, "dst": dst, "type": kind, "data": l4[4:68].hex(), "count": 0,
+                **({"icmpv6_type": l4[0]} if proto == 58 else {})}, dst)["count"] += 1
+        elif proto not in (1, 2, 6, 17, 58):        # 2: IGMP, which every guest's kernel speaks
+            unread.setdefault(proto, [dst, 0])[1] += 1
+
+    def whole(key: tuple, data: bytes, ts: float) -> None:
+        """A datagram put together from its fragments, of `key`."""
+        proto, src, dst, _ = key
+        try:
+            if ":" in src:
+                proto, at, _ = _ipv6_payload(proto, data, 0)
+                data = data[at:]
+            packet(proto, src, dst, data, ts)
+        except (struct.error, IndexError, ValueError):
+            pass
+
+    fragments = Fragments(whole)
     with path.open("rb") as f:
         header = f.read(24)
         sha.update(header)
@@ -291,93 +467,30 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             try:
                 if ethertype == 0x0800:
                     ihl = (frame[offset] & 0x0F) * 4
-                    total = struct.unpack_from("!H", frame, offset + 2)[0]
+                    total, ident, field = struct.unpack_from("!HHH", frame, offset + 2)
                     proto = frame[offset + 9]
                     src = inet_ntoa(frame[offset + 12:offset + 16])
                     dst = inet_ntoa(frame[offset + 16:offset + 20])
                     l4 = frame[offset + ihl:offset + total]
+                    if field & 0x3FFF:
+                        fragments.add((proto, src, dst, ident), (field & 0x1FFF) * 8, not field & 0x2000, l4, ts)
+                        continue
                 elif ethertype == 0x86DD:
-                    proto = frame[offset + 6]
                     src = str(ipaddress.IPv6Address(frame[offset + 8:offset + 24]))
                     dst = str(ipaddress.IPv6Address(frame[offset + 24:offset + 40]))
-                    l4 = frame[offset + 40:]
+                    size = struct.unpack_from("!H", frame, offset + 4)[0]
+                    data = frame[offset + 40:offset + 40 + size] if size else frame[offset + 40:]
+                    proto, at, piece = _ipv6_payload(frame[offset + 6], data, 0)
+                    l4 = data[at:]
+                    if piece:
+                        fragments.add((proto, src, dst, piece[1]), piece[0] & 0xFFF8, not piece[0] & 1, l4, ts)
+                        continue
                 else:
                     continue
-                if proto == 6 and len(l4) >= 20:
-                    sport, dport = struct.unpack_from("!HH", l4, 0)
-                    flags = l4[13]
-                    payload = l4[(l4[12] >> 4) * 4:]
-                    if flags & 0x02 and not flags & 0x10:     # SYN: the connection
-                        locals_.entry(src, lambda: True)
-                        tcp.entry((src, sport, dst, dport), lambda: {
-                            "src": src, "sport": sport, "dst": dst, "dport": dport,
-                            "offset": 0, "time": round(ts - first_ts, 6)}, dst)
-                        add_host(dst, dport)
-                    if payload:
-                        request = _parse_http(payload, dst, dport)
-                        if request:
-                            key = (request["host"], request["path"], request["method"])
-                            known = http.entry(key, lambda: request, dst, 1 + len(payload) * MAX_ENTRIES // MAX_HTTP_BYTES)
-                            if known is not request:
-                                known["count"] += 1
-                        name = _tls_sni(payload)
-                        if name:
-                            sni.entry(dst, lambda: name)
-                            if dst in sni:
-                                sni[dst] = name
-                elif proto == 17 and len(l4) >= 8:
-                    sport, dport = struct.unpack_from("!HH", l4, 0)
-                    payload = l4[8:]
-                    udp.entry((src, sport, dst, dport), lambda: {
-                        "src": src, "sport": sport, "dst": dst, "dport": dport,
-                        "offset": 0, "time": round(ts - first_ts, 6)}, dst)
-                    if 53 in (sport, dport) or 5355 in (sport, dport):
-                        message = _parse_dns(payload)
-                        if message is None:
-                            continue
-                        for name, qtype in message["questions"]:
-                            key = (name.lower(), qtype)
-                            if not message["response"]:
-                                locals_.entry(src, lambda: True)
-                            entry = by_id.get((message["id"], name.lower())) if message["response"] else None
-                            entry = entry or queries.entry(key, lambda: {
-                                "request": name, "type": qtype, "answers": [], "first_seen": ts}, zone(name))
-                            if not message["response"]:
-                                if len(by_id) >= MAX_ENTRIES:
-                                    by_id.clear()       # a later answer finds its entry by name and type
-                                by_id[(message["id"], name.lower())] = entry
-                            else:
-                                if message["rcode"] == 3 and not entry["answers"]:
-                                    entry["answers"].append({"type": "NXDOMAIN", "data": ""})
-                                for answer in message["answers"]:
-                                    if answer in entry["answers"]:
-                                        continue
-                                    if len(entry["answers"]) >= MAX_ANSWERS:
-                                        note(results, "DNS answers of the capture",
-                                             "a name has more than are listed", MAX_ANSWERS)
-                                        break
-                                    if len(entry["answers"]) >= ANSWERS_ALWAYS or len(answer["data"]) > MAX_NAME:
-                                        answer_bytes += ANSWER_BYTES + len(answer["data"])
-                                        if answer_bytes > MAX_ANSWER_BYTES:
-                                            note(results, "DNS answers of the capture", "they are longer together than what "
-                                                 "is kept (bytes): of each name the first addresses are there", MAX_ANSWER_BYTES)
-                                            continue
-                                    entry["answers"].append(answer)
-                elif proto in (1, 58) and len(l4) >= 4:
-                    # ICMPv6's housekeeping is every IPv6 interface's, not a
-                    # ping: multicast listener reports (130-132, 143) and
-                    # neighbour discovery (133-137). A router solicitation to
-                    # ff02::2 made network_icmp (severity 3) fire on every
-                    # Linux job.
-                    if proto == 58 and (130 <= l4[0] <= 137 or l4[0] == 143):
-                        continue
-                    messages += 1
-                    kind = _ICMP6.get(l4[0], l4[0]) if proto == 58 else l4[0]
-                    (icmp_other if kind in (0, 3) else icmp).entry((src, dst, l4[0]), lambda: {
-                        "src": src, "dst": dst, "type": kind, "data": l4[4:68].hex(), "count": 0,
-                        **({"icmpv6_type": l4[0]} if proto == 58 else {})}, dst)["count"] += 1
+                packet(proto, src, dst, l4, ts)
             except (struct.error, IndexError, ValueError, OSError):
                 continue        # OSError: inet_ntoa's, of an address cut short
+        fragments.end()
 
     # The guest is whoever opened connections or asked DNS; a host is what it
     # sent to, broadcast and multicast aside. A capture in which it did
@@ -399,6 +512,14 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             note(results, f"{what} of the capture", MORE, MAX_ENTRIES)
     if ports_left_out:
         note(results, "ports of the capture's hosts", "there are more than are listed", MAX_ENTRIES)
+    if fragments.lost:
+        note(results, f"datagrams of the capture sent in fragments, among them one to {fragments.first}",
+             "they were not put together: a piece is not there, two do not fit each other, or there were more at once than are "
+             "kept (bytes)", MAX_FRAGMENT_BYTES, fragments.lost)
+    if unread:
+        note(results, f"packets of the capture that are neither TCP, UDP nor ICMP, among them one to {next(iter(unread.values()))[0]}",
+             "what they carry is not read, and who they went to is in no list: IP protocol "
+             + ", ".join(map(str, list(unread)[:8])), count=sum(n for _, n in unread.values()))
     pings = [*icmp.values(), *icmp_other.values()]
     left_out = messages - sum(entry["count"] for entry in pings)
     if left_out:
