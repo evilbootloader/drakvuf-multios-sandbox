@@ -32,7 +32,7 @@ PLAIN = ("FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE", "0x60")
 ON_CLOSE = ("FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE", "0x1060")
 NR = {"NtReadFile": 6, "NtWriteFile": 8, "NtSetInformationFile": 39, "NtOpenFile": 51, "NtCreateFile": 85, "NtDeleteFile": 211,
       "NtSetValueKey": 96, "NtCreateKey": 29, "NtLoadKey": 272, "NtLoadKey2": 273, "NtLoadKey3": 274, "NtLoadKeyEx": 275,
-      "NtRenameKey": 370, "NtReplaceKey": 374, "NtRestoreKey": 384}
+      "NtRenameKey": 370, "NtReplaceKey": 374, "NtRestoreKey": 384, "NtQueryInformationToken": 33}
 
 
 class Trace:
