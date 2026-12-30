@@ -212,6 +212,7 @@ class StageWatcher:
         self._queued = threading.Condition()
         self._pending: dict = {}    # file name -> (path, guest path), MAX_STAGES at most
         self._done: dict = {}       # file name -> size it was read at
+        self._reports: dict = {}    # file name -> number of its report
         self._too_many: set = set()
         self._too_large: set = set()
         self._failed: list = []
@@ -290,12 +291,14 @@ class StageWatcher:
                     continue
                 self._done[name] = size
                 self.stages += 1
+                # A file read before it was whole has one report: the last
+                number = self._reports.setdefault(name, self.stages)
             try:
                 result = self._run(
                     [sys.executable, "-m", "sandboxd.samplehooks", str(path),
                      "--guest-path", guest_path, "--static", str(self._static_list),
                      "--append-to", str(self._hooks_list),
-                     "--json", str(self._report_dir / f"located.stage{self.stages:02d}.json")],
+                     "--json", str(self._report_dir / f"located.stage{number:02d}.json")],
                     timeout=timing.SAMPLEHOOKS_BUDGET, what="samplehooks")
                 failed = "" if result.ok else "timed out" if result.timed_out else f"exit {result.returncode}"
             except Exception as exc:  # noqa: BLE001 - no child was made, and the next program is still to be read

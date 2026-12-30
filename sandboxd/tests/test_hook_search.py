@@ -419,3 +419,62 @@ def test_the_report_lists_what_is_hooked_and_says_what_it_leaves_out(monkeypatch
     assert len(sh.report(image, found, [])["functions"]) == 31 and image.cut == ""
     monkeypatch.setattr(sh, "MAX_LISTED_CHARS", 100)
     assert 10 < len(sh.report(image, found, [])["functions"]) < 31 and image.cut
+
+
+# --- a program the parsers refuse ----------------------------------------------------------
+
+@pytest.mark.parametrize("at,value", [(4, 0), (4, 1), (5, 0), (5, 2)])
+def test_an_elf_is_read_as_linux_loads_it(tmp_path, at, value):
+    """Linux looks at neither the class nor the byte order an ELF says of
+    itself (each of these runs)."""
+    sample = connects(tmp_path / "s")
+    data = bytearray(sample.read_bytes())
+    data[at] = value
+    sample.write_bytes(data)
+    text, told = located(sample, "/tmp/s", tmp_path)
+    assert "\n/tmp/s,connect,1,log,Fd:int\n" in text and told["analysed"] and told["bits"] == 64 and told["cut"] is None
+
+
+def test_a_32_bit_elf_is_one_by_its_machine(tmp_path):
+    """EM_486 is EM_386 to Linux."""
+    head = b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack("<HHIIIIIHHHHHH", 2, 3, 1, 0x8048054, 52, 0, 0, 52, 32, 1, 40, 0, 0)
+    body = head + struct.pack("<8I", 1, 0, 0x8048000, 0x8048000, 0x100, 0x100, 5, 0x1000)
+    for at, value in ((18, 3), (18, 6), (4, 2), (5, 2)):
+        data = bytearray(body.ljust(0x100, b"\x90"))
+        data[at] = value
+        (tmp_path / "s").write_bytes(data)
+        image = sh.read_image(tmp_path / "s")
+        assert image is not None and image.bits == 32 and image.base == 0x8048000 and image.code, (at, value)
+
+
+def test_a_program_that_could_not_be_read_or_searched_is_said(tmp_path, monkeypatch):
+    sample = tmp_path / "s"
+    sample.write_bytes(b"MZ" + bytes(100))
+    text, told = located(sample, "C:\\s.exe", tmp_path)
+    assert text == STATIC and told == {"analysed": False, "cut": "it begins as a program and could not be read as one (PEFormatError)"}
+    # another processor's program does not run here, and nothing of it is missing
+    data = bytearray(connects(sample).read_bytes())
+    data[18] = 183
+    sample.write_bytes(data)
+    assert located(sample, "/tmp/s", tmp_path)[1] == {"analysed": False}
+
+    def broken(*a, **kw):
+        raise ValueError("x" * 5000)
+    monkeypatch.setattr(sh, "locate_in", broken)
+    assert located(connects(sample), "/tmp/s", tmp_path)[1]["cut"] == "the search failed (ValueError)"
+
+
+def test_a_download_read_part_way_and_again_has_one_report(tmp_path):
+    """What was said of the first half is not said of the program."""
+    w = job(tmp_path, announced(b"/tmp/a", "a"), Runner().run)
+    whole = connects(tmp_path / "whole").read_bytes()
+    (tmp_path / "extracted" / "a").write_bytes(whole[:20])
+    w.poll()
+    assert "could not be read" in json.loads((tmp_path / "located.stage01.json").read_text())["cut"]
+    (tmp_path / "extracted" / "a").write_bytes(whole)
+    with (tmp_path / "trace.log").open("ab") as f:
+        f.write(announced(b"/tmp/a", "a"))
+    w.poll()
+    assert w.stages == 2 and [p.name for p in tmp_path.glob("located.stage*")] == ["located.stage01.json"]
+    told = json.loads((tmp_path / "located.stage01.json").read_text())
+    assert told["hooked"] == 1 and told["cut"] is None

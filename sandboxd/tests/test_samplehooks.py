@@ -295,7 +295,10 @@ def test_what_is_no_program_gets_the_static_list(tmp_path):
         assert sh.main([str(sample), "--guest-path", "/s", "--static", str(static), "--out", str(out),
                         "--json", str(tmp_path / "r.json"), "--max-mib", "0"]) == 0
         assert out.read_text() == static.read_text()
-        assert json.loads((tmp_path / "r.json").read_text()) == {"analysed": False}
+        told = json.loads((tmp_path / "r.json").read_text())
+        assert told.pop("analysed") is False
+        # what begins as a program and is not read as one may run all the same
+        assert told == {} if content[:2] == b"#!" else "could not be read as one" in told["cut"]
 
 
 @pytest.mark.parametrize("os_,kind,option", [

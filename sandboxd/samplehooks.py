@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import io
 import json
 import os
 import re
@@ -191,10 +192,29 @@ def toolchain(data: bytes) -> str:
     return ""
 
 
+def _as_loaded(data: bytes) -> bytes:
+    """An ELF with the three bytes that say its class, byte order and machine
+    as Linux takes them on x86: the machine is read little-endian, and the
+    first two are not looked at. A program with 0 or a lie there runs
+    (2026-12-29, Linux 6.18), and pyelftools refuses it or finds no segment."""
+    if len(data) < 64:
+        return data
+    machine, = struct.unpack_from("<H", data, 18)
+    if machine == 62:       # EM_X86_64: 64 bits by the size of its program headers, else x32
+        elf_class = 2 if struct.unpack_from("<H", data, 54)[0] == 56 else 1
+    elif machine in (3, 6):         # EM_386, and EM_486, which is the same to Linux
+        elf_class, machine = 1, 3
+    else:
+        return data
+    head = data[:4] + bytes((elf_class, 1)) + data[6:18] + struct.pack("<H", machine)
+    return data if data.startswith(head) else head + data[len(head):]
+
+
 def read_elf(path: Path, data: bytes) -> Optional[Image]:
     from elftools.elf.elffile import ELFFile
 
-    with path.open("rb") as f:
+    loaded = _as_loaded(data)
+    with path.open("rb") if loaded is data else io.BytesIO(loaded) as f:
         elf = ELFFile(f)
         if elf["e_machine"] not in ("EM_X86_64", "EM_386"):
             return None     # FLIRT's call scan below is x86's
@@ -935,6 +955,11 @@ def from_yara(image: Image, data: bytes, directory: Path) -> list:
     return found
 
 
+def begins_as_program(path: Path) -> bool:
+    with path.open("rb") as f:
+        return f.read(4).startswith((b"\x7fELF", b"MZ"))
+
+
 def locate(path: Path, flirt_dir: Path = FLIRT_DIR,
            yara_dir: Path = CODE_SIGNATURES_DIR, listing: Path = FLIRT_SETS) -> tuple:
     """(image, located) of a program; (None, []) for what is not one."""
@@ -1407,18 +1432,24 @@ def main(argv: Optional[list] = None) -> int:
             static_text = static_text.rstrip("\n") + f"\n\n# {also.name}\n" + also.read_text()
     image, located, lines, failed = None, [], [], ""
     try:
-        image, located = locate(args.sample, args.flirt, args.code_signatures, args.flirt_sets)
+        image = read_image(args.sample)
         if image is not None:
+            located = locate_in(image, args.sample.read_bytes(), args.flirt, args.code_signatures, args.flirt_sets)
             go = (go_hooks(args.go_hooks.read_text())
                   if (image.go_table or image.go_set) and args.go_hooks.is_file() else {})
             rust = (rust_hooks(args.rust_hooks.read_text())
                     if image.toolchain == "rust" and args.rust_hooks.is_file() else {})
             lines = lines_for(image, located, static_hooks(static_text), args.guest_path, go, rust)
     except Exception as exc:  # noqa: BLE001 - a program no parser reads gets the static list
-        print(f"samplehooks: {args.sample.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
-        image, located, lines = None, [], []
-        if isinstance(exc, MemoryError):        # a parser's own refusal is "not analysed"
+        print(f"samplehooks: {args.sample.name}: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        if isinstance(exc, MemoryError):
             failed = f"reading the program took more than {args.max_mib} MiB"
+        elif image is not None:
+            failed = f"the search failed ({type(exc).__name__})"
+        elif begins_as_program(args.sample):
+            # What a parser refuses may run all the same
+            failed = f"it begins as a program and could not be read as one ({type(exc).__name__})"
+        image, located, lines = None, [], []
     if args.append_to:
         # no line end reaches the comment: a name with one got no lines
         lines = append_list(lines, args.append_to, f"Dropped during the run: {args.guest_path}") if lines else []
