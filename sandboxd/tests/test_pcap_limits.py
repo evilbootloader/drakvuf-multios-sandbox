@@ -99,8 +99,9 @@ def few(monkeypatch):
     monkeypatch.setattr(modules, "MAX_ENTRIES", 20, raising=False)
 
 
-def http(host: str, path: str = "/") -> bytes:
-    return tcp(C2, 80, 0x18, f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+def http(host: str, path: str = "/", dst: str = C2, dport: int = 80, body: str = "") -> bytes:
+    head = f"{'POST' if body else 'GET'} {path} HTTP/1.1\r\nHost: {host}\r\n"
+    return tcp(dst, dport, 0x18, f"{head}Content-Length: {len(body)}\r\n\r\n{body}".encode() if body else f"{head}\r\n".encode())
 
 
 @pytest.mark.parametrize("key,frames,what", [
@@ -113,6 +114,15 @@ def test_a_list_has_an_end_and_the_report_says_where(tmp_path, few, key, frames,
     net, cut = read(write(tmp_path / "c.pcap", *frames))
     assert len(net[key]) == 20
     assert [(c["what"], c["limit"]) for c in cut] == [(w, 20) for w in what]
+
+
+def test_requests_that_look_alike_are_one_only_where_they_are_the_same(tmp_path):
+    """The first server and the first body stood for all of them, with a count of 5."""
+    other = "198.51.100.9"
+    net, _ = read(write(tmp_path / "c.pcap", *[http("a.example", "/x", body="hello")] * 3, http("a.example", "/x", other, body="hello"),
+                        http("a.example", "/x", body="the passwords"), http("a.example", "/x", dport=8080, body="hello")))
+    assert [(r["dst"], r["port"], r["body"], r["count"]) for r in net["http"]] == [
+        (C2, 80, "hello", 3), (other, 80, "hello", 1), (C2, 80, "the passwords", 1), (C2, 8080, "hello", 1)]
 
 
 def test_a_scan_of_one_hosts_ports_does_not_hide_the_next_host(tmp_path, few):

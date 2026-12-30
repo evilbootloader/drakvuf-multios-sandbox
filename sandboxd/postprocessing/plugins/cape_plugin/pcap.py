@@ -619,7 +619,8 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
         src, sport, dst, dport = flow
         request = _parse_http(data, dst, dport)
         if request:
-            key = (request["host"], request["path"], request["method"])
+            # The same request again, to the same server, is one with a count
+            key = (request["host"], request["path"], request["method"], dst, dport, hash(data))
             known = http.entry(key, lambda: request, dst, 1 + len(data) * MAX_ENTRIES // MAX_HTTP_BYTES)
             if known is not request:
                 known["count"] += 1
