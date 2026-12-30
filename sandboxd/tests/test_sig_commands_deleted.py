@@ -117,3 +117,26 @@ def test_a_document_opened_by_a_program_is_a_decoy_and_the_submitted_one_is_none
     trace.loads(7500)
     api(trace, 7500, "GetTickCount")
     assert "decoy_document" in matched(report(trace, tmp_path))
+
+
+# --- many files, and who is left out ---------------------------------------------------------------------------------------
+
+MANY = [f"C:\\Users\\user\\Documents\\letter{n}.docx" for n in range(12)]
+
+
+def deletes(trace, *paths):
+    for path in paths:
+        api(trace, SAMPLE, "DeleteFileW", f"lpFileName={path}")
+    return trace
+
+
+def test_a_sample_called_winword_deletes_many_files_as_any_other_does(tmp_path):
+    trace = Trace().launched(TEMP + "\\winword.exe", "x")
+    assert "anomalous_deletefile" in matched(report(deletes(trace, *MANY), tmp_path, "winword.exe"))
+
+
+def test_control_the_office_of_the_guest_is_left_out(tmp_path):
+    trace = Trace().waits()
+    trace.create(CMD, SAMPLE, WORD, f'"{WORD}" /n "{DESKTOP}\\a.docx"')
+    trace.loads(SAMPLE)
+    assert "anomalous_deletefile" not in matched(report(deletes(trace, *MANY), tmp_path, "a.docx", b"PK\x03\x04" + bytes(60)))
