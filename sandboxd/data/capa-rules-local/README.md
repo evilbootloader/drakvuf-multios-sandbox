@@ -24,6 +24,12 @@ what a trace has:
 - the handle of the own process is `0xFFFFFFFFFFFFFFFF`, in a 32-bit process
   `0xFFFFFFFF`. Two calls cannot be asked for the same handle.
 
+A rule that needs that is not corrected here but said by a signature. The pinned
+"clear file content" wants SetEndOfFile with no SetFilePointer near it, whatever
+the handle and the offset, so one more call keeps it out of the report. It is
+left as it is; what empties a file is in the signature `clears_file_content`
+(`cape-community/modules/signatures/windows/`), by the file and the size.
+
 ## After an update of the pinned rules
 
 The first line of each file has the sha256 of the pinned rule it was made from.
