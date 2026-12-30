@@ -7,6 +7,7 @@ them may name another file to the tracer, or end the search without a word.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -19,7 +20,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from sandboxd import samplehooks as sh  # noqa: E402
+from sandboxd import samplehooks as sh, stagehints, stagehooks as st  # noqa: E402
+from sandboxd.runner import Runner  # noqa: E402
+from sandboxd.tests import test_elf_limits as E, test_stagehints as H  # noqa: E402
 
 CONNECT = {"connect": "log,Fd:int"}
 AT = [sh.Located("connect", 0x401000, "symtab")]
@@ -97,3 +100,76 @@ def test_a_character_only_python_ends_a_line_at_is_part_of_the_path(between, tmp
     out = tmp_path / "hooks.txt"
     out.write_text("# list\n")
     assert sh.append_list([line], out, "one") == [line] and sh.append_list([line], out, "again") == []
+
+
+# --- a path is bytes ------------------------------------------------------------
+
+#: No UTF-8, a surrogate encoded as if it were a character, and ordinary text
+NAMES = [b"/tmp/a\xff", b"/tmp/a\xed\xa0\x80", "/tmp/\u00e4".encode()]
+STATIC = "libc.so.6,connect,log,Fd:int\n"
+
+
+def announced(path: bytes, dump: str) -> bytes:
+    """fileextractor's record as json-c prints it: bytes from 0x80 on as they are."""
+    return b'{"Plugin":"fileextractor","FileName":"%s","DumpFile":"/r/extracted/%s"}\n' % (path, dump.encode())
+
+
+def connects(path: Path) -> Path:
+    """An ELF whose symbol table has `connect`, one byte into its code."""
+    table = E.symbols([0, E.CONNECT])
+    return E.elf(path, [E.symtab(0, len(table))], tail=table)
+
+
+def job(tmp_path: Path, trace: bytes, run) -> st.StageWatcher:
+    (tmp_path / "extracted").mkdir(exist_ok=True)
+    (tmp_path / "trace.log").write_bytes(trace)
+    for name in ("hooks.txt", "static.txt"):
+        (tmp_path / name).write_text(STATIC)
+    return st.StageWatcher(run, st.candidates("log", tmp_path / "trace.log", tmp_path / "extracted"),
+                           tmp_path / "hooks.txt", tmp_path / "static.txt", tmp_path)
+
+
+@pytest.mark.parametrize("path", NAMES)
+def test_a_dropped_program_is_followed_whatever_bytes_its_path_has(tmp_path, path):
+    w = job(tmp_path, announced(path, "00000001_a"), Runner().run)
+    connects(tmp_path / "extracted" / "00000001_a")
+    w.poll()
+    assert w.stages == 1 and w.incomplete() == []
+    assert path + b",connect,1,log,Fd:int\n" in (tmp_path / "hooks.txt").read_bytes()
+
+
+def test_a_record_that_cannot_be_read_and_a_search_that_cannot_start_are_said(tmp_path):
+    asked = []
+
+    def run(argv, **kw):
+        asked.append(argv[3])
+        raise OSError("no child")
+    w = job(tmp_path, b'{"Plugin":"fileextractor","FileName":\n' + announced(b"/tmp/a", "a") + announced(b"/tmp/b", "b"), run)
+    for name in "ab":
+        connects(tmp_path / "extracted" / name)
+    w.poll()
+    assert [Path(a).name for a in asked] == ["a", "b"]
+    assert {e["why"]: e["count"] for e in w.incomplete()} == {
+        "the search failed or ran out of time": 2, "their records were too long, too many or could not be read": 1}
+
+
+@pytest.mark.parametrize("name", [b"/memfd:a\xff (deleted)", b"/memfd:a\xed\xa0\x80 (deleted)"])
+def test_a_program_in_memory_is_searched_whatever_bytes_its_name_has(tmp_path, name):
+    dumps, trace, sample = H.linux_job(tmp_path, 0x7F1200000000, kind=3)
+    record = b'{"Plugin":"libmon","Event":"executable","PID":77,"Path":"%s","Base":"0x7f1200000000"}\n'
+    trace.write_bytes(record % name + b'{"Plugin":"libmon","Event":"executable","PID":78,"Pa\n')
+    (tmp_path / "list").write_text(H.LIST)
+    assert stagehints.main(["--procdumps", str(dumps), "--trace-log", str(trace), "--sample", str(sample), "--guest-path", "/root/sample",
+                            "--list", str(tmp_path / "list"), "--how", "core", "--out", str(tmp_path / "hints.txt"),
+                            "--json", str(tmp_path / "hints.json"), "--flirt", str(H.signatures(tmp_path)),
+                            "--flirt-sets", str(H.listed(tmp_path)), "--max-mib", "0"]) == 0
+    line = (tmp_path / "hints.txt").read_bytes()
+    assert line.startswith(name + b",connect,1040,when:")
+    told = json.loads((tmp_path / "hints.json").read_text())
+    assert told["cut"] == "1 records of the program a process runs could not be read"
+    json.dumps(told, ensure_ascii=False).encode()       # the report is text
+
+    # and the second run's list has it as it was
+    assert sh.main([str(sample), "--guest-path", "/root/sample", "--static", str(tmp_path / "list"), "--out", str(tmp_path / "second"),
+                    "--hints", str(tmp_path / "hints.txt"), "--max-mib", "0"]) == 0
+    assert (tmp_path / "second").read_bytes().endswith(line)

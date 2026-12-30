@@ -932,6 +932,22 @@ def locate_in(image: Image, data: bytes, flirt_dir: Path = FLIRT_DIR,
 
 # --- the hook list -----------------------------------------------------------
 
+#: How a hook list is read and written. The tracer compares bytes, and a path of
+#: Linux is bytes: those that are no UTF-8 are kept as they are.
+LIST_TEXT = {"encoding": "utf-8", "errors": "surrogateescape"}
+
+
+def trace_record(line: bytes) -> Optional[dict]:
+    """A line of the trace; None for what is no record. DRAKVUF prints a path
+    with the bytes the guest gave it, which need not be UTF-8: kept as in
+    LIST_TEXT, and as os.fsencode gives them to a child."""
+    try:
+        record = json.loads(line.decode(**LIST_TEXT))
+    except (ValueError, RecursionError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
 #: A library's name for a function and the name the hook list has it under:
 #: glibc's `__libc_connect`, `__GI_memcpy`, `__send`, a compiler's leading
 #: underscore, a symbol version.
@@ -1174,14 +1190,14 @@ def append_list(lines: list, out: Path, what: str) -> list:
     """Add lines the list does not have to its end; the ones added. The list
     is replaced by rename and only ever grows after what it held: DRAKVUF
     reads what was added from where it had read to (hook_list_tail)."""
-    text = out.read_text()
+    text = out.read_text(**LIST_TEXT)
     have = set(text.split("\n"))
     new = [line for line in lines if line not in have]
     if new:
         text = text if text.endswith("\n") else text + "\n"
         text += f"\n# {what}\n" + "\n".join(new) + "\n"
         tmp = out.with_name(out.name + ".tmp")
-        tmp.write_text(text)
+        tmp.write_text(text, **LIST_TEXT)
         os.replace(tmp, out)
     return new
 
@@ -1209,7 +1225,7 @@ def write_list(static_text: str, lines: list, out: Path, hints: str = "") -> Non
         text += "\n# Located in the first run's memory (sandboxd/stagehints.py)\n"
         text += "\n".join(hint_lines(hints)) + "\n"
     tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, **LIST_TEXT)
     os.replace(tmp, out)
 
 
@@ -1263,7 +1279,7 @@ def main(argv: Optional[list] = None) -> int:
         limit = args.max_mib << 20
         resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
 
-    static_text = args.static.read_text()
+    static_text = args.static.read_text(**LIST_TEXT)
     for also in args.also:
         if also.is_file():
             static_text = static_text.rstrip("\n") + f"\n\n# {also.name}\n" + also.read_text()
@@ -1285,7 +1301,7 @@ def main(argv: Optional[list] = None) -> int:
         # no `#` or line end reaches the comment: a name with either got no lines
         lines = append_list(lines, args.append_to, f"Dropped during the run: {args.guest_path}") if lines else []
     elif args.out:
-        hints = args.hints.read_text() if args.hints and args.hints.is_file() else ""
+        hints = args.hints.read_text(**LIST_TEXT) if args.hints and args.hints.is_file() else ""
         write_list(static_text, lines, args.out, hints)
     else:
         p.error("one of --out and --append-to")

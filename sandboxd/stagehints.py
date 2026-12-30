@@ -130,26 +130,30 @@ def sidecars(directory: Path) -> Iterator[tuple]:
 
 # --- Linux: an ELF core, and libmon's word for where the executable is --------
 
-def linux_executables(trace_log: Path) -> dict:
+def linux_executables(trace_log: Path, said: Callable[[str], None] = lambda why: None) -> dict:
     """pid -> (path, base) of each process's executable as libmon last said
-    it: at exec, and at fork for the child."""
+    it: at exec, and at fork for the child. `said`: told of records that
+    could not be read, each of which may be of a program in memory."""
     found: dict = {}
+    torn = 0
     try:
         with trace_log.open("rb") as fh:
             for line in fh:
                 if b'"executable"' not in line:
                     continue
+                record = sh.trace_record(line)
+                if record is not None and (record.get("Plugin") != "libmon" or record.get("Event") != "executable"):
+                    continue
                 try:
-                    record = json.loads(line)
-                    if record.get("Plugin") != "libmon" or record.get("Event") != "executable":
-                        continue
                     base = record["Base"]
                     found[int(record["PID"])] = (str(record["Path"]),
                                                  int(base, 16) if isinstance(base, str) else int(base))
                 except (ValueError, KeyError, TypeError):
-                    continue
+                    torn += 1
     except OSError:
         pass
+    if torn:
+        said(f"{torn} records of the program a process runs could not be read")
     return found
 
 
@@ -317,8 +321,8 @@ def windows_images(trace_log: Path, module: str) -> dict:
             for line in fh:
                 if needle not in line:
                     continue
+                record = sh.trace_record(line)
                 try:
-                    record = json.loads(line)
                     pid = int(record["PID"])
                 except (ValueError, KeyError, TypeError):
                     continue
@@ -510,13 +514,15 @@ def is_module(path: str, guest_path: str) -> Optional[str]:
 
 def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: str,
           list_text: str, known: dict, go: dict, flirt_dir: Path, yara_dir: Path,
-          rust: Optional[dict] = None, listing: Path = sh.FLIRT_SETS) -> tuple:
-    """(lines, report) from every dump that is a process of the sample."""
+          rust: Optional[dict] = None, listing: Path = sh.FLIRT_SETS,
+          said: Callable[[str], None] = lambda why: None) -> tuple:
+    """(lines, report) from every dump that is a process of the sample.
+    `said`: told of what was not searched, for the report."""
     try:
         own = sh.read_image(sample)
     except Exception:  # noqa: BLE001 - a sample no parser reads has no image to find
         own = None
-    executables = linux_executables(trace_log) if how == "core" else {}
+    executables = linux_executables(trace_log, said) if how == "core" else {}
     facts = pe_header(sample.read_bytes()[:0x1000]) if how == "minidump" else None
     lines, report, have = [], [], {}
     if how == "minidump" and facts is None:
@@ -559,7 +565,8 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                                    "skipped": "the image is not in the dump"})
                 continue
             image = minidump_image(base, data, facts, header)
-        entry.update(module=module, base=base)
+        # The report is text: a path's bytes that are none are shown as such
+        entry.update(module=module.encode(errors="replace").decode(), base=base)
         if image is None:
             report.append({**entry, "skipped": "no code of the program in the dump"})
             continue
@@ -608,22 +615,22 @@ def main(argv: Optional[list] = None) -> int:
         limit = args.max_mib << 20
         resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
 
-    list_text = args.list.read_text()
+    list_text = args.list.read_text(**sh.LIST_TEXT)
     go = sh.go_hooks(args.go_hooks.read_text()) if args.go_hooks.is_file() else {}
     rust = sh.rust_hooks(args.rust_hooks.read_text()) if args.rust_hooks.is_file() else {}
-    lines, report = [], []
+    lines, report, cut = [], [], []
     try:
         lines, report = hints(args.how, args.procdumps, args.trace_log, args.sample, args.guest_path,
                               list_text, sh.static_hooks(list_text), go, args.flirt, args.code_signatures,
-                              rust=rust, listing=args.flirt_sets)
+                              rust=rust, listing=args.flirt_sets, said=cut.append)
     except Exception as exc:  # noqa: BLE001 - no hints is one run, as every job was
         # Not 0, which says that the memory was searched and had none
         print(f"stagehints: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     if lines:
-        args.out.write_text("\n".join(lines) + "\n")
+        args.out.write_text("\n".join(lines) + "\n", **sh.LIST_TEXT)
     if args.json:
-        args.json.write_text(json.dumps({"hooked": len(lines), "dumps": report}))
+        args.json.write_text(json.dumps({"hooked": len(lines), "dumps": report, "cut": "; ".join(dict.fromkeys(cut)) or None}))
     print(f"stagehints: {len(report)} dumps of the sample read, {len(lines)} functions to hook in a second run")
     return 0
 

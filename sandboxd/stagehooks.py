@@ -32,7 +32,6 @@ is told to the report (`StageWatcher.incomplete`).
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sys
@@ -41,6 +40,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from . import timing
+from .samplehooks import trace_record
 
 log = logging.getLogger(__name__)
 
@@ -115,18 +115,19 @@ class LinuxFiles:
     def __init__(self, trace_log: Path, extracted: Path) -> None:
         self._trace = TraceTail(trace_log, b'"fileextractor"')
         self._extracted = extracted
+        self._torn = 0
 
     @property
     def unread(self) -> int:
-        return self._trace.too_long
+        return self._trace.too_long + self._torn
 
     def __call__(self) -> Iterator[tuple]:
         for line in self._trace.lines():
-            try:
-                record = json.loads(line)
-            except (ValueError, RecursionError):
+            record = trace_record(line)
+            if record is None:
+                self._torn += 1
                 continue
-            if not isinstance(record, dict) or record.get("Plugin") != "fileextractor":
+            if record.get("Plugin") != "fileextractor":
                 continue
             name, dump = record.get("FileName"), record.get("DumpFile")
             if isinstance(name, str) and isinstance(dump, str):
@@ -155,10 +156,10 @@ class WindowsFiles:
             sidecar = self._extracted / name
             try:
                 with sidecar.open("rb") as fh:
-                    record = json.loads(fh.readline(MAX_LINE).decode(errors="replace"))
-            except (OSError, ValueError, RecursionError):
+                    record = trace_record(fh.readline(MAX_LINE))
+            except OSError:
                 continue
-            if not isinstance(record, dict) or "FileHash" not in record:
+            if record is None or "FileHash" not in record:
                 continue        # still being read out of the guest
             if len(self._seen) >= MAX_SEEN:
                 self.unread = len(new)
@@ -289,16 +290,19 @@ class StageWatcher:
                     continue
                 self._done[name] = size
                 self.stages += 1
-            result = self._run(
-                [sys.executable, "-m", "sandboxd.samplehooks", str(path),
-                 "--guest-path", guest_path, "--static", str(self._static_list),
-                 "--append-to", str(self._hooks_list),
-                 "--json", str(self._report_dir / f"located.stage{self.stages:02d}.json")],
-                timeout=timing.SAMPLEHOOKS_BUDGET, what="samplehooks")
-            if not result.ok:
+            try:
+                result = self._run(
+                    [sys.executable, "-m", "sandboxd.samplehooks", str(path),
+                     "--guest-path", guest_path, "--static", str(self._static_list),
+                     "--append-to", str(self._hooks_list),
+                     "--json", str(self._report_dir / f"located.stage{self.stages:02d}.json")],
+                    timeout=timing.SAMPLEHOOKS_BUDGET, what="samplehooks")
+                failed = "" if result.ok else "timed out" if result.timed_out else f"exit {result.returncode}"
+            except Exception as exc:  # noqa: BLE001 - no child was made, and the next program is still to be read
+                failed = type(exc).__name__
+            if failed:
                 self._failed.append(name)
-                log.warning("stagehooks: %s was not read (%s)", name,
-                            "timed out" if result.timed_out else f"exit {result.returncode}")
+                log.warning("stagehooks: %a was not read (%s)", name, failed)
 
     def incomplete(self) -> list:
         """What was dropped and not followed, for the report: the arguments of
@@ -309,7 +313,7 @@ class StageWatcher:
             (f"larger than {MAX_BYTES >> 20} MiB", MAX_BYTES, len(self._too_large)),
             ("the search failed or ran out of time", int(timing.SAMPLEHOOKS_BUDGET), len(self._failed)),
             ("the trace ended before they were read", None, len(self._pending)),
-            ("their records were too long or too many", None, getattr(self._candidates, "unread", 0)),
+            ("their records were too long, too many or could not be read", None, getattr(self._candidates, "unread", 0)),
         )
         return [{"what": what, "why": why, "limit": limit, "count": count}
                 for why, limit, count in said if count]
