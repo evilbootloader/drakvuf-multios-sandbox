@@ -1,0 +1,22 @@
+# Instead of capa-rules' own, sha256 325ebf7fa732718110de27c51dc218afc30c29034297c51fa94cb82f50970d2b.
+# Which knows neither the key of 32-bit programs nor another spelling of the
+# value's name. It also takes HKEY_LOCAL_MACHINE, or a write of anything, for
+# the write: in a trace that is a program that reads the key.
+rule:
+  meta:
+    name: persist via Active Setup registry key
+    namespace: persistence/registry
+    authors:
+      - moritz.raabe@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: call
+    att&ck:
+      - Persistence::Boot or Logon Autostart Execution::Active Setup [T1547.014]
+    references:
+      - https://www.fireeye.com/blog/threat-research/2017/02/spear_phishing_techn.html
+  features:
+    - and:
+      - match: set registry value
+      - string: /Software\\(WOW6432Node\\)?Microsoft\\Active Setup\\Installed Components/i
+      - string: /(^|\\)StubPath$/i

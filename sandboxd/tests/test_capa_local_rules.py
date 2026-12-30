@@ -174,6 +174,44 @@ ORDINARY["get disk information via IOCTL"] = [calls(*(("DeviceIoControl", dict(h
                                                       for code in (0x900A8, 0x4D0008, 0x6D0008, 0x500006, 0x390008, 0x2D1400)))]
 
 
+def opened(name) -> list:
+    return calls(("CreateFileW", dict(lpFileName=name, dwDesiredAccess=0x80000000)))
+
+
+def on_linux(name) -> list:
+    return [rec("syscall", 0x20, 130, tid=1, ppid=1, method="openat", Module="linux", Syscall=257, pathname=name)]
+
+
+SEEN["load ntoskrnl"] = [
+    calls(("LoadLibraryExW", dict(lpLibFileName="NTOSKRNL.EXE", dwFlags=1))),
+    calls(("LoadLibraryA", dict(lpLibFileName="C:\\Windows\\System32\\ntoskrnl.exe"))),
+    calls(("LdrLoadDll", dict(FileName="C:/Windows/System32/NtOsKrnl.exe"))),
+]
+ORDINARY["load ntoskrnl"] = [calls(("LoadLibraryExW", dict(lpLibFileName="C:\\Windows\\System32\\ntdll.dll")),
+                                   ("LoadLibraryW", dict(lpLibFileName="C:\\app\\notntoskrnl.exe")))]
+SEEN["access AWS credentials"] = [opened("C:\\Users\\u\\.aws\\credentials"), opened("C:\\Users\\u\\.AWS\\config"),
+                                  opened("C:\\Users\\u\\.s3cfg"), on_linux("/root/.aws/credentials"), on_linux(".aws/credentials.gpg")]
+ORDINARY["access AWS credentials"] = [opened("C:\\Users\\u\\.aws\\cli\\cache"), opened("C:\\app\\config"),
+                                      opened("C:\\app\\aws\\credentials"), on_linux("/etc/ssh/ssh_config"), on_linux("/home/u/x.boto3")]
+SEEN["access Docker credentials"] = [opened("C:\\Users\\u\\.docker\\config.json"), on_linux("/root/.docker/config.json")]
+ORDINARY["access Docker credentials"] = [opened("C:\\ProgramData\\docker\\config\\daemon.json"), on_linux("/app/config.json")]
+ACTIVE_SETUP = "Microsoft\\Active Setup\\Installed Components\\{A1B2C3D4-0000-0000-0000-000000000001}"
+
+
+def written(key, value) -> list:
+    return [rec("regmon", 0x20, 130, tid=1, method="NtSetValueKey", Key="\\REGISTRY\\MACHINE\\SOFTWARE\\" + key, ValueName=value,
+                Value="C:\\Users\\u\\a.exe")]
+
+
+SEEN["persist via Active Setup registry key"] = [written("WOW6432NODE\\" + ACTIVE_SETUP, "StubPath"), written(ACTIVE_SETUP, "stubpath")]
+ORDINARY["persist via Active Setup registry key"] = [
+    written(ACTIVE_SETUP, "Version"),
+    # It reads the key, and writes another
+    calls(("RegOpenKeyExW", dict(hKey=0x80000002, lpSubKey="SOFTWARE\\" + ACTIVE_SETUP)),
+          ("RegQueryValueExW", dict(hKey=0x1F4, lpValueName="StubPath"))) + written("Vendor", "Version"),
+]
+
+
 # --- the two tables --------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name,records", [(name, records) for name, each in SEEN.items() for records in each],
