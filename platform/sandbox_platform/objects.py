@@ -261,9 +261,12 @@ def empty(key: str, job_id: UUID) -> bool:
         r = httpx.post(ticket.url, data=ticket.fields, files={"file": ("empty", b"")},
                        verify=settings.s3_ca_bundle or True, timeout=15)
         r.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        # Not its text, which has the upload's whole URL, and this is logged
+        code = exc.response.status_code
+        raise (Refused if code < 500 else Unavailable)(f"the object store did not take an empty object: {code}") from None
     except httpx.HTTPError as exc:
-        refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500
-        raise (Refused if refused else Unavailable)(f"the object store did not take an empty object: {exc}") from exc
+        raise Unavailable(f"the object store did not take an empty object: {exc}") from exc
     return True
 
 

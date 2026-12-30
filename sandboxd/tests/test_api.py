@@ -611,6 +611,39 @@ def test_an_artifact_keeps_its_key_whatever_a_sample_called_it(tmp_path):
     assert stored == ["results/1/trace.log", "results/1/extracted/${filename}", "results/1/extracted/a${filename}b"]
 
 
+@pytest.mark.parametrize("status", [204, 403])
+def test_what_opens_the_store_is_sent_to_it_and_written_down_nowhere(tmp_path, caplog, status):
+    """The query is the capability: an upload's ticket, a download's signature. httpx has the whole address in a log
+    line at INFO, the daemon's level, and in the text of a refusal, which becomes the job's `failure_reason`."""
+    asked = []
+
+    def store(request):
+        asked.append(str(request.url))
+        return httpx.Response(200 if request.method == "GET" and status == 204 else status, stream=httpx.ByteStream(b"x"))
+
+    caplog.set_level("INFO", "httpx")
+    a, path = api(ok({}), store=store), tmp_path / "f"
+    path.write_bytes(b"x")
+    upload, sample = "https://store:9000/analysis?job=1&until=2&ticket=SECRET", "https://store:9000/analysis/samples/1/a%20b?X-Amz-Signature=SECRET"
+    calls = (lambda: a.upload_artifact(Ticket(url=upload, expires_in=900, fields={"key": "k"}), "f", path),
+             lambda: a.fetch_sample(sample, tmp_path / "s", expected_sha256=hashlib.sha256(b"x").hexdigest()),
+             lambda: a.fetch_hints(sample, tmp_path / "h"))
+    for call in calls:
+        if status == 204:
+            call()
+            continue
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            call()
+        assert "SECRET" not in str(refused.value)
+        assert "403" in str(refused.value) and "https://store:9000/analysis" in str(refused.value)
+        assert refused.value.response.status_code == 403
+    assert asked == [upload, sample, sample]
+    assert "SECRET" not in caplog.text
+    # The lines themselves stay: which request, and what came back
+    assert 'POST https://store:9000/analysis "HTTP/1.1' in caplog.text
+    assert 'GET https://store:9000/analysis/samples/1/a%20b "HTTP/1.1' in caplog.text
+
+
 # --- reconcile -------------------------------------------------------------
 
 def test_reconcile_reports_what_was_lost():

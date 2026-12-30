@@ -310,4 +310,5 @@ which are built from submitted filenames, so it outlives the objects it
 describes by however long logrotate keeps it. `objects.conf` logs the path
 without its query string for a related reason — a presigned URL carries
 `X-Amz-Signature`, and that must not be written to a file that outlives the
-URL's TTL.
+URL's TTL. `sandboxd` keeps it out of its own log and out of a job's failure
+reason (`sandboxd/api.py`).

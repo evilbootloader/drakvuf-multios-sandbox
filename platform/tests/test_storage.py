@@ -195,7 +195,7 @@ def test_one_tenants_many_cancelled_jobs_do_not_delay_anothers(client, conn, put
     assert maintenance.expire_uploads() == 1
 
 
-def test_a_key_the_store_refuses_holds_up_no_other_upload(client, conn, put_object, as_a, as_b, monkeypatch):
+def test_a_key_the_store_refuses_holds_up_no_other_upload(client, conn, put_object, as_a, as_b, monkeypatch, caplog):
     """The oldest row was tried again at every pass, and ended it: nothing newer of any tenant was emptied."""
     stuck, other = submit(client, as_a).json(), submit(client, as_b).json()
     for job, who in ((stuck, as_a), (other, as_b)):
@@ -210,6 +210,8 @@ def test_a_key_the_store_refuses_holds_up_no_other_upload(client, conn, put_obje
         return dataclasses.replace(given, url=given.url.replace("?", "-no-such-bucket?")) if stuck["job_id"] in key else given
     monkeypatch.setattr(objects, "presigned_artifact_upload", ticket)
     assert maintenance.expire_uploads() == 1
+    # The journal says which job and what the store answered, and not the upload's ticket
+    assert stuck["job_id"] in caplog.text and "404" in caplog.text and "ticket=" not in caplog.text
     assert objects.head(other["upload_fields"]["key"])[0] == 0
     assert maintenance.expire_uploads() == 0
     held = conn.execute("SELECT size_bytes FROM jobs WHERE id = %s", (stuck["job_id"],)).fetchone()[0]

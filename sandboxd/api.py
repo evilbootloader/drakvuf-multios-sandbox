@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -48,6 +49,30 @@ DEFAULT_TIMEOUT = 60.0
 # retried -- it means this client and that server disagree about the protocol,
 # and repeating the request cannot fix a disagreement.
 RETRY_BACKOFF = (1.0, 2.0, 5.0, 10.0)
+
+
+class _WithoutQuery(logging.Filter):
+    """httpx writes a line for every request at INFO, the daemon's level, with
+    the whole address. In the store's, the query IS the capability: a
+    download's signature, an upload's ticket. The line stays, without it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(a.copy_with(query=None) if isinstance(a, httpx.URL) else a for a in record.args)
+        return True
+
+
+logging.getLogger("httpx").addFilter(_WithoutQuery())
+
+
+def _taken(r: httpx.Response) -> None:
+    """`raise_for_status` for the store. httpx's own text has the whole address
+    in it, and what is raised here becomes the job's `failure_reason`."""
+    try:
+        r.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise httpx.HTTPStatusError(f"the store answered {r.status_code} to {r.request.method} {r.url.copy_with(query=None)}",
+                                    request=exc.request, response=r) from None
 
 
 class ProtocolError(RuntimeError):
@@ -587,7 +612,7 @@ class WorkerAPI:
         `iter_bytes` undoes: a megabyte of gzip is a gigabyte on this disk."""
         with self._store.stream("GET", url, headers={"Accept-Encoding": "identity"},
                                 timeout=timeout or DEFAULT_TIMEOUT) as r:
-            r.raise_for_status()
+            _taken(r)
             yield r
 
     def upload_artifact(self, ticket: Ticket, name: str, path: Path) -> None:
@@ -605,7 +630,7 @@ class WorkerAPI:
         with open(path, "rb") as fh:
             r = self._store.post(ticket.url, data=ticket.fields,
                                  files={"file": ("${filename}", fh)})
-        r.raise_for_status()
+        _taken(r)
 
     # -- transport ----------------------------------------------------------
 
