@@ -161,7 +161,9 @@ def test_the_file_a_servers_reply_is_written_to_is_among_the_files(tmp_path):
         *SERVICES, gave(0x21, 130, CREATE_JOB, "up", interface=MANAGER, more=["Type=2"]),
         gave(0x22, 130, ADD_FILE, "http://up.example/put", "C:\\Users\\u\\a.txt"),
         gave(0x23, 130, SET_REPLY_FILE_NAME, "C:\\Users\\Public\\stage2.exe")))
-    assert "C:\\Users\\Public\\stage2.exe" in results["behavior"]["summary"]["files"]
+    summary = results["behavior"]["summary"]
+    assert "C:\\Users\\Public\\stage2.exe" in summary["files"] and "C:\\Users\\Public\\stage2.exe" in summary["write_files"]
+    assert "C:\\Users\\u\\a.txt" not in summary["write_files"]      # that one is read
     assert [h["uri"] for h in results["network"]["http"]] == ["http://up.example/put"]
 
 

@@ -2916,9 +2916,10 @@ class Summary:
         api, arguments = call["api"], call["arguments"]
         if api.endswith("::CreateJob"):
             self._bits_types[process["process_id"]] = self.get_argument(call, "Type")
-        for _, path in bits_jobs.files(arguments):
+        for url, path in bits_jobs.files(arguments):
             if path:
-                download = "UPLOAD" not in (self._bits_types.get(process["process_id"]) or "")
+                # Without a URL it is the file the server's reply to an upload is written to
+                download = not url or "UPLOAD" not in (self._bits_types.get(process["process_id"]) or "")
                 self._note_file(process, self._names.listed(path), ("write_files",) if download else ())
         if api.endswith("::SetNotifyCmdLine"):
             self._add(self.executed_commands, bits_jobs.command(arguments))
