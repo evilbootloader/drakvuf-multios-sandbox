@@ -82,6 +82,7 @@ RUST_HOOKS = DATA / "rust_hooks.txt"
 #: longest pattern is its 32 leading bytes, a CRC over at most 255 more, and
 #: tail bytes after that.
 MAX_CANDIDATES = 400_000
+_MANY_STARTS = f"more places where a function may start than are tried ({MAX_CANDIDATES})"
 MATCH_BYTES = 0x8000
 #: Symbols read, over all the symbol tables a file names: a program with more
 #: is not helped by a list of them.
@@ -464,10 +465,11 @@ def call_targets(image: Image) -> list:
             at = code.find(opcode)
             while at != -1 and at + 5 <= len(code):
                 target = (va + at + 5 + struct.unpack_from("<i", code, at + 1)[0]) & mask
-                if inside(target):
-                    found.add(target)
+                if inside(target) and target not in found:
                     if len(found) >= MAX_CANDIDATES:
+                        image.leave_out(_MANY_STARTS)
                         return sorted(found)
+                    found.add(target)
                 at = code.find(opcode, at + 1)
     return sorted(found)
 
@@ -820,9 +822,10 @@ def go_starts(image: Image) -> list:
         first = (-va) % 32
         for at in range(first or 32, len(code), 32):
             if code[at - 1] == 0xCC and code[at] != 0xCC:
-                found.append(va + at)
                 if len(found) >= MAX_CANDIDATES:
+                    image.leave_out(_MANY_STARTS)
                     return found
+                found.append(va + at)
     return found
 
 
@@ -1139,7 +1142,7 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     list (2026-12-29)."""
     if base is None or not _MODULE_OK.fullmatch(module):
         return []
-    lines, seen, disputed = [], {}, set()
+    rows, places, seen, disputed, unlike = [], {}, {}, set(), 0
     rust_names = _rust_paths(located, rust) if rust else {}
     go = go or {}
     go_spelled = {ida_go_name(name): name for name in go}
@@ -1179,15 +1182,23 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
             if name not in known:
                 continue
             rest = known[name]
-        if when is not None:
+        if when is not None and places.get(name, 0) < MAX_HOOKS:
             waits = when(found.offset)
             if not waits:
+                unlike += 1
                 continue
             rest = f"{waits},{rest}"
         seen[offset] = found.how
-        lines.append(f"{module},{name},{offset:x},{rest}")
-        if len(lines) >= MAX_HOOKS:
-            break
+        places[name] = places.get(name, 0) + 1
+        rows.append((places[name], len(rows), name, offset, rest))
+    if len(rows) > MAX_HOOKS:
+        said(f"more functions the hook list knows than are hooked ({MAX_HOOKS}): {len(rows) - MAX_HOOKS} more")
+        # One place of every name before a second of any: a thousand symbols
+        # called memcpy do not take the hook from the one called connect
+        rows = sorted(sorted(rows)[:MAX_HOOKS], key=lambda row: row[1])
+    lines = [f"{module},{name},{offset:x},{rest}" for _, _, name, offset, rest in rows]
+    if unlike:
+        said(f"functions with too few bytes that are the same in every run for a hook to wait for: {unlike}")
     if disputed:
         said("functions that its symbol table calls another function of the hook list than their code is, "
              f"hooked as what their code is: {len(disputed)}")
@@ -1224,11 +1235,21 @@ def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Opt
         why = "its headers do not say where it is loaded"
     if image.toolchain == "go" and not (image.go_table or image.go_set):
         image.leave_out("it says that it is a Go program, and none of Go's functions was found in it")
-    lines = sample_lines(located, known, "/" if why else module, image.base or 0, go, go_abi(image), when, rust,
-                         (lambda _: None) if why else image.leave_out)
-    if why and lines:
-        image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lines)}")
-    return [] if why else lines
+
+    def lines(located: list, module: str, said: Callable[[str], None] = lambda _: None) -> list:
+        return sample_lines(located, known, module, image.base or 0, go, go_abi(image), when, rust, said)
+    # A symbol can have any address. What has no code at all, an object file
+    # or a kernel's module, is no program and loses nothing
+    inside = _inside([(va, va + len(code)) for va, _, code in image.code])
+    away = [found for found in located if not inside(found.offset)] if image.code else []
+    if lost := lines(away, "/"):
+        image.leave_out(f"functions the hook list knows, not hooked because its symbol table has them where it has no code: {len(lost)}")
+    located = [found for found in located if inside(found.offset)]
+    if not why:
+        return lines(located, module, image.leave_out)
+    if lost := lines(located, "/"):
+        image.leave_out(f"functions the hook list knows, none of them hooked because {why}: {len(lost)}")
+    return []
 
 
 def append_list(lines: list, out: Path, what: str) -> list:

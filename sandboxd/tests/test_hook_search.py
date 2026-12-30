@@ -281,3 +281,51 @@ def test_a_go_program_with_a_symbol_table_has_its_go_functions_hooked(tmp_path):
         image, found = sh.locate(path, tmp_path / "none", tmp_path / "none")
         lines = sh.lines_for(image, found, {}, "/tmp/s", {"net.Dial": "goabi,log,Network:lpvoid"})
         assert lines == ["/tmp/s,net.Dial,40,goabi,log,Network:lpvoid"], names
+
+
+# --- limits are said, and shared --------------------------------------------------------
+
+def test_a_thousand_symbols_of_one_name_leave_the_others_their_hooks(tmp_path):
+    names = {8 * i: b"memcpy@%d" % i for i in range(sh.MAX_HOOKS + 100)}
+    names.update({0x3000: b"connect", 0x3010: b"send"})
+    sample = with_symbols(tmp_path / "s", b"\x90" * 0x4000, names)
+    known = tmp_path / "static.txt"
+    known.write_text("libc.so.6,connect,log,Fd:int\nlibc.so.6,send,log,Fd:int\nlibc.so.6,memcpy,log,Dst:lpvoid\n")
+    image, found = sh.locate(sample, tmp_path / "none", tmp_path / "none")
+    lines = sh.lines_for(image, found, sh.static_hooks(known.read_text()), "/tmp/s")
+    hooked = [line.split(",")[1] for line in lines]
+    assert len(lines) == sh.MAX_HOOKS and hooked.count("connect") == hooked.count("send") == 1
+    assert "than are hooked (512): 102 more" in image.cut
+    # an ordinary one is under the limit, and in the order of its addresses
+    image, found = sh.locate(with_symbols(tmp_path / "s", b"\x90" * 64, {0: b"send", 8: b"connect"}), tmp_path / "none", tmp_path / "none")
+    lines = sh.lines_for(image, found, sh.static_hooks(known.read_text()), "/tmp/s")
+    assert [line.split(",")[1] for line in lines] == ["send", "connect"] and image.cut == ""
+
+
+def test_a_symbol_outside_the_code_is_no_function_and_that_is_said(tmp_path):
+    sample = with_symbols(tmp_path / "s", b"\x90" * 64, {0: b"connect", 0x100000: b"send"})
+    image, found = sh.locate(sample, tmp_path / "none", tmp_path / "none")
+    lines = sh.lines_for(image, found, {"connect": "log", "send": "log"}, "/tmp/s")
+    assert [line.split(",")[1] for line in lines] == ["connect"] and image.cut.endswith("where it has no code: 1")
+    # what a compiler leaves has functions and is no program
+    data = bytearray(sample.read_bytes())
+    data[16:18], data[0x38:0x3A] = b"\x01\0", b"\0\0"
+    sample.write_bytes(data)
+    image, found = sh.locate(sample, tmp_path / "none", tmp_path / "none")
+    assert found and sh.lines_for(image, found, {"connect": "log", "send": "log"}, "/tmp/s") == [] and image.cut == ""
+
+
+def test_more_places_than_are_tried_is_said(monkeypatch):
+    monkeypatch.setattr(sh, "MAX_CANDIDATES", 8)
+    calls = b"".join(b"\xe8" + (0x100 + i).to_bytes(4, "little") for i in range(9)).ljust(0x400, b"\x90")
+    for wanted, count in ((True, 9), (False, 8)):
+        image = sh.Image("elf", 64, code=[(0x1000, 0, calls[:5 * count].ljust(0x400, b"\x90"))])
+        assert len(sh.call_targets(image)) == 8 and bool(image.cut) is wanted
+        image = sh.Image("elf", 64, code=[(0x1000, 0, (b"\x90" * 31 + b"\xcc") * count + b"\x90")])
+        assert len(sh.go_starts(image)) == 8 and bool(image.cut) is wanted
+
+
+def test_a_function_no_hint_can_wait_for_is_said():
+    image = sh.Image("pe", 64, base=0x1000, code=[(0x2000, 0, H.BODY)], relocated=set(range(0x1000, 0x1010)))
+    assert sh.lines_for(image, [sh.Located("connect", 0x2000, "flirt:x")], CONNECT, "\\a.exe", when=stagehints.when(image, H.BODY)) == []
+    assert image.cut.endswith("for a hook to wait for: 1")

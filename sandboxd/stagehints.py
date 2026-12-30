@@ -591,6 +591,8 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
                        "found": by_how, "hooked": len(new),
                        "functions": [{"name": line.split(",")[1], "offset": int(line.split(",")[2], 16)}
                                      for line in new]})
+    if len(lines) > sh.MAX_HOOKS:
+        said(f"more functions the hook list knows than are hooked ({sh.MAX_HOOKS}): {len(lines) - sh.MAX_HOOKS} more")
     return lines[:sh.MAX_HOOKS], report
 
 
