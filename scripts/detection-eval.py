@@ -524,9 +524,10 @@ def with_checkout(sigs: list[dict], index: dict, os_name: str) -> list[dict]:
 
 
 def bucket(scoring, sig: dict) -> str:
-    """Which malscore list a signature's categories fall in: `malicious`,
-    `suspicious`, or `-` when its severity cannot move the score. Asked of
-    scoring.py itself, which keeps both lists as locals."""
+    """What a signature's categories can do to the malscore: `malicious`,
+    `suspicious` (any other category too, since 2026-12-29), or `-` when it
+    cannot move the score. Asked of scoring.py itself, which keeps its lists as
+    locals."""
     probe = {"target": {"category": "file", "file": {"type": "executable"}}, "behavior": {"processtree": [{}]}}
     s, status = scoring.calc_scoring(probe, [{**sig, "severity": 3, "confidence": 100, "weight": 1}])
     return "malicious" if status == "Malicious" else "suspicious" if s > 0 else "-"

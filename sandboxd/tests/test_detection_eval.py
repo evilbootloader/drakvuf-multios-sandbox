@@ -261,7 +261,7 @@ def test_summary_replays_to_what_cape_scored():
 def test_bucket_asks_scoring_which_list_a_category_is_in():
     assert de.bucket(scoring, {"categories": ["rootkit"]}) == "malicious"
     assert de.bucket(scoring, {"categories": ["discovery"]}) == "suspicious"
-    assert de.bucket(scoring, {"categories": ["evasion"]}) == "-"
+    assert de.bucket(scoring, {"categories": ["evasion"]}) == "suspicious"      # in no list: it counts all the same
 
 
 def test_analyse_hints():
@@ -279,7 +279,7 @@ def test_analyse_hints():
     rows = {r["signature"]: r for r in a["signatures"]}
     assert rows["noisy"]["hint"] == "noisy fp-driver"
     assert rows["only_bad"]["hint"] == "discriminative"
-    assert rows["quiet"]["hint"] == "unscored noisy"
+    assert rows["quiet"]["hint"] == "noisy fp-driver"
     assert rows["noisy"]["in_flagged_benign"] == 5
     ben = a["sides"]["benign"]
     assert (ben["scored"], ben["pending"], ben["flagged_now"]) == (10, 1, 5)
