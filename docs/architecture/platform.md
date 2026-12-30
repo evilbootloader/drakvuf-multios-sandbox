@@ -745,7 +745,9 @@ a sentence for the kind of failure in `failure_reason`, no `queue_reason`, no
 `interface` in `egress_applied`, no `notes` in the manifest, and of an exception
 in the report's `incomplete` or `scan_error` its name. What is let through is
 listed there; an unknown text is not. The codes the platform writes itself
-(`no_gpu`, `lease_expired`) are for everybody. **Not covered: the artifacts.**
+(`no_gpu`, `lease_expired`) are for everybody. `second_run_of` is the owner's
+too: only an owner makes a second run, so the id names another job of the same
+one (`routers/jobs.py::_redact_foreign_owner`). **Not covered: the artifacts.**
 `cape_results.json` and `trace.stderr` are downloaded as the run left them, by
 every account.
 

@@ -1054,7 +1054,9 @@ def _redact_foreign_owner(job: JobSummary, identity: Caller) -> bool:
     that is the tenant id on both sides -- but leaving the id in the response
     would hand a reader a stable correlator: several public jobs carrying one id
     say "same submitter" just as plainly as an address would. Opacity is not
-    anonymity, so the id is withheld from strangers too.
+    anonymity, so the id is withheld from strangers too. Nor the job that a
+    second run was made from: only its owner can make one, so the two ids
+    together are the same statement, and the first job may not be published.
 
     **`EVERYTHING` is exempt**, which is what this function was extracted to fix.
     The sentinel is not a string and never compares equal to an owner, so the
@@ -1080,6 +1082,8 @@ def _redact_foreign_owner(job: JobSummary, identity: Caller) -> bool:
         return False
     job.owner = "REDACTED"
     job.owner_email = "REDACTED"
+    if isinstance(job, JobDetail):
+        job.second_run_of = None
     return True
 
 

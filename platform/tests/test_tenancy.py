@@ -334,6 +334,19 @@ def test_a_stranger_reading_a_public_job_gets_neither_identifying_field(
     assert row["owner"] == "REDACTED"
 
 
+def test_a_stranger_is_not_told_which_job_a_second_run_was_made_from(
+        client, conn, put_object, as_a, as_b):
+    """Only the owner of a job can run it again, so naming it says that both have
+    one submitter -- and names a job that may not be published."""
+    first = completed_with_artifacts(conn, put_object, A, {})
+    second = completed_with_artifacts(conn, put_object, A, {})
+    conn.execute("UPDATE jobs SET visibility = 'public', second_run_of = %s WHERE id = %s", (first, second))
+
+    for path in (f"/api/v1/jobs/{second}", f"/ui/jobs/{second}"):
+        assert str(first) not in client.get(path, headers=as_b).text, path
+        assert str(first) in client.get(path, headers=as_a).text, path
+
+
 def test_the_owner_of_a_public_job_still_sees_their_own_address(
         client, conn, put_object, as_a):
     """The redaction must be about the READER, not about the row.
