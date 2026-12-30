@@ -260,6 +260,17 @@ _PROCESS_CREATION_APIS = frozenset(("NtCreateUserProcess", "CreateProcessInterna
 _ADDRESS = re.compile(r"\A0x[0-9a-fA-F]+\Z")
 
 
+class _Text(str):
+    """A text that the engine read. One without this can be the address of a
+    text it could not read, and a sample may call its mutex `0xC0DE`."""
+    __slots__ = ()
+
+
+def _is_text(value):
+    return isinstance(value, _Text) or isinstance(value, str) and value != "" and not _ADDRESS.match(value)
+
+
+
 def _created_ids(rec):
     """capemon's `ProcessId` and `ThreadId` for what a creation made (procmon's
     NewPid/NewTid), in decimal as capemon logs them (format `i`): CAPE's
@@ -428,7 +439,7 @@ class JsonParser:
                 continue
             m = DRAKVUF_ADDRESSED_STRING.match(value)
             if m:
-                value = unescape_drakvuf(m.group(1))
+                value = _Text(unescape_drakvuf(m.group(1)))
             result.append({"name": name, "value": value})
         return result
 
@@ -1274,7 +1285,9 @@ class ParseProcessLog(list):
             a pointer DRAKVUF did not follow, not a name."""
             for n in names:
                 arg = by_name.get(n)
-                if arg is not None and isinstance(arg["value"], str) and not _ADDRESS.match(arg["value"]):
+                # (`ObjectName` the engine prints only where it read one)
+                if arg is not None and isinstance(arg["value"], str) and (
+                        isinstance(arg["value"], _Text) or n == "ObjectName" or not _ADDRESS.match(arg["value"])):
                     return arg["value"]
             return None
 
@@ -1349,7 +1362,7 @@ class ParseProcessLog(list):
         # `ObjectName`, and a key service's `Key`, the key it opens.
         named = text("ObjectName") or (text("Key") if name in KEY_OPEN_SERVICES else None)
         if named and "ObjectAttributes" in by_name:
-            put("ObjectAttributes", named, replace=True)
+            put("ObjectAttributes", _Text(named), replace=True)
 
         # capemon's name for the object a mutant or event service named.
         # DRAKVUF names it so itself since 2026-11-11; a trace from before
@@ -2408,7 +2421,7 @@ class Summary:
 
     def _add_service(self, target, name):
         name = (name or "").strip().strip('"')
-        if name and not name.startswith("0x"):
+        if name:
             self._add(target, name)
 
     def _done(self, call):
@@ -2471,15 +2484,18 @@ class Summary:
         if not self._done(call):
             return
         # ServiceName: what the handle was opened for (_cape_names)
-        servicename = self._arg(call, "ServiceName", strip=True)
+        servicename = self._arg(call, "ServiceName")
         if not servicename:
             servicename = (self._arg(call, "Arguments", "lpServiceArgVectors", strip=True) or "").split(" ")[0]
-        self._add_service(self.started_services, servicename)
+        if _is_text(servicename):
+            self._add_service(self.started_services, servicename)
 
     def _handle_CreateService(self, call, process):
         if not self._done(call):
             return
-        self._add_service(self.created_services, self._arg(call, "ServiceName", "lpServiceName", strip=True))
+        name = self._arg(call, "ServiceName", "lpServiceName")
+        if _is_text(name):
+            self._add_service(self.created_services, name)
 
     # -- services from the commands that manage them (both systems) ----------
     # The process that runs one is the sample's; the service manager that acts
@@ -2785,7 +2801,7 @@ class Summary:
         name = self.get_argument(call, "MutexName") or self.get_argument(call, "lpName")
         if name is None and call["plugin"] == "apimon" and call["arguments"]:
             name = call["arguments"][-1].get("value")
-        if isinstance(name, str) and name and not name.startswith("0x"):
+        if name and _is_text(name):
             self._add(self.mutexes, name)
 
     def _handle_NtDelayExecution(self, call, process):
@@ -2813,7 +2829,7 @@ class Summary:
         if funcname is None and call["api"] == "GetProcAddress" and len(call["arguments"]) > 1:
             # A hook list line without argument names prints Arg0, Arg1.
             funcname = call["arguments"][1].get("value")
-        if not isinstance(funcname, str) or not funcname or funcname.startswith("0x"):
+        if not funcname or not _is_text(funcname):
             return
         dllname = self.get_argument(call, "ModuleName")
         if not dllname:
@@ -2835,7 +2851,7 @@ class Summary:
         DllLoadNotification for dlsym). NULL is the program itself."""
         handle = _parse_int(call.get("return"))
         path = self._arg(call, "Path", "filename")
-        if handle and isinstance(path, str) and path and not path.startswith("0x"):
+        if handle and path and _is_text(path):
             self._modules.setdefault(process["process_id"], {})[handle] = path.rsplit("/", 1)[-1]
 
     def _handle_dlsym(self, call, process):
@@ -2844,7 +2860,7 @@ class Summary:
         if self._done(call) and call.get("status") is not None and not _parse_int(call.get("return")):
             return      # NULL: not found
         symbol = self._arg(call, "Symbol", "symbol")
-        if not isinstance(symbol, str) or not symbol or symbol.startswith("0x"):
+        if not symbol or not _is_text(symbol):
             return
         handle = _parse_int(self._arg(call, "Handle", "handle"))
         library = self._DLSYM_SCOPES.get(handle) or self._modules.get(process["process_id"], {}).get(handle)
