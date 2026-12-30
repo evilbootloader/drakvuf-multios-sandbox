@@ -99,6 +99,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from untrusted import not_hook_lines  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS_WIN = ROOT / "sandboxd" / "data" / "hooks.txt"
 HOOKS_LINUX = ROOT / "sandboxd" / "data" / "so-hooks-linux.txt"
@@ -699,6 +702,13 @@ def main() -> int:
         f"# bionic, kernel symbols, libm or simply nonexistent -- none is hookable\n"
         f"# here, and that check is what keeps this list free of invention."
     )
+
+    if refused := not_hook_lines(win_body + new_lin):
+        print("No hook by name, so nothing is written. Each comes from the capa rule or the signature "
+              "of the function it names:", file=sys.stderr)
+        for line in refused[:20]:
+            print(f"  {line!r}", file=sys.stderr)
+        return 2
 
     if args.report:
         print(f"capa-rules {rules_rev}: {len(raw)} distinct api: features")

@@ -58,6 +58,9 @@ import sys
 
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from untrusted import not_hook_lines, printable  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 
 HOOKS_WIN = ROOT / "sandboxd" / "data" / "hooks.txt"
@@ -278,7 +281,8 @@ def load_speakeasy(
         if doc.get("source") != expected_source:
             raise ValueError(f"Unexpected signature source in {filename}: {doc.get('source')!r}")
         revision = doc.get("commit") or doc.get("version") or "UNRECORDED"
-        versions.append(f"{expected_source} {str(revision)[:12]}")
+        # Into the block's header, which has to stay one comment line
+        versions.append(f"{expected_source} {printable(str(revision)[:12])}")
         for name, signatures in sorted(doc["functions"].items()):
             if expected_source == "phnt" and not name.startswith(NTDLL_PREFIXES):
                 continue
@@ -3546,6 +3550,13 @@ def main() -> int:
 
         )
 
+
+    if refused := not_hook_lines(win_body + ([] if args.windows_only else new_lin)):
+        print("No hook by name, so nothing is written. Each comes from the capa rule or the signature "
+              "of the function it names:", file=sys.stderr)
+        for line in refused[:20]:
+            print(f"  {line!r}", file=sys.stderr)
+        return 2
 
     abi_issues = reviewed_abi_audit(splice(HOOKS_WIN, win_body, win_header))
     if args.report or args.diagnose or args.strict_abi:

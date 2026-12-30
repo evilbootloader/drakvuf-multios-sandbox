@@ -16,6 +16,7 @@ import io
 import json
 import os
 import random
+import re
 import runpy
 import stat
 import struct
@@ -476,3 +477,73 @@ def test_what_one_object_holds_does_not_cost_the_library(tmp_path, capsys):
     (tmp_path / "good.o").write_bytes(elf_object([("one", 0, 32)]))
     assert pats.write_set("s", [tmp_path / "bad.o", tmp_path / "good.o"], tmp_path / "out") == 1
     assert "bad.o" in capsys.readouterr().err
+
+
+# --- names in a hook list (gen-hook-lists*.py) ------------------------------------------
+
+@pytest.fixture(params=["gen-hook-lists-speakeasy", "gen-hook-lists"])
+def generate(request, monkeypatch, tmp_path):
+    """Run a generator on one capa rule and one declared function; what is in
+    hooks.txt after it, below a hand-written line, and its exit status."""
+    generator = load(request.param)
+    lists = tmp_path / "hooks.txt", tmp_path / "so-hooks-linux.txt"
+    monkeypatch.setattr(generator, "ROOT", tmp_path)
+    monkeypatch.setattr(generator, "HOOKS_WIN", lists[0])
+    monkeypatch.setattr(generator, "HOOKS_LINUX", lists[1])
+    for path in lists:
+        path.write_text("mine.dll,Mine,log\n")
+
+    def run(api: str, dll: str, revision: str = "0123456789abcdef"):
+        (tmp_path / "rules").mkdir()
+        (tmp_path / "rules" / "r.yml").write_text(f"rule:\n  features:\n    - api: {api}\n")
+        flags = ["--rules", str(tmp_path / "rules"), "--profiles", str(tmp_path / "none")]
+        if request.param == "gen-hook-lists":
+            (tmp_path / "w32").mkdir()
+            (tmp_path / "w32" / "a.json").write_text(json.dumps({"Functions": [
+                {"Name": "CreateThing", "DllImport": dll, "Params": [{"Name": "hThing", "Type": {"Kind": "Native"}}]}]}))
+            flags += ["--win32json", str(tmp_path / "w32"), "--win32json-rev", "x"]
+        else:
+            for source, functions in (("win32json", {"CreateThing": [{"dll": dll, "params": [["hThing", "u32", "i"]]}]}),
+                                      ("phnt", {})):
+                (tmp_path / f"{source}_signatures.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {"format": 2, "source": source, "commit": revision, "functions": functions}).encode()))
+            flags += ["--speakeasy", str(tmp_path)]
+        monkeypatch.setattr(sys, "argv", [request.param, *flags])
+        return generator.main(), [line for line in lists[0].read_text().splitlines()
+                                  if line and not line.startswith("#")]
+    return run
+
+
+def test_a_function_a_rule_names_is_hooked(generate):
+    status, lines = generate("thing32.CreateThing", "Thing32.dll")
+    assert status == 0 and lines[0] == "mine.dll,Mine,log" and "thing32.dll,CreateThing,log,hThing:dword" in lines
+
+
+@pytest.mark.parametrize("api, dll", [
+    ("thing32.CreateOther,1000", "thing32.dll"),                       # a hook at offset 0x1000
+    ("thing32.CreateOther,no-retval", "thing32.dll"),
+    ("thing32.Create Other", "thing32.dll"),
+    ("thing32.CreateThing", "thing32.dll,DllMain,1000,log\nthing32.dll"),
+    ("thing32.CreateThing", "#thing32.dll"),
+    ("thing32.CreateThing", "..\\thing32.dll"),
+])
+def test_a_name_that_is_no_name_is_not_written_into_the_hook_list(generate, capsys, api, dll):
+    status, lines = generate(api, dll)
+    assert [line for line in lines if not re.fullmatch(r"\w+\.dll,\w+,log(,[\w:*]+)*", line)] == []
+    assert lines == ["mine.dll,Mine,log"]       # not even the lines that are hooks: the operator sees which is none
+    assert status == 2 and "No hook by name" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("generate", ["gen-hook-lists-speakeasy"], indirect=True)
+def test_a_revision_with_a_line_of_its_own_adds_no_hook(generate):
+    status, lines = generate("thing32.CreateThing", "thing32.dll", "\nk.dll,F,log")
+    assert status == 0 and [line for line in lines if line.startswith("k.dll")] == []
+
+
+def test_the_hook_lists_in_use_are_of_the_grammar_that_is_checked():
+    from untrusted import not_hook_lines
+    for name in ("hooks.txt", "so-hooks-linux.txt"):
+        generated = (ROOT / "sandboxd" / "data" / name).read_text().split("# BEGIN GENERATED")[1].splitlines()[1:]
+        lines = [line for line in generated if line and not line.startswith("#")]
+        # no-retval is written in by hand after the generator
+        assert len(lines) > 50 and not_hook_lines(line.replace(",no-retval,", ",") for line in lines) == []

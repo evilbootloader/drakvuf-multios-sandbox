@@ -452,6 +452,9 @@ git diff --stat sandboxd/data/hooks.txt sandboxd/data/so-hooks-linux.txt
 ```
 
 Neither is one of the three suite-enforced generators, because of those inputs.
+Both write nothing, and name the line, when a DLL, a function or an argument out
+of those inputs does not make a hook by name: DRAKVUF refuses the whole list for
+a line it cannot read, and hooks by offset for a field too many.
 The module docstring of `gen-hook-lists.py` says why the DLL names come from
 Microsoft's metadata and what is deliberately left out.
 

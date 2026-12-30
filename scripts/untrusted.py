@@ -1,14 +1,17 @@
-"""What a script here does with bytes somebody else chose.
+"""What a script here does with bytes and names somebody else chose.
 
 bazaar-submit.py, detection-eval.py and fetch-flirt-sets.py run on the
 operator's workstation, as the operator, on what a sample feed and software
-distributions send. Whoever answers for one of those chooses the bytes, so
-what a reply says of itself (a size, a file name, a type) decides nothing.
+distributions send; the hook-list generators write other projects' names into
+a file DRAKVUF reads as root. Whoever answers for one of those chooses the
+bytes, so what they say of themselves (a size, a file name, a type) decides
+nothing.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
 import tarfile
 from pathlib import Path
@@ -22,6 +25,13 @@ MAX_UNPACKED = 4 << 30
 MAX_HEADERS = 64 << 20
 #: Attributes for every file after them, copied for each. git archive writes one.
 MAX_GLOBALS = 32
+
+#: A line of a hook list as a generator writes it: module, function, action, and
+#: `Name:type` or `type` for each argument. DRAKVUF cuts it at the commas, takes
+#: a field too many before the action for an offset to hook, and refuses the
+#: whole list for a line it cannot read (libusermode/utils.cpp, parse_entry).
+_ARGUMENT = r"[A-Za-z_][A-Za-z0-9_*]*(?::[A-Za-z_][A-Za-z0-9_*]*(?:\[[A-Za-z_][A-Za-z0-9_]*\])?)?"
+_HOOK_LINE = re.compile(rf"[A-Za-z0-9_][A-Za-z0-9_.-]*,[A-Za-z_][A-Za-z0-9_]*,log(?:\+stack)?(?:,{_ARGUMENT})*")
 
 
 class TooBig(Exception):
@@ -44,6 +54,11 @@ def copy_capped(src, dest: Path, max_bytes: int) -> None:
             if n > max_bytes:
                 raise TooBig(f"over {max_bytes} bytes once unpacked")
             out.write(chunk)
+
+
+def not_hook_lines(lines) -> list[str]:
+    """Those of a generated list's lines that are not a hook by name, one line each."""
+    return [line for line in lines if not _HOOK_LINE.fullmatch(line)]
 
 
 class _Budget:
