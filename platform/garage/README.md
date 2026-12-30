@@ -106,6 +106,10 @@ passes anything on. No ticket, a wrong one, one that is over, or anything
 beside it: `403` from nginx. The query is taken off, and the ticket ends with
 the form's own policy. `../sandbox_platform/upload_ticket.py` makes both sides.
 
+For the last row the unit also has `MemoryMax=1G` and no swap: Garage ends alone
+then, and not the database or the API beside it. Ordinary use, 5 GiB up in parts
+and back, took 40 to 110 MiB beside the file cache.
+
 **What it does not do.** It binds neither the key nor the size; the signed policy
 does. And whoever has an account gets tickets, so an account can still stop the
 store for the seconds systemd needs to start it: nginx cannot count the fields

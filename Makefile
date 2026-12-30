@@ -407,6 +407,12 @@ web_sandbox:
 	"Restart=always" \
 	"RestartSec=5" \
 	"LimitNOFILE=65536" \
+	"# So that a store that takes too much ends alone, and not the database or the" \
+	"# API beside it. Measured on v2.4.1, 2026-12-30: 5 GiB up in parts and back" \
+	"# take 40 to 110 MiB beside the file cache, and are as fast with 512M and 1G" \
+	"# as with 2G. Eight forms made for it, 20,000 fields of 16 KiB each, took 1 GiB." \
+	"MemoryMax=1G" \
+	"MemorySwapMax=0" \
 	"NoNewPrivileges=true" \
 	"ProtectSystem=strict" \
 	"ProtectHome=true" \

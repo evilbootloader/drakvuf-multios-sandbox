@@ -540,8 +540,9 @@ it passes anything on (`sandbox_platform/upload_ticket.py`, `objects.conf`), mad
 with a key both derive from `S3_SECRET_KEY`. It is not the authorisation: the
 signed policy in the form still says which key and how many bytes. What is left:
 an account gets tickets, and can send such a form with one. The store is back
-after a few seconds, and nginx's log names the job. The API and `objects.conf`
-have to be deployed together.
+after a few seconds, and nginx's log names the job. If it is memory such a form
+takes, the store's unit ends at 1 GiB (`MemoryMax`), and the database and the API
+beside it go on. The API and `objects.conf` have to be deployed together.
 
 **What one client can hold open is limited in nginx** (2026-12-29), because the
 pages, the store and Dom0's uploads share it, and the store reads an upload

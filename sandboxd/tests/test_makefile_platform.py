@@ -100,6 +100,29 @@ def test_an_api_env_from_before_the_front_is_brought_up_to_date(tmp_path, header
     assert env.read_text() == f"{rest}S3_PUBLIC_ENDPOINT=https://sandbox.test\nTRUSTED_CLIENT_IP_HEADER={after}\n"
 
 
+# --- the object store's unit -------------------------------------------------------------------
+
+def test_the_store_ends_alone_when_it_takes_too_much_memory(tmp_path):
+    """Forms made for it took 1 GiB (2026-12-30), on a machine that also runs the database and the API. Swap would only
+    put the same off. The unit is what the recipe writes, read as systemd reads it: a name it lacks is no limit."""
+    text = (ROOT / "Makefile").read_text().split("\n")
+    stop = next(i for i, line in enumerate(text) if "/etc/systemd/system/garage.service" in line)
+    start = max(i for i, line in enumerate(text[:stop]) if line.startswith("\tprintf"))
+    write = "\n".join(line.removeprefix("\t").replace("$$", "$") for line in text[start:stop + 1])
+    subprocess.run(["bash", "-c", write.replace("/etc/systemd/system", str(tmp_path)) + "\ntrue\n"], check=True, timeout=60)
+    unit, section = {}, None
+    for line in (tmp_path / "garage.service").read_text().splitlines():
+        if line.startswith("["):
+            section = unit.setdefault(line.strip(), {})
+        elif line and not line.startswith("#"):
+            name, _, value = line.partition("=")
+            section[name] = value
+    service = unit["[Service]"]
+    assert (service.get("MemoryMax"), service.get("MemorySwapMax")) == ("1G", "0")
+    assert (service["Restart"], service["RestartSec"]) == ("always", "5")
+    assert {"NoNewPrivileges", "ProtectSystem", "ReadWritePaths", "LimitNOFILE"} <= set(service)
+
+
 # --- the key of the upload tickets (platform/sandbox_platform/upload_ticket.py) ----------------
 
 def test_nginx_has_the_key_of_the_upload_tickets_before_it_starts_and_after_every_run(tmp_path):

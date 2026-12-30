@@ -91,11 +91,12 @@ bot, password resets by Telegram, and a Telegram code for turning two-factor on.
 ```bash
 # PLATFORM DOMU, as root. Read-only
 sudo -u platform git -C /opt/platform/src log --oneline -1; systemctl is-active sandbox-api nginx garage; sudo -u postgres psql -At sandbox_platform -c 'select max(filename) from schema_migrations'; journalctl -u sandbox-api -n 20 --no-pager; grep -E '^REGISTRATION_OPEN=' /etc/sandbox_platform/api.env
-stat -c '%a %U %n' /etc/nginx/upload-ticket.conf
+stat -c '%a %U %n' /etc/nginx/upload-ticket.conf; systemctl show garage -p MemoryMax -p MemorySwapMax -p NRestarts
 ```
 
 It should say the commit, three times `active`, `0024_totp_enrolment_codes.sql`,
-`REGISTRATION_OPEN=0`, and `640 root /etc/nginx/upload-ticket.conf`.
+`REGISTRATION_OPEN=0`, `640 root /etc/nginx/upload-ticket.conf`, and for the
+store `MemoryMax=1073741824`, `MemorySwapMax=0`, `NRestarts=0`.
 
 ```
 EVIDENCE 3
