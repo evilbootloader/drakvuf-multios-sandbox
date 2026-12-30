@@ -11,7 +11,7 @@ import pytest
 
 from sandboxd.tests.test_cape_signatures_linux import NR, Trace, fresh_loader, needs_tree  # noqa: F401  (a fixture)
 from sandboxd.tests.test_package_manager_exemption import (
-    BOTH, CRON, SAMPLE, SSHD, STEERED, apt_installs, because, execs, persists, quiet, renames, run, runs, says, unpacks, writes,
+    BOTH, CRON, SAMPLE, SSHD, STEERED, apt_installs, because, execs, persists, quiet, renames, run, runs, says, sweeps, unpacks, writes,
 )
 
 pytestmark = needs_tree
@@ -89,3 +89,102 @@ def test_control_a_fork_of_an_ordinary_one(tmp_path, fresh_loader):
     unpacks(trace, 102, "/etc/cron.d/late")
     found = run(trace, tmp_path)
     assert says(found, CRON) == [] and says(found, "/etc/cron.d/late") == []
+
+
+# --- in the code it loads --------------------------------------------------------------------------------------------
+
+LIBS = "/usr/lib/x86_64-linux-gnu"
+UPGRADE, PYTHON = "/usr/bin/unattended-upgrade", "/usr/bin/python3.12"
+
+
+def maps(trace, on, path):
+    """ld.so and Python over a library: filetracer has the kernel's path of the file that is mapped to run (l-probe3)."""
+    trace.syscall("mmap", on=on, ret="0x7f0000000000", addr="0x7f0000000000", length="0x1000", prot="PROT_READ | PROT_EXEC",
+                  flags="0x812", fd="0x3", offset="0x0",
+                  filetracer={"FileName": path, "FileHandle": 3, "flags": "2066", "prot": "5"})
+
+
+def upgrades(trace, pid, env="PWD=/", cwd="/"):
+    return runs(trace, pid, UPGRADE, f"/usr/bin/python3 {UPGRADE} -v", PYTHON, env=env, cwd=cwd)
+
+
+@pytest.mark.parametrize("path", [".", "lib", "/usr/lib/x:.", "../x", "/usr/lib/../../tmp/x"])
+def test_a_library_path_that_starts_at_the_samples_directory(tmp_path, fresh_loader, path):
+    trace = Trace(image=SAMPLE)
+    persists(trace, on=runs(trace, 101, DPKG, "dpkg --version", env=f"LD_LIBRARY_PATH={path},PWD=/", cwd="/tmp/x"))
+    assert BOTH <= set(run(trace, tmp_path))
+
+
+@pytest.mark.parametrize("env", ["LD_LIBRARY_PATH=/usr/local/lib:,PWD=/", "LD_LIBRARY_PATH=:/usr/local/lib,PWD=/",
+                                 "LD_LIBRARY_PATH=/usr/lib/$LIB,PWD=/", "PWD=/"])
+@pytest.mark.parametrize("library, whose", [("/tmp/x/libselinux.so.1", BOTH), (f"{LIBS}/libselinux.so.1", set())], ids=["own", "control"])
+def test_a_library_is_the_samples_by_the_file_and_not_by_the_variable(tmp_path, fresh_loader, env, library, whose):
+    """An empty part is the working directory as well, and `export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH` makes one by
+    accident: what is loaded decides."""
+    trace = Trace(image=SAMPLE)
+    dpkg = runs(trace, 101, DPKG, "dpkg --configure -a", env=env, cwd="/tmp/x")
+    maps(trace, dpkg, library)
+    persists(trace, on=dpkg)
+    assert set(run(trace, tmp_path)) & BOTH == whose
+
+
+def test_a_preloaded_library_that_the_sample_put_among_the_systems(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    writes(trace, f"{LIBS}/e.so")
+    dpkg = runs(trace, 101, DPKG, "dpkg --version", env="LD_PRELOAD=e.so,PWD=/")
+    maps(trace, dpkg, f"{LIBS}/e.so")
+    writes(trace, CRON, on=dpkg)
+    assert "linux_persistence_cron" in run(trace, tmp_path)
+
+
+@pytest.mark.parametrize("module", ["/tmp/evil/apt_pkg.py", "/tmp/evil/__pycache__/apt_pkg.cpython-312.pyc",
+                                    "/root/.local/lib/python3.12/site-packages/x.pth", "/var/tmp/e.zip"])
+def test_a_python_one_that_opens_a_module_of_the_samples(tmp_path, fresh_loader, module):
+    """PYTHONPATH and HOME led there, and procmon prints neither."""
+    trace = Trace(image=SAMPLE)
+    upgrades(trace, 101)
+    trace.open(module, flags="0x80000", on=101)
+    persists(trace, on=101)
+    assert BOTH <= set(run(trace, tmp_path))
+
+
+def test_a_python_one_with_a_module_the_sample_put_among_the_systems(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    writes(trace, "/usr/lib/python3/dist-packages/x.pth")
+    upgrades(trace, 101)
+    trace.open("/usr/lib/python3/dist-packages/x.pth", flags="0x80000", on=101)
+    persists(trace, on=101)
+    assert BOTH <= set(run(trace, tmp_path))
+
+
+@pytest.mark.parametrize("env, whose", [("PYTHONPATH=/tmp/evil.dat", BOTH), ("PYTHONPATH=/usr/lib/python3:evil", BOTH),
+                                        ("PYTHONHOME=/usr", set()), ("PYTHONPATH=:/usr/lib/python3/dist-packages:", set())])
+def test_a_python_one_told_by_a_variable(tmp_path, fresh_loader, env, whose):
+    trace = Trace(image=SAMPLE)
+    persists(trace, on=upgrades(trace, 101, env=env + ",PWD=/", cwd="/tmp"))
+    assert set(run(trace, tmp_path)) & BOTH == whose
+
+
+def test_control_an_ordinary_unattended_upgrade(tmp_path, fresh_loader):
+    trace = Trace(image=SAMPLE)
+    upgrades(trace, 101, env="LD_LIBRARY_PATH=,PWD=/")
+    maps(trace, 101, f"{LIBS}/libc.so.6")
+    for module in ("/usr/lib/python3.12/os.py", "/usr/lib/python3/dist-packages/__pycache__/lsb_release.cpython-312.pyc",
+                   "/usr/lib/python3/dist-packages/distutils-precedence.pth", "/etc/python3.12/sitecustomize.py"):
+        trace.open(module, flags="0x80000", on=101)
+    maps(trace, 101, "/usr/lib/python3/dist-packages/apt_pkg.cpython-312-x86_64-linux-gnu.so")
+    writes(trace, "/tmp/apt.conf.Xa1", on=101)
+    trace.open("/tmp/apt.conf.Xa1", on=101)
+    unpacks(trace, runs(trace, 102, DPKG, f"{DPKG} --unpack --auto-deconfigure /var/cache/apt/archives/foo.deb", by=101), CRON, SSHD)
+    unpacks(trace, 101, "/etc/cron.d/own")
+    found = run(trace, tmp_path)
+    assert [says(found, path) for path in (CRON, SSHD, "/etc/cron.d/own")] == [[], [], []]
+
+
+@pytest.mark.parametrize("library, whose", [("/tmp/x/libproc2.so.0", True), (f"{LIBS}/libproc2.so.0", False)], ids=["own", "control"])
+def test_a_process_tool_that_loads_the_samples_library(tmp_path, fresh_loader, library, whose):
+    trace = Trace(image=SAMPLE)
+    top = runs(trace, 101, "/usr/bin/top", "top -b", env="LD_LIBRARY_PATH=/usr/lib/x:,PWD=/", cwd="/tmp/x")
+    maps(trace, top, library)
+    sweeps(trace, on=top)
+    assert ("linux_proc_killer_scan" in run(trace, tmp_path)) == whose
