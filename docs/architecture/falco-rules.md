@@ -73,16 +73,16 @@ both ways: the variable would have been printed had it been set.
 |---|---|---|
 | `evt.type`, `evt.num`, `evt.time` | the record | -- |
 | `evt.rawres`, `evt.res`, `evt.failed` | sysret; libmon's return value without sysret | no return was recorded |
-| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`). A path is the file the kernel took it for, as `sandboxd/postprocessing/linux_paths.py` says it for the signatures and the Summary too -- a symlink's `target` alone stays as given. Symbolic links inside a path are not followed | the argument was not printed; for a hard link's `oldpath`, also when it is relative and its directory is unknown (elsewhere the text is then kept) |
+| `evt.arg.*` | the syscall's arguments, renamed to Falco's (`linux.EVENT_ARGS`) and rendered as Falco renders them (`O_WRONLY|O_CREAT`, `S_ISUID`, `PTRACE_ATTACH`). A path is the file the kernel took it for, as `sandboxd/postprocessing/linux_paths.py` says it for the signatures and the Summary too -- a symlink's `target` alone stays as given. Symbolic links inside a path are not followed | the argument was not printed, or its string was not in memory when it was read: a record has the address then, or ` [rest unreadable by DRAKVUF]` behind what was there (2026-12-29; until then the address was compared as the name, and every rule on a path said no). filetracer's second record of the call has most of them. For a hard link's `oldpath`, also when it is relative and its directory is unknown (elsewhere the text is then kept) |
 | `evt.is_open_read/write/create` | the open flags | -- |
 | `proc.name` | the thread's `comm`; after an exec, the basename of the file executed | -- |
-| `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace |
+| `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace; the line could not be read (`(null)`) |
 | `proc.exepath` | the exec's `ImagePathName` | as above |
 | `proc.p*`, `proc.a*[n]` | the process table | the parent was not seen |
 | `proc.env`, `proc.env[NAME]` | the exec's `Environment`, a JSON list of `NAME=value` since DRAKVUF of 2026-12-24 (one comma-joined string before); a name given twice has both values | NAME is not on procmon's list |
 | `proc.cwd` | the thread's: the last `Cwd` filetracer or procmon printed of it, then `chdir`/`fchdir`, and its parent's at the clone. Never the exec's `PWD`, which the sample chooses | never seen |
 | `user.uid`, `user.name` | `UserId`; names from `FALCO_PROFILES` (Debian's static base-passwd uids, and the golden image's 1000) | a uid not in that map |
-| `fd.*` (files) | the fd table: opens, `dup*`, `fcntl`, `close`, inherited on clone, `O_CLOEXEC` dropped on exec | a descriptor opened before the trace; its name, also when it was opened by a relative one from a directory not known |
+| `fd.*` (files) | the fd table: opens, `dup*`, `fcntl`, `close`, inherited on clone, `O_CLOEXEC` dropped on exec | a descriptor opened before the trace; its name, also when it was opened by a relative one from a directory not known, or by one nobody could read |
 | `fd.sip`, `fd.sport`, `fd.l4proto`, ... | unixsocketmon | unixsocketmon did not run |
 | `container.id`, `container.name` | always `host` | -- |
 | `container.*`, `k8s.*` | always None | -- |
@@ -100,7 +100,8 @@ A field in none of these is not supported: the rule that uses it is marked
 - `sandboxd/data/falco-rules-local/*.yaml`, loaded after them in name order.
   `libmon.yaml` holds rules of source `libmon` over libmon's calls: `evt.type`
   is the function, `api.arg[Name]` an argument by the hook list's name,
-  `api.ret` the return value.
+  `api.ret` the return value. An argument the hook list calls a string
+  (`lpcstr`) and libmon printed as a number is unknown: nobody could read it.
 - **The clone's own /24 is the only local network.** `falco_analysis.py`
   replaces `rfc_1918_addresses` with the job's `egress.vlan_subnet(vlan)`, so a
   sample reaching any other private address counts as outbound.

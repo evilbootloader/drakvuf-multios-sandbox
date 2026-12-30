@@ -22,7 +22,8 @@ machine:
 
 What the trace does not say is `UNKNOWN`, not a guess: a result without
 sysret, a file descriptor opened before the trace, a working directory never
-seen. `condition` turns those into undetermined matches rather than alerts.
+seen, a string that was not in memory when it was read (the engine then prints
+its address). `condition` turns those into undetermined matches rather than alerts.
 """
 from __future__ import annotations
 
@@ -32,8 +33,10 @@ import pathlib
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tuple
 
+from ...guests import STATIC_HOOKS, TargetOs
 from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, read_record, unescape_drakvuf
 from ..forkmap import ForkMap
 from ..linux_paths import OPENS, STATE_CALLS, Paths, open_flags
@@ -196,8 +199,31 @@ class TraceStats:
     results_from_libmon: int = 0
 
 
-def parse_libmon_arguments(args: Iterable[str]) -> Tuple[Dict[str, object], List[object]]:
+# What the engine prints of a string argument it could not read, its address,
+# and what it puts behind one it could read only in part (drakvuf_read_ascii_str)
+_ADDRESS = re.compile(r"0x0*[1-9a-fA-F][0-9a-fA-F]*")
+_REST_UNREAD = " [rest unreadable by DRAKVUF]"
+
+
+def _unread(text: object) -> bool:
+    return isinstance(text, str) and (_ADDRESS.fullmatch(text) is not None or text.endswith(_REST_UNREAD))
+
+
+@lru_cache(maxsize=1)
+def _libmon_strings() -> Dict[str, FrozenSet[str]]:
+    """{function: its arguments that are strings}, by the hook list: a number
+    printed for one of them is the address of a string nobody could read."""
+    out = {}
+    for line in STATIC_HOOKS[TargetOs.UBUNTU].read_text(encoding="utf-8").splitlines():
+        fields = line.split(",")
+        if len(fields) > 2 and not line.startswith("#"):
+            out[fields[1]] = frozenset(f.partition(":")[0] for f in fields[2:] if f.strip().endswith(":lpcstr"))
+    return out
+
+
+def parse_libmon_arguments(args: Iterable[str], function: object = None) -> Tuple[Dict[str, object], List[object]]:
     """`["Path=0x7f:\\"/tmp/x\\"", "Flags=0x0"]` -> by name and by position."""
+    strings = _libmon_strings().get(function, frozenset()) if isinstance(function, str) else frozenset()
     by_name, by_pos = {}, []
     for arg in args or ():
         if not isinstance(arg, str):
@@ -210,6 +236,8 @@ def parse_libmon_arguments(args: Iterable[str]) -> Tuple[Dict[str, object], List
         parsed = unescape_drakvuf(m.group(1)) if m else linux.parse_int(value, 64)
         if parsed is None:
             parsed = value
+        elif m is None and parsed and name in strings:
+            parsed = UNKNOWN
         by_name[name] = parsed
         by_pos.append(parsed)
     return by_name, by_pos
@@ -571,7 +599,7 @@ class Trace:
         proc = self._proc_for(rec)
         tid = rec.get("TID")
         cmd = rec.get("CommandLine")
-        if isinstance(cmd, str):
+        if isinstance(cmd, str) and cmd != "(null)":        # what is printed of one that could not be read
             argv0, _, rest = cmd.partition(" ")
             proc.exe, proc.args = argv0, rest
         else:
@@ -631,6 +659,14 @@ class Trace:
                 args["newpath"] = ft["newpath"]
             if t == "openat2":
                 args.update((k, ft[k]) for k in ("how_flags", "how_mode") if k in ft)
+        # A name in no record: not the text of its address, which every rule
+        # on a path would compare and find false
+        for _, name, kind in linux.EVENT_ARGS.get(t, ()):
+            new = name in _NEW_NAMES
+            if kind == "path" and _unread(args.get(name)) and not (
+                    ft is not None and isinstance(ft.get("newpath" if new else "FileName"), str)):
+                args[name] = UNKNOWN
+                files.pop("newname" if new else "filename", None)
         p = _Pending(t, rec.get("Syscall"), uid, float(rec.get("TimeStamp") or 0), tid,
                      proc.pid, proc, rec.get("ThreadName") or proc.comm,
                      _uid(rec.get("UserId")), args, files, ft)
@@ -652,7 +688,7 @@ class Trace:
     def _libmon(self, rec: dict) -> Iterator[Event]:
         tid = rec.get("TID")
         name = rec.get("Method")
-        by_name, by_pos = parse_libmon_arguments(rec.get("Arguments"))
+        by_name, by_pos = parse_libmon_arguments(rec.get("Arguments"), name)
         ret = linux.parse_int(rec.get("ReturnValue"), 64) if "ReturnValue" in rec else UNKNOWN
         p = self.pending.get(tid)
         if p is not None and not self.sysret:
@@ -684,7 +720,7 @@ class Trace:
 
     @staticmethod
     def _same_path(p: _Pending, libmon_args: Dict[str, object]) -> bool:
-        ours = p.args.get("pathname", p.args.get("oldpath"))
+        ours = p.args.get("pathname", p.args.get("oldpath"))        # UNKNOWN where nobody could read it
         theirs = libmon_args.get("Path", libmon_args.get("From"))
         if not isinstance(ours, str) or not isinstance(theirs, str):
             return True
@@ -701,7 +737,7 @@ class Trace:
                 rendered[falco_name] = UNKNOWN
                 continue
             if kind == "path":
-                value = value if isinstance(value, str) else str(value)
+                value = value if isinstance(value, str) or value is UNKNOWN else str(value)
                 rendered[falco_name] = self._path_argument(t, drak_name, value, files)
                 continue
             n = linux.parse_int(value, 32 if kind in ("fd", "oflags", "mode", "af", "socktype", "uid", "nsflags") else 64)
@@ -730,7 +766,7 @@ class Trace:
         return rendered, ints
 
     @staticmethod
-    def _path_argument(t: str, name: str, value: str, files: Dict[str, str]) -> object:
+    def _path_argument(t: str, name: str, value: object, files: Dict[str, str]) -> object:
         """A path argument as the file the kernel took it for, which is how
         Falco renders one: `../etc/shadow` hard-linked from /tmp is
         /etc/shadow. Where the directory is not known the text stays, for the
@@ -738,7 +774,9 @@ class Trace:
         rule on that one compares whole paths."""
         if name == "target" or t == "memfd_create":     # text to the kernel, not looked up
             return value
-        path = files.get("newname" if name in ("newpath", "linkpath") else "filename", value)
+        path = files.get("newname" if name in _NEW_NAMES else "filename", value)
+        if path is UNKNOWN:
+            return UNKNOWN
         return UNKNOWN if not path.startswith("/") and t in ("link", "linkat") and name == "oldpath" else path
 
     def _finish(self, p: _Pending, res) -> Iterator[Event]:
@@ -767,7 +805,8 @@ class Trace:
             else:
                 fd_num = UNKNOWN
         elif t == "memfd_create":
-            fd_info = FdInfo(name="memfd:" + str(args.get("name", "")), typechar="m", type_="memfd")
+            label = args.get("name", "")
+            fd_info = FdInfo(name=UNKNOWN if label is UNKNOWN else f"memfd:{label}", typechar="m", type_="memfd")
             if isinstance(res, int) and res >= 0:
                 fds.set(res, fd_info)
             fd_num = res
@@ -842,6 +881,9 @@ class Trace:
         key = f"{ev.source}:{ev.type}"
         self.stats.events[key] = self.stats.events.get(key, 0) + 1
 
+
+# The arguments that give a file its name, by the syscalls plugin's names
+_NEW_NAMES = ("newpath", "linkpath")
 
 # The calls unixsocketmon reports endpoints for, by thread, while they run
 _SOCKET_CALLS = frozenset({"connect", "sendto", "sendmsg"})

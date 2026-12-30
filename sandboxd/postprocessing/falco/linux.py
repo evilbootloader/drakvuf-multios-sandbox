@@ -215,6 +215,8 @@ FILETRACER_PATH_ARG = {
     "unlinkat": "pathname", "rmdir": "pathname", "mkdir": "pathname",
     "mkdirat": "pathname", "rename": "oldpath", "renameat": "oldpath",
     "renameat2": "oldpath", "link": "oldpath", "linkat": "oldpath",
+    "openat2": "filename", "symlink": "target", "symlinkat": "target",
+    "chdir": "path", "memfd_create": "name",
 }
 
 # Events that change the state the fields read (the fd table) and are read even
