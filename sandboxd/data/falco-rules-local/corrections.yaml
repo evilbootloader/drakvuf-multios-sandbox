@@ -189,8 +189,7 @@
 # 6cdeae93421c0447b488db759b9f0e7cd2b601a1b843ae8190f1cc2dd16c6a28.
 - rule: Create files below dev
   condition: >
-    (evt.type = creat or (evt.type in (open,openat,openat2)))
-    and evt.arg.flags contains O_CREAT
+    (evt.type = creat or (evt.type in (open,openat,openat2) and evt.arg.flags contains O_CREAT))
     and fd.directory = /dev
     and not (proc.name in (dev_creation_binaries) and sandbox_system_program)
     and not fd.name in (allowed_dev_files)
@@ -224,3 +223,35 @@
 # 51fe19e3b7df38537ed219a30e7b64254d35db46fb9e6cbba82cb89f8feed1e7.
 - macro: known_memfd_execution_processes
   condition: (never_true)
+
+# --- creat() ----------------------------------------------------------------
+#
+# It opens for writing, creates and truncates, and has no argument that says so.
+
+# Instead of falcosecurity's, sha256
+# bfb2c95b4a281d7456557784a8a8b78349ef34488b9c056a6662cfa37489e691.
+- macro: open_write
+  condition: (evt.type in (open,openat,openat2,creat) and evt.is_open_write=true and fd.typechar='f' and fd.num>=0)
+
+# Instead of falcosecurity's, sha256
+# 014acc0065c4fcd4e42f9dae1bdb15948c74faebd3c83bb54cbc886f77af12aa.
+- macro: truncate_shell_history
+  condition: >
+    (open_write and (
+      fd.name endswith "ash_history" or
+      fd.name endswith "zsh_history" or
+      fd.name contains "fish_read_history" or
+      fd.name endswith "fish_history") and (evt.type = creat or evt.arg.flags contains "O_TRUNC"))
+
+# Instead of falcosecurity's, sha256
+# ea7bf4c837ad9bfe466fe338c253278e0ac1e64b9545e1f0547c4ea575aa2a8c.
+- rule: Clear Log Activities
+  condition: >
+    open_write
+    and access_log_files
+    and (evt.type = creat or evt.arg.flags contains "O_TRUNC")
+    and not containerd_activities
+    and not trusted_logging_images
+    and not allowed_clear_log_files
+  override:
+    condition: replace

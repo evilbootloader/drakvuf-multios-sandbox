@@ -203,3 +203,17 @@ def test_what_runs_from_memory_is_told_by_the_file_and_not_by_argv0_or_a_name(tm
 
 def test_a_program_of_the_system_does_not_run_from_memory(tmp_path):
     assert not {SHM, FILELESS} & alerts(tmp_path, *program("/usr/bin/ls", "/dev/shm/x"))
+
+
+# --- creat() ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rule,path", [
+    ("Schedule Cron Jobs", "/etc/cron.d/x"), (SHELL_CONFIG, "/root/.bashrc"), (SSH_KEYS, KEYS), (HISTORY, "/root/.bash_history"),
+    ("Clear Log Activities", "/var/log/auth.log"), (DEV, "/dev/.x")])
+def test_a_file_that_creat_opens_is_written(tmp_path, rule, path):
+    assert rule in alerts(tmp_path, *program("/tmp/x"), *call("creat", 85, 3, "x", pathname=path, mode="0x1a4"))
+
+
+def test_a_creat_that_fails_or_of_another_file_is_no_alert(tmp_path):
+    assert not alerts(tmp_path, *program("/tmp/x"), *call("creat", 85, -13, "x", pathname=KEYS, mode="0x1a4"),
+                      *call("creat", 85, 3, "x", 0x30, pathname="/var/lib/app/data", mode="0x1a4"))
