@@ -36,3 +36,33 @@ def test_control_a_data_source_and_the_installed_visual_studio(tmp_path):
                      '"C:\\Program Files\\Microsoft Visual Studio\\2022\\Common7\\vsls-agent.exe" --pipe 1234 '
                      '--agentExtensionPath "C:\\Program Files\\Microsoft Visual Studio\\2022\\Common7\\agent.dll"')
     assert not {"Register_DLL_Via_Odbcconf", "Execute_Binary_Via_VisualStudioLiveShare"} & set(found)
+
+
+SPELLINGS = {
+    "Evade_Execution_Via_Filter_Manager_Control": "fltMC.exe unload ElasticEndpointDriver",
+    "Indirect_Command_Execution_Via_ConsoleWindowHost": "conhost cmd.exe /c C:\\x\\a.exe",
+    "execute_suspicious_powershell_via_runscripthelper": "runscripthelper surfacecheck \\\\?\\C:\\Test\\Microsoft\\Diagnosis\\scripts\\test.txt C:\\Test",
+    "execute_binary_via_cdb": "cdb -cf C:\\x\\a.wds -o notepad.exe",
+    "execute_suspicious_powershell_via_sqlps": '"C:\\Tools\\SQLPS" -noprofile -enc ZQBjAGgAbwA=',
+}
+
+
+def test_a_name_without_its_ending_and_a_word_in_the_other_letter_case(tmp_path):
+    found = commands(tmp_path, *SPELLINGS.values())
+    assert {name: found.get(name) for name in SPELLINGS} == {name: [line] for name, line in SPELLINGS.items()}
+
+
+def test_a_dll_beside_extexport_that_the_loader_opens(tmp_path):
+    opened = ("NtOpenFile", "FileHandle=0x1c4", "DesiredAccess=0x100021", "ObjectAttributes=0x5ffd40", "FileName=\\??\\C:\\Users\\user\\program files\\sqlite3.dll",
+              "IoStatusBlock=0x5ffd20", "ShareAccess=0x5", "OpenOptions=0x60")
+    system = tuple(field.replace("\\Users\\user\\program files", "\\Windows\\System32") for field in opened)
+    line = "extexport C:\\Users\\user\\program files a b"
+    name = "execute_binary_via_internet_explorer_exporter"
+    assert name in commands(tmp_path, line, before=[(*opened,)])
+    assert name not in commands(tmp_path, line, before=[(*system,)])
+
+
+def test_control_a_database_administrators_script(tmp_path):
+    found = commands(tmp_path, 'powershell -ExecutionPolicy RemoteSigned -Command "Import-Module sqlps -DisableNameChecking; Backup-SqlDatabase crm"',
+                     "fltmc unload luafv", "powershell -Command Invoke-Pester C:\\src\\tests")
+    assert not set(SPELLINGS) & set(found)
