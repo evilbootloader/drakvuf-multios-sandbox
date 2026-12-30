@@ -140,3 +140,11 @@ def test_control_the_office_of_the_guest_is_left_out(tmp_path):
     trace.create(CMD, SAMPLE, WORD, f'"{WORD}" /n "{DESKTOP}\\a.docx"')
     trace.loads(SAMPLE)
     assert "anomalous_deletefile" not in matched(report(deletes(trace, *MANY), tmp_path, "a.docx", b"PK\x03\x04" + bytes(60)))
+
+
+def test_control_what_a_program_clears_away_of_its_own_is_not_counted(tmp_path):
+    """An installer's temporary files, an updater's old version: the category alone makes a program Malicious."""
+    trace = Trace().launched(DESKTOP + "\\setup.exe", "x")
+    deletes(trace, *(f"{TEMP}\\nsa1.tmp\\{n}.dll" for n in range(12)), *(f"C:\\Program Files\\App\\old\\{n}.dll" for n in range(12)),
+            *(f"C:\\Users\\user\\AppData\\Local\\App\\app-1.0\\{n}.dll" for n in range(12)), *MANY[:3])
+    assert "anomalous_deletefile" not in matched(report(trace, tmp_path, "setup.exe"))
