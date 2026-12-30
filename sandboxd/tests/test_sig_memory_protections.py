@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import pytest
 
+from sandboxd.tests.apimon_records import called
 from sandboxd.tests.test_cape_noise import signed
-from sandboxd.tests.test_sig_memory_unbacked import CLR, FRAMEWORK, RW, RWX, allocated, compiled, protected
+from sandboxd.tests.test_sig_memory_unbacked import BASE, CLR, FRAMEWORK, OWN, RW, RWX, allocated, compiled, protected
 
 RWX_FOUND, PROBES = "injection_rwx", "injection_module_stomping_probing"
 CONFLICT = 0xC0000018
@@ -37,3 +38,14 @@ def test_control_the_code_of_a_dotnet_program(tmp_path):
     assert not rwx(tmp_path, *known)
     assert not rwx(tmp_path, *compiled(0x21, FRAMEWORK))
     assert rwx(tmp_path, *known, allocated(0x28, caller=0x7FF6A0001234, base=0x2F0000))
+
+
+@pytest.mark.parametrize("protection, does", [(RWX, True), (RWX | 0x200, True), (0x20, False)])
+def test_ntdll_put_back_as_it_is_on_disk(tmp_path, protection, does):
+    """By shellcode: it reads the file, opens the pages and writes them."""
+    at = dict(caller=BASE + 0x100)
+    reads = called(0x21, 130, "NtReadFile", FileHandle=0x54, Length=0x1000, **at,
+                   resolved={"FileHandle": ["FileName=\\Device\\HarddiskVolume2\\Windows\\System32\\ntdll.dll"]})
+    opens = {**protected(0x22, protection, base=0x7FF814C51000), "Caller": hex(BASE + 0x100)}
+    writes = called(0x23, 130, "NtWriteVirtualMemory", ProcessHandle=OWN, BaseAddress=0x7FF814C51000, NumberOfBytesToWrite=0x1000, **at)
+    assert ("unbacked_ntdll_unhooking" in signed(tmp_path, allocated(0x20), reads, opens, writes)[0]) is does
