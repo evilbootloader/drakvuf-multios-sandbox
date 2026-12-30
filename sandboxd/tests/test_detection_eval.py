@@ -371,7 +371,8 @@ class FakeJobs:
     def _call(self, method, path, params):
         assert (method, path) == ("GET", "/api/v1/jobs")
         self.asked.append(params["sha256"])
-        return FakeResponse(200, payload=self.jobs.get(params["sha256"], []))
+        return FakeResponse(200, payload=[j for j in self.jobs.get(params["sha256"], [])
+                                          if params.get("target_os") in (None, j.get("target_os", "ubuntu"))])
 
 
 class FakeDetections:
@@ -415,6 +416,27 @@ def test_detections_are_described_capped_per_family_and_never_run_twice(tmp_path
     assert "in-bazaar-state" not in mb.asked and "mirai-2" not in mb.asked
     assert state["mb:on-platform"]["skipped"] == "already run: job j2 on the platform (completed)"
     assert "mb:a-pe" not in state   # another guest's file is not this guest's skip
+
+
+@pytest.mark.parametrize("jobs, taken, remembered", [
+    # any tenant can upload the file for the wrong guest, or cancel it in the queue, and publish that
+    ([{"state": "rejected", "owner": "REDACTED"}], True, False),
+    ([{"state": "cancelled", "owner": "REDACTED"}], True, False),
+    ([{"state": "interrupted", "owner": "REDACTED"}], True, False),
+    ([{"state": "completed", "owner": "REDACTED", "target_os": "windows"}], True, False),
+    # a run of somebody else's is one, for as long as it is public
+    ([{"state": "completed", "owner": "REDACTED"}], False, False),
+    # and the caller's own, however many others there are
+    ([{"state": "completed", "owner": "me"}], False, True),
+    ([{"state": "queued", "owner": "me"}], False, True),
+    ([{"state": "completed", "owner": "REDACTED"}, {"state": "completed", "owner": "me"}], False, True),
+])
+def test_only_a_run_keeps_a_sample_out_and_only_the_callers_own_for_good(tmp_path, monkeypatch, jobs, taken, remembered):
+    f, state = feeder(tmp_path, monkeypatch)
+    f.platform = FakeJobs({"s": [{"id": f"j{i}", **job} for i, job in enumerate(jobs)]})
+    rows = [{"sha256_hash": "s", "signature": "A", "file_type": "elf"}]
+    assert [p.sid for p in f.malicious("ubuntu", None, "k", rows)] == (["mb:s"] if taken else [])
+    assert ("skipped" in state.get("mb:s", {})) is remembered
 
 
 def test_detections_stop_when_the_lookups_are_spent(tmp_path, monkeypatch):

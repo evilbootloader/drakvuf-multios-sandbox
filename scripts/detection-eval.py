@@ -24,8 +24,12 @@ Where the samples come from:
   a given morning is one campaign, and nine runs of it measure one behaviour.
 * **Never the same file twice**: a sample is skipped when its sha256 has a
   job in the state file, in bazaar-submit.py's state file (`--bazaar-state`),
-  or on the platform itself (`GET /api/v1/jobs?sha256=`, which answers for
-  the caller's own jobs and the public ones). A job that failed is not a run.
+  or on the platform itself, for the same guest (`GET /api/v1/jobs?sha256=`,
+  which answers for the caller's own jobs and the public ones). A completed
+  job is a run, and one on its way; one that was rejected or cancelled, or
+  that failed, is not, whoever published it. A run of the caller's own is
+  remembered in the state file. Somebody else's is not: the sample is passed
+  over for as long as the platform shows that job.
 * **Benign**: drawn at random from software distributions' own indexes,
   which publish a hash for every file they serve, so nothing is hardcoded.
   Searched 2026-11-13, no open database hands out labelled known-good
@@ -145,6 +149,8 @@ GUEST_OF_FILE_TYPE = {"exe": "windows", "elf": "ubuntu"}   # MalwareBazaar's fil
 #: is the fallback for a name defined there.
 SIGNATURE_DIR_OF = {"ubuntu": "linux", "windows": "windows"}
 RESULTS_NAME = "cape_results.json"
+#: A job that ended like this has no trace of its sample: it is no run of it
+NO_RUN = frozenset({"rejected", "cancelled", "failed", "interrupted"})
 ARTIFACT_PASSWORD = "infected"        # packaging.py's, on every download
 MAX_RESULTS_BYTES = 64 * 1024 * 1024  # the platform's own cap (cape.py)
 FLAGGED = frozenset({"Suspicious", "Malicious"})
@@ -783,7 +789,7 @@ def run_elsewhere(paths: list[Path]) -> dict[str, str]:
     out = {}
     for path in paths:
         for sha, e in bz.load_state(path).items():
-            if e.get("job_id") and e.get("state") != "failed":
+            if e.get("job_id") and e.get("state") not in NO_RUN:
                 out[sha] = f"job {e['job_id']} in {path}"
     return out
 
@@ -828,18 +834,33 @@ class Feeder:
         if not self.args.keep:
             shutil.rmtree(sample_dir, ignore_errors=True)
 
-    def on_platform(self, sha256: str) -> str | None:
-        """The job the platform already has for this file, or None. It answers
-        for the caller's jobs and the public ones; a failed job is not a run."""
+    def on_platform(self, sha256: str, os_name: str) -> tuple[str, bool] | None:
+        """The run of this file on this guest the platform already has, and
+        whether it is the caller's own; None without one."""
         if self.platform is None:
             return None
-        r = self.platform._call("GET", "/api/v1/jobs", params={"sha256": sha256, "limit": 50})
+        r = self.platform._call("GET", "/api/v1/jobs", params={"sha256": sha256, "target_os": os_name, "limit": 50})
         if r.status_code != 200:
             raise SystemExit(f"the platform refused the sha256 lookup: {r.status_code} {r.text[:200]}")
-        for job in r.json():
-            if job.get("state") != "failed":
-                return f"job {job['id']} on the platform ({job.get('state')})"
-        return None
+        # The platform withholds who somebody else's public job belongs to
+        runs = [(f"job {job['id']} on the platform ({job.get('state')})", job.get("owner") != "REDACTED")
+                for job in r.json() if job.get("state") not in NO_RUN]
+        return max(runs, key=lambda run: run[1], default=None)
+
+    def already_run(self, sid: str, entry: dict, sha256: str) -> bool:
+        """Whether the platform has a run of a sample, said. Only the caller's
+        own is remembered: any account can publish a job for a hash, and take
+        it back, and that must not keep the sample out of the set for good."""
+        found = self.on_platform(sha256, entry["target_os"])
+        if found is None:
+            return False
+        run, own = found
+        if own:
+            self.skip(sid, entry, f"already run: {run}")
+        else:
+            log(f"pass over {entry['label']} {entry['target_os']} {entry.get('name') or sid}: "
+                f"somebody else ran it: {run}")
+        return True
 
     def describe(self, mb, key: str, row: dict) -> dict | None:
         """A recent_detections row with MalwareBazaar's file type, size and tags
@@ -883,9 +904,10 @@ class Feeder:
                       else f"a {target} program, wanted for {os_name}")
             return None
         sha = sha256_file(path)
-        ran = self.submitted.get(sha) or self.on_platform(sha)
-        if ran:
-            self.skip(sid, entry, f"already run: {ran}")
+        if sha in self.submitted:
+            self.skip(sid, entry, f"already run: {self.submitted[sha]}")
+            return None
+        if self.already_run(sid, entry, sha):
             return None
         if entry["label"] == "benign" and self.mb is not None:
             known = known_to_bazaar(self.mb, self.key, sha)
@@ -921,9 +943,7 @@ class Feeder:
             if bz.too_big(row, self.args.max_bytes):
                 self.skip(sid, entry, f"{row.get('file_size')} bytes, over --max-bytes {self.args.max_bytes}")
                 continue
-            ran = self.on_platform(sha)   # before the download, not after it
-            if ran:
-                self.skip(sid, entry, f"already run: {ran}")
+            if self.already_run(sid, entry, sha):   # before the download, not after it
                 continue
             sample_dir = self.new_dir(sid)
             try:

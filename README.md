@@ -178,7 +178,7 @@ Scoop's command-line `main` bucket, both of which publish a hash per file, and
 each is dropped if MalwareBazaar knows it. `--query detections` takes the
 malicious side from MalwareBazaar's recent detections, one family at a time
 (`--per-family`), and no file is submitted when the state files or the platform
-already hold a job for its sha256. `report` then fetches every run's
+already hold a run of it on that guest. `report` then fetches every run's
 `cape_results.json` and ranks the signatures by how often they fire on each
 side. It also replays the malscore with the severities in this checkout, so
 editing a severity and rerunning `report` shows its effect without a new
