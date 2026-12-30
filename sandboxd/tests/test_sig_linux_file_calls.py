@@ -87,9 +87,9 @@ def test_openat2_in_the_other_signatures_that_wait_for_an_open(tmp_path):
     by_openat2(g, "/sys/fs/bpf/p")
     by_openat2(g, "/etc/passwd", 0)
     g.syscall("splice", 1, fd_in=9, off_in=0, fd_out=4, off_out=0, len=1, flags=0)
-    by_creat(g, "/proc/4321/mem")
+    by_creat(g, "/dev/watchdog")
     names = matched(g.report(tmp_path))
-    assert {"linux_oom_killer_evasion", "linux_ebpf_program_load", "linux_dirty_pipe_exploit", "linux_process_memory_read"} <= set(names)
+    assert {"linux_oom_killer_evasion", "linux_ebpf_program_load", "linux_dirty_pipe_exploit", "linux_watchdog_tampering"} <= set(names)
 
 
 def test_control_the_same_calls_on_other_files(tmp_path):
@@ -98,4 +98,4 @@ def test_control_the_same_calls_on_other_files(tmp_path):
         by_openat2(g, path, O_WRONLY)
         by_creat(g, path)
     names = matched(g.report(tmp_path))
-    assert not {"linux_oom_killer_evasion", "linux_ebpf_program_load", "linux_disk_wipe", "linux_process_memory_read", MODULE} & set(names)
+    assert not {"linux_oom_killer_evasion", "linux_ebpf_program_load", "linux_disk_wipe", "linux_watchdog_tampering", MODULE} & set(names)
