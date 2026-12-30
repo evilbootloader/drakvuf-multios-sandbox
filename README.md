@@ -506,51 +506,171 @@ ends.
 is what the compensation does, its known gaps, and how to operate it;
 `docs/architecture/guest-identity.md` is what al-khaser measured.
 
-**What `make xen` already gives you.** Xen boots with `rdtsc-poc=1` and
-`xen-rdtsc-poc.service` turns the compensation on once per boot. Check it:
-`xl dmesg | grep RDTSC_POC` must show `compensation enabled`. The unit fails
-otherwise, and `sandboxd` warns at startup when the boot line asks for it and
-the line is missing.
+### Setting them up: Linux, Windows or both
 
-**What the searches need beyond the install above:**
+Each guest has its own search. Set up the one you want, or both:
 
-- **A second machine.** They reboot Dom0 twice per variant and run for hours;
-  run them in `tmux` there, with root ssh to Dom0 by key. The platform DomU is
-  down while they run.
-- `make xen` and `make sandboxd` run **from Dom0's checkout**, the guests
-  installed and saved, and **the same commit on both checkouts**: the search
-  compares the Xen patch and the `drakvuf` submodule and refuses to run on a
-  difference.
-- `/boot` on a plain partition: `grub-probe --target=abstraction
-  /boot/grub/grubenv` on Dom0 must print nothing.
-- **`sandboxd` stopped.** Two orchestrators never share a host, and every
-  reboot would kill its clones. The search checks with `fuser`, from
-  `psmisc`, which `make sandboxd` installs; it refuses to start without it.
-- Host values in `evasion-tests/site.conf`, untracked; copy
-  `site.conf.example` and fill it in. Point `REMOTE_OUT_BASE` at a disk with
-  room: an al-khaser test writes tens of GB.
-- For al-khaser: LLVM and [xwin](https://github.com/Jake-Shadle/xwin) on your
-  machine to cross-build it, which means accepting Microsoft's SDK license.
+| | Linux (the Ubuntu guest) | Windows |
+|---|---|---|
+| Search | `rdtsc_search.sh` | `alkhaser_search.sh` |
+| What runs in the guest | `detector.c`, one RDTSC red pill. The search builds it on Dom0 | al-khaser, its whole list of sandbox checks. You cross-build it on your machine |
+| Entries in `site.conf` | `LINUX_VM1`, `LINUX_VM2` | `WINDOWS_VM1`, `WINDOWS_VM2` |
+| One test takes | about 2.5 minutes | about half an hour, or minutes for the timing checks alone |
+| `baseline` should give | `pass` | `detected`: some checks fire for reasons other than timing (`docs/architecture/guest-identity.md` §5) |
+| Steps | 1, 2, 3, 5 | 1, 2, 4, 5 |
 
-**First run**, in this order; `docs/runbooks/18-deploy-with-makefile.md` §7
-records it, with a `baseline` pass on 2026-11-04:
+**Step 1, both: what has to be there first**
+
+- **The install above, run from Dom0's checkout**: `make xen`, `make sandboxd`,
+  and `setup_hooks_ubuntu` or `setup_hooks_windows` with its `xl save` for each
+  guest you test.
+- **A second machine** to run the searches from, because they reboot Dom0. It
+  needs root ssh to Dom0 by key, `tmux`, and this repository cloned with
+  `--recursive` **at Dom0's commit**: the search compares the Xen patch and the
+  `drakvuf` submodule and refuses to run on a difference.
+- **`/boot` on a plain partition**: `grub-probe --target=abstraction
+  /boot/grub/grubenv` on Dom0 must print nothing. Then prove once by hand that
+  Dom0 boots with and without Xen unattended (`evasion-tests/README.md` §7.7).
+- **`sandboxd` stopped.** Every reboot would kill its clones. The platform DomU
+  goes down too; start it again afterwards with
+  `xl create misc/xen-vms/platform.cfg`.
+- **The RDTSC compensation on.** Both commands must print a line:
+
+  ```bash
+  # DOM0 (Xen), as root
+  xl info xen_commandline | grep rdtsc-poc=1
+  xl dmesg | grep 'RDTSC_POC: compensation enabled'
+  ```
+
+  **The second line alone proves nothing.** Xen prints it when
+  `xen-rdtsc-poc.service` presses the `d` key, with or without the boot option,
+  and without the option no guest is compensated. The searches do not check the
+  option. If the first command prints nothing, add it:
+
+  ```bash
+  # DOM0, as root. Adds the option to the installed boot line, then reboots
+  sed -i '/^GRUB_CMDLINE_XEN_DEFAULT=/{/rdtsc-poc=1/!s/"$/ rdtsc-poc=1"/}' /etc/default/grub.d/xen.cfg &&
+  update-grub2 && grep -q 'multiboot2.*rdtsc-poc=1' /boot/grub/grub.cfg && reboot
+  ```
+
+  `make xen` writes that file again from `XEN_CMDLINE` in the Makefile, so the
+  option has to be there too.
+
+**Step 2, both: the test VMs and `site.conf`**
+
+Each test restores the guest's saved state onto a throwaway snapshot, with a Xen
+config of its own. Never restore onto `ubuntu_sandbox` or `windows_sandbox`
+themselves: that ruins the saved state. The benchmark refuses a config that does.
 
 ```bash
-# DOM0 (Xen), as root
-#   1. prove Dom0 boots both ways unattended         -- evasion-tests/README.md §7.7
-#   2. one Xen cfg per test VM, onto thin snapshots    -- §3.2. NEVER restore onto the golden volume
-#   3. one benchmark by hand, 30 s of DRAKVUF           -- §3.5 step 2
-cd /root/drakvuf-multios-sandbox/evasion-tests &&
-GUEST=linux CFG=/root/evasion-tests/ubuntu_test1.cfg CLONE_NAME=ubuntu_sandbox-test1 \
-    CONFIGS=dev-syscalls DRAKVUF_TIMEOUT=30 ./benchmark_drakvuf.sh
-
-# YOUR MACHINE, in evasion-tests/, in tmux. Reboots Dom0 twice
-TESTS=1 ONLY=baseline ./rdtsc_search.sh
+# DOM0 (Xen), as root. Two test VMs per guest. Writes only to /root/evasion-tests
+GUESTS="ubuntu windows"          # or just one of them
+mkdir -p /root/evasion-tests
+for g in $GUESTS; do for n in 1 2; do
+    f=/root/evasion-tests/${g}_test$n.cfg
+    sed -e "s|^name *=.*|name = '${g}_test$n'|" \
+        -e "s|/dev/vg-root/${g}_sandbox,|/dev/vg-root/${g}_sandbox-test$n,|" \
+        /root/drakvuf-multios-sandbox/misc/xen-vms/${g}_sandbox.cfg > $f
+    [ $n = 1 ] || sed -i -E 's/mac=[0-9A-Fa-f:]+,//' $f      # two guests never share a MAC
+    echo "vncdisplay = $((n - 1))" >> $f
+done; done
+grep -H -E '^(name|disk|vif)' /root/evasion-tests/*_test?.cfg
 ```
 
-Results land in `<RESULTS_BASE>/rdtsc-search/<timestamp>/`: `results.csv`
-(one row per run: `pass`, `fail`, `unstable`, `none`), `ranking.txt`,
-`WINNERS.txt`. The full DRAKVUF logs stay on Dom0 under `REMOTE_OUT_BASE`.
+Every `disk` must end in `-test1` or `-test2`, and VM1's `vif` must have a
+`mac=`. If it has none, a `git checkout` has put the plain config back: use the
+copy in `state/` that you made after `xl save`.
+
+```bash
+# YOUR MACHINE, in evasion-tests/. site.conf is untracked
+cp site.conf.example site.conf && $EDITOR site.conf
+```
+
+- Fill in `DOM0` and `SSH_KEY`, and `BUILD_CPUS` if the CPU crashes under a full
+  build.
+- Point `REMOTE_OUT_BASE` at a disk with room: one al-khaser test writes tens of
+  GB.
+- The VM entries already have the names used above. Each search reads only its
+  own guest's, so leave the other's alone.
+- Two test VMs need 16 GiB beside Dom0. With less, empty the second one
+  (`LINUX_VM2=${LINUX_VM2-}`, the same for Windows); a test then takes twice as
+  long.
+
+**Step 3, Linux only: try the detector once, without a reboot**
+
+```bash
+# DOM0 (Xen), as root, sandboxd stopped. Snapshot, restore, 55 s of DRAKVUF, teardown
+cd /root/drakvuf-multios-sandbox/evasion-tests
+gcc -o /root/evasion-tests/detector detector.c
+GUEST=linux CFG=/root/evasion-tests/ubuntu_test1.cfg CLONE_NAME=ubuntu_sandbox-test1 \
+    WORKLOAD=/root/evasion-tests/detector WORKLOAD_DST=/tmp/detector \
+    CONFIGS=dev-syscalls DRAKVUF_TIMEOUT=55 OUT_DIR=/root/evasion-tests/try-linux ./benchmark_drakvuf.sh
+grep -h exit_group /root/evasion-tests/try-linux/*-dev-syscalls.log | grep '/detector"' |
+    grep -oE '"status":"?[0-9a-fx]+' | sort | uniq -c
+```
+
+Expect `dev-syscalls: status=0`, then a count of about 10 for status 0, which is
+"not detected"; 1 is "detected". No count at all means the detector did not start
+in the guest, for example because Dom0's glibc is too new for it
+(`evasion-tests/README.md` §3.3).
+
+**Step 4, Windows only: build al-khaser and try it once, without a reboot**
+
+It needs LLVM and [xwin](https://github.com/Jake-Shadle/xwin), which downloads
+Microsoft's CRT and SDK; running it accepts Microsoft's license.
+
+```bash
+# YOUR MACHINE, in evasion-tests/. Debian's LLVM packages leave clang-cl and llvm-ml out of PATH
+sudo apt install clang-tools-19 lld-19 llvm-19
+xwin --accept-license --arch x86_64 splat --output "$HOME/xwin-sdk"      # once
+PATH=/usr/lib/llvm-19/bin:$PATH XWIN="$HOME/xwin-sdk" ./build_al_khaser.sh
+scp build/al-khaser_x64.exe root@<dom0>:/root/evasion-tests/
+```
+
+```bash
+# DOM0 (Xen), as root, sandboxd stopped. The timing checks alone, up to 5 minutes of DRAKVUF
+grep '^SANDBOXD_INJECTION_PID_WINDOWS=' /etc/sandboxd/sandboxd.env       # explorer.exe, which starts al-khaser
+cd /root/drakvuf-multios-sandbox/evasion-tests
+GUEST=windows CFG=/root/evasion-tests/windows_test1.cfg CLONE_NAME=windows_sandbox-test1 \
+    WORKLOAD=/root/evasion-tests/al-khaser_x64.exe WORKLOAD_DST='C:\Users\Public\al-khaser_x64.exe' \
+    WORKLOAD_CMD_ARGS='--check TIMING_ATTACKS --sleep 1' HIDSIM=0 \
+    CONFIGS=dev-syscalls DRAKVUF_TIMEOUT=300 OUT_DIR=/root/evasion-tests/try-windows ./benchmark_drakvuf.sh
+grep -hoE 'al-khaser [0-9]+ (start|detected|blocked) [^"]*' /root/evasion-tests/try-windows/*-dev-syscalls.log | sort -u
+```
+
+Expect `dev-syscalls: status=0`, then a `start` line for each timing check (codes
+14001 and up) and no `detected`. No line at all means al-khaser did not start.
+Check that the PID is the one `setup_hooks_windows` recorded for **this** saved
+state: a guest saved again has another.
+
+**Step 5, both: the first search**
+
+```bash
+# YOUR MACHINE, in evasion-tests/, in tmux. Four reboots of Dom0 each: two for the variant, two to put it back
+TESTS=1 ONLY=baseline ./rdtsc_search.sh          # Linux
+TESTS=1 ONLY=baseline ./alkhaser_search.sh       # Windows
+```
+
+**For both guests, run them one after the other, never at the same time**: they
+reboot the same Dom0. Chain them with `;`, not `&&`, because a search exits 1
+when no variant passes, which is normal for al-khaser. If one could not put Dom0
+back, the next refuses to start until you run `./restore_dom0.sh`. Without
+`TESTS` and `ONLY`, a search tries every variant three times and takes hours.
+
+> **What has been run.** The Linux search on 2026-11-04
+> (`docs/runbooks/18-deploy-with-makefile.md` §7, `baseline` passed) and
+> al-khaser's timing checks on 2026-11-15 (`docs/architecture/rdtsc-poc.md` §3,
+> clean in 12 runs of 12). The al-khaser build on 2026-12-30, with LLVM 19 on
+> Debian 13. **Candidate:** the single runs of steps 3 and 4. They use the
+> searches' script and variables, but have not been run in this form on Dom0.
+
+### Results
+
+They land in `<RESULTS_BASE>/rdtsc-search/<timestamp>/` or
+`alkhaser-search/<timestamp>/`: `ranking.txt`, and `results.csv` with one row per
+run. Linux: `pass`, `fail`, `unstable` or `none`. Windows: `clean`, `detected`,
+`unfinished`, `crashed` or `none`. The full DRAKVUF logs stay on Dom0 under
+`REMOTE_OUT_BASE`. `evasion-tests/README.md` §6.2 explains each verdict.
 
 **The limits are in TSC cycles.** `RDTSC_USER_CLOSE` and
 `RDTSC_USER_LAG_MAX` were measured at about 3 GHz. On a CPU with a clearly

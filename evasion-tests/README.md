@@ -70,7 +70,9 @@ configurations run at the same time, one per VM, and swap VMs every test.
   (`xen/arch/x86/hvm/vmx/vmx.c`), and DRAKVUF's altp2m needs EPT. On AMD
   there is nothing to test.
 - **A Dom0 deployed from this repository**:
-  - `make xen` installed Xen with the patches and `rdtsc-poc=1`.
+  - `make xen` installed Xen with the patches and `rdtsc-poc=1`. Check the
+    option itself, `xl info xen_commandline | grep rdtsc-poc=1`: `xl dmesg`
+    says `compensation enabled` without it too, and the searches do not notice.
   - `make sandboxd` built `drakvuf/build` and `drakvuf/libvmi`.
   - The guests were installed and saved by `ubuntu_analysis_vm` +
     `setup_hooks_ubuntu` and `windows_analysis_vm` + `modify_windows` +
@@ -107,7 +109,8 @@ configurations run at the same time, one per VM, and swap VMs every test.
   every reboot would kill its clones. Each reboot also takes down the platform
   DomU.
 - On your machine: `bash`, `ssh`/`scp`, `git`, `python3`. For the al-khaser
-  build also LLVM (`clang-cl`, `lld-link`, `llvm-ml`) and
+  build also LLVM (`clang-cl`, `lld-link`, `llvm-ml`; Debian's packages leave
+  two of them out of `PATH`, so put `/usr/lib/llvm-<version>/bin` first) and
   [xwin](https://github.com/Jake-Shadle/xwin), whose `splat` unpacks
   Microsoft's CRT and SDK. Running it means accepting Microsoft's license,
   which is your decision. Optional: TigerVNC's `vncviewer` for `VNC=1`.
@@ -142,19 +145,22 @@ the saved state belongs to, and a restore onto it advances the disk past the
 The benchmark refuses a config whose `disk` does not name its `CLONE_NAME`.
 
 ```bash
-# DOM0, as root. Ubuntu shown; Windows is the same with windows_*. Writes new files only
-mkdir -p /root/evasion-tests &&
-for n in 1 2; do
-    sed -e "s|^name *=.*|name = 'ubuntu_test$n'|" \
-        -e "s|/dev/vg-root/ubuntu_sandbox,|/dev/vg-root/ubuntu_sandbox-test$n,|" \
-        /root/drakvuf-multios-sandbox/misc/xen-vms/ubuntu_sandbox.cfg > /root/evasion-tests/ubuntu_test$n.cfg &&
-    echo "vncdisplay = $((n - 1))" >> /root/evasion-tests/ubuntu_test$n.cfg
-done
-grep -H -E '^(name|disk|vcpus|memory|vif|vncdisplay|vnclisten)' /root/evasion-tests/ubuntu_test*.cfg
+# DOM0, as root. Two test VMs per guest. Writes only to /root/evasion-tests
+GUESTS="ubuntu windows"          # or just one of them
+mkdir -p /root/evasion-tests
+for g in $GUESTS; do for n in 1 2; do
+    f=/root/evasion-tests/${g}_test$n.cfg
+    sed -e "s|^name *=.*|name = '${g}_test$n'|" \
+        -e "s|/dev/vg-root/${g}_sandbox,|/dev/vg-root/${g}_sandbox-test$n,|" \
+        /root/drakvuf-multios-sandbox/misc/xen-vms/${g}_sandbox.cfg > $f
+    [ $n = 1 ] || sed -i -E 's/mac=[0-9A-Fa-f:]+,//' $f      # two guests never share a MAC
+    echo "vncdisplay = $((n - 1))" >> $f
+done; done
+grep -H -E '^(name|disk|vcpus|memory|vif|vncdisplay|vnclisten)' /root/evasion-tests/*_test?.cfg
 ```
 
-Expect each file's `disk` to name `ubuntu_sandbox-test1` or `-test2`, never
-`ubuntu_sandbox,`; if a `disk` line is unchanged, the template's differs from
+Expect each file's `disk` to name `<guest>_sandbox-test1` or `-test2`, never
+`<guest>_sandbox,`; if a `disk` line is unchanged, the template's differs from
 the `sed` and needs editing by hand.
 
 Then check each file. Per VM:
@@ -194,9 +200,11 @@ benchmark writes it into the guest and runs it every 5 s.
   byte-identical to it. Without `-O`, `rdtsc()` stays a function, so both
   reads come from one RIP in the program's own code: the case the
   compensation handles.
-- **If Dom0's glibc is newer than the guest's**, the binary will not start in
-  the guest. Build it on a machine with the guest's release, copy it to
-  `REMOTE_DETECTOR` and set `BUILD_DETECTOR=0`.
+- **If Dom0's glibc is newer than the guest's**, the binary may not start in
+  the guest. `objdump -p <REMOTE_DETECTOR> | grep -oE 'GLIBC_[0-9.]+' | sort -Vu
+  | tail -1` prints the version it needs: at most 2.35 for the Ubuntu 22.04
+  guest. If it needs more, build it on a machine with the guest's release, copy
+  it to `REMOTE_DETECTOR` and set `BUILD_DETECTOR=0`.
 
 ### 3.4 al-khaser
 
@@ -243,13 +251,16 @@ timing checks would otherwise sleep 600 s each.
 
    Expect a `dev-syscalls: status=0` line and an output directory with one
    log. DRAKVUF there is whatever `drakvuf/build` holds; the searches rebuild
-   it first (§4).
+   it first (§4). This runs the benchmark's own workload. The same run with the
+   detector, and the one for Windows with al-khaser, are steps 3 and 4 of
+   "Evasion tests" in the [root README](../README.md).
 
 3. Then one short search:
 
    ```bash
    # THIS MACHINE, in evasion-tests/, in tmux
-   TESTS=1 ONLY=baseline ./rdtsc_search.sh
+   TESTS=1 ONLY=baseline ./rdtsc_search.sh       # Linux
+   TESTS=1 ONLY=baseline ./alkhaser_search.sh    # Windows, after the first has ended
    ```
 
 ---
