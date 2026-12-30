@@ -183,6 +183,11 @@ _REGMON_DATA_ARGUMENT = {
     "RegGetValue": "Data",
 }
 
+# regmon's fields of the few calls that have more to say (result-schema.md):
+# what a text has behind its first NUL, what could not be read, and the name and
+# the data at the call's entry where others were there when it returned
+_REGMON_RARE = ("ValueAfterNul", "Unread", "ValueNameAtEntry", "ValueAtEntry")
+
 # Where an API names the registry key it works under, the sub-key and the
 # value, in Microsoft's prototypes (hooks.txt) and the Nt* services'.
 _REGISTRY_HANDLE_ARGUMENTS = ("hKey", "KeyHandle", "hkey", "hKeyRoot")
@@ -520,7 +525,7 @@ class JsonParser:
         elif mtype == "regmon":
             apiname, key, valuename, value = dec["Method"], dec.get("Key"), dec.get("ValueName"), dec.get("Value")
             self.fd.log_regmon(context, apiname, key, valuename, value,
-                               {n: dec[n] for n in ("NewName", "FileName") if isinstance(dec.get(n), str)})
+                               {n: dec[n] for n in ("NewName", "FileName", *_REGMON_RARE) if isinstance(dec.get(n), str)})
 
         elif mtype == "filetracer":
             apiname, operation, filehandle, filename = dec["Method"], dec.get("Operation", ""), dec.get("FileHandle", ""), dec.get("FileName")
@@ -1573,7 +1578,7 @@ class ParseProcessLog(list):
             key, valuename, value = rec.get("Key"), rec.get("ValueName"), rec.get("Value")
             call.update({"key": key, "valuename": valuename, "value": value})
             add("Key", key)
-            for name in ("NewName", "FileName"):
+            for name in ("NewName", "FileName", *_REGMON_RARE):
                 add(name, rec.get(name))
         elif plugin == "procmon":
             # An open's result, which a trace without sysret has nowhere else
@@ -2103,6 +2108,7 @@ class Summary:
         self._unnamed_moves = Counter()
         self._logs_written = set()      # not listed (_linux_listed): `gaps` says so
         self._unreturned = Counter()    # API -> calls listed as done without knowing (_done)
+        self._unread_registry = Counter()       # a field of regmon's -> the calls it could not be read of
         self._renames_cut = 0
         self._rename_lookups = 0
         self._moved_keys = set()        # written under a name that was renamed since
@@ -2233,12 +2239,25 @@ class Summary:
         for a value, its name. A name that is not a full path -- a sub-key
         alone, where no handle could be resolved -- is left out: the
         kernel-side record of the same operation has the full one."""
+        if "api" not in call:       # an API's copy of the record is the same call again
+            for field in (self.get_argument(call, "Unread") or "").split(","):
+                # A key moved without its name is among _unnamed_moves
+                if field in self._UNREAD_REGISTRY and (field != "Key" or call.get("syscall") not in KEY_MOVES):
+                    self._unread_registry[field] += 1 + (call.get("repeated") or 0)
         if call.get("syscall") in KEY_MOVES:
             self._handle_key_move(call)
             return
         name = self.get_argument(call, "FullName")
         if not name or not name.startswith(("HKEY_", "\\")):
             return
+        self._list_key(call, name)
+        # Another thread put another name there during the call, and either can
+        # be the one that the kernel took
+        before, now = self.get_argument(call, "ValueNameAtEntry"), call.get("valuename")
+        if before and now and name.lower().endswith("\\" + now.lower()):
+            self._list_key(call, name[:-len(now)] + before)
+
+    def _list_key(self, call, name):
         self._add(self.keys, name)
         api = canonical(call.get("api") or call.get("syscall") or "")
         kind = self._REGISTRY_KINDS.get(api)
@@ -2273,11 +2292,17 @@ class Summary:
         # The syscall plugin has the handle alone, regmon the key: a record
         # each in a trace without returns, one call in a trace with them
         if not _call_failed(call):
+            # (regmon's can be without it as well: _UNREAD_REGISTRY)
             named = bool(self.get_argument(call, "FullName"))
-            if not named or "syscall" not in (call.get("sources") or (call["plugin"],)):
+            if named != ("syscall" in (call.get("sources") or (call["plugin"],))):
                 self._unnamed_moves[service] += -1 if named else 1
         move = _key_move(call)
         if move is None:
+            # Renamed to a name that nobody could read: gone from the old one all the same
+            old = self.get_argument(call, "FullName")
+            if "NewName" in (self.get_argument(call, "Unread") or "") and old and not _call_failed(call):
+                self._add(self.keys, old)
+                self._add(self.delete_keys, old)
             return
         old, new, hive = move
         self._add(self.keys, new)
@@ -2309,9 +2334,18 @@ class Summary:
     #: Filled keys named in `incomplete` one by one
     MAX_FILLED_KEYS = 20
 
+    #: What the report does not have where regmon could not read a field
+    _UNREAD_REGISTRY = {
+        "Key": "the names of some registry keys the sample opened, made or changed",
+        "ValueName": "the names of some registry values the sample used: (unread) in the lists",
+        "Value": "the data of some registry values the sample wrote",
+        "NewName": "the new names of some registry keys the sample renamed",
+    }
+
     def gaps(self):
         """[(what, why, limit, count)] for `incomplete`."""
-        out = []
+        out = [(self._UNREAD_REGISTRY[field], "they were not in the program's memory at the call, nor when it returned", None, count)
+               for field, count in sorted(self._unread_registry.items())]
         short = [] if self._linux else [f for f in self.files if self._names.has_short(f)]
         if short:
             out.append((f"the full names of files used by a short (8.3) one, such as {short[0]}",
@@ -2354,7 +2388,7 @@ class Summary:
         does not have may have, and a sample can see to it that it has none:
         it counts, and `gaps` says so."""
         if call.get("status") is None:
-            self._unreturned[call["api"]] += 1
+            self._unreturned[call["api"]] += 1 + (call.get("repeated") or 0)
         return call.get("status") is not False
 
     def _arg(self, call, *names, strip=False):
@@ -3205,6 +3239,9 @@ class Enhanced:
             if item["event"] == "execute" and _ADDRESS.match(str(event["data"].get("file") or "")):
                 return None
 
+            if item["object"] == "registry" and "content" in event["data"]:
+                event["data"]["content"] = _with_hidden_text(event["data"]["content"], args.get("ValueAfterNul"))
+
             # The file Windows opens, not the string it was given: the
             # call's own argument keeps it as passed.
             if item["object"] in ("file", "dir", "library"):
@@ -3309,7 +3346,7 @@ class Enhanced:
                 data = {"regkey": full}
                 content = _REGMON_DATA_ARGUMENT.get(name)
                 if content and self._REGISTRY_EVENTS[name] != "delete":
-                    data["content"] = _call_argument(call, content)
+                    data["content"] = _with_hidden_text(_call_argument(call, content), _call_argument(call, "ValueAfterNul"))
                 out.append((self._REGISTRY_EVENTS[name], "registry", data))
         move = _key_move(call)
         if move:
@@ -3863,6 +3900,13 @@ def _timestamp_key(timestamp):
         return float(timestamp)
     except (TypeError, ValueError):
         return float("inf")
+
+
+def _with_hidden_text(data, hidden):
+    """A registry value's text and what is stored behind its first NUL, as the
+    engine puts the two together. For who reads: `Buffer`, which a signature
+    looks for the end of, stays the text that a program gets."""
+    return f"{data or ''} (after a NUL: {hidden})" if hidden else data
 
 
 def _call_argument(call, name):
