@@ -650,6 +650,18 @@ sandboxd:
 	fi; \
 	sudo lvmconfig --validate; \
 	sudo lvmconfig devices/global_filter; \
+	# Nor may mdadm make an array of one: automation/mdadm-dom0.conf. A DEVICE \
+	# line of the operator's own adds to ours, and a host whose arrays lie on \
+	# other devices would lose them at the next boot: both are said and left. \
+	if [ -d /etc/mdadm ] && ! cmp -s $(REPO_ROOT)/automation/mdadm-dom0.conf /etc/mdadm/mdadm.conf.d/drakvuf.conf; then \
+		if grep -qiE '^[[:space:]]*DEV' /etc/mdadm/mdadm.conf 2>/dev/null || ls /sys/block/md*/slaves 2>/dev/null | grep -qE '^(dm-|loop)'; then \
+			echo 'NOT protected: mdadm can make an array of a clone volume. /etc/mdadm/mdadm.conf has a DEVICE line of its own, or an array of this host lies on dm or loop devices: see automation/mdadm-dom0.conf' >&2; \
+		else \
+			sudo install -D -m 755 $(REPO_ROOT)/automation/mdadm-dom0-initramfs /etc/initramfs-tools/hooks/drakvuf-mdadm; \
+			sudo install -D -m 644 $(REPO_ROOT)/automation/mdadm-dom0.conf /etc/mdadm/mdadm.conf.d/drakvuf.conf; \
+			sudo update-initramfs -u; \
+		fi; \
+	fi; \
 	# sandboxd's environment, from automation/sandboxd.env.example. REPLACED, not
 	# appended to: `>>` added a second copy of every line on each re-run. The
 	# token is this host's own, rotated on the platform; written under umask 077

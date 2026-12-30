@@ -1,0 +1,11 @@
+#!/bin/sh
+# Installed as /etc/initramfs-tools/hooks/drakvuf-mdadm by `make sandboxd`: the
+# initramfs gets automation/mdadm-dom0.conf too. It has mdadm's udev rule and
+# activates vg-root, so a clone volume that a crash left behind would become an
+# array there, before the host's own files are read. mdadm's hook copies
+# /etc/mdadm/mdadm.conf alone, and writes a new one where that names no ARRAY.
+PREREQ="mdadm"
+case "$1" in prereqs) echo "$PREREQ"; exit 0 ;; esac
+[ -f /etc/mdadm/mdadm.conf.d/drakvuf.conf ] || exit 0
+mkdir -p "$DESTDIR/etc/mdadm/mdadm.conf.d"
+cp -p /etc/mdadm/mdadm.conf.d/drakvuf.conf "$DESTDIR/etc/mdadm/mdadm.conf.d/"
