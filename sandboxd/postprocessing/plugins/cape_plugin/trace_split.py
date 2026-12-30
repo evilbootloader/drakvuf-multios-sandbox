@@ -1074,6 +1074,12 @@ class _WindowsEvidence:
         for (source, target), found in self.remote.items():
             started = sorted(threads.get((source, target), ()))
             after = started[-1][0] if started else float("-inf")
+            ways: List[Tuple[Iterable[float], str]] = []
+            if "section" in found:
+                # Code from that call on, whatever is put there later: a view
+                # made executable a second after it was taken for the only way
+                # in, and what the target did in that second was left out
+                ways.append((found["section"][:2], f"an executable section mapped into it ({found['section'][2]})"))
             if "code" in found:
                 # What may run already needs no thread made to run it: from
                 # the write on, whatever thread came later. With "only what
@@ -1095,17 +1101,18 @@ class _WindowsEvidence:
                 put = found["data"][2]
                 how = (f"{'memory of it written' if put == 'NtWriteVirtualMemory' else 'a section mapped into it'} ({put}) "
                        f"and made executable ({found['executable'][2]})")
-            elif "section" in found:
-                times, how = found["section"][:2], f"an executable section mapped into it ({found['section'][2]})"
+            elif ways:
+                times, how = (), ""
             else:
                 wrote = [found[kind] for kind in ("write", "data") if kind in found]
                 if wrote:
                     times = {min(w[0] for w in wrote), max(w[1] for w in wrote)}
                     self.remote_writes += [(source, ts, target, wrote[0][2]) for ts in sorted(times) if ts > after]
                 continue
-            for ts in sorted(set(times)):
-                then = next((what for when, what in started if when >= ts), None) if ts <= after else None
-                self.transfers.append((source, ts, target, then or f"{how}: {NO_TRIGGER}"))
+            for times, how in (*ways, (times, how)):
+                for ts in sorted(set(times)):
+                    then = next((what for when, what in started if when >= ts), None) if ts <= after else None
+                    self.transfers.append((source, ts, target, then or f"{how}: {NO_TRIGGER}"))
         prelude.remote_writes, prelude.scripts = self.remote_writes, self.scripts
 
         # The process a creation made is the tree's to say: NewPid is another

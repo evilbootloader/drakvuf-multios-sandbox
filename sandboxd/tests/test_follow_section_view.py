@@ -85,3 +85,13 @@ def test_the_transfer_names_the_processes_and_not_only_their_numbers(tmp_path):
     (entry,) = results["trace_split"]["followed"]
     seqids = {p["process_id"]: p["seqid"] for p in results["behavior"]["processes"]}
     assert (entry["seqid"], entry["target_seqid"]) == (seqids[130], seqids[50])
+
+
+def test_an_image_counts_from_when_it_was_mapped_whatever_comes_after_it(tmp_path):
+    """A second view made executable later was taken for the only way in, and what explorer did before it for its own (until 2026-12-30)."""
+    results = run(tmp_path, *launched(
+        *makes_section(0x20, SEC_IMAGE, "\\Users\\u\\payload.dll"), *maps(0x22, 50, READONLY), key_set(0x2a, 50, "ByTheImageInExplorer"),
+        *makes_section(0x30, SEC_COMMIT), *maps(0x32, 50, READWRITE), *protects(0x34, 50), key_set(0x3a, 50, "ByTheView")))
+    assert "an executable section mapped" in results["trace_split"]["followed"][0]["how"]
+    keys = " ".join(results["behavior"]["summary"]["write_keys"])
+    assert "ByTheImageInExplorer" in keys and "ByTheView" in keys
