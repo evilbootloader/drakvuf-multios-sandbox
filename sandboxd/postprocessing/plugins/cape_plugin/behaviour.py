@@ -2724,6 +2724,10 @@ class Summary:
     _DOS_DEVICE = re.compile(r"(?:\\(?:\?\?|DosDevices|GLOBAL\?\?)\\(?:Global\\)*(?:GLOBALROOT(?=\\))?)+([^\\:]+)\\?\Z", re.I)
     _PREFETCH = re.compile(r"\\SystemRoot\\Prefetch\\[^\\]+\.pf\Z", re.I)
 
+    # A file on a share, by either name of the redirector; its pipes (`IPC$`,
+    # `\\\\host\\pipe\\x`) are none
+    _ON_SHARE = re.compile(r"(?i)(?:\\\\|UNC\\|\\\?\?\\UNC\\|\\Device\\Mup\\)(?!;)[^\\?.][^\\]*\\(?!IPC\$|pipe\\|mailslot\\)[^\\]+\\.")
+
     def _handle_filetracer(self, call, process):
         """A file the kernel saw opened, read, written or deleted, classified
         by the service (filetracer's own record, or the syscall it was folded
@@ -2796,8 +2800,9 @@ class Summary:
                 if _opens_to_delete(call):
                     kinds += ("delete_files",)
                 # filetracer prints every object NtCreateFile opens; a file
-                # has a drive, or a volume no letter is known of.
-                if not self._names.is_file(filename):
+                # has a drive, or a volume no letter is known of, or is on
+                # another computer.
+                if not self._names.is_file(filename) and not self._ON_SHARE.match(filename):
                     return
                 # The kernel's own read, at the start of every process
                 if "write_files" not in kinds and self._PREFETCH.match(call["filename"]):
