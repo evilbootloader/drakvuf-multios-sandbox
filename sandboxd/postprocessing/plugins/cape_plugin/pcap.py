@@ -628,9 +628,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
         if data[0] == 0x16:
             name = _tls_sni(_hello(data)[0])
             if name:
-                sni.entry(dst, lambda: name)
-                if dst in sni:
-                    sni[dst] = name
+                sni.entry((dst, name), lambda: name, zone(name))
         elif 53 in (sport, dport):
             dns(data[2:], src, ts)
 
@@ -802,7 +800,7 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
             names.setdefault(ip, entry["request"])
         if entry["type"] in ("A", "AAAA"):
             domains.append({"domain": entry["request"], "ip": ips[0] if ips else ""})
-    for ip, name in sni.items():
+    for ip, name in sni:
         names.setdefault(ip, name)
     return {
         "pcap_sha256": sha.hexdigest(),
@@ -811,6 +809,6 @@ def read_pcap(path: Path, results: Optional[dict] = None) -> dict:
         "domains": domains,
         "tcp": list(tcp.values()), "udp": list(udp.values()), "icmp": pings,
         "dns": list(queries.values()), "http": list(http.values()),
-        "tls": [{"dst": ip, "sni": name} for ip, name in sorted(sni.items())],
+        "tls": [{"dst": ip, "sni": name} for ip, name in sorted(sni, key=lambda known: known[0])],
         "smtp": [], "irc": [], "dead_hosts": [],
     }

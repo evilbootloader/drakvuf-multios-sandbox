@@ -120,6 +120,14 @@ def test_what_each_segment_had_is_still_there(tmp_path):
     assert [u for _, u, _, _ in seen(tmp_path, syn(), *cut(request(), 3)[:1], syn(), *cut(request("/new"), 3))[0]] == ["http://c2.example/new"]
 
 
+def test_every_name_an_address_was_asked_for_by_is_listed(tmp_path):
+    """The latest one replaced the others; under FakeNet all names have one address."""
+    frames = [f for n, name in enumerate(("c2.example", "www.example.org", "c2.example")) for f in (syn(sport=n), segment(0, hello(name), sport=n))]
+    net, said = read(write(tmp_path / "c.pcap", *frames, segment(0, hello("other.example"), dst="198.51.100.9")))
+    assert net["tls"] == [{"dst": "198.51.100.9", "sni": "other.example"}, {"dst": C2, "sni": "c2.example"}, {"dst": C2, "sni": "www.example.org"}]
+    assert [h["hostname"] for h in net["hosts"]] == ["c2.example"] and said == []
+
+
 def test_an_ordinary_connection_says_nothing(tmp_path):
     """Data that begins like something this reads: a byte of a body, a TLS record of the handshake that is encrypted, a server's answers."""
     noise = random.Random(1)
