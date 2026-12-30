@@ -161,11 +161,11 @@ just under 100 MB: that is where the Cloudflare tunnel's free plan stops a
 request body, well before the platform's own 1 GiB cap. Without the tunnel it
 can be raised, and `--cacert` names the internal CA. Samples
 live only under its `--workdir`, are never executed there, and are deleted
-after upload. Needs `pyzipper` or a `7z` binary for abuse.ch's AES zips.
+after upload. `platform/.venv` has all it needs, the reader for abuse.ch's AES
+zips included, pinned by hash (`platform/requirements.txt`).
 
 ```bash
 # WORKSTATION
-platform/.venv/bin/pip install pyzipper          # once; not in the pinned requirements, which install on the DomU
 platform/.venv/bin/python scripts/bazaar-submit.py --platform https://sandbox.example.com --count 5
 platform/.venv/bin/python scripts/bazaar-submit.py --platform https://sandbox.example.com --os ubuntu --seconds 600 --dry-run
 ```

@@ -9,10 +9,14 @@ against a made-up service. The "samples" are ELF headers written by hand.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import os
+import stat
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 import httpx
@@ -71,6 +75,29 @@ def bazaar(monkeypatch, tmp_path):
     return service
 
 
+def aes_zip(data: bytes, name: str = "sample.elf", mode: int = stat.S_IFREG | 0o644, says: int | None = None,
+            version: int = 1, method: int = 8) -> bytes:
+    """`data` as abuse.ch wraps a sample: one AES-256 member, sizes in its local
+    header. The directory says `says` of the size and `mode` of the kind."""
+    from Crypto.Cipher import AES
+    from Crypto.Hash import HMAC, SHA1
+    from Crypto.Util import Counter
+    salt = bytes(16)
+    keys = hashlib.pbkdf2_hmac("sha1", b"infected", salt, 1000, 66)
+    deflate = zlib.compressobj(9, wbits=-15)
+    packed = deflate.compress(data) + deflate.flush() if method == 8 else data
+    sealed = AES.new(keys[:32], AES.MODE_CTR, counter=Counter.new(128, little_endian=True)).encrypt(packed)
+    body = salt + keys[64:] + sealed + HMAC.new(keys[32:64], sealed, SHA1).digest()[:10]
+    crc = zlib.crc32(data) if version == 1 else 0
+    extra = struct.pack("<HHH2sBH", 0x9901, 7, version, b"AE", 3, method)
+    head = struct.pack("<HHHHIII", 1, 99, 0, 0x21, crc, len(body), len(data))
+    local = b"PK\3\4" + struct.pack("<H", 51) + head + struct.pack("<HH", len(name), len(extra)) + name.encode() + extra + body
+    head = struct.pack("<HHHHIII", 1, 99, 0, 0x21, crc, len(body), len(data) if says is None else says)
+    listed = (b"PK\1\2" + struct.pack("<HH", 3 << 8 | 51, 51) + head
+              + struct.pack("<HHHHHII", len(name), len(extra), 0, 0, 0, mode << 16, 0) + name.encode() + extra)
+    return local + listed + b"PK\5\6" + struct.pack("<HHHHIIH", 0, 0, 1, 1, len(listed), len(local), 0)
+
+
 # --- names --------------------------------------------------------------------
 
 @pytest.mark.parametrize("run", ["submit", "evaluate"])
@@ -113,3 +140,71 @@ def test_a_go_archive_is_not_written_under_the_indexs_name(monkeypatch, tmp_path
         json.dumps(index).encode() if url == fetch.GO_INDEX else b"not the archive"))
     assert fetch.fetch_go("1.25.3", tmp_path / "out", False) == (0, len(fetch.GO_TARGETS))
     assert not (tmp_path / "planted").exists()
+
+
+# --- the archive of a sample ------------------------------------------------------
+
+RUNS = pytest.mark.parametrize("run", ["submit", "evaluate"])
+
+
+def offer(bazaar, archive: bytes, sha: str, **row) -> None:
+    bazaar.rows = [{"sha256_hash": sha, "file_type": "elf", "signature": "X", **row}]
+    bazaar.files = {sha: archive}
+
+
+@RUNS
+@pytest.mark.parametrize("version, method", [(1, 8), (2, 8), (1, 0)])
+def test_a_sample_is_taken_out_of_its_archive(bazaar, tmp_path, capsys, run, version, method):
+    sha = hashlib.sha256(ELF).hexdigest()
+    offer(bazaar, aes_zip(ELF, version=version, method=method), sha)
+    assert getattr(bazaar, run)("--keep") == 0
+    assert f"{sha}.elf" in capsys.readouterr().out
+    (sample,) = (p for p in (tmp_path / "work").glob("*/*") if p.suffix != ".zip")
+    assert sample.read_bytes() == ELF and stat.S_IMODE(sample.stat().st_mode) == 0o600
+
+
+@RUNS
+@pytest.mark.parametrize("says", [None, 64])
+def test_a_sample_is_unpacked_no_further_than_the_limit(bazaar, tmp_path, monkeypatch, run, says):
+    """32 MiB in 32 kB, whether the archive's directory admits it or not."""
+    data = ELF + bytes(32 << 20)
+    sha = hashlib.sha256(data).hexdigest()
+    offer(bazaar, aes_zip(data, says=says), sha, file_size=64)
+    largest = []
+    done = bz.shutil.rmtree
+    monkeypatch.setattr(bz.shutil, "rmtree", lambda path, **kw: (
+        largest.append(max(p.stat().st_size for p in Path(path).iterdir())), done(path, **kw)))
+    assert getattr(bazaar, run)("--max-bytes", "100000") == 0
+    assert largest and max(largest) <= 100_000
+    (entry,) = bazaar.state().values()
+    assert "bytes" in entry["skipped"]
+
+
+@RUNS
+def test_an_answer_is_read_no_further_than_the_limit(bazaar, run):
+    data = os.urandom(4 << 20)
+    sha = hashlib.sha256(data).hexdigest()
+    offer(bazaar, aes_zip(data), sha)
+    assert getattr(bazaar, run)("--max-bytes", "100000") == 0
+    (entry,) = bazaar.state().values()
+    assert "answer to get_file is over" in entry["skipped"]
+
+
+@RUNS
+def test_a_link_in_the_archive_is_not_followed(bazaar, tmp_path, run):
+    own = tmp_path / "a program of the operator's"
+    own.write_bytes(ELF)
+    own.chmod(0o755)
+    sha = hashlib.sha256(ELF).hexdigest()
+    offer(bazaar, aes_zip(str(own).encode(), mode=stat.S_IFLNK | 0o777), sha)
+    with pytest.raises(SystemExit, match="expected one regular file"):
+        getattr(bazaar, run)()
+    assert stat.S_IMODE(own.stat().st_mode) == 0o755
+
+
+@RUNS
+def test_another_file_than_the_one_asked_for_ends_the_run(bazaar, run):
+    offer(bazaar, aes_zip(ELF), "ab" * 32)
+    with pytest.raises(SystemExit, match="for " + "ab" * 32):
+        getattr(bazaar, run)()
+    assert bazaar.state() == {}

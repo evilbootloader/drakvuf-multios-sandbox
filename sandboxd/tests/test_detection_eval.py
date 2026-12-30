@@ -326,13 +326,26 @@ def test_fetch_without_a_report():
     assert (gone["report"], gone["why"], gone["failure"]) == (None, f"no {de.RESULTS_NAME}", "trace: x")
 
 
+class FakeStream(FakeResponse):
+    """What `client.stream` gives for a JSON answer."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_bytes(self):
+        yield json.dumps(self._payload).encode()
+
+
 class FakeBazaar:
     def __init__(self, payload):
         self.payload = payload
 
-    def post(self, url, data, headers):
+    def stream(self, method, url, data, headers):
         assert data == {"query": "get_info", "hash": HEX}
-        return FakeResponse(200, payload=self.payload)
+        return FakeStream(200, payload=self.payload)
 
 
 def test_known_to_bazaar():
@@ -367,23 +380,22 @@ class FakeDetections:
     def __init__(self, types):
         self.types, self.asked = types, []
 
-    def post(self, url, data, headers):
+    def stream(self, method, url, data, headers):
         assert data["query"] == "get_info"
         self.asked.append(data["hash"])
-        return FakeResponse(200, payload={"query_status": "ok", "data": [
+        return FakeStream(200, payload={"query_status": "ok", "data": [
             {"file_type": self.types[data["hash"]], "file_size": 64, "tags": ["t"]}]})
 
 
 def feeder(tmp_path, monkeypatch, state=None, **over):
     args = de.argparse.Namespace(**{"benign_exclude": None, "max_bytes": 1 << 20, "bazaar_state": [],
                                     "per_family": 1, "lookups": 10, "keep": False, **over})
-    monkeypatch.setattr(de.bz, "mb_download", lambda mb, key, sha: b"PK")
 
-    def extract(zip_path, out_dir):
+    def fetch(client, key, sha256, out_dir, max_bytes):
         path = out_dir / "sample"
-        path.write_bytes(elf() + zip_path.stem.encode())   # one file per hash
+        path.write_bytes(elf() + sha256.encode())   # one file per hash
         return path
-    monkeypatch.setattr(de.bz, "extract_sample", extract)
+    monkeypatch.setattr(de.bz, "fetch_sample", fetch)
     state = {} if state is None else state
     return de.Feeder(args, state, lambda: None, random.Random(0), tmp_path), state
 

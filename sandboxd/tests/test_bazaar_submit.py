@@ -201,15 +201,14 @@ def feed(monkeypatch, tmp_path, lab, *flags, rows=3):
     monkeypatch.setattr(bz, "Platform", lambda *a: lab)
     monkeypatch.setattr(bz, "candidates", lambda *a: [
         {"sha256_hash": f"{i:064x}", "file_type": "exe", "file_size": 4096} for i in range(rows)])
-    monkeypatch.setattr(bz, "mb_download", lambda *a: b"PK")
     monkeypatch.setattr(bz, "default_plugins", lambda os_: ["syscalls"])
 
-    def extract(zip_path, out_dir):
+    def fetch(client, key, sha256, out_dir, max_bytes):
         sample = out_dir / "sample"
         sample.write_bytes(pe(0x8664))
         return sample
 
-    monkeypatch.setattr(bz, "extract_sample", extract)
+    monkeypatch.setattr(bz, "fetch_sample", fetch)
     return bz.main(["--platform", "https://lab.invalid", "--email", "a@lab.invalid",
                     "--count", str(rows), "--seconds", "120", "--poll", "0",
                     "--workdir", str(tmp_path), *flags])

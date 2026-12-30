@@ -70,8 +70,9 @@ starlette==1.6.0
 # round-trips through 7-Zip and would fail first.
 stream-zip==0.0.84
 pycryptodome==4.2.0
-# Tests only: reads the AES archives back. The standard library's zipfile
-# reads ZipCrypto and not AES.
+# Not the platform's own code: the tests read the AES archives back with it, and
+# scripts/bazaar-submit.py and detection-eval.py open MalwareBazaar's and the
+# platform's. The standard library's zipfile reads ZipCrypto and not AES.
 stream-unzip==0.0.101
 uvicorn==0.52.4
 # uvicorn does NOT implement the WebSocket protocol itself. Without one of

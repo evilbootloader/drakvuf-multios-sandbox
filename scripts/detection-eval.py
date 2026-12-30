@@ -100,10 +100,10 @@ Safety is `bazaar-submit.py`'s: samples are written only under `--workdir`
 after the upload unless `--keep`. Archives are read member by member: nothing
 is written under a name the archive chose.
 
-Dependencies: `bazaar-submit.py`'s (`httpx`; `pyzipper` or `7z` for
-MalwareBazaar's zip), `stream_unzip` for the platform's own wrapper, and
-Python 3.14 for the zstd `data.tar` in jammy's packages. `platform/.venv` has
-all of them (platform/requirements.in).
+Dependencies: `bazaar-submit.py`'s (`httpx`, and `stream_unzip` for
+MalwareBazaar's zip and the platform's own wrapper), and Python 3.14 for the
+zstd `data.tar` in jammy's packages. `platform/.venv` has all of them
+(platform/requirements.in).
 """
 from __future__ import annotations
 
@@ -193,6 +193,7 @@ def _load(name: str, path: Path):
 
 bz = _load("bazaar_submit", HERE / "bazaar-submit.py")
 log = bz.log
+from untrusted import TooBig, copy_capped, sha256_file  # noqa: E402 - bazaar-submit.py put this directory on the path
 
 
 def now_iso() -> str:
@@ -200,10 +201,6 @@ def now_iso() -> str:
 
 
 # --- the pure parts, tested in sandboxd/tests/test_detection_eval.py ---------
-
-class TooBig(Exception):
-    """A file over --max-bytes: a fact about the source, recorded as a skip."""
-
 
 @dataclass(frozen=True)
 class ScoopApp:
@@ -274,18 +271,6 @@ def scoop_apps(bucket_tar: bytes) -> list[ScoopApp]:
 
 def _basename(name: str) -> str:
     return re.split(r"[\\/]", name)[-1]
-
-
-def copy_capped(src, dest: Path, max_bytes: int) -> None:
-    """Copy a stream into a new 0600 file, refusing past max_bytes."""
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
-    n = 0
-    with os.fdopen(fd, "wb") as out:
-        while chunk := src.read(1 << 20):
-            n += len(chunk)
-            if n > max_bytes:
-                raise TooBig(f"over {max_bytes} bytes once unpacked")
-            out.write(chunk)
 
 
 def extract_member(archive: Path, archive_name: str, member: str, dest: Path, max_bytes: int) -> str:
@@ -733,14 +718,6 @@ class Prepared:
     dir: Path
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        while chunk := fh.read(1 << 20):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def download(client, url: str, dest: Path, max_bytes: int, digest: tuple[str, str] | None) -> None:
     """GET url into a new 0600 file, refusing past max_bytes or on a wrong (algo, hex) digest."""
     h = hashlib.new(digest[0] if digest else "sha256")
@@ -782,7 +759,7 @@ def by_family(rows: list[dict], taken: Counter, rng: random.Random) -> list[dict
 
 def bazaar_info(mb, key: str, sha256: str) -> dict | None:
     """MalwareBazaar's record of one file, or None when it has none."""
-    body = bz._mb_post(mb, key, {"query": "get_info", "hash": sha256}).json()
+    body = json.loads(bz._mb_post(mb, key, {"query": "get_info", "hash": sha256}))
     status = body.get("query_status")
     if status == "ok":
         return (body.get("data") or [{}])[0]
@@ -949,10 +926,12 @@ class Feeder:
             try:
                 # A refusal from MalwareBazaar is a SystemExit there, and ends
                 # the run here as it does there.
-                zip_path = sample_dir / f"{sha}.zip"
-                zip_path.write_bytes(bz.mb_download(mb, key, sha))
-                os.chmod(zip_path, stat.S_IRUSR | stat.S_IWUSR)
-                prep = self.prepare(sid, entry, bz.extract_sample(zip_path, sample_dir), os_name, sample_dir)
+                try:
+                    path = bz.fetch_sample(mb, key, sha, sample_dir, self.args.max_bytes)
+                except TooBig as exc:
+                    self.skip(sid, entry, str(exc))
+                    continue
+                prep = self.prepare(sid, entry, path, os_name, sample_dir)
                 if prep:
                     self.taken[(os_name, family)] += 1
                     yield prep

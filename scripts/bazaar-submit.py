@@ -38,8 +38,9 @@ Safety, because the files this handles are live malware:
 * Samples are written only under `--workdir` (mode 0700, files 0600), never
   executed, never opened by anything but the header sniff, and deleted after
   the upload unless `--keep`. The zip from abuse.ch is AES-encrypted with the
-  password `infected`; it is decrypted with `pyzipper` when importable, or
-  with `7z` when installed, and refused otherwise -- `unzip` cannot.
+  password `infected`. Its one member is copied to a file of this script's
+  naming, no further than `--max-bytes`, and has to be the file whose SHA-256
+  was asked for: not a link, and not another program.
 * Nothing here runs on Dom0 or on the platform DomU. The platform never
   executes a sample either; the clone on Dom0 does.
 
@@ -47,10 +48,10 @@ The state file (`--state`) remembers every sha256 seen and the job it became,
 so a second run never submits the same sample twice and `--count` counts new
 submissions only.
 
-Dependencies: `httpx` (both of the repository's virtualenvs have it) and, for
-the zip, `pyzipper` or a `7z` binary. `platform/.venv/bin/pip install pyzipper`
-is the one-line way; it is deliberately not in the platform's pinned
-requirements, which install on the DomU, where this never runs.
+Dependencies: `httpx` and, for the zip, `stream_unzip`. `platform/.venv` has
+both, from `platform/requirements.txt`, where every package is pinned by hash:
+this process holds the platform password and the abuse.ch key, so nothing is
+installed for it beside that file.
 """
 from __future__ import annotations
 
@@ -63,20 +64,25 @@ import re
 import shutil
 import stat
 import struct
-import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from untrusted import TooBig, copy_capped, sha256_file  # noqa: E402
 
 MB_API = "https://mb-api.abuse.ch/api/v1/"
 MB_ZIP_PASSWORD = b"infected"
 #: What a row names its file by. It becomes a directory, a file and the state's
 #: key here and in detection-eval.py, so a row with anything else is left out.
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+#: Most a listing may be, and what a zip may be over the file in it
+MB_LISTING_MAX, MB_ZIP_ROOM = 64 << 20, 1 << 20
 #: The platform's cap (`catalogue.MAX_TRACE_TIMEOUT`) and the floor this feeder
 #: keeps: below two minutes a Windows sample has barely finished its loader.
 SECONDS_MIN, SECONDS_MAX = 120, 1200
@@ -198,25 +204,30 @@ def default_plugins(target_os: str) -> list[str]:
 MB_HEADERS = {"User-Agent": "bazaar-submit/1.0 (+https://github.com/evilbootloader/drakvuf-multios-sandbox)"}
 
 
-def _mb_post(client, key: str, form: dict):
-    """One POST to the API, with the body shown on anything but 200.
+def _mb_post(client, key: str, form: dict, max_bytes: int = MB_LISTING_MAX) -> bytes:
+    """The body of one POST to the API, shown on anything but 200; TooBig past max_bytes.
 
     abuse.ch answers a missing key with 401 and a refused one with 403, both
     with a short JSON body, and labels even its JSON `application/octet-stream`
     -- so errors are told apart by status and content, never by content type.
     """
-    r = client.post(MB_API, data=form, headers={**MB_HEADERS, "Auth-Key": key})
+    body = bytearray()
+    with client.stream("POST", MB_API, data=form, headers={**MB_HEADERS, "Auth-Key": key}) as r:
+        for chunk in r.iter_bytes():
+            body += chunk
+            if len(body) > max_bytes:
+                raise TooBig(f"MalwareBazaar's answer to {form.get('query')} is over {max_bytes} bytes")
     if r.status_code != 200:
         raise SystemExit(f"MalwareBazaar answered {r.status_code} to {form.get('query')}: "
-                         f"{r.text[:200].strip() or '(no body)'}"
+                         f"{body[:200].decode('utf-8', 'replace').strip() or '(no body)'}"
                          + (" -- the Auth-Key was refused; it is the key from https://auth.abuse.ch/, "
                             "pasted whole" if r.status_code in (401, 403) else ""))
-    return r
+    return bytes(body)
 
 
 def mb_query(client, key: str, **form) -> list[dict]:
     """The rows of a listing whose `sha256_hash` is one."""
-    body = _mb_post(client, key, form).json()
+    body = json.loads(_mb_post(client, key, form))
     status = body.get("query_status")
     if status == "no_results":
         return []
@@ -228,16 +239,17 @@ def mb_query(client, key: str, **form) -> list[dict]:
     return rows
 
 
-def mb_download(client, key: str, sha256: str) -> bytes:
-    r = _mb_post(client, key, {"query": "get_file", "sha256_hash": sha256})
-    if not r.content.startswith(b"PK"):
+def mb_download(client, key: str, sha256: str, max_bytes: int) -> bytes:
+    """The zip of a file of at most max_bytes."""
+    body = _mb_post(client, key, {"query": "get_file", "sha256_hash": sha256}, max_bytes + MB_ZIP_ROOM)
+    if not body.startswith(b"PK"):
         # Not a zip: a JSON refusal such as file_not_found, served as octet-stream.
         try:
-            status = r.json().get("query_status")
+            status = json.loads(body).get("query_status")
         except ValueError:
-            status = r.text[:100]
+            status = body[:100].decode("utf-8", "replace")
         raise SystemExit(f"MalwareBazaar has no file for {sha256}: {status}")
-    return r.content
+    return body
 
 
 def candidates(client, key: str, query: str, limit: int) -> list[dict]:
@@ -264,35 +276,50 @@ def candidates(client, key: str, query: str, limit: int) -> list[dict]:
     return out
 
 
-def extract_sample(zip_path: Path, out_dir: Path) -> Path:
-    """The one member of abuse.ch's AES zip, written 0600 under out_dir."""
+def extract_sample(zip_path: Path, out_dir: Path, max_bytes: int) -> Path:
+    """The one member of abuse.ch's AES zip, in a new 0600 file `sample` under
+    out_dir; TooBig past max_bytes.
+
+    The zip's directory is not encrypted, so the standard library reads it, and
+    stream_unzip the member. What the directory says of the size only refuses
+    sooner: the copy counts for itself.
+    """
     try:
-        import pyzipper  # type: ignore
+        from stream_unzip import UnzipError, stream_unzip
     except ImportError:
-        pyzipper = None
-    if pyzipper is not None:
-        with pyzipper.AESZipFile(zip_path) as z:
-            z.setpassword(MB_ZIP_PASSWORD)
-            names = [n for n in z.namelist() if not n.endswith("/")]
-            if len(names) != 1:
-                raise SystemExit(f"{zip_path.name}: expected one member, found {names}")
-            target = out_dir / Path(names[0]).name
-            with z.open(names[0]) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-    else:
-        exe = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")
-        if exe is None:
-            raise SystemExit("no way to open an AES zip: pip install pyzipper into this "
-                             "interpreter's venv, or install 7z (p7zip-full)")
-        subprocess.run([exe, "x", "-y", f"-p{MB_ZIP_PASSWORD.decode()}", f"-o{out_dir}",
-                        str(zip_path)], check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-        members = [p for p in out_dir.iterdir() if p.is_file() and p != zip_path]
-        if len(members) != 1:
-            raise SystemExit(f"{zip_path.name}: expected one member, found {[m.name for m in members]}")
-        target = members[0]
-    os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+        raise SystemExit("no way to open an AES zip: run this with platform/.venv, or pip install "
+                         "--require-hashes -r platform/requirements.txt into this interpreter's venv") from None
+    with zipfile.ZipFile(zip_path) as z:
+        members = z.infolist()
+    # The upper half of external_attr is a Unix mode, or 0 from a tool without one
+    if len(members) != 1 or members[0].is_dir() or stat.S_IFMT(members[0].external_attr >> 16) not in (0, stat.S_IFREG):
+        raise SystemExit(f"{zip_path.name}: expected one regular file, found {[m.filename for m in members[:5]]}")
+    if members[0].file_size > max_bytes:
+        raise TooBig(f"{members[0].file_size} bytes, over --max-bytes {max_bytes}")
+    target = out_dir / "sample"
+    try:
+        with open(zip_path, "rb") as fh:
+            for _name, _size, chunks in stream_unzip(iter(lambda: fh.read(1 << 16), b""), password=MB_ZIP_PASSWORD):
+                copy_capped(chunks, target, max_bytes)
+                break
+    except UnzipError as exc:
+        raise SystemExit(f"{zip_path.name}: cannot be unpacked ({type(exc).__name__})") from None
     return target
+
+
+def fetch_sample(client, key: str, sha256: str, out_dir: Path, max_bytes: int) -> Path:
+    """MalwareBazaar's file of that SHA-256, under out_dir; TooBig past max_bytes.
+
+    Both scripts take a sample through here. The file is named, labelled and
+    remembered by its hash, so one with another hash ends the run.
+    """
+    zip_path = out_dir / f"{sha256}.zip"
+    zip_path.write_bytes(mb_download(client, key, sha256, max_bytes))
+    os.chmod(zip_path, stat.S_IRUSR | stat.S_IWUSR)
+    sample = extract_sample(zip_path, out_dir, max_bytes)
+    if (got := sha256_file(sample)) != sha256:
+        raise SystemExit(f"MalwareBazaar sent {got} for {sha256}")
+    return sample
 
 
 # --- the platform --------------------------------------------------------------
@@ -544,16 +571,13 @@ def main(argv: list[str] | None = None) -> int:
         wait_for_room(platform, in_flight, args.concurrent, args.poll, args.private, save)
         sample_dir = Path(tempfile.mkdtemp(prefix=sha[:12] + "-", dir=workdir))
         try:
-            zip_path = sample_dir / f"{sha}.zip"
-            zip_path.write_bytes(mb_download(mb, key, sha))
-            os.chmod(zip_path, stat.S_IRUSR | stat.S_IWUSR)
-            sample = extract_sample(zip_path, sample_dir)
-            size = sample.stat().st_size
-            entry["size_bytes"] = size
-            if size > args.max_bytes:
+            try:
+                sample = fetch_sample(mb, key, sha, sample_dir, args.max_bytes)
+            except TooBig as exc:
                 # The listing's size was missing or wrong; the real one decides.
-                skip(f"{size} bytes, over --max-bytes {args.max_bytes}")
+                skip(str(exc))
                 continue
+            entry["size_bytes"] = sample.stat().st_size
             with open(sample, "rb") as fh:
                 head = fh.read(4096)
             s = sniff(head)
