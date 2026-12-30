@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxd.tests.test_sig_commands_deleted import DESKTOP, SAMPLE, TEMP, Trace, api, creates, matched, report
+from sandboxd.tests.test_sig_commands_deleted import CMD, DESKTOP, SAMPLE, TEMP, Trace, api, creates, matched, report
 from sandboxd.tests.test_sig_commands_lolbas import commands
 from sandboxd.tests.windows_records import fresh_loader  # noqa: F401 - a fixture
 
@@ -88,3 +88,35 @@ def test_boot_settings_changed_by_a_process_that_only_the_kernel_saw(tmp_path):
 @pytest.mark.parametrize("line, found", [("netsh  wlan  show  networks", True), ("net  view /all", True), ("netsh wlan show drivers", False)])
 def test_a_look_at_the_network(tmp_path, line, found):
     assert ("system_network_discovery_cmd" in commands(tmp_path, line)) is found
+
+# --- what an ordinary batch file adds --------------------------------------------------------------------------------------
+
+def batch(tmp_path, *lines):
+    """{signature: (severity, commands)} of a script: it runs in the shell of sandboxd's launch, which waited with ping before."""
+    trace = Trace().waits()
+    for n, line in enumerate(lines):
+        image = SYSTEM + line.split()[0].upper() + ".EXE"
+        creates(trace, CMD, line, image)
+        trace.create(CMD, 7500 + 8 * n, image, line)
+        trace.loads(7500 + 8 * n)
+    found = matched(report(trace, tmp_path, "a.bat", b"@echo off\r\n"))
+    return {name: (s["severity"], [e["command"] for e in s["data"] if "command" in e]) for name, s in found.items()}
+
+
+def test_the_wait_of_the_launch_is_no_command_of_the_script(tmp_path):
+    found = batch(tmp_path, "whoami /all")
+    assert "suspicious_ping_use" not in found
+    severity, seen = found["uses_windows_utilities"]
+    assert (severity, sorted(seen)) == (1, [SYSTEM + "WHOAMI.EXE whoami /all", "whoami /all"])
+
+
+@pytest.mark.parametrize("line, severity", [("ping -n 9 127.0.0.1", 1), ("ping 127.0.0.1 /N 300", 2), ("ping 127.0.0.1 -n 3000000000", 2)])
+def test_a_wait_of_seconds_is_a_batch_files_and_one_of_minutes_is_not(tmp_path, line, severity):
+    assert batch(tmp_path, line)["suspicious_ping_use"][0] == severity
+
+
+def test_control_an_administrators_batch_file(tmp_path):
+    """Drives, files, a service: a severity of 1 each, and a look at the network."""
+    found = batch(tmp_path, "net use Z: \\\\srv\\share", "xcopy C:\\a Z:\\a /s /y", "sc query spooler", "ipconfig /all", "reg query HKLM\\Software\\App", "ping -n 4 srv", "findstr /n shipping C:\\a\\orders.txt")
+    assert all("findstr" not in line for line in found["suspicious_ping_use"][1])
+    assert {name: s[0] for name, s in found.items() if s[1] and s[0] > 1} == {"system_network_discovery_cmd": 2}
