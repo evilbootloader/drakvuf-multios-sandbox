@@ -115,7 +115,7 @@ def command(arguments: Iterable[dict]) -> str:
 
 
 class Asked(NamedTuple):
-    """One URL a process gave BITS."""
+    """One URL a process gave BITS, or `http://host:port/` of a proxy."""
     url: str
     host: str
     port: int
@@ -173,6 +173,12 @@ def same_url(url: str) -> Tuple:
         return (url,)
 
 
+def _proxies(text: str) -> List[str]:
+    """A URL for each server of a `ProxyList`: `host:port`, with `http=` or
+    `http://` before it or not, and spaces or semicolons between."""
+    return [f"http://{entry.rpartition('=')[2].rpartition('://')[2]}/" for entry in dict.fromkeys(re.split(r"[;\s]+", text)) if entry]
+
+
 def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_of: Callable[[str], str]) -> Seen:
     """Of `records`, trace_split's log: every process's calls. `owned` says
     whether a process was the sample's at that time."""
@@ -199,7 +205,8 @@ def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_
         values = {a["name"]: a["value"] for a in made[1]}
         if sample and _number(values.get("Unread")):
             unread[pid, process] = unread.get((pid, process), 0) + _number(values["Unread"])
-        for url in (*(u for u, _ in files(made[1])), values.get("NewPrefix")):
+        # Through a proxy the service connects to it, whatever host the URL has
+        for url in (*(u for u, _ in files(made[1])), values.get("NewPrefix"), *_proxies(values.get("ProxyList") or "")):
             host, port = address(url) if url else ("", 0)
             if host:
                 asked.append(Asked(url, host, port, pid, process, ts, sample))

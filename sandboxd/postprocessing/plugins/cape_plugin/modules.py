@@ -755,7 +755,7 @@ class Network(_Module):
         if not net:
             net = {"hosts": [], "domains": [], "tcp": [], "udp": [], "icmp": [], "dns": [],
                    "http": [], "tls": [], "smtp": [], "irc": [], "dead_hosts": []}
-        carried = self._service_transfers(net, nmap)
+        carried, given = self._service_transfers(net, nmap)
         for entry in carried:
             requester = entry["asked_by"]["process_id"]
             by = {"process_id": requester, "process_name": names_of.get(requester, ""),
@@ -774,8 +774,9 @@ class Network(_Module):
         # A peer the sample reached through a service alone is on this list
         # by the service's own records: the wire's other entries of the
         # address may be anybody's
-        # The names a service was asked by the sample to reach
-        wanted = {_dns_name(e["host"]) for e in carried}
+        # The names a service was asked by the sample to reach, BITS' proxy
+        # among them, whose connection goes by the name in the request
+        wanted = {_dns_name(e["host"]) for e in carried} | given
         other_names |= {_dns_name(e["host"]) for e in net.get("services", ())}
         self._drop_background(net, others - direct - own, other_names - asked.keys(), wanted, theirs - {r["uri"] for r in http})
         for request in net["http"]:
@@ -836,13 +837,13 @@ class Network(_Module):
         net["http"] += [r for r in http if r["uri"] not in wire_uris]
         return net
 
-    def _service_transfers(self, net: dict, nmap: dict) -> List[dict]:
+    def _service_transfers(self, net: dict, nmap: dict) -> tuple:
         """`services`: what the guest's service hosts sent while the sample
         ran; returned, and not among them, what a sample process asked for
-        (service_transfers.py)."""
+        (service_transfers.py), and the hosts it gave BITS."""
         hosts = getattr(self.options, "service_hosts", None)
         if self.platform != TargetOs.WINDOWS or not hosts or getattr(self.options, "scope", "sample") != "sample":
-            return []
+            return [], set()
         jobs = bits_jobs.requests(aux_records(self.aux_path, bits_jobs.LOG), self._in_scope, self._process_name)
         self._bits_gaps(jobs)
         answers = defaultdict(list)
@@ -863,7 +864,7 @@ class Network(_Module):
             if "note" in entry:
                 note(self.results, f"a transfer by the {entry['service']} service to {entry['dst']}:{entry['dport']}",
                      f"{entry['note']}; it is listed under the connections by Windows services (network.services), not as the sample's")
-        return [e for e in found if "asked_by" in e]
+        return [e for e in found if "asked_by" in e], {a.host for a in jobs.asked if a.of_sample}
 
     def _bits_gaps(self, jobs: bits_jobs.Seen) -> None:
         """What is not known of the sample's own calls to BITS."""

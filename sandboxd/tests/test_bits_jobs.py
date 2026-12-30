@@ -33,6 +33,7 @@ EDGE, EDGE_PID = VOLUME + "\\Program Files (x86)\\Microsoft\\EdgeUpdate\\Microso
 URL, LOCAL = "http://nv46-com.example/a.txt", "C:\\Users\\Public\\nv46.txt"
 JOB, MANAGER = "IBackgroundCopyJob", "IBackgroundCopyManager"
 ADD_FILE_SET, ADD_FILE, SET_NOTIFY_CMD_LINE, REPLACE_REMOTE_PREFIX, CREATE_JOB = 3, 4, 35, 43, 3
+SET_PROXY_SETTINGS, SET_REPLY_FILE_NAME = 32, 39
 
 OPENED = rec("regmon", 0x1f, 130, method="NtOpenKeyEx", Key=BITS_CLASS)
 
@@ -204,6 +205,23 @@ def test_a_new_prefix_for_a_jobs_urls_names_the_host(tmp_path):
         gave(0x22, 130, REPLACE_REMOTE_PREFIX, "http://nv46-com.example/", "http://other.example/", interface="IBackgroundCopyJob3"),
         *fetched(0x30, "other.example", "/a.txt", ip="192.0.2.47")))
     assert [(f["dst"], f["service"]) for f in results["network"]["tcp"]] == [("192.0.2.47", "BITS (PID 730)")]
+
+
+@pytest.mark.parametrize("given", ("proxy.example:8080", "http=Proxy.example:8080;https=other.example", "http://proxy.example:8080 <local>"))
+@pytest.mark.parametrize("secure", (False, True))
+def test_the_proxy_of_the_samples_job_is_a_name_of_the_samples(tmp_path, fakenet, given, secure):
+    """The service looks the proxy up and connects to it, and its request names the harmless host."""
+    fakenet("proxy.example", "download.windowsupdate.example")
+    url = "https://harmless.example/a" if secure else "http://harmless.example/a"
+    ask = sends(0x31, BITS_PID, FAKE, 8080, None if secure else "harmless.example", AGENT, "http://harmless.example/a")
+    results = report_of(tmp_path, *launched(
+        *SERVICES, OPENED, service_started(0x20, BITS_PID, "BITS"), gave(0x21, 130, SET_PROXY_SETTINGS, given, ""),
+        gave(0x22, 130, ADD_FILE, url, LOCAL), looked_up(0x23, "download.windowsupdate.example", pid=710),
+        looked_up(0x30, "proxy.example"), *ask))
+    got = of_the_sample(results)
+    assert got["names"] == ["proxy.example"] and got["http"] == [url]
+    assert "unattributed" not in results["network"]["domains"][0]
+    assert (FAKE, 8080, 130, "BITS (PID 730)") in got["tcp"]
 
 
 # --- the guest's own, in the same trace ----------------------------------------------------------------
