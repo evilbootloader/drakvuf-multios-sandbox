@@ -832,6 +832,11 @@ All under `sandboxd/postprocessing/plugins/cape_plugin/` unless named.
   `sandboxd/data/capa-rules` asks for is 48. `statistics.capa` says whether
   capa completed and over how many calls — an empty `capa_summary` alone
   reads as "no capabilities".
+- **capa's rules that a trace could never match have ours in their place**
+  (2026-12-29, `sandboxd/data/capa-rules-local`, whose `README.md` says what a
+  trace has to compare with): two calls asked for inside one, all of several
+  equivalent functions at once, the bytes of a program, a text or a number
+  compared whole. The capability has the same name in `capa_summary`.
 - **Compressed process dumps are YARA-scanned**, and CAPE's own YARA rules are
   loaded (`cape_yara`).
 - **Target type and package from the file's own bytes** when libmagic is

@@ -28,7 +28,7 @@ from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .deadline import TimeUp, Watch
 
@@ -37,6 +37,10 @@ log = logging.getLogger(__name__)
 # sandboxd/data/capa-rules, the tree the old capa plugin reads too
 # (PostprocessingConfig.capa.rules_directory).
 DEFAULT_RULES = Path(__file__).resolve().parents[3] / "data" / "capa-rules"
+# This project's own, loaded with them. One with the name of a rule there is
+# loaded instead of it: capa refuses two rules of one name (README.md there).
+LOCAL_RULES = DEFAULT_RULES.with_name("capa-rules-local")
+_RULE_NAME = re.compile(r"^ +name: *(.+?) *$", re.M)
 
 # The CAPE versions capa 9.4.0 says it was tested against
 # (capa/features/extractors/cape/extractor.py, TESTED_VERSIONS).
@@ -98,9 +102,19 @@ except ImportError as e:  # pragma: no cover - flare-capa is pinned in requireme
     log.warning("FLARE-CAPA unavailable: %s", e)
 
 
+def rule_files(rules_path) -> List[Path]:
+    """The files of the rules at `rules_path`, less those LOCAL_RULES has a rule of the same name for, and LOCAL_RULES'."""
+    def name(path: Path) -> str:
+        found = _RULE_NAME.search(path.read_text(encoding="utf-8", errors="replace"))
+        return found.group(1) if found else ""
+    own = {name(path): path for path in sorted(LOCAL_RULES.rglob("*.yml"))}
+    pinned = capa.rules.collect_rule_file_paths([Path(rules_path)])
+    return [path for path in pinned if name(path) not in own] + list(own.values())
+
+
 @lru_cache(maxsize=2)
 def _rules(rules_path: str):
-    return capa.rules.get_rules([Path(rules_path)])
+    return capa.rules.get_rules(rule_files(rules_path))
 
 
 # == Render ddictionary helpers

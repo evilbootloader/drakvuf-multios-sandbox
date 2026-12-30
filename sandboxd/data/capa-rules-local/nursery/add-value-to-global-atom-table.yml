@@ -1,0 +1,26 @@
+# Instead of capa-rules' own, sha256 50fc1e89be7e2e08889b388978ff68b8305d6eae0a573e5a90e77fc4c1ef25b0.
+# Which wants AddAtom, GlobalAddAtom and GlobalAddAtomEx, all three. One of the
+# global ones alone is what every Delphi and MFC program does as it starts; the
+# injection this is about has the other process fetch the atom, by an APC.
+rule:
+  meta:
+    name: add value to global atom table
+    namespace: host-interaction/process/inject
+    authors:
+      - "@mr-tz"
+    scopes:
+      static: unsupported
+      dynamic: span of calls
+    references:
+      - https://www.fortinet.com/blog/threat-research/atombombing-brand-new-code-injection-technique-for-windows
+      - https://github.com/BreakingMalwareResearch/atom-bombing
+  features:
+    - and:
+      - or:
+        - api: kernel32.GlobalAddAtom
+        - api: kernel32.GlobalAddAtomEx
+      - or:
+        - api: kernel32.QueueUserAPC
+        - api: ntdll.NtQueueApcThread
+        - api: ntdll.NtQueueApcThreadEx
+        - api: ntdll.NtQueueApcThreadEx2

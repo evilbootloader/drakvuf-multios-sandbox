@@ -415,6 +415,12 @@ that they still load together:
 platform/.venv/bin/python -c "import pathlib, capa.loader, capa.rules, capa.rules.cache; print(len(capa.rules.get_rules([pathlib.Path('sandboxd/data/capa-rules')], enable_cache=False).rules))"
 ```
 
+**A rule of ours with the name of one of theirs is loaded instead of it**: those
+are in `sandboxd/data/capa-rules-local` (its `README.md` says how to write one),
+each with the hash of the rule it was made from. After a move of the pin
+`test_capa_local_rules.py` names those whose rule has changed or is gone; read
+what it says now and drop or renew ours.
+
 A clone that an earlier version of this section put into
 `sandboxd/postprocessing/data/` is read by nothing.
 

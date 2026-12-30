@@ -1,0 +1,24 @@
+# Instead of capa-rules' own, sha256 51feedc9242c33430161821e9f6fa7e99e882f564fe4f00a1d65a28285c0d1be.
+# Which wants ReadProcessMemory and Toolhelp32ReadProcessMemory, both. A read of
+# the own process, by the handle -1, is none: explorer.exe makes them all day.
+rule:
+  meta:
+    name: read process memory
+    namespace: host-interaction/process
+    authors:
+      - matthew.williams@mandiant.com
+      - "@_re_fox"
+      - michael.hunhoff@mandiant.com
+    scopes:
+      static: unsupported
+      dynamic: call
+  features:
+    - and:
+      - or:
+        - api: kernel32.ReadProcessMemory
+        - api: kernel32.Toolhelp32ReadProcessMemory
+        - api: ntdll.NtReadVirtualMemory
+      - not:
+        - or:
+          - number: 0xFFFFFFFFFFFFFFFF = GetCurrentProcess()
+          - number: 0xFFFFFFFF = GetCurrentProcess(), of a 32-bit process
