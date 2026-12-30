@@ -107,19 +107,20 @@ def test_the_wait_of_the_launch_is_no_command_of_the_script(tmp_path):
     found = batch(tmp_path, "whoami /all")
     assert "suspicious_ping_use" not in found
     severity, seen = found["uses_windows_utilities"]
-    assert (severity, sorted(seen)) == (1, [SYSTEM + "WHOAMI.EXE whoami /all", "whoami /all"])
+    assert (severity, sorted(seen)) == (2, [SYSTEM + "WHOAMI.EXE whoami /all", "whoami /all"])
 
 
-@pytest.mark.parametrize("line, severity", [("ping -n 9 127.0.0.1", 1), ("ping 127.0.0.1 /N 300", 2), ("ping 127.0.0.1 -n 3000000000", 2)])
-def test_a_wait_of_seconds_is_a_batch_files_and_one_of_minutes_is_not(tmp_path, line, severity):
-    assert batch(tmp_path, line)["suspicious_ping_use"][0] == severity
+@pytest.mark.parametrize("line", ("ping -n 9 127.0.0.1", "ping 127.0.0.1 /N 300", "ping 127.0.0.1 -n 3000000000"))
+def test_a_wait_with_ping(tmp_path, line):
+    assert batch(tmp_path, line)["suspicious_ping_use"][0] == 2
 
 
-def test_control_an_administrators_batch_file(tmp_path):
-    """Drives, files, a service: a severity of 1 each, and a look at the network."""
+def test_an_administrators_batch_file_is_what_an_attackers_is(tmp_path):
+    """Nobody can see from the commands who wrote them, so none counts for less because an administrator uses it."""
     found = batch(tmp_path, "net use Z: \\\\srv\\share", "xcopy C:\\a Z:\\a /s /y", "sc query spooler", "ipconfig /all", "reg query HKLM\\Software\\App", "ping -n 4 srv", "findstr /n shipping C:\\a\\orders.txt")
     assert all("findstr" not in line for line in found["suspicious_ping_use"][1])
-    assert {name: s[0] for name, s in found.items() if s[1] and s[0] > 1} == {"system_network_discovery_cmd": 2}
+    assert {name: s[0] for name, s in found.items() if s[1] and s[0] > 1} == {
+        "system_network_discovery_cmd": 3, "uses_windows_utilities": 2, "uses_windows_utilities_xcopy": 2, "suspicious_ping_use": 2}
 
 
 @pytest.mark.parametrize("share", ("https://files.example/x", "\\\\files.example@SSL\\DavWWWRoot\\x", "\\\\files.example@8080\\x", "\\\\files.example\\davwwwroot"))

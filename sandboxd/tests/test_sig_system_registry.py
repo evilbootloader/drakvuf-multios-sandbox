@@ -196,12 +196,12 @@ def test_control_what_an_installer_and_windows_write_beside_those_keys(tmp_path)
     assert set(matches) & {row[0] for row in (*AUTOSTART, *PROTECTIONS)} == set()
 
 
-def test_what_a_company_s_script_sets_does_not_make_a_report_malicious(tmp_path):
-    """scoring.py takes `ransomware` and `banker` for malicious above 70."""
+def test_what_a_company_s_script_sets_too_counts_as_much_as_when_an_attacker_does(tmp_path):
+    """scoring.py takes `ransomware` and `banker` for malicious above 70, and nobody can see from the value who wrote it."""
     matches = found(tmp_path, (HKCU + "\\Control Panel\\Desktop", "Wallpaper", "C:\\Windows\\Web\\corp.jpg"), (INTERNET, "WarnOnZoneCrossing", 0),
                     (POLICIES + "\\Windows NT\\SystemRestore", "DisableSR", 1))
     for name in ("modify_desktop_wallpaper", "disables_browser_warn", "disables_system_restore"):
-        assert matches[name]["confidence"] <= 70
+        assert matches[name]["confidence"] == 100
 
 
 def test_a_check_whether_uac_is_on_is_a_read_of_its_value(tmp_path):

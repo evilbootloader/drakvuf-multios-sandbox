@@ -43,14 +43,9 @@ def test_a_policy_is_found_in_the_hive_it_is_written_to(tmp_path, signature, key
     assert signature in found(tmp_path, (key, name, on), (key, name, off), (key, name, on))
 
 
-def test_a_policy_for_the_machine_alone_does_not_make_a_report_malicious(tmp_path):
-    """Nor does one for the machine beside it take anything from the user's."""
-    kiosk = [(HKLM + EXPLORER, "NoClose", 1), (HKLM + EXPLORER, "HideSCAHealth", 1), (HKCU + EXPLORER, "NoClose", 0)]
-    names = ("disables_power_options", "removes_security_maintenance_icon")
-    matches = found(tmp_path, *kiosk)
-    assert [matches[name]["confidence"] for name in names] == [60, 60]
-    matches = found(tmp_path, *kiosk, (HKCU + EXPLORER, "NoLogoff", 1))
-    assert matches[names[0]]["confidence"] == 100
+def test_a_policy_for_the_machine_counts_as_much_as_one_for_the_user(tmp_path):
+    matches = found(tmp_path, (HKLM + EXPLORER, "NoClose", 1), (HKLM + EXPLORER, "HideSCAHealth", 1), (HKCU + EXPLORER, "NoClose", 0))
+    assert [matches[name]["confidence"] for name in ("disables_power_options", "removes_security_maintenance_icon")] == [100, 100]
 
 
 def test_control_policies_given_back_and_what_is_written_beside_them(tmp_path):
