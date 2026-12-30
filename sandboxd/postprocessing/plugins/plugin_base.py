@@ -84,7 +84,8 @@ class CapeConfigSection(BaseModel):
     compress_trace: bool = True
     signatures: bool = True
     # Signatures not run, by `name`. The default is what DRAKVUF can never
-    # feed -- capemon's own anomaly events -- and capemon's two readers of
+    # feed -- capemon's own anomaly events, and what it alone says of a call
+    # (`Alert`, `StackPivoted`) -- and capemon's two readers of
     # the `syscall` calls syscall_origin logs, which tell a technique by
     # address range or a seen allocation; all/evasive_syscalls.py reads the
     # technique syscall_origin found. (`direct_syscall` here would be that
@@ -92,8 +93,9 @@ class CapeConfigSection(BaseModel):
     # the output of a CAPE processing module over a family database that is
     # not here, and without it raises AttributeError (its `self.ret` is never
     # set) on every job.
-    signatures_disabled: List[str] = ["antisandbox_unhook", "direct_syscall_evasion",
-                                      "unbacked_syscall_execution", "similarity_match"]
+    signatures_disabled: List[str] = ["antisandbox_unhook", "antisandbox_suspend", "spoofs_procname",
+                                      "stack_pivot", "stack_pivot_file_created", "stack_pivot_process_create",
+                                      "direct_syscall_evasion", "unbacked_syscall_execution", "similarity_match"]
     community: pathlib.Path = _DATA / "cape-community"
     # The behaviour's network_map (cape_plugin/network_map.py): domains and
     # networks it leaves out, and ones it keeps whatever the exclusions say.

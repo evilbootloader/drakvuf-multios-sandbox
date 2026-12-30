@@ -66,6 +66,28 @@ TARGET_FILE_TYPE = {
 DEFAULT_PACKAGE = {TargetOs.WINDOWS: "exe", TargetOs.UBUNTU: "generic", TargetOs.ANDROID: "generic"}
 
 
+_DOCUMENTS = (".doc", ".docx", ".docm", ".dot", ".dotm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".xlam", ".ppt", ".pptx", ".pptm", ".pub", ".rtf")
+# KNOWN GAP: what CAPE reads out of these files (`target.file.dotnet`, `office`,
+# `pdf`, `java`) and nothing here does. The signatures that look at it say "no
+# match", so a report of such a sample says that it was not read
+_NOT_READ = (
+    (("Mono/.Net assembly",), (), "the assembly attributes of the .NET sample, by which its packer is known"),
+    (("Composite Document File", "Microsoft Word", "Microsoft Excel", "Microsoft PowerPoint", "Microsoft Office", "Microsoft OOXML",
+      "Rich Text Format"), _DOCUMENTS, "the macros, links and embedded objects of the document that the sample is"),
+    (("PDF document",), (".pdf",), "the scripts, links and embedded files of the PDF document that the sample is"),
+    (("Java archive", "compiled Java class"), (".jar", ".class"), "the code of the Java program that the sample is"),
+)
+
+
+def _not_read(sample: Path, file_type: str, cut: dict) -> None:
+    if "MSI Installer" in file_type or sample.suffix.lower() in (".msi", ".msp"):
+        return          # a composite document file as well, and no document
+    for types, suffixes, what in _NOT_READ:
+        if any(t in file_type for t in types) or sample.suffix.lower() in suffixes:
+            incomplete.note(cut, what, "nothing here reads them from the file, and the signatures that ask for them cannot match")
+            return
+
+
 def cape_yara_rules(cfg: CapeConfigSection) -> Path:
     """CAPE's family YARA rules, where the community checkout keeps them."""
     return Path(cfg.community) / "data" / "yara" / "CAPE"
@@ -89,6 +111,7 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
         file = FileInfo(yara_rules, cape_rules, scans).describe(sample)
         file["name"] = sample.name
         file["type"] = file["type"] or "data"
+        _not_read(sample, file["type"], cut)
         pe = pe_info(sample, cut)
         if pe:
             file["pe"] = pe
