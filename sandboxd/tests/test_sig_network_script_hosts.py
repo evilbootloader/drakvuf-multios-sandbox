@@ -17,12 +17,13 @@ def script(trace, path):
     return trace.call("CreateProcessInternalW", ret=1, lpCommandLine="cmd /c a")
 
 
-@pytest.mark.parametrize("copied, path, found", [
-    (None, WSCRIPT, SCRIPT), (WSCRIPT, COPY, SCRIPT), ("C:\\Users\\u\\Desktop\\tool.exe", COPY, set())])
-def test_a_copy_of_a_script_host(tmp_path, copied, path, found):
+@pytest.mark.parametrize("copied, to, path, found", [
+    (None, None, WSCRIPT, SCRIPT), (WSCRIPT, COPY, COPY, SCRIPT), (WSCRIPT, "a.exe", COPY, SCRIPT), (WSCRIPT, "C:\\other\\a.exe", COPY, set()),
+    ("C:\\Users\\u\\Desktop\\tool.exe", COPY, COPY, set())])
+def test_a_copy_of_a_script_host(tmp_path, copied, to, path, found):
     trace = Sample()
     if copied:
-        trace.call("CopyFileW", ret=1, lpExistingFileName=copied, lpNewFileName=COPY)
+        trace.call("CopyFileW", ret=1, lpExistingFileName=copied, lpNewFileName=to)
     assert SCRIPT & set(script(trace, path).matched(tmp_path)) == found
 
 
