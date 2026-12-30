@@ -40,6 +40,7 @@ from ...guests import STATIC_HOOKS, TargetOs
 from ..drakvuf_records import DRAKVUF_STRING_ARG, environment, read_record, unescape_drakvuf
 from ..forkmap import ForkMap
 from ..linux_paths import OPENS, STATE_CALLS, Paths, open_flags
+from ..process_tree import _ended_for_this_exec, cloned_pid
 from . import linux
 from .condition import UNKNOWN
 
@@ -115,7 +116,11 @@ class FdTable:
 
 
 class Proc:
-    __slots__ = ("pid", "ppid", "comm", "exepath", "exe", "args", "env", "uid", "pgid", "start", "memfd", "fds", "exec_seen")
+    """`since` tells the processes apart that had one number: when this one
+    got it, 0 for the first. `ts_to` and `ended_as` are its end, by the names
+    process_tree has for them."""
+    __slots__ = ("pid", "ppid", "comm", "exepath", "exe", "args", "env", "uid", "pgid", "start", "memfd", "fds", "exec_seen",
+                 "since", "ts_to", "ended_as")
 
     def __init__(self, pid: int, ppid, comm=UNKNOWN, exepath=UNKNOWN, uid=UNKNOWN) -> None:
         self.pid = pid
@@ -131,6 +136,8 @@ class Proc:
         self.memfd = UNKNOWN
         self.fds = FdTable(complete=False)
         self.exec_seen = False
+        self.since = 0.0
+        self.ts_to = self.ended_as = None
 
     def fork(self, pid: int, ts: float, share_files: bool) -> "Proc":
         child = Proc.__new__(Proc)
@@ -139,6 +146,7 @@ class Proc:
         child.pid, child.ppid, child.start = pid, self.pid, ts
         child.fds = self.fds if share_files else self.fds.copy()
         child.exec_seen = False
+        child.since, child.ts_to, child.ended_as = ts, None, None
         return child
 
 
@@ -354,7 +362,7 @@ def sample_scope(analysis_dir: pathlib.Path) -> Set[int]:
         for rec in _read_jsonl(procmon, lambda r: r.get("Method") == "kernel_clone"):
             if "CLONE_THREAD" in str(rec.get("Flags", "")):
                 continue
-            parent, child = rec.get("PID"), rec.get("NewPid")
+            parent, child = rec.get("PID"), cloned_pid(rec)
             if isinstance(parent, int) and isinstance(child, int):
                 children.setdefault(parent, set()).add(child)
     syscalls = analysis_dir / "syscall.log"
@@ -531,6 +539,10 @@ class Trace:
         pid = rec.get("PID")
         ppid = rec.get("PPID", UNKNOWN)
         proc = self.procs.get(pid)
+        if proc is not None and proc.ts_to is not None and rec.get("TID") == pid:
+            # The first thread of a process that has ended: another one has
+            # its number, whose clone is printed later (a vfork child's)
+            proc = self._after(proc, rec)
         if proc is None:
             name = rec.get("ProcessName")
             proc = Proc(pid, ppid,
@@ -540,6 +552,14 @@ class Trace:
             self.procs[pid] = proc
         elif isinstance(ppid, int) and ppid != proc.ppid:
             proc.ppid = ppid      # reparented, or first seen without one
+        return proc
+
+    def _after(self, ended: Proc, rec: dict) -> Proc:
+        """The process that has the number of `ended` now."""
+        ts, parent = float(rec.get("TimeStamp") or 0), self.procs.get(rec.get("PPID"))
+        proc = parent.fork(ended.pid, ts, False) if parent is not None and parent is not ended else Proc(ended.pid, rec.get("PPID", UNKNOWN))
+        proc.since = ts
+        self.procs[ended.pid] = proc
         return proc
 
     def _inject(self, rec: dict) -> None:
@@ -570,18 +590,25 @@ class Trace:
             self._clone(rec)
         elif method == "do_execveat_common":
             yield from self._exec(rec)
+        elif method == "do_exit" and rec.get("TID") == rec.get("PID"):
+            # Kept for its children, whose records name it, until its number is another's
+            proc = self.procs.get(rec.get("PID"))
+            if proc is not None:
+                proc.ts_to, proc.ended_as = rec.get("TimeStamp"), (rec.get("ProcessName"), rec.get("PPID"))
 
     def _clone(self, rec: dict) -> None:
         flags = str(rec.get("Flags", ""))
-        child_pid = rec.get("NewPid")
-        if "CLONE_THREAD" in flags or not isinstance(child_pid, int):
+        child_pid = cloned_pid(rec)
+        if "CLONE_THREAD" in flags or child_pid is None:
             return
         parent = self._proc_for(rec)
         ts = float(rec.get("TimeStamp") or 0)
         child = self.procs.get(child_pid)
-        if child is None:
+        if child is None or child.ts_to is not None:
             self.procs[child_pid] = parent.fork(child_pid, ts, "CLONE_FILES" in flags)
             return
+        if isinstance(child.ppid, int) and child.ppid != parent.pid and "CLONE_PARENT" not in flags:
+            return      # another's, which runs: the number is the caller's namespace's (process_tree.parse_kernel_clone)
         # The child's own records came first: the clone record is printed when
         # the clone returns in the parent, which a vfork child outruns. Keep
         # what the child's records said and inherit only what they could not.
@@ -596,6 +623,9 @@ class Trace:
             child.fds = parent.fds.copy()
 
     def _exec(self, rec: dict) -> Iterator[Event]:
+        proc = self.procs.get(rec.get("PID"))
+        if proc is not None and proc.ts_to is not None and "CallerTID" in rec and _ended_for_this_exec(proc, rec):
+            proc.ts_to = None       # another thread's exec ended the first one: the same process goes on
         proc = self._proc_for(rec)
         tid = rec.get("TID")
         cmd = rec.get("CommandLine")

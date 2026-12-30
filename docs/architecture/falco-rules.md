@@ -56,7 +56,8 @@ process whose parent the trace never saw. So:
 - `and`, `or` and `not` follow Kleene's logic;
 - only a definite True is an alert. An UNKNOWN is counted against the rule as
   undetermined, with the fields that made it so (`falco.coverage`);
-- an alert is one rule in one process, with its number of matches. The bound
+- an alert is one rule in one process, with its number of matches; two processes
+  that had one PID after the other are two (2026-12-29). The bound
   (`falco.max_alerts`) is on those, and the first process of every rule that
   matched is always listed, so a loop of one rule cannot push another out. What
   is left out is counted, and the report's `incomplete` says so.
@@ -78,7 +79,7 @@ both ways: the variable would have been printed had it been set.
 | `proc.name` | the thread's `comm`; after an exec, the basename of the file executed | -- |
 | `proc.exe`, `proc.args`, `proc.cmdline` | the exec's `CommandLine` | the process was running before the trace; the line could not be read (`(null)`) |
 | `proc.exepath` | the exec's `ImagePathName` | as above |
-| `proc.p*`, `proc.a*[n]` | the process table | the parent was not seen |
+| `proc.p*`, `proc.a*[n]` | the process table. A process ends there with procmon's `do_exit` (2026-12-29); it stays for its children until its number is given out again, and the new process begins with its own parent's program, command line and descriptors | the parent was not seen |
 | `proc.env`, `proc.env[NAME]` | the exec's `Environment`, a JSON list of `NAME=value` since DRAKVUF of 2026-12-24 (one comma-joined string before); a name given twice has both values | NAME is not on procmon's list |
 | `proc.cwd` | the thread's: the last `Cwd` filetracer or procmon printed of it, then `chdir`/`fchdir`, and its parent's at the clone. Never the exec's `PWD`, which the sample chooses | never seen |
 | `user.uid`, `user.name` | `UserId`; names from `FALCO_PROFILES` (Debian's static base-passwd uids, and the golden image's 1000) | a uid not in that map |

@@ -86,12 +86,14 @@ class Engine:
                     outcome.missing.update(missing)
                     continue
                 outcome.matched += 1
-                group = groups.get((rule.name, ev.pid))
+                # By process, not by number: a number is given out again
+                key = rule.name, ev.pid, ev.proc.since
+                group = groups.get(key)
                 if group is None:
                     if len(groups) >= self.max_alerts and outcome.matched > 1:
                         result.dropped_alerts += 1
                         continue
-                    group = groups[(rule.name, ev.pid)] = {**self._alert(rule, ev), "count": 0}
+                    group = groups[key] = {**self._alert(rule, ev), "count": 0}
                     result.alerts.append(group)
                 group["count"] += 1
                 result.matched += 1
