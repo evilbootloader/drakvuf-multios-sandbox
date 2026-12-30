@@ -1418,7 +1418,7 @@ def test_signatures_written_for_cape_load_and_run(tmp_path):
             del sys.modules[name]
 
     assert [s["name"] for s in results["signatures"]] == ["opens_valve"]
-    assert results["signatures"][0]["data"] == [{"type": "call", "pid": 100, "cid": 0}]
+    assert results["signatures"][0]["data"] == [{"type": "call", "pid": 100, "cid": 0, "seqid": results["behavior"]["processes"][0]["seqid"]}]
     assert results["ttps"] == [{"signature": "opens_valve", "ttps": ["T1012"], "mbcs": []}]
     assert results["malscore"] > 0
 
