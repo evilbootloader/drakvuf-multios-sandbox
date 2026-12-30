@@ -141,11 +141,13 @@ class Seen(NamedTuple):
     """What the log has: `asked`; the bytes of the sample's messages that are
     missing, by process; whether the hooks were placed in a process of the
     sample's, and whether one of them reported a call that gave the service a
-    file or a command, or one that could not be read."""
+    file or a command, or one that could not be read; and how many of its jobs,
+    at the least, no call gave a file or a command."""
     asked: List[Asked]
     unread: Dict[Tuple[int, str], int]
     placed: bool
     called: bool
+    empty: int
 
 
 def same_host(host: str) -> str:
@@ -195,7 +197,7 @@ def _proxies(text: str) -> List[str]:
 def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_of: Callable[[str], str]) -> Seen:
     """Of `records`, trace_split's log: every process's calls. `owned` says
     whether a process was the sample's at that time."""
-    asked, unread, placed, called = [], {}, False, False
+    asked, unread, empty, placed, called = [], {}, 0, False, False
     for rec in records:
         pid, ts = rec.get("PID"), float(rec.get("TimeStamp") or 0)
         if rec.get("Event") in ("dll_loaded", "dll_discovered"):
@@ -215,7 +217,13 @@ def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_
             continue
         process = name_of(rec.get("ProcessName") or "")
         values = {a["name"]: a["value"] for a in made[1]}
-        called = called or sample and bool(values.keys() & {"RemoteUrl", "NewPrefix", "Program", "Parameters", "Unread"})
+        gave = bool(values.keys() & {"RemoteUrl", "NewPrefix", "Program", "Parameters", "Unread"})
+        called = called or sample and gave
+        # A call names no job, and gives what it has to one made before it: of the jobs since
+        # the last time none was without anything, one less. Of all the sample's processes
+        # together: `bitsadmin /create` makes a job and `bitsadmin /addfile` is another process
+        if sample and (gave or made[0].endswith("::CreateJob")):
+            empty = max(0, empty + (-1 if gave else 1))
         if sample and _number(values.get("Unread")):
             unread[pid, process] = unread.get((pid, process), 0) + _number(values["Unread"])
         # Through a proxy the service connects to it, whatever host the URL has
@@ -223,4 +231,4 @@ def requests(records: Iterable[dict], owned: Callable[[int, float], bool], name_
             host, port = address(url) if url else ("", 0)
             if host:
                 asked.append(Asked(url, host, port, pid, process, ts, sample))
-    return Seen(asked, unread, placed, called)
+    return Seen(asked, unread, placed, called, empty)

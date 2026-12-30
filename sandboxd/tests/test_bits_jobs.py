@@ -412,3 +412,20 @@ def test_a_hook_that_saw_nothing_is_said(tmp_path):
     # Windows Update's call is not the sample's
     assert len(job("others only", placed, OPENED, gave(0x21, 710, ADD_FILE, UPDATE, "C:\\u.cab", image=SVCHOST))) == 1
     assert job("not used", placed) == [] and job("another's", hooked(710, "I_RpcSendReceive"), OPENED) == []
+
+
+def test_a_job_that_got_nothing_is_said_beside_one_that_got_a_file(tmp_path):
+    """One call that was seen is no word on the others: a job that no call gave anything is counted, whichever process made it."""
+    placed = hooked(130, "I_RpcSend", "I_RpcSendReceive")
+
+    def job(name, *steps):
+        make = {"job": lambda at: gave(at, 130, CREATE_JOB, "j", interface=MANAGER, more=["Type=0"]), "file": lambda at: gave(at, 130, ADD_FILE, URL, LOCAL),
+                "command": lambda at: gave(at, 130, SET_NOTIFY_CMD_LINE, "C:\\p.exe", ""),
+                "another's job": lambda at: gave(at, 710, CREATE_JOB, "j", interface=MANAGER, more=["Type=0"], image=SVCHOST)}
+        records = [make[step](0x21 + n) for n, step in enumerate(steps)]
+        return [n.get("count") for n in report_of(tmp_path / name, *launched(*SERVICES, placed, OPENED, *records)).get("incomplete", []) if "BITS" in n["what"]]
+    assert job("the second", "job", "file", "job") == [1]
+    assert job("two of three", "job", "file", "file", "job", "job") == [2]
+    # Two made, then both given a file; a file and a command; a job of Windows Update's
+    assert job("both", "job", "job", "file", "file") == [] and job("more", "job", "file", "command", "job", "file") == []
+    assert job("another's", "job", "file", "another's job") == []

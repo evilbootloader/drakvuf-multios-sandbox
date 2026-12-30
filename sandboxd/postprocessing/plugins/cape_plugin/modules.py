@@ -921,6 +921,10 @@ class Network(_Module):
                  "it opened the BITS class, and none of its calls of " + " and ".join(bits_jobs.FUNCTIONS) + " gave the service "
                  "a file or a command: it only named a job or asked about some, it sent the message another way, or the hook "
                  "does not see it on this Windows")
+        elif jobs.called and jobs.empty:
+            note(self.results, "what is in some of the jobs the sample made with the BITS service",
+                 "no call that was seen gave them a file or a command, as others got: it left them empty, or sent the message "
+                 "another way", count=jobs.empty)
 
     def _drop_background(self, net: dict, addresses: set, names: set, wanted: set = frozenset(),
                          uris: set = frozenset()) -> None:
