@@ -678,12 +678,20 @@ class Network(_Module):
         # Addresses and names only the guest's other processes used: what
         # the wire has of them is not the sample's (_drop_background)
         others, other_names, own = set(), set(), set()
+        nobodys = 0
         for plugin in ("socketmon", "unixsocketmon"):
             for rec in aux_records(self.aux_path, plugin):
                 ip, proto = rec.get("RemoteIp"), str(rec.get("Protocol") or "")
                 owner = self._owner(rec)
                 # The guest's own addresses are every flow's other end
                 own.add(rec.get("LocalIp"))
+                # Null: the engine says that it does not know whose the
+                # connection is (Windows makes some of many later, in another
+                # process). The process that was current is no answer, and the
+                # address is not one that only the guest's others used
+                if rec.get("OwnerPID", 0) is None:
+                    nobodys += 1
+                    continue
                 if rec.get("DnsName") and not self._in_scope(owner, rec.get("TimeStamp")):
                     other_names.add(_dns_name(rec["DnsName"]))
                 # socketmon prints "(null)" where it resolved no peer
@@ -710,6 +718,10 @@ class Network(_Module):
                 seen.entry(key, lambda: entry, ip)
         if seen.dropped:
             note(self.results, "connections the guest's kernel reported", MORE, MAX_ENTRIES)
+        if nobodys:
+            note(self.results, "whose some TCP connections of the guest are",
+                 "Windows made them later, in another process than the one that asked, and DRAKVUF could not read whose they are: "
+                 "they are not in the list here unless the request of the program is", count=nobodys)
         tcp = [entry for key, entry in seen.items() if key[0] != "UDP"]
         udp = [entry for key, entry in seen.items() if key[0] == "UDP"]
         for entry in seen.values():

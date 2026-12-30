@@ -835,6 +835,20 @@ def test_a_symlinks_target_and_an_unresolvable_name_stay_as_they_were_given(tmp_
     assert sorted(a["rule"] for a in result.alerts) == ["history", "text"]
 
 
+@pytest.mark.parametrize("current", [4, 50])
+def test_a_connection_whose_owner_is_not_known_is_nobodys(tmp_path, current):
+    """Windows made it in System or in another process: neither that one's, nor an address that only the guest's own used."""
+    def connects(uid, pid, owner, ip, image):
+        return {**rec("socketmon", uid, pid, ppid=4, method="TcpCreateAndConnectTcbRateLimitComplete", Owner=None if owner is None else image, OwnerPID=owner,
+                      Protocol="TCPv4", LocalIp="127.0.0.1", LocalPort=uid, RemoteIp=ip, RemotePort=443), "ProcessName": image}
+    asked = {**rec("socketmon", 0x1a, 130, method="AfdConnect", RemoteIp="192.0.2.81", RemotePort=443), "ProcessName": SAMPLE}
+    results = report_of(tmp_path, *launched(asked, connects(0x1b, current, None, "192.0.2.81", SHELL), connects(0x1c, current, None, "192.0.2.82", SHELL),
+                                            connects(0x1d, current, 130, "192.0.2.83", SAMPLE), connects(0x1e, 50, 50, "192.0.2.84", SHELL)))
+    assert {(f["dst"], f["process_id"]) for f in results["network"]["tcp"]} == {("192.0.2.81", 130), ("192.0.2.83", 130)}
+    [entry] = [e for e in results["incomplete"] if "TCP connections" in e["what"]]
+    assert entry["count"] == 2
+
+
 # --- 50: what a process did before the sample was in it ----------------------------------------------------
 
 def test_a_process_the_sample_took_over_is_the_samples_from_then_on_only(tmp_path):
