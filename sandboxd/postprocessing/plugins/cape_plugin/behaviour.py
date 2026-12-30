@@ -2682,9 +2682,10 @@ class Summary:
                 self._add_file_activity(process, kind, filename)
             self._add(target, filename)
 
-    #: What follows `\??\` in a device's DOS name: one component, no drive.
-    #: `C:\x` is a file, `pipe\x`, `UNC\x` and `Volume{..}\x` are paths.
-    _DOS_DEVICE = re.compile(r"[^\\:]+\Z")
+    #: A device's DOS name: one component after `\??\`, no drive (`C:\x` is a
+    #: file, `pipe\x`, `UNC\x` and `Volume{..}\x` are paths), in any of the ways
+    #: to the same directory: \\.\Global\vmci is \\.\vmci, and so is \\.\vmci\
+    _DOS_DEVICE = re.compile(r"(?:\\(?:\?\?|DosDevices|GLOBAL\?\?)\\(?:Global\\)*(?:GLOBALROOT(?=\\))?)+([^\\:]+)\\?\Z", re.I)
     _PREFETCH = re.compile(r"\\SystemRoot\\Prefetch\\[^\\]+\.pf\Z", re.I)
 
     def _handle_filetracer(self, call, process):
@@ -2722,13 +2723,13 @@ class Summary:
             return
         else:
             # `\??\HGFS`, `\??\VBoxMiniRdrDN`, `\??\PhysicalDrive0`: a device
-            # asked for by its DOS name, which capemon lists as it was asked
-            # for and the anti-VM and bootkit signatures match in that form.
+            # asked for by its DOS name, in the form that the anti-VM and
+            # bootkit signatures match, however it was written.
             # Opened or not: the probe that finds no such device is the one
             # worth seeing. No read or write list -- it is not a file.
-            if (api in ("NtCreateFile", "NtOpenFile") and filename.startswith("\\??\\")
-                    and self._DOS_DEVICE.match(filename[4:])):
-                self._note_file(process, filename, ())
+            device = self._DOS_DEVICE.match(filename) if api in ("NtCreateFile", "NtOpenFile") else None
+            if device:
+                self._note_file(process, "\\??\\" + device.group(1), ())
                 return
             filename = self._names.listed(filename)
             if api == "NtWriteFile":
