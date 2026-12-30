@@ -3118,7 +3118,9 @@ def _header(proc: Process, os_: TargetOs, parent: Optional[Process]) -> dict:
     windows = os_ == TargetOs.WINDOWS
     name = PureWindowsPath(proc.procname).name if windows else posixpath.basename(proc.procname)
     try:
-        cmdline = (mslex.join(proc.args) if windows else shlex.join(proc.args)) if proc.args else ""
+        # For the program that splits it, as it was: quoted for cmd.exe, which it is by default, every `%`, `!`, `&` and `>`
+        # had a `^` in the report that the process never had
+        cmdline = (mslex.join(proc.args, for_cmd=False) if windows else shlex.join(proc.args)) if proc.args else ""
     except Exception:  # noqa: BLE001 - a name mslex will not quote is still a name
         cmdline = " ".join(proc.args)
     claimed, replaced = proc.claimed_command, proc.replaced_command
