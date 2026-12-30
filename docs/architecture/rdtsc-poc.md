@@ -92,7 +92,9 @@ of up to 4.7M.
 Windows 11, al-khaser under DRAKVUF (`alkhaser_search.sh`, then outside this
 repository, now in `evasion-tests/`): with the Windows executable range, its RDTSC around CPUID check
 (14011) passes; without it, nothing on Windows is compressed and that check
-detects.
+detects. **The Locky check (14010) is the other way round**: in the seven runs of
+2026-11-01 without that range which got as far as the timing checks, 14011
+detected in all and 14010 in none.
 
 ---
 
@@ -151,7 +153,7 @@ detects.
 
 | | |
 |---|---|
-| Boot option | `rdtsc-poc=1` (`XEN_CMDLINE`) |
+| Boot option | `rdtsc-poc=1` (`XEN_CMDLINE`), unless `Makefile.local` has `RDTSC_POC := 0`. Then no guest is compensated, although `xl dmesg` says `compensation enabled` once the key is pressed; the README's "Before the first start" has what detects the sandbox then |
 | Turn on | `xl debug-keys d`, once per boot; `xen-rdtsc-poc.service` does it — and since 2026-11-03 **fails unless `xl dmesg` then shows `RDTSC_POC: compensation enabled`**, the line the searches check too. `xl debug-keys` exits 0 whatever Xen did, so before that the unit read "active (exited)" on a boot where the compensation never came on. `sandboxd` logs a warning at startup when the boot line carries `rdtsc-poc=1` and the line is missing |
 | Inspect | `xl debug-keys t; xl dmesg \| grep RDTSC_POC`: per vCPU the program timeline (`prog_reads`, `prog_compressed`, `prog_far`, `prog_slept`, `prog_lag`, `prog_pvclock`, `prog_max_hidden`, `prog_pure`) and the last red pill like pairs, each with host time, stolen time, guest run time, exits and the delta returned |
 | Tune | the `#define`s in `xen/arch/x86/hvm/vmx/vmx.c`: `RDTSC_USER_CLOSE`, `RDTSC_USER_LAG_MAX`, `RDTSC_USER_RIP_MAX`, `RDTSC_USER_EXE_LO`/`_HI`, `RDTSC_USER_PURE`, `RDTSC_KERNEL_ADJUST` (1 compresses kernel reads too, which freezes Linux guests) |

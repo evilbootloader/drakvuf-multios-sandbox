@@ -47,8 +47,14 @@ GPU_SETTING := $(subst $(GPU_SPACE),$(GPU_COMMA),$(strip $(GPU_PCI)))
 GPU_XL := $(subst $(GPU_SPACE),$(GPU_COMMA) ,$(foreach f,$(GPU_PCI),'$(f)'))
 # /etc/default/grub.d/xen.cfg, from its template
 XEN_GRUB = sed -e 's|@XEN_CMDLINE@|$(XEN_CMDLINE)|' -e 's|@DOM0_PCI_HIDE@|$(if $(GPU_PCI), xen-pciback.hide=$(GPU_HIDE))|' $(REPO_ROOT)/automation/xen-grub.cfg
+# 1: Xen compensates the guests' RDTSC for the time DRAKVUF's traps take. 0, in Makefile.local:
+# it does not, and a sample that times itself sees them. README.md, "Before the first start"
+RDTSC_POC ?= 1
+ifneq ($(filter-out 0 1,$(RDTSC_POC))$(words $(RDTSC_POC)),1)
+$(error RDTSC_POC must be 0 or 1, not '$(RDTSC_POC)')
+endif
 # Xen boot line, see docs/CURRENT-STATE.md §1.2
-XEN_CMDLINE := dom0_mem=8192M,max:8192M dom0_max_vcpus=8 dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit rdtsc-poc=1
+XEN_CMDLINE := dom0_mem=8192M,max:8192M dom0_max_vcpus=8 dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit$(if $(filter 1,$(RDTSC_POC)), rdtsc-poc=1)
 # Parallel vm_event processing deadlocks dom0 without it:
 # https://lists.xenproject.org/archives/html/xen-devel/2026-10/msg01125.html
 XEN_PATCH := $(REPO_ROOT)/automation/xen-altp2m-pause-vcpu.patch
@@ -179,10 +185,13 @@ xen:
 	# rdtsc-poc=1 makes the guests' RDTSCs exit; the 'd' key, once per boot, compensates them \
 	sudo install -m 0644 $(REPO_ROOT)/automation/xen-rdtsc-poc.service /etc/systemd/system/xen-rdtsc-poc.service; \
 	sudo systemctl daemon-reload; \
-	sudo systemctl enable xen-rdtsc-poc.service; \
+	# Not without the option: Xen would then report a compensation that no guest has \
+	sudo systemctl $(if $(filter 1,$(RDTSC_POC)),enable,disable) xen-rdtsc-poc.service; \
 	sudo update-grub2; \
 	sudo grep -q "multiboot2.*altp2m=1" /boot/grub/grub.cfg || { echo "update-grub2 wrote no Xen entry"; exit 1; }; \
-	sudo grep -q "multiboot2.*rdtsc-poc=1" /boot/grub/grub.cfg || { echo "the Xen entry has no rdtsc-poc=1"; exit 1; }; \
+	if sudo grep -q "multiboot2.*rdtsc-poc=1" /boot/grub/grub.cfg; then POC=1; else POC=0; fi; \
+	[ "$$POC" = "$(strip $(RDTSC_POC))" ] || { echo "RDTSC_POC is $(strip $(RDTSC_POC)), but the Xen entry has rdtsc-poc=$$POC"; exit 1; }; \
+	[ "$$POC" = 1 ] || echo "RDTSC compensation is OFF (RDTSC_POC := 0): a sample that times itself detects the sandbox"; \
 	echo "Xen installed, reboot to start it"
 
 # Dom0's half of GPU_PCI on a host that already runs Xen; `make xen` sets the same.
@@ -677,6 +686,7 @@ sandboxd:
 	rm -f /etc/sandboxd/sandboxd.env.new; \
 	# The analysis bridge, once: sandboxd refuses to run without it \
 	ovs-vsctl --may-exist add-br xenbr1; \
+	echo 'sandboxd is installed. Before its FIRST start on this host: run the evasion tests, or turn rdtsc-poc off knowing what then detects the sandbox. README.md, "Before the first start"'; \
 	# Nothing is sed-edited into sandboxd/config.py any more (2026-11-03): the
 	# checkout path and the analysis user travel in sandboxd.env above, which
 	# config.py reads. The two seds that used to be here dirtied Dom0's

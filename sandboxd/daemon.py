@@ -443,18 +443,30 @@ class Daemon:
     # -- startup ------------------------------------------------------------
 
     def _check_rdtsc_compensation(self) -> None:
-        """Warn when the boot line asked for the compensation and Xen never
-        reported it. Never fails the start: the host still analyses, only in
-        the mode a sample can see, and the operator must know that -- until
-        2026-11-03 nothing on this side looked (review M-13)."""
+        """Warn when the guests' RDTSC is not compensated: the boot line does
+        not ask for it, or it does and Xen never reported it. Never fails the
+        start: the host still analyses, only in the mode a sample can see, and
+        the operator must know that -- until 2026-11-03 nothing on this side
+        looked (review M-13)."""
         info = self._runner.run(["xl", "info"], timeout=XL_INFO_TIMEOUT,
                                 what="xl info")
-        if not info.ok or RDTSC_BOOT_OPTION not in info.stdout:
+        if not info.ok:
+            return
+        if RDTSC_BOOT_OPTION not in info.stdout:
+            # Xen reports the 'd' key without the option too, so its log is no
+            # evidence here
+            log.warning(
+                "the Xen boot line has no %s: the guests' RDTSC is NOT "
+                "compensated, and a sample that times itself (a red pill, RDTSC "
+                "around CPUID) detects the sandbox. If that is not on purpose, "
+                "see README.md, \"Before the first start\"", RDTSC_BOOT_OPTION)
             return
         dmesg = self._runner.run(["xl", "dmesg"], timeout=XL_INFO_TIMEOUT,
                                  what="xl dmesg")
         if dmesg.ok and RDTSC_ENABLED_MARKER in dmesg.stdout:
-            log.info("RDTSC compensation is on (%s)", RDTSC_ENABLED_MARKER)
+            log.info("RDTSC compensation is on (%s). Whether it hides the guests "
+                     "on this host is what evasion-tests/ measures",
+                     RDTSC_ENABLED_MARKER)
             return
         if dmesg.truncated:
             log.warning("whether the RDTSC compensation is on is not known: `xl dmesg` "

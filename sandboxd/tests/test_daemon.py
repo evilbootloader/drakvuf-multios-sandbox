@@ -663,16 +663,17 @@ def test_the_compensation_reported_by_xen_is_logged_and_not_warned(tmp_path, cap
     assert any("RDTSC compensation is on" in rec.message for rec in caplog.records)
 
 
-def test_a_boot_line_without_the_option_is_not_checked(tmp_path, caplog):
-    """A Xen without rdtsc-poc=1 has nothing to report; the check is about a
-    switch the operator asked for and did not get."""
+def test_a_boot_line_without_the_option_warns_whatever_xen_reports(tmp_path, caplog):
+    """`RDTSC_POC := 0` is a choice, and each start says what it means. Xen
+    prints "compensation enabled" for the 'd' key without the option as well,
+    so its log must not turn the warning into "is on"."""
     import logging
-    r = _xen(runner(), "dom0_mem=8192M altp2m=1", "")
-    with caplog.at_level(logging.WARNING):
+    r = _xen(runner(), "dom0_mem=8192M altp2m=1", "(XEN) RDTSC_POC: compensation enabled\n")
+    with caplog.at_level(logging.INFO):
         daemon(tmp_path, r=r).start()
 
-    assert not any("compensation" in rec.message for rec in caplog.records)
-    assert not r.ran(("xl", "dmesg"))
+    assert any(rec.levelno == logging.WARNING and "NOT compensated" in rec.message for rec in caplog.records)
+    assert not any("compensation is on" in rec.message for rec in caplog.records)
 
 # --- F11: the console must dial the listener the browser reaches -----------
 

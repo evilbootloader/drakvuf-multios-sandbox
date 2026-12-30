@@ -74,6 +74,7 @@ ANALYSIS_VM_PASS := ...                    # the analysis guests' password
 #S3_QUOTA := 400                           # GiB: the object store's layout and bucket quota
 #S3_RETENTION := 30                        # days
 #INSTALLERS_MIRROR := https://192.168.1.12:9100/win-installers   # where win_installers looks first; empty disables it
+#RDTSC_POC := 0                            # no RDTSC compensation. Read "Before the first start" below before you set it
 ```
 
 `scripts/check-secrets.sh` does not read Makefiles. The file being untracked
@@ -140,6 +141,9 @@ make setup_hooks_ubuntu                # guest DOWN first. linux.json from the d
 xl save ubuntu_analysis_sandbox state/ubuntu_sandbox.bak misc/xen-vms/ubuntu_sandbox.cfg
 cp misc/xen-vms/ubuntu_sandbox.cfg state/
 
+# STOP. On a host where this has not been done yet, "Before the first start" below comes first:
+# run the evasion tests, or turn rdtsc-poc off and know what then detects the sandbox.
+
 # DOM0 (Xen), as root, in tmux: the daemon runs in the foreground and has no systemd unit
 set -a; . /etc/sandboxd/sandboxd.env; set +a
 .venv-sandboxd/bin/python -m sandboxd.daemon
@@ -147,6 +151,62 @@ set -a; . /etc/sandboxd/sandboxd.env; set +a
 
 Then back up `state/` (the saved guests and the identity) and `profiles/`:
 none of it is tracked, and the identity cannot be drawn again.
+
+### Before the first start: can a sample see this host by its timing?
+
+**On a new host, choose one of these two before you start `sandboxd`.** Each of
+DRAKVUF's traps stops the guest, and a sample sees that with two reads of the
+TSC. `make xen` installs a compensation for it (`rdtsc-poc`), but its limits were
+measured on one machine, an i9-13900KF. **Whether they hide the guests on yours
+is not known until you measure it.**
+
+**Either: run the evasion tests.** This is the moment for them, with the guests
+saved and `sandboxd` not running. Set them up first (steps 1 to 4 of
+["Evasion tests"](#setting-them-up-linux-windows-or-both)), then:
+
+```bash
+# YOUR MACHINE, in evasion-tests/, in tmux
+export VARIANTS=variants/new-host.txt
+ONLY="baseline control_off" ./rdtsc_search.sh                                      # Linux
+ONLY="baseline control_off" ALKHASER_ARGS='--check TIMING_ATTACKS --sleep 1' \
+    DRAKVUF_TIMEOUT=300 ./alkhaser_search.sh                                       # Windows
+```
+
+Read `variants.csv` of both searches:
+
+1. **`control_off` must be detected** (`fail` on Linux, `detected` on Windows). It
+   compensates nothing. If it passes, the test does not work on this host and the
+   other results mean nothing.
+2. **`baseline` is `pass` in both guests**: start `sandboxd`.
+3. **`baseline` is anything else in one of them**: run the searches again without
+   `ONLY`. They try nine more variants. Take one that is `pass` in **both**
+   guests, because both run on the same Xen, and make it this host's
+   (`evasion-tests/README.md` §6.3).
+
+**Or: turn the compensation off, knowing what sees the sandbox then.** Put
+`RDTSC_POC := 0` into `Makefile.local`, so that `make xen` leaves it off. On a
+Xen that is already installed, also:
+
+```bash
+# DOM0, as root. Takes the option off the installed boot line, then reboots
+sed -i '/^GRUB_CMDLINE_XEN_DEFAULT=/s/ rdtsc-poc=1//' /etc/default/grub.d/xen.cfg &&
+systemctl disable xen-rdtsc-poc.service && update-grub2 && reboot
+```
+
+| What a sample can do | Without the compensation | Measured on the i9, 2026-11-01 |
+|---|---|---|
+| **RDTSC red pill** (`rdtsc; sidt; rdtsc`) | **detects** | every run, Ubuntu |
+| **RDTSC around an instruction that forces a VM exit** (CPUID; al-khaser 14011) | **detects** | 7 runs of 7, Windows |
+| **RDTSC Locky trick** (al-khaser 14010) | not certain: test it | 0 runs of 7, Windows |
+
+Locky is the odd one. It looks for a system call that is *too short*, so
+DRAKVUF's delay hides from it, and it was the compensation that set it off: in 11
+runs of 12 with the values before 2026-11-15, in none of 12 since. Do not count
+on either result on another host. `control_off` above shows all three for yours.
+
+`sandboxd` logs a warning at every start while the option is off.
+
+### Submitting samples in bulk
 
 Feeding it from MalwareBazaar, from a workstation that reaches both abuse.ch
 and the platform: `scripts/bazaar-submit.py` asks for the abuse.ch Auth-Key
@@ -544,17 +604,18 @@ Each guest has its own search. Set up the one you want, or both:
 
   **The second line alone proves nothing.** Xen prints it when
   `xen-rdtsc-poc.service` presses the `d` key, with or without the boot option,
-  and without the option no guest is compensated. The searches do not check the
-  option. If the first command prints nothing, add it:
+  and without the option no guest is compensated. The searches refuse to start
+  without it. If the first command prints nothing, add it:
 
   ```bash
   # DOM0, as root. Adds the option to the installed boot line, then reboots
   sed -i '/^GRUB_CMDLINE_XEN_DEFAULT=/{/rdtsc-poc=1/!s/"$/ rdtsc-poc=1"/}' /etc/default/grub.d/xen.cfg &&
-  update-grub2 && grep -q 'multiboot2.*rdtsc-poc=1' /boot/grub/grub.cfg && reboot
+  systemctl enable xen-rdtsc-poc.service && update-grub2 &&
+  grep -q 'multiboot2.*rdtsc-poc=1' /boot/grub/grub.cfg && reboot
   ```
 
-  `make xen` writes that file again from `XEN_CMDLINE` in the Makefile, so the
-  option has to be there too.
+  `make xen` writes that file again, with the option unless `Makefile.local` has
+  `RDTSC_POC := 0`: take that line out too.
 
 **Step 2, both: the test VMs and `site.conf`**
 
@@ -657,6 +718,10 @@ reboot the same Dom0. Chain them with `;`, not `&&`, because a search exits 1
 when no variant passes, which is normal for al-khaser. If one could not put Dom0
 back, the next refuses to start until you run `./restore_dom0.sh`. Without
 `TESTS` and `ONLY`, a search tries every variant three times and takes hours.
+
+This only shows that the searches work. On a new host the ones that decide
+something are those of
+["Before the first start"](#before-the-first-start-can-a-sample-see-this-host-by-its-timing).
 
 > **What has been run.** The Linux search on 2026-11-04
 > (`docs/runbooks/18-deploy-with-makefile.md` §7, `baseline` passed) and

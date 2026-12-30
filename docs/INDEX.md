@@ -543,8 +543,8 @@ It maps **headings, not content**: a fact stated in the middle of a section is n
   - `docs/architecture/rdtsc-poc.md:21` — [1. What it does](architecture/rdtsc-poc.md#1-what-it-does)
     - `docs/architecture/rdtsc-poc.md:54` — [1.1 Why the kernel keeps the real TSC](architecture/rdtsc-poc.md#11-why-the-kernel-keeps-the-real-tsc)
   - `docs/architecture/rdtsc-poc.md:72` — [2. Evidence](architecture/rdtsc-poc.md#2-evidence)
-  - `docs/architecture/rdtsc-poc.md:99` — [3. Known gaps](architecture/rdtsc-poc.md#3-known-gaps)
-  - `docs/architecture/rdtsc-poc.md:150` — [4. Operating it](architecture/rdtsc-poc.md#4-operating-it)
+  - `docs/architecture/rdtsc-poc.md:101` — [3. Known gaps](architecture/rdtsc-poc.md#3-known-gaps)
+  - `docs/architecture/rdtsc-poc.md:152` — [4. Operating it](architecture/rdtsc-poc.md#4-operating-it)
 
 ## `docs/architecture/result-schema.md`
 

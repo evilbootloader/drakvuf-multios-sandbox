@@ -459,6 +459,10 @@ if fuser -s /run/lock/sandboxd.lock 2>/dev/null; then echo busy; else echo idle;
         busy) die "sandboxd runs on dom0 (it holds /run/lock/sandboxd.lock): stop it first, the search reboots dom0" ;;
         *) die "dom0 has no fuser to check for a running sandboxd: apt-get install psmisc there" ;;
     esac
+    # Without the boot option Xen compensates no guest, whatever the variant's values, and still
+    # reports "compensation enabled" for the d key
+    rsh "grep -q '^GRUB_CMDLINE_XEN_DEFAULT=.*rdtsc-poc=1' $GRUB_XEN_CFG" \
+        || die "dom0's Xen boot line ($GRUB_XEN_CFG) has no rdtsc-poc=1: every variant would test the same uncompensated Xen. Add it (README.md at the top of the repository, \"Evasion tests\", step 1)"
     # GRUB cannot clear a one-shot entry on a grubenv it cannot write (LVM, RAID): every boot
     # would then be the variant's
     state=$(rsh "grub-probe --target=abstraction $GRUB_ENV 2>/dev/null || echo unknown")

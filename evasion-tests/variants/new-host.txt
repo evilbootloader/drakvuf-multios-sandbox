@@ -1,0 +1,44 @@
+# Variants for a host nobody has measured yet, for BOTH searches (README.md, "A new host"):
+#   VARIANTS=variants/new-host.txt ./rdtsc_search.sh
+#   VARIANTS=variants/new-host.txt ALKHASER_ARGS='--check TIMING_ATTACKS --sleep 1' DRAKVUF_TIMEOUT=300 ./alkhaser_search.sh
+#
+# Both guests run on the same Xen, so the variant to keep is one that passes in both. That is why
+# they share this file: a name means the same values in either search.
+#
+# The shipped limits were measured on one machine, an i9-13900KF with a TSC of about 3 GHz. A
+# slower or busier host pauses a guest longer for each of DRAKVUF's traps, so most of these give
+# more room. More room has a price: a program that times its own short work sees no time pass for
+# up to RDTSC_USER_CLOSE cycles, and one that waits on RDTSC waits up to RDTSC_USER_LAG_MAX longer.
+# Keep the first that passes, not the largest.
+#
+# Only these #defines act on a program's reads. RDTSC_LAG_*_BP, RDTSC_GATE_BP, RDTSC_GAP_*,
+# RDTSC_STEAL_MAX and RDTSC_CLOSE_* belong to RDTSC_KERNEL_ADJUST, which is off because it freezes
+# Linux guests: with it off, varying them changes statistics only.
+#
+# What was measured, all on that i9: baseline on Windows (timing checks, 2026-11-15), and on Linux
+# what is xvcpu_off here (2026-11-01 and 11-04; baseline has had RDTSC_USER_XVCPU since 11-15).
+# The others have only been compiled (2026-12-30).
+
+# The patch as shipped. If it passes in both guests, nothing else here is needed
+baseline
+# Nothing is compensated: every read gets the real TSC. It has to be DETECTED, red pill and
+# RDTSC around CPUID. If it passes, the test does not work on this host and no other result counts
+control_off              RDTSC_USER_CLOSE=0 RDTSC_USER_XVCPU=0
+# Everything given room at once. If this one is detected too, more room is not the answer: read
+# the RDTSC_POC dump of its runs (README.md, 7.1) before trying the rest
+wide                     RDTSC_USER_CLOSE=3000000ULL RDTSC_USER_LAG_MAX=120000000ULL RDTSC_USER_XVCPU_MAX=20000000ULL RDTSC_USER_WORK_MAX=900ULL
+# One at a time from here. Longer pauses of a vCPU between the two reads (prog_lag in the dump)
+lag60m                   RDTSC_USER_LAG_MAX=60000000ULL
+lag120m                  RDTSC_USER_LAG_MAX=120000000ULL
+# More guest run time between the two reads (prog_far)
+close2m                  RDTSC_USER_CLOSE=2000000ULL
+close3m                  RDTSC_USER_CLOSE=3000000ULL
+# A thread that moves to another vCPU between the two reads: longer moves followed, or none
+xvcpu20m                 RDTSC_USER_XVCPU_MAX=20000000ULL
+xvcpu_off                RDTSC_USER_XVCPU=0
+# Windows only: the most a close pair may show of its own work. al-khaser wants the mean of ten
+# CPUID pairs under 1000 cycles, and at 900 no pair can go over it
+work900                  RDTSC_USER_WORK_MAX=900ULL
+# Less room than shipped, for a host where baseline passes and programs should see more of their
+# own time, or whose TSC is slow (half the cycles are the same time at 1.5 GHz)
+tight                    RDTSC_USER_CLOSE=500000ULL RDTSC_USER_LAG_MAX=15000000ULL

@@ -47,7 +47,8 @@ takes hours.
 | `rdtsc_search.sh`, `alkhaser_search.sh` | your machine | the searches |
 | `search_common.sh` | your machine | shared by both: settings, ssh, Dom0 jobs, reboots, variants, Xen and DRAKVUF builds |
 | `site.conf.example` | — | the host settings; copy to `site.conf` (not tracked) |
-| `variants/*.txt` | — | the variants each search tries by default |
+| `variants/rdtsc.txt`, `alkhaser.txt` | — | the variants each search tries by default |
+| `variants/new-host.txt` | — | the variants for a host nobody has measured, for both searches (§6.3) |
 | `rdtsc_rank.py`, `alkhaser_rank.py` | your machine | rank a search's variants, `ranking.txt` |
 | `rdtsc_vnc.sh` | your machine | VNC viewers on the test VMs while a search runs (`VNC=1`) |
 | `restore_dom0.sh` | your machine | puts Dom0 back as `make xen` left it after a search that could not (§5) |
@@ -72,7 +73,8 @@ configurations run at the same time, one per VM, and swap VMs every test.
 - **A Dom0 deployed from this repository**:
   - `make xen` installed Xen with the patches and `rdtsc-poc=1`. Check the
     option itself, `xl info xen_commandline | grep rdtsc-poc=1`: `xl dmesg`
-    says `compensation enabled` without it too, and the searches do not notice.
+    says `compensation enabled` without it too. The searches refuse to start
+    when the installed boot line has no option.
   - `make sandboxd` built `drakvuf/build` and `drakvuf/libvmi`.
   - The guests were installed and saved by `ubuntu_analysis_vm` +
     `setup_hooks_ubuntu` and `windows_analysis_vm` + `modify_windows` +
@@ -327,7 +329,7 @@ ALKHASER_ARGS='--check TIMING_ATTACKS --sleep 1' DRAKVUF_TIMEOUT=300 TESTS=6 ./a
 | Variable | Default | |
 |---|---|---|
 | `TESTS` | 3 | tests per variant |
-| `ONLY`, `START_AT`, `VARIANTS` | all, first, `variants/<search>.txt` | which variants |
+| `ONLY`, `START_AT`, `VARIANTS` | all, first, `variants/<search>.txt` | which variants. `VARIANTS=variants/new-host.txt` on a new host (§6.3) |
 | `DRAKVUF_TIMEOUT` | 55 (RDTSC), 1000 (al-khaser) | seconds DRAKVUF traces each run |
 | `HIDSIM` | al-khaser 0 | 0 drops `hidsim`, so you can use the VMs over VNC. The RDTSC search always runs it |
 | `DISABLE_PLUGINS` | `memdump fileextractor` (al-khaser) | their dumps filled Dom0's disk |
@@ -455,6 +457,55 @@ A variant wins with `TESTS` consecutive passing tests.
 | `unfinished` | al-khaser did not finish in time; `last_started` names where |
 | `crashed` | it exited with something that is not a code |
 | `none` | no result |
+
+### 6.3 A new host
+
+**`variants/new-host.txt` is for a host nobody has measured**, and for both
+searches. The two files above are what was tried on the lab's Dom0; there the
+same name can mean different values for each guest. Here it means the same,
+because **one Xen serves both guests** and only a variant that passes in both is
+of use.
+
+| Variant | Changes | For |
+|---|---|---|
+| `baseline` | nothing | the patch as shipped |
+| `control_off` | nothing is compensated | **has to be detected**: it shows that the test works, and what `RDTSC_POC := 0` exposes |
+| `wide` | every limit raised at once | whether more room helps at all |
+| `lag60m`, `lag120m` | `RDTSC_USER_LAG_MAX` ×2, ×4 | a host that pauses a vCPU longer |
+| `close2m`, `close3m` | `RDTSC_USER_CLOSE` ×2, ×3 | more guest work between two reads |
+| `xvcpu20m`, `xvcpu_off` | threads that change vCPU | followed for longer, or not at all |
+| `work900` | `RDTSC_USER_WORK_MAX` 900 | Windows: CPUID pairs over 1000 cycles |
+| `tight` | both limits halved | a slow TSC, or less distortion where `baseline` passes |
+
+`control_off` still makes every RDTSC exit to Xen and only returns the real
+time, so it is close to `RDTSC_POC := 0` and not the same.
+
+1. **`ONLY="baseline control_off"` first, in both guests.** If `control_off` is
+   detected and `baseline` passes, you are done.
+2. **Otherwise all of them on Linux**, about 10 minutes each on the lab's Dom0
+   (§5). Then only the ones that passed on Windows, which takes longer:
+   `ONLY="wide lag60m" ALKHASER_ARGS='--check TIMING_ATTACKS --sleep 1'
+   DRAKVUF_TIMEOUT=300 ./alkhaser_search.sh`.
+3. **Of those that pass in both, take the one that changes least.** More room
+   also hides a program's own time from it (`rdtsc-poc.md` §3).
+4. **If `wide` is detected too**, more room is not the answer. Read the
+   `RDTSC_POC` dump of its runs (§7.1).
+
+**To keep a variant**, write its values into the patch, which is what `make xen`
+builds from. A search puts Dom0 back when it ends, so without this the variant
+is gone:
+
+```bash
+# In the checkout. The values as variants/new-host.txt has them; lag60m here
+for kv in RDTSC_USER_LAG_MAX=60000000ULL; do
+    sed -i "s|^+#define ${kv%%=*} .*|+#define ${kv%%=*} ${kv#*=}|" automation/xen-rdtsc-poc.patch
+done
+git diff automation/xen-rdtsc-poc.patch | grep '^[-+]+#define'      # the old and the new line of each
+```
+
+Commit it and bring both checkouts to that commit: the searches refuse to run
+while the two patches differ. Then boot Dom0 without Xen (§7.7), `make xen`,
+reboot, and run `ONLY=baseline` once in each guest. The baseline is now yours.
 
 ---
 
