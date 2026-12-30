@@ -282,7 +282,7 @@ def test_offsets_count_from_where_the_tracer_finds_the_program(built, tmp_path):
 
     # Windows names a mapped file without its drive
     pe = sh.Image("pe", 64)
-    assert sh.module_name(pe, r"C:\Users\u\Desktop\s.exe") == r"Users\u\Desktop\s.exe"
+    assert sh.module_name(pe, r"C:\Users\u\Desktop\s.exe") == r"\Users\u\Desktop\s.exe"
     assert sh.module_name(image, "/home/u/Desktop/s.elf") == "/home/u/Desktop/s.elf"
 
 
@@ -692,7 +692,7 @@ def test_a_dropped_programs_functions_are_added_to_the_running_jobs_list(built, 
 def test_windows_names_from_the_kernel_are_the_modules_too():
     pe = sh.Image("pe", 64)
     for path in (r"C:\Users\u\a.exe", r"\Device\HarddiskVolume2\Users\u\a.exe", r"\??\C:\Users\u\a.exe"):
-        assert sh.module_name(pe, path) == r"Users\u\a.exe"
+        assert sh.module_name(pe, path) == r"\Users\u\a.exe"
 
 
 # --- Rust ---------------------------------------------------------------------

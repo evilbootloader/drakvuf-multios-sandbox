@@ -326,7 +326,7 @@ def windows_images(trace_log: Path, module: str) -> dict:
                 if isinstance(name, str) and sh.module_name(sh.Image("pe", 64), name).lower() == want:
                     pids.add(pid)
                 if (record.get("Plugin") == "apimon" and record.get("Event") == "dll_discovered"
-                        and str(record.get("DllName", "")).lstrip("\\").lower() == want):
+                        and str(record.get("DllName", "")).lstrip("\\").lower() == want.lstrip("\\")):
                     try:
                         bases.setdefault(pid, int(str(record["DllBase"]), 16))
                     except (KeyError, ValueError):
@@ -484,11 +484,12 @@ def locate(image: sh.Image, data: bytes, flirt_dir: Path, yara_dir: Path, listin
 
 
 def listed(text: str, module: str) -> set:
-    """The offsets a list already has a line for in `module`."""
+    """The offsets a list already has a line for in `module`. The hints of a
+    job from before 2026-12-29 have a Windows path without its first `\\`."""
     offsets = set()
-    for line in text.splitlines():
+    for line in text.split("\n"):
         fields = line.split(",")
-        if len(fields) > 3 and fields[0] == module:
+        if len(fields) > 3 and fields[0].lstrip("\\") == module.lstrip("\\"):
             try:
                 offsets.add(int(fields[2], 16))
             except ValueError:
@@ -568,9 +569,8 @@ def hints(how: str, procdumps: Path, trace_log: Path, sample: Path, guest_path: 
         is_rust = image.toolchain == "rust" or bool(own and own.toolchain == "rust")
         rust_matched = sh._rust_paths(located, rust) if is_rust and rust else {}
         offsets = have.setdefault(module, listed(list_text, module))
-        new = [line for line in sh.sample_lines(located, known, module, image.base, go, sh.go_abi(image),
-                                                when(image, data),
-                                                rust=rust if is_rust else None)
+        new = [line for line in sh.lines_for(image, located, known, module, go, rust if is_rust else None,
+                                             when(image, data))
                if int(line.split(",")[2], 16) not in offsets]
         offsets.update(int(line.split(",")[2], 16) for line in new)
         lines += new

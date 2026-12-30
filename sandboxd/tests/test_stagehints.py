@@ -273,7 +273,7 @@ def test_the_image_with_the_samples_header_is_read_out_of_a_minidump(tmp_path):
                                 listing=listed(tmp_path))
     # the VAD's name for the file, an RVA, and `??` where the loader wrote
     waits = BODY[:4].hex() + "??" * 8 + BODY[12:16].hex()
-    assert lines == [f"Users\\u\\Desktop\\s.exe,connect,1040,when:{waits},log,Fd:int,SockAddr:lpsockaddr,AddrLen:int"]
+    assert lines == [f"\\Users\\u\\Desktop\\s.exe,connect,1040,when:{waits},log,Fd:int,SockAddr:lpsockaddr,AddrLen:int"]
     assert report[0]["base"] == 0x7FF600000000 and report[0]["pid"] == 4321
 
 
@@ -300,7 +300,7 @@ def test_the_samples_image_is_found_by_where_apimon_saw_it(tmp_path):
     base = 0x7FF600000000
     dumps, sample = windows_job(tmp_path, base)
     trace = windows_trace(tmp_path, base)
-    assert hints.windows_images(trace, "Users\\u\\Desktop\\s.exe") == {4321: base}
+    assert hints.windows_images(trace, "\\Users\\u\\Desktop\\s.exe") == {4321: base}
 
     # the header wiped in memory
     raw = gzip.decompress((dumps / "procdump.0").read_bytes())
@@ -309,7 +309,7 @@ def test_the_samples_image_is_found_by_where_apimon_saw_it(tmp_path):
     lines, report = hints.hints("minidump", dumps, trace, sample, "C:\\Users\\u\\Desktop\\s.exe",
                                 LIST, sh.static_hooks(LIST), {}, signatures(tmp_path), tmp_path / "none",
                                 listing=listed(tmp_path))
-    assert [line.split(",")[:3] for line in lines] == [["Users\\u\\Desktop\\s.exe", "connect", "1040"]]
+    assert [line.split(",")[:3] for line in lines] == [["\\Users\\u\\Desktop\\s.exe", "connect", "1040"]]
     assert report[0]["base"] == base
 
     # a dump of another process, or one without that range, is said and not guessed at

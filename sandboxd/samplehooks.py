@@ -966,8 +966,8 @@ def static_hooks(text: str) -> dict:
 
 
 #: A module pattern the grammar and both loaders can carry: fields are cut at
-#: commas, and a line is a line.
-_MODULE_OK = re.compile(r"^[^,\r\n#]+$")
+#: commas, and a line is a line, to whoever reads the list.
+_MODULE_OK = re.compile(r"[^,#\x00-\x1f\x7f]+")
 
 
 def go_hooks(text: str) -> dict:
@@ -1002,7 +1002,7 @@ def rust_hooks(text: str) -> dict:
         if (len(parts) != 4 or parts[0] != "rust"
                 or parts[2:] != ["no-retval", "log"]
                 or not parts[1].startswith("std::")
-                or not _MODULE_OK.match(parts[1])):
+                or not _MODULE_OK.fullmatch(parts[1])):
             raise ValueError(f"invalid rust_hooks.txt entry: {line!r}")
         if parts[1] in hooks:
             raise ValueError(f"duplicate rust_hooks.txt entry: {parts[1]}")
@@ -1097,7 +1097,7 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
     function's address, it gives the line's `when:<hex>` marker -- the bytes
     the tracer waits to see there before it places the hook -- or "" for a
     function that gets no line."""
-    if base is None or not _MODULE_OK.match(module) or module != module.strip():
+    if base is None or not _MODULE_OK.fullmatch(module) or module != module.strip():
         return []
     lines, seen = [], set()
     rust_names = _rust_paths(located, rust) if rust else {}
@@ -1146,13 +1146,28 @@ def sample_lines(located: list, known: dict, module: str, base: Optional[int] = 
 
 def module_name(image: Image, guest_path: str) -> str:
     """How the tracer knows the sample's image. Windows names a mapped file
-    from the root of its volume, with no drive, and libusermode compares the
-    end of that from a `\\` on; Linux has the path as it is."""
+    from the root of its volume, with no drive; Linux has the path as it is.
+
+    Both tracers take a module for the end of a path, from a separator on: with
+    the separator it begins with, it is the whole path and no other file's end.
+    Without it, `C:\\System32\\kernel32.dll` was the guest's own kernel32.dll
+    too, hooked at offsets of the sample's choice."""
     if image.kind == "pe":
         # `C:\\x`, and the kernel's names for the same file, as fileextractor
         # has them: `\\Device\\HarddiskVolume2\\x`, `\\??\\C:\\x`
-        return re.sub(r"^(?:\\\?\?\\)?(?:[A-Za-z]:|\\Device\\HarddiskVolume\d+)?\\+", "", guest_path)
+        return re.sub(r"^(?:\\\?\?\\)?(?:[A-Za-z]:|\\Device\\HarddiskVolume\d+)?\\+", r"\\", guest_path)
     return guest_path
+
+
+def lines_for(image: Image, located: list, known: dict, guest_path: str, go: Optional[dict] = None,
+              rust: Optional[dict] = None, when=None) -> list:
+    """sample_lines() for the program at `guest_path`. [] when that is not its
+    whole path -- the extractor names a file by what it could read of it --
+    because a part of one is other files' as well."""
+    module = module_name(image, guest_path)
+    if not module.startswith(("/", "\\")):
+        return []
+    return sample_lines(located, known, module, image.base, go, go_abi(image), when, rust)
 
 
 def append_list(lines: list, out: Path, what: str) -> list:
@@ -1160,7 +1175,7 @@ def append_list(lines: list, out: Path, what: str) -> list:
     is replaced by rename and only ever grows after what it held: DRAKVUF
     reads what was added from where it had read to (hook_list_tail)."""
     text = out.read_text()
-    have = set(text.splitlines())
+    have = set(text.split("\n"))
     new = [line for line in lines if line not in have]
     if new:
         text = text if text.endswith("\n") else text + "\n"
@@ -1173,13 +1188,13 @@ def append_list(lines: list, out: Path, what: str) -> list:
 
 #: A line sandboxd/stagehints.py writes, and nothing else: by offset, waiting
 #: for its code. What is read back may have been through the object store.
-_HINT = re.compile(r"^[^,\r\n#]+,[^,\r\n]+,[0-9a-f]{1,16},when:(?:[0-9a-f]{2}|\?\?){1,32},[\x20-\x7e]+$")
+_HINT = re.compile(_MODULE_OK.pattern + r",[\x20-\x2b\x2d-\x7e]+,[0-9a-f]{1,16},when:(?:[0-9a-f]{2}|\?\?){1,32},[\x20-\x7e]+")
 
 
 def hint_lines(text: str) -> list:
     """The lines of a hints file the tracer's list can take, MAX_HOOKS at
     most: one that is not a hint would stop DRAKVUF at its start."""
-    return [line for line in text.splitlines() if _HINT.match(line)][:MAX_HOOKS]
+    return [line for line in text.split("\n") if _HINT.fullmatch(line)][:MAX_HOOKS]
 
 
 def write_list(static_text: str, lines: list, out: Path, hints: str = "") -> None:
@@ -1260,9 +1275,7 @@ def main(argv: Optional[list] = None) -> int:
                   if (image.go_table or image.go_set) and args.go_hooks.is_file() else {})
             rust = (rust_hooks(args.rust_hooks.read_text())
                     if image.toolchain == "rust" and args.rust_hooks.is_file() else {})
-            lines = sample_lines(located, static_hooks(static_text),
-                                 module_name(image, args.guest_path), image.base, go, go_abi(image),
-                                 rust=rust)
+            lines = lines_for(image, located, static_hooks(static_text), args.guest_path, go, rust)
     except Exception as exc:  # noqa: BLE001 - a program no parser reads gets the static list
         print(f"samplehooks: {args.sample.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
         image, located, lines = None, [], []

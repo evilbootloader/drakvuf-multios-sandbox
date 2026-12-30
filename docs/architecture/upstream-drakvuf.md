@@ -133,7 +133,12 @@ runs, preserving the agentless design.
 > - **libusermode.** After ntdll, the process's own image VAD is looked up (by
 >   the address in `_EPROCESS.SectionBaseAddress` since 2026-12-29, by the
 >   process's path before) and offered to the hook lists like a mapped DLL. The
->   module is spelled as the VAD names it: no drive (`Users\u\Desktop\s.exe`).
+>   module is spelled as the VAD names it, no drive and the whole path from
+>   its first `\` on (`\Users\u\Desktop\s.exe`). Both tracers take a line's
+>   module for the end of a path from a separator on, so without that `\`
+>   (until 2026-12-29) a dropped `C:\System32\kernel32.dll` was hooked in the
+>   guest's own kernel32.dll too. A path the extractor could not read whole
+>   gets no lines.
 > - **Go's calling conventions** (same date, same standing). A hook line may
 >   carry `goabi` (arguments in RAX, RBX, RCX, RDI, RSI, R8–R11: amd64 from
 >   Go 1.17) or `goabi0` (every argument on the stack: Go before 1.17, 32-bit
