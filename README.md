@@ -33,7 +33,8 @@ None of this is done by a target.
 - **An Intel CPU with VT-x and EPT.** DRAKVUF's altp2m needs EPT, and the
   RDTSC compensation is VMX code. There is nothing to run on AMD.
 - **RAM.** The boot line fixes Dom0 at 8192 MiB; the platform takes 4096 and
-  each analysis guest 8192. The lab has 32 GiB.
+  each analysis guest 8192. The lab has 32 GiB. With 16, set smaller sizes
+  before you start: "The host's size", below.
 - **Ubuntu Server 24.04**, on bare metal.
 - **LVM, laid out for the Makefile.** A volume group named **`vg-root`** (the
   name is hardcoded in every `lvcreate` and every guest config), root on a
@@ -76,10 +77,46 @@ ANALYSIS_VM_PASS := ...                    # the analysis guests' password
 #S3_RETENTION := 30                        # days
 #INSTALLERS_MIRROR :=                      # win_installers looks first on the platform, port 9100; empty disables it
 #RDTSC_POC := 0                            # no RDTSC compensation. Read "Before the first start" below before you set it
+# And the sizes: "The host's size", below
 ```
 
 `scripts/check-secrets.sh` does not read Makefiles. The file being untracked
 is what keeps the password out of history; never commit it.
+
+### The host's size
+
+The defaults are the lab's, a host with 32 GiB and 24 CPUs. **On a smaller one, put
+the sizes in `Makefile.local` before the first target.** For 16 GiB and 4 CPUs:
+
+```make
+DOM0_MIB := 4096
+DOM0_VCPUS := 1
+PLATFORM_MIB := 3072
+PLATFORM_VCPUS := 1
+GUEST_MIB := 6144                          # the Ubuntu and the Windows guest, golden image and template alike
+GUEST_VCPUS := 2
+#INJECTION_HEADROOM := 120                 # seconds, if jobs fail before their sample starts. 60 is the default and the least
+```
+
+| Setting | Default | In force after |
+|---|---|---|
+| `DOM0_MIB`, `DOM0_VCPUS` | 8192, 8 | `make xen` and a reboot. Where Xen runs already, the same change in `/etc/default/grub.d/xen.cfg`, `update-grub2` and a reboot do as well |
+| `PLATFORM_MIB`, `PLATFORM_VCPUS` | what `misc/xen-vms/platform.cfg` says: 4096, 4 | `make web_vm`; on a platform that exists, `xl shutdown platform`, then `make sandboxd`, which starts it |
+| `GUEST_MIB`, `GUEST_VCPUS` | 8192, 4 | `make *_analysis_vm`. After that `make setup_hooks_*`, with the template's volume removed first, and a new `xl save`: a saved guest keeps its size. The golden guest follows by itself |
+| `INJECTION_HEADROOM` | 60 | `make sandboxd` and a restart of `sandboxd` |
+
+**One guest has to fit.** Clones get the host's memory less Dom0's, the
+platform's and 2000 MiB for Xen, and each takes `GUEST_MIB` + 150. With the
+values above that is 16384 - 4096 - 3072 - 2000 = 7216 for a guest of 6294.
+`make sandboxd` stops before it builds anything when not even one fits, and says
+what one needs and what is there.
+
+- **A platform with a size of its own is started from `state/xen-vms/platform.cfg`**,
+  which `make` writes: `xl create state/xen-vms/platform.cfg` after a reboot. The
+  tracked file would start it with 4096 MiB, and the memory for the guest is gone.
+- **Not measured: Dom0 with 4096 MiB.** One job's postprocessing may take 3072
+  of them (`SANDBOXD_POSTPROCESS_MAX_MIB`), beside the kernel, DRAKVUF and the
+  daemon. The limit was made for 8192.
 
 ### Whose platform it is
 
@@ -148,23 +185,23 @@ make modify_windows                    # boots it again to tune (Defender, updat
 make setup_hooks_windows               # guest DOWN first. Profiles, the sandbox snapshot, boots it, records explorer.exe's PID
 #   Leave it running AT LEAST 20 MINUTES: every clone restores with this uptime, and a two-minute uptime is a sandbox tell.
 #   Do not restart it (the PID is the running explorer.exe). Then, by hand:
-xl save windows_analysis_sandbox state/windows_sandbox.bak misc/xen-vms/windows_sandbox.cfg
-cp misc/xen-vms/windows_sandbox.cfg state/    # git tracks a plain version of this file, and a checkout puts that one back
+xl save windows_analysis_sandbox state/windows_sandbox.bak state/xen-vms/windows_sandbox.cfg
+cp state/xen-vms/windows_sandbox.cfg state/   # what it was saved with: the next setup_hooks_windows writes the other one again
 
 # Optional: a real display card for the Windows analyses that ask for it. GPU_PCI in Makefile.local;
 # docs/runbooks/19-gpu-passthrough.md has the whole procedure
 make gpu_host                          # Dom0 leaves the card alone. Reboot if it did not already
                                        # Then scripts/gpu-firmware.py save (runbook 19 §2): without its copies sandboxd does not offer the card
 make setup_hooks_windows_gpu           # guest DOWN first. A second template from the same golden image. Same 20 minutes, then by hand:
-xl save windows_analysis_gpu_sandbox state/windows_gpu_sandbox.bak misc/xen-vms/windows_gpu_sandbox.cfg
-cp misc/xen-vms/windows_gpu_sandbox.cfg state/
+xl save windows_analysis_gpu_sandbox state/windows_gpu_sandbox.bak state/xen-vms/windows_gpu_sandbox.cfg
+cp state/xen-vms/windows_gpu_sandbox.cfg state/
 
 make ubuntu_analysis_vm                # autoinstall from the server ISO; the guest powers itself off when done. Watch it over VNC
 make modify_ubuntu                     # optional: boot it, check the desktop logs in; shut down from inside
 make setup_hooks_ubuntu                # guest DOWN first. linux.json from the debug kernel, the snapshot, boots it, anchor PID 1
 #   Same 20 minutes, then by hand:
-xl save ubuntu_analysis_sandbox state/ubuntu_sandbox.bak misc/xen-vms/ubuntu_sandbox.cfg
-cp misc/xen-vms/ubuntu_sandbox.cfg state/
+xl save ubuntu_analysis_sandbox state/ubuntu_sandbox.bak state/xen-vms/ubuntu_sandbox.cfg
+cp state/xen-vms/ubuntu_sandbox.cfg state/
 
 # STOP. On a host where this has not been done yet, "Before the first start" below comes first:
 # run the evasion tests, or turn rdtsc-poc off and know what then detects the sandbox.
@@ -436,8 +473,8 @@ because there is no safe default for how much memory a Dom0 may hand to clones.
 Host configuration lives in `sandboxd/config.py`, which is the source of truth;
 `scripts/gen-xen-configs.py` pushes its values into `automation/platform.env`,
 `misc/*_sandbox.cfg` and `misc/xen-vms/platform.cfg`, which cannot import Python.
-The clones are not pinned by it: they are restored with the configs in
-`misc/xen-vms/`, which have no `cpus` line.
+The clones are not pinned by it: they are restored with the configs that `make`
+writes to `state/xen-vms/`, which have no `cpus` line.
 
 A fresh checkout also needs a LibVMI profile in `profiles/` and a saved
 guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
@@ -462,10 +499,12 @@ guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
 - `platform/` — the FastAPI service, SQL migrations, Garage provisioning
   (`platform/garage/`), the server-rendered UI, and its tests. See
   `docs/architecture/platform.md`.
-- `misc/xen-vms/` — the Xen configs the Makefile writes and `sandboxd` reads:
-  `platform.cfg` (the PVH domain the web tier runs in), the golden guests'
-  `ubuntu.cfg` / `windows.cfg`, their `*_sandbox.cfg` clone templates, and
-  `autounattend.xml`. A second set, `misc/*.cfg`, is where
+- `misc/xen-vms/` — `platform.cfg` (the PVH domain the web tier runs in),
+  `autounattend.xml`, and plain versions of the guests' configs. **The guests' own
+  are in `state/xen-vms/`**, not tracked: the golden guests' `ubuntu.cfg` /
+  `windows.cfg` and their `*_sandbox.cfg` clone templates, which the Makefile
+  writes with this host's sizes and identity and `sandboxd` reads. A second
+  tracked set, `misc/*.cfg`, is where
   `scripts/gen-xen-configs.py` writes the CPU partition; the two disagree, and
   reconciling them is an open item (`docs/runbooks/18-deploy-with-makefile.md`,
   "Open questions").
@@ -481,15 +520,16 @@ guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
   (`gen-current-state.py`, `gen-doc-index.py`, `gen-xen-configs.py`),
   `check-refs.py`, `check-secrets.sh`, `xen-identity.py` (the guests'
   hardware identity, used by `make xen` and the guest targets),
-  `platform-owner.sh` (whose platform it is, asked before a target writes to it)
+  `platform-owner.sh` (whose platform it is, asked before a target writes to it),
+  `host-size.py` (what the sizes in `Makefile.local` come to)
   and `windows-symbol-profiles.py`.
 - `profiles/` — LibVMI/DRAKVUF kernel profiles: `linux.json`, `windows.json`
   and the Windows DLL profiles, written by `make setup_hooks_*`. **Not
   git-tracked**: tens of MB of `dwarf2json`/`pdbconv` output per kernel build.
   `profiles/README.md`.
 - `state/` — Xen `xl save` memory images for the sandbox templates, named after
-  the origin domain, plus `xen-identity.json` and `firmware/`, this
-  deployment's hardware identity. **None git-tracked.** Back them up: the
+  the origin domain, plus `xen-identity.json`, `firmware/` and `xen-vms/`, this
+  deployment's hardware identity and the configs with it. **None git-tracked.** Back them up: the
   identity is drawn at random on the first `make xen` and cannot be recovered.
 - `docs/INDEX.md` — generated index of every heading in `docs/`, as
   `path:line — heading`. Start here when looking for where a topic is covered.
@@ -619,7 +659,8 @@ Each guest has its own search. Set up the one you want, or both:
   Dom0 boots with and without Xen unattended (`evasion-tests/README.md` §7.7).
 - **`sandboxd` stopped.** Every reboot would kill its clones. The platform DomU
   goes down too; start it again afterwards with
-  `xl create misc/xen-vms/platform.cfg`.
+  `xl create misc/xen-vms/platform.cfg`, or `state/xen-vms/platform.cfg` where
+  `Makefile.local` gives it a size.
 - **The RDTSC compensation on.** Both commands must print a line:
 
   ```bash
@@ -657,7 +698,7 @@ for g in $GUESTS; do for n in 1 2; do
     f=/root/evasion-tests/${g}_test$n.cfg
     sed -e "s|^name *=.*|name = '${g}_test$n'|" \
         -e "s|/dev/vg-root/${g}_sandbox,|/dev/vg-root/${g}_sandbox-test$n,|" \
-        /root/drakvuf-multios-sandbox/misc/xen-vms/${g}_sandbox.cfg > $f
+        /root/drakvuf-multios-sandbox/state/${g}_sandbox.cfg > $f
     [ $n = 1 ] || sed -i -E 's/mac=[0-9A-Fa-f:]+,//' $f      # two guests never share a MAC
     echo "vncdisplay = $((n - 1))" >> $f
 done; done
@@ -665,8 +706,7 @@ grep -H -E '^(name|disk|vif)' /root/evasion-tests/*_test?.cfg
 ```
 
 Every `disk` must end in `-test1` or `-test2`, and VM1's `vif` must have a
-`mac=`. If it has none, a `git checkout` has put the plain config back: use the
-copy in `state/` that you made after `xl save`.
+`mac=`. The configs come from the copies in `state/` that you made after `xl save`.
 
 ```bash
 # YOUR MACHINE, in evasion-tests/. site.conf is untracked

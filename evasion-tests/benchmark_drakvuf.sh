@@ -266,7 +266,7 @@ done
 [[ -s "$STATE" ]] || die "Missing or empty Xen save file: $STATE"
 [[ -f "$CFG" ]] || die "Missing Xen config: $CFG"
 # The restored guest writes to the disk the CFG names: it must be the clone, never the origin,
-# which the saved state belongs to (a cfg copied from misc/xen-vms names the origin)
+# which the saved state belongs to (a cfg copied from state/ names the origin)
 grep -Eq "^[[:space:]]*disk[[:space:]]*=.*[\"',:=]${CLONE}[\"',]" "$CFG" \
     || die "$CFG's disk is not the clone $CLONE: restoring onto another LV would write to it (README.md, Test VMs)"
 [[ -s "$PROFILE" ]] || die "Missing profile: $PROFILE"

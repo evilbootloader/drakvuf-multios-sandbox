@@ -347,12 +347,17 @@ environment `/etc/sandboxd/sandboxd.env` at mode 600.
 cd /root/drakvuf-multios-sandbox && git pull --ff-only && git log --oneline -1
 ```
 
-**Never `git checkout .`, `git stash` or `git reset --hard` here.** The four
-configs in `misc/xen-vms/` show as modified because `make` wrote this host's
-hardware identity into them, and git's versions do not fit the saved states:
-every Ubuntu and ordinary Windows job then has no display and no network, and
-since 2026-12-23 `sandboxd` refuses it (`docs/TROUBLESHOOTING.md`). If a pull is
-refused over another file, check out that file by name.
+**Never `git checkout .`, `git stash` or `git reset --hard` here** as long as
+`git status` lists the four guest configs in `misc/xen-vms/`. `make` wrote this
+host's hardware identity into them until 2026-12-31, and git's versions do not fit
+the saved states: `sandboxd` then refuses every Ubuntu and ordinary Windows job
+(`docs/TROUBLESHOOTING.md`). `make` writes to `state/xen-vms/` now, which git
+ignores, and `state/README.md` has the two commands that move the four there. If
+a pull is refused over another file, check out that file by name.
+
+**`git status` says nothing about changes below `drakvuf/`** once `make xen` or
+`make sandboxd` has run: their builds patch and move what is in it. It still shows
+another commit of `drakvuf`, and `git -C drakvuf status` shows the rest.
 
 **`git pull` does not touch submodules**, and this repository has five:
 `drakvuf/`, the engine from our own fork, and four rule sets under

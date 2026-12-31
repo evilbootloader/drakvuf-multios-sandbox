@@ -36,7 +36,7 @@ BUILD_CPUS=${BUILD_CPUS-}
 BOOT_LIMIT=${BOOT_LIMIT:-1800}
 
 # --- Optional --------------------------------------------------------------------------------
-# 1 opens a VNC viewer per VM here while the tests run (TigerVNC). The cfgs from misc/xen-vms
+# 1 opens a VNC viewer per VM here while the tests run (TigerVNC). The cfgs that make writes
 # listen on 127.0.0.1: forward the ports with ssh -L and set VNC_HOST=127.0.0.1
 VNC=${VNC:-0}
 #VNC_HOST=${VNC_HOST:-127.0.0.1}

@@ -163,10 +163,10 @@ device_model_args_hvm = [ '-global', 'ide-hd.model=...', '-global', 'ide-hd.seri
 
 The tracked templates (`misc/*.cfg` and the `misc/xen-vms/` copies) carry the
 first two lines and say where the rest comes from; they never carry the
-identity's values. **On Dom0 the four `misc/xen-vms/` configs `make` writes do,**
-and `sandboxd` reads them there. Never commit them from Dom0, whose checkout
-has commits of its own: `git update-index --skip-worktree` on the four keeps a
-`git commit -a` from taking them, and makes a pull that changes them stop.
+identity's values. **The configs that `make` writes do**, so they are in
+`state/xen-vms/`, which git ignores, and `sandboxd` reads them there. Until
+2026-12-31 `make` wrote them over the four in `misc/xen-vms/`. Never commit those
+from a Dom0 that still has its own there: `state/README.md` moves them.
 **Each guest has its own MAC** (`xen-identity.py mac GUEST`). The golden VMs
 share untagged `xenbr0`, and the templates share untagged `xenbr1` while
 `setup_hooks_*` runs. On one bridge, two guests with one MAC are a collision,

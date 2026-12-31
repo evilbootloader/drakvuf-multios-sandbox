@@ -329,8 +329,9 @@ defect rather than a broken deployment.
 `misc/`, not `automation/`: `misc/ubuntu.cfg` (golden `ubuntu`),
 `misc/ubuntu_sandbox.cfg` (`ubuntu_sandbox`), `misc/android.cfg` (golden
 `android`), `misc/android_sandbox.cfg` (`android_sandbox`), `misc/windows.cfg`.
-**The configs in use are in `misc/xen-vms/`** since the Makefile writes them
-(2026-10-11): the Ubuntu and Windows ones, and `platform.cfg`.
+**The configs in use are those the Makefile writes**, the Ubuntu and Windows ones:
+in `state/xen-vms/`, not tracked, and until 2026-12-31 in `misc/xen-vms/`, where
+`platform.cfg` still is.
 
 These were renamed from `linux.cfg`/`linux_sandbox.cfg` in issue #1 — those
 names were historical and misleading, since the files define Ubuntu domains and

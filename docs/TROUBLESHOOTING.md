@@ -1032,10 +1032,12 @@ header and no packet. The job runs its full time and ends `completed`. Jobs with
 the display card are fine. Since the check described below, the job fails
 instead: `… is not the config ubuntu_sandbox.bak was saved with: …`.
 
-**Cause.** The template in `misc/xen-vms/` is not the one the saved state was
-made with. `make` writes those files for the host, git tracks a plain version of
-them, and `git checkout .`, `git stash` or `git reset --hard` puts the plain one
-back. That happened on 2026-12-23 at 19:45, to clear local changes that were in
+**Cause.** The template is not the one the saved state was made with. It is in
+`state/xen-vms/`, or in `misc/xen-vms/` on a Dom0 set up before 2026-12-31. There,
+`make` wrote it over a plain version that git tracks, and `git checkout .`,
+`git stash` or `git reset --hard` puts the plain one back. In `state/xen-vms/`, a
+`make setup_hooks_*` after the save, with another size say, does the same.
+The first happened on 2026-12-23 at 19:45, to clear local changes that were in
 the way of a pull. `windows_gpu_sandbox.cfg` is ignored by git and survived.
 
 One setting of it is enough. Four throwaway clones of the same saved state, 25 s
@@ -1056,7 +1058,7 @@ exits 0 and QEMU's log is the same line for line, so neither says so.
 
 ```bash
 # DOM0
-cd /root/drakvuf-multios-sandbox && cp state/ubuntu_sandbox.cfg state/windows_sandbox.cfg misc/xen-vms/
+cd /root/drakvuf-multios-sandbox && cp state/ubuntu_sandbox.cfg state/windows_sandbox.cfg state/xen-vms/
 ```
 
 A running clone has its own copy of the config and is not affected. Without
@@ -1064,9 +1066,9 @@ that copy, Ubuntu's is git's file with these changes:
 
 ```bash
 # DOM0
-cfg=misc/xen-vms/ubuntu_sandbox.cfg
+cfg=state/xen-vms/ubuntu_sandbox.cfg
 mac=$(python3 scripts/xen-identity.py mac ubuntu)
-sed -i "s/^viridian = 0/viridian = 1/; s/^shadow_memory = 32/shadow_memory = 128/; s/model=e1000,/model=e1000,mac=$mac,/" $cfg
+git show HEAD:misc/xen-vms/ubuntu_sandbox.cfg | sed "s/^viridian = 0/viridian = 1/; s/^shadow_memory = 32/shadow_memory = 128/; s/model=e1000,/model=e1000,mac=$mac,/" > $cfg
 python3 scripts/xen-identity.py xl-cfg state/firmware >> $cfg
 ```
 
@@ -2323,9 +2325,10 @@ marked as read only"* — the deploy key is intentionally read-only.
 
 **Fix.** The deployment is a **consumer** of the repository, not a place to
 commit from. Inspect and discard local changes there rather than merging around
-them, one file at a time by name. **On Dom0 four files are not to be discarded**:
-the configs in `misc/xen-vms/`, which `make` wrote for that host. Without them
-no job has a display ("Guest has not initialized the display", above).
+them, one file at a time by name. **On a Dom0 set up before 2026-12-31 four files
+are not to be discarded**: the configs in `misc/xen-vms/`, which `make` wrote for
+that host. Without them no job has a display ("Guest has not initialized the
+display", above). `state/README.md` moves them to where git does not see them.
 
 ### `git reset --hard origin/master` on Dom0 refused: a cfg is `not uptodate`
 
@@ -2384,9 +2387,30 @@ display and no network (seen 2026-12-23). The two files then show as modified,
 and that is the honest state. Do not set the bit again, and **do not commit
 them**: the identity is per deployment and unpublished by design
 (`docs/architecture/guest-identity.md`), and these two files are the only
-place it appears outside `state/`. The tracked copies have to be brought to
-the Makefile's values, or the Makefile has to write somewhere untracked; that
-decision is open in the same runbook.
+place it appears outside `state/`. **Since 2026-12-31 the Makefile writes them to
+`state/xen-vms/`**, which git ignores, and `state/README.md` says how the four of
+an older Dom0 get there.
+
+### `make sandboxd` stops: `no guest fits on this host`
+
+**Symptom.** Before it builds anything:
+
+```
+host-size: no guest fits on this host. One needs 8342 MiB, and 2096 MiB are there.
+```
+
+**Cause.** The host's memory less Dom0's, the platform's and 2000 MiB for Xen is
+less than one guest takes. The lines below it have each number. Until 2026-12-31
+the target only wanted more than nothing left, went through, and no job ever ran.
+Three of them do not follow `Makefile.local` at once:
+
+- **Dom0's** is what it has now. `DOM0_MIB` counts after `make xen` and a reboot.
+- **The platform's** is what it was started with, if that is more. The message says
+  so: `xl shutdown platform`, then `make sandboxd` starts it with `PLATFORM_MIB`.
+- **The guest's** is that of the saved guests, once there are any. `GUEST_MIB`
+  counts for them after `make setup_hooks_*` and a new `xl save`.
+
+**Fix.** Smaller sizes: README.md, "The host's size".
 
 ### A `make web_vm` domain drops to the initramfs shell: its root label does not exist
 

@@ -183,7 +183,7 @@ memory or smaller guests, not cores.
 
 > **The clones' pinning exists only on paper.** `cpus = "16-27"` is in
 > `misc/ubuntu_sandbox.cfg` and `misc/windows_sandbox.cfg`; `sandboxd` restores
-> with the files of the same names under `misc/xen-vms/`
+> with the files of the same names that `make` writes
 > (`stages.Config.domain_config`), which have no such line. This file said the
 > pinning was applied on 2026-09-12 until 2026-12-28. A clone's four vCPUs can
 > therefore share a P-core with Dom0 and its DRAKVUF loops. What that costs has
@@ -417,6 +417,7 @@ accurate as dated evidence.
 | **"Hot functions: no longer excluded"** from the libmon list, with `poll`, `ppoll`, `read`, `write` hooked | `sandboxd/data/so-hooks-linux.txt`'s header from 2026-11-11 to `3857c8b` | **Reversed for those four on 2026-11-12**: thin wrappers over syscalls the syscalls plugin and filetracer already record, 57 % of libmon's calls on an idle desktop. The rest of the 2026-11-11 decision stands |
 | **A syscall filter (`-S`) removes syscall ENTRIES — "cut the trap surface"** | `docs/runbooks/09-verify-sandboxd-and-console.md` ("Cut the trap surface"), `docs/runbooks/12-baremetal-trial.md` Part H ("The bigger lever is the syscall filter"), DRAFT-052, `ideas.md`, a comment in `sandboxd/guests.py` | **Not in this fork's dispatcher / kernel-sysret mode.** One breakpoint on the dispatcher sees every syscall, and the filter is applied inside the trap (`linux_syscalls::lookup_syscall_for_dispatcher`; on Windows a filtered entry is skipped after `KiSystemServiceCopyEnd` has already been hit). It removes records, not traps. It still avoids them where each syscall has its own breakpoint — the legacy per-entry mode those runbooks were written under. Read from source 2026-11-12, not measured |
 | `python-magic` types the sample in `cape_results.json` | CAPE's own assumption; nothing here said otherwise | **Not on Dom0**: `python-magic` is in `platform/requirements.txt` only, not `sandboxd/requirements.txt`. Until 2026-11-12 an empty type fell back to the guest's, so a `.js`, a `.sh` and an i386 ELF were reported as 64-bit executables; `cape_plugin/filetype.py` reads the file's own bytes instead |
+| `make` writes the guests' configs into `misc/xen-vms/`, and another size is an edit there or in the Makefile | the Makefile until 2026-12-31; runbooks 18, 19 and 22 | **Into `state/xen-vms/`, which git ignores**, with the sizes of `Makefile.local` (README.md, "The host's size"). A Dom0 set up before keeps using its own in `misc/xen-vms/` until they are moved (`state/README.md`), so never check those out |
 | `VMADDR` is `192.168.1.12/24` unless `Makefile.local` says otherwise | the Makefile until 2026-12-31; runbook 18, whose later commands count on it | **It has no default.** A target that needs it stops before its first command and names the line for `Makefile.local` |
 | `make win_installers` refuses an installer whose SHA-256 is not the list's | runbook 18 §6b, `docs/TROUBLESHOOTING.md` | **Not since 2026-12-30**, the owner's decision: the mirror's and the vendors' HTTPS are trusted, and the hashes in `automation/win-installers.list` are a record. The Windows and Ubuntu ISOs are still compared with theirs |
 
@@ -465,14 +466,14 @@ accurate as dated evidence.
 
 ### Environment read by `sandboxd.daemon`
 
-`SANDBOXD_ALLOW_DIRECT`, `SANDBOXD_ANALYSIS_USERNAME`, `SANDBOXD_API`, `SANDBOXD_CACERT`, `SANDBOXD_CAPTURE_MAX_MIB`, `SANDBOXD_CLIENT_CERT`, `SANDBOXD_CLIENT_KEY`, `SANDBOXD_CONSOLE_API`, `SANDBOXD_CONSOLE_ENABLED`, `SANDBOXD_ENGINE_MAX_MIB`, `SANDBOXD_INJECTION_PID_ANDROID`, `SANDBOXD_INJECTION_PID_UBUNTU`, `SANDBOXD_INJECTION_PID_WINDOWS`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG`, `SANDBOXD_INJECTION_PID_WINDOWS_NETCFG`, `SANDBOXD_JOB_MAX_MIB`, `SANDBOXD_KEEP_RESULTS`, `SANDBOXD_KEPT_MAX_DAYS`, `SANDBOXD_KEPT_MAX_MIB`, `SANDBOXD_LOG_LEVEL`, `SANDBOXD_MAX_CLONES`, `SANDBOXD_MAX_SLOTS`, `SANDBOXD_MIN_FREE_MIB`, `SANDBOXD_MIN_FREE_POOL_MIB`, `SANDBOXD_PASSTHROUGH_WINDOWS`, `SANDBOXD_PLUGINS`, `SANDBOXD_POSTPROCESS_MAX_MIB`, `SANDBOXD_REPO_ROOT`, `SANDBOXD_SCREENSHOTS_ENABLED`, `SANDBOXD_TOTAL_MIB`, `SANDBOXD_TRACE_MAX_MIB`, `SANDBOXD_WORKER_ID`, `WORKER_TOKEN`
+`SANDBOXD_ALLOW_DIRECT`, `SANDBOXD_ANALYSIS_USERNAME`, `SANDBOXD_API`, `SANDBOXD_CACERT`, `SANDBOXD_CAPTURE_MAX_MIB`, `SANDBOXD_CLIENT_CERT`, `SANDBOXD_CLIENT_KEY`, `SANDBOXD_CONSOLE_API`, `SANDBOXD_CONSOLE_ENABLED`, `SANDBOXD_ENGINE_MAX_MIB`, `SANDBOXD_INJECTION_HEADROOM`, `SANDBOXD_INJECTION_PID_ANDROID`, `SANDBOXD_INJECTION_PID_UBUNTU`, `SANDBOXD_INJECTION_PID_WINDOWS`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU`, `SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG`, `SANDBOXD_INJECTION_PID_WINDOWS_NETCFG`, `SANDBOXD_JOB_MAX_MIB`, `SANDBOXD_KEEP_RESULTS`, `SANDBOXD_KEPT_MAX_DAYS`, `SANDBOXD_KEPT_MAX_MIB`, `SANDBOXD_LOG_LEVEL`, `SANDBOXD_MAX_CLONES`, `SANDBOXD_MAX_SLOTS`, `SANDBOXD_MIN_FREE_MIB`, `SANDBOXD_MIN_FREE_POOL_MIB`, `SANDBOXD_PASSTHROUGH_WINDOWS`, `SANDBOXD_PLUGINS`, `SANDBOXD_POSTPROCESS_MAX_MIB`, `SANDBOXD_REPO_ROOT`, `SANDBOXD_SCREENSHOTS_ENABLED`, `SANDBOXD_TOTAL_MIB`, `SANDBOXD_TRACE_MAX_MIB`, `SANDBOXD_WORKER_ID`, `WORKER_TOKEN`
 
 ### Repository size
 
 | | |
 |---|---|
 | sandboxd modules | 25 |
-| test files | 244 sandboxd, 86 platform |
+| test files | 245 sandboxd, 86 platform |
 | documents under `docs/` | 53 |
 
 <!-- END GENERATED -->

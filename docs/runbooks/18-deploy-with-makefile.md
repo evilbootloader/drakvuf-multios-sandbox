@@ -3032,7 +3032,8 @@ new path. What the day left for others:
   writes and what `sandboxd/stages.py` reads (4 vCPUs, 8192 MiB, **no
   `cpus`**). The pin never reaches a clone. One of the two directories has to
   go, or the generator has to write the other. Not decided here.
-- **Whether the Makefile-written cfgs should be tracked.** They carry the
+- **Whether the Makefile-written cfgs should be tracked.** *Settled 2026-12-31:
+  no, and the candidate below is what was done; `state/README.md`.* They carry the
   host's identity lines and MAC — the two clone templates already do, since
   1.1e — so every run dirties the checkout, and a commit publishes the
   identity. Candidate: the Makefile writes them under `state/xen-vms/`

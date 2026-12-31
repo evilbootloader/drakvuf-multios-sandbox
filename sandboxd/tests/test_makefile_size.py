@@ -289,8 +289,23 @@ def test_git_status_stays_clean_after_every_target(dom0, settings):
     assert dom0.status() == " M drakvuf\n", "that is not the build's doing, and shows"
 
 
+@pytest.mark.parametrize("place", ["state/xen-vms", "misc/xen-vms"])
+def test_the_display_cards_template_has_the_size_of_the_ordinary_one(dom0, place):
+    """scripts/windows-gpu-template.sh, from its paths to the config it writes. The ordinary one is in the old place on a
+    Dom0 set up before 2026-12-31."""
+    script = (ROOT / "scripts/windows-gpu-template.sh").read_text()
+    paths = re.search(r"^ROOT=.*?^CONFIG=[^\n]*\n", script, re.M | re.S)[0]
+    write = re.search(r'^\{\n    sed .*?^\} > "\$CONFIG"\n', script, re.M | re.S)[0]
+    ordinary = (ROOT / "misc/xen-vms/windows_sandbox.cfg").read_text().replace("= 8192", "= 6144").replace("vcpus = 4", "vcpus = 2")
+    (dom0.repo / place / "windows_sandbox.cfg").write_text(ordinary)
+    subprocess.run(["bash", "-c", f"set -euo pipefail\n{paths}VIDEO=1\n{write}", dom0.repo / "scripts/windows-gpu-template.sh"], check=True)
+    assert size(dom0.repo / "state/xen-vms/windows_gpu_sandbox.cfg") == guest(6144, 2)
+    assert "gpu" not in dom0.status()
+
+
 def test_the_targets_above_are_all_that_write_into_the_checkout():
-    """A new target that names a config, or a directory that git sees, has to be in EVERY."""
+    """A new target that names a config, or a directory that git sees, has to be in EVERY. setup_hooks_windows_gpu writes by
+    its script, tested above."""
     from sandboxd.tests.test_makefile_platform_owner import targets
     writes = {name for name, recipe in targets().items() if re.search(r"XEN_VMS|GOLDEN|PLATFORM_SIZE|git submodule|GUEST_FIRMWARE|profiles/", recipe)}
     assert writes == set(EVERY)

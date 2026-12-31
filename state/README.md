@@ -38,13 +38,34 @@ checked first, so a missing image costs nothing and says what it is.
 
 ## The config beside it
 
-`state/<origin>.cfg` is a copy of `misc/xen-vms/<origin>.cfg` as it was when
-the image was saved. A clone needs both to describe the same machine, and git
-tracks a plain version of the file in `misc/xen-vms/` that lacks this host's
-hardware identity: any `git checkout` of it breaks every clone. `sandboxd`
+`state/<origin>.cfg` is a copy of `state/xen-vms/<origin>.cfg` as it was when
+the image was saved. A clone needs both to describe the same machine: `sandboxd`
 compares the template with the config inside the image before each clone and
-refuses the job when they differ; copying this file back is the repair.
-Not tracked, like everything else here: it carries the identity.
+refuses the job when they differ; copying this file back to `state/xen-vms/` is
+the repair. Not tracked, like everything else here: it carries the identity.
+
+## The configs in use: `xen-vms/`
+
+`make` writes the guests' Xen configs here, with this host's identity and sizes
+in them: the golden guests' `ubuntu.cfg` and `windows.cfg`, and the templates of
+their clones, `*_sandbox.cfg`. `platform.cfg` is here only where `Makefile.local`
+gives the platform a size.
+
+**Until 2026-12-31 `make` wrote them over git's plain versions in
+`misc/xen-vms/`.** A Dom0 set up before then has its own there, and they count as
+long as `xen-vms/` has none of that name, so nothing has to be done. Moving them
+makes `git status` clean. **Only after `sandboxd` was restarted on a version that
+reads this directory**: one from before knows the old place alone, and refuses
+every job once git's plain versions are back there.
+
+```bash
+# DOM0, as root, in the checkout. sandboxd is stopped, or was started after the pull
+cp -p misc/xen-vms/{ubuntu,ubuntu_sandbox,windows,windows_sandbox}.cfg state/xen-vms/ &&
+git checkout -- misc/xen-vms/{ubuntu,ubuntu_sandbox,windows,windows_sandbox}.cfg
+```
+
+`misc/xen-vms/windows_gpu_sandbox.cfg`, where there is one, moves with a plain `mv`.
+A checkout of a commit from before that day needs them back in `misc/xen-vms/`.
 
 ## The display card's firmware
 

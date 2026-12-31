@@ -276,7 +276,8 @@ POST /api/v1/worker/register
                  {os: "windows", required_mib: 6294} ] }
 ```
 
-Each number is derived on Dom0 as `misc/<os>_sandbox.cfg`'s `memory` plus a
+Each number is derived on Dom0 as the `memory` of the template's config
+(`state/xen-vms/<os>_sandbox.cfg`, `GUEST_MIB` in `Makefile.local`) plus a
 per-host domain overhead — `4096 + 150` for Ubuntu and Android, `6144 + 150`
 for Windows. Ubuntu and Android moved from `2048 + 150 = 2198` on 2026-08-29,
 when both templates were rebuilt at 4096: Ubuntu because 22.04's desktop idles

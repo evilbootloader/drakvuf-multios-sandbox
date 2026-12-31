@@ -40,8 +40,8 @@
 >
 > - `misc/windows_sandbox.cfg` **exists** (`f0b44a3`), and carries
 >   `cpus = "16-27"`, written by `scripts/gen-xen-configs.py`. Clones are not
->   restored with it but with `misc/xen-vms/windows_sandbox.cfg`, which has no
->   such line.
+>   restored with it but with the `windows_sandbox.cfg` that `make` writes, which
+>   has no such line.
 > - The **kernel GUID has been read**: `windows_symbols.md` at the repository
 >   root records a real `vmi-win-guid domid 52` run, PDB GUID
 >   `72c69e726c648bc18257af38fa78a2f21`, and the command that makes
