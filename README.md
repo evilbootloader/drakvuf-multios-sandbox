@@ -92,7 +92,7 @@ answers with `/etc/drakvuf-dom0`: a hash of that Dom0's machine-id, and its name
 | The platform | The target |
 |---|---|
 | names this host | runs |
-| has no such file, as every platform built before 2026-12-31 | stops before its first write. Add `CONFIRM_PLATFORM=<its address>` to the command, **once**: the file is then written |
+| has no such file, as every platform built before 2026-12-31 | stops before its first write. `make <target> CONFIRM_PLATFORM=<its address>`, **once**: the file is then written |
 | names another host | stops before its first write. With `CONFIRM_PLATFORM=<its address>` it runs, that one time, and the file stays as it is |
 
 The confirmation counts only on the command line, not in `Makefile.local` or in

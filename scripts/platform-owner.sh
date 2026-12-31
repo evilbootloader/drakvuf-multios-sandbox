@@ -52,7 +52,7 @@ check() {
                 return
             fi
             die "$address does not say whose platform it is: it has no $FILE, as every platform from before 2026-12-31. Nothing was written to it." \
-                "If it is this host's, run the same command once more with CONFIRM_PLATFORM=$address at its end. That is needed once." \
+                "If it is this host's, run it again as: make <target> CONFIRM_PLATFORM=$address. That is needed once." \
                 "If it is not, correct VMADDR in Makefile.local." ;;
         named*) ;;
         *) die "$address gave no answer that can be read to the question whose platform it is. Nothing was written to it" ;;
@@ -73,7 +73,7 @@ check() {
     fi
     die "$address is the platform of another host, '${host:-unreadable}' ($FILE there). Nothing was written to it." \
         "If this host has a platform of its own, correct VMADDR in Makefile.local." \
-        "To change this one all the same, add CONFIRM_PLATFORM=$address to the command, every time. \`make sandboxd\` then gives the worker WORKER_ID a new token: a host that uses the same name is locked out." \
+        "To change this one all the same: make <target> CONFIRM_PLATFORM=$address, every time. \`make sandboxd\` then gives the worker WORKER_ID a new token: a host that uses the same name is locked out." \
         "To hand it over to this host for good, remove $FILE there first."
 }
 
