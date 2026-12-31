@@ -218,6 +218,26 @@ def test_a_size_is_one_number(dom0, name, value):
     assert done.did == []
 
 
+@pytest.mark.parametrize("seconds", ["1", "9", "10", "42", "59"])
+def test_a_headroom_that_sandboxd_would_refuse_is_refused_by_make(dom0, seconds):
+    """`make sandboxd` gave the worker a new token and wrote the environment, and the daemon did not start with it."""
+    env = dom0.tmp / "host/etc/sandboxd/sandboxd.env"
+    env.write_text("WORKER_TOKEN=before\n")
+    done = dom0.make("sandboxd", f"INJECTION_HEADROOM := {seconds}   # seconds")
+    assert done.returncode != 0 and f"INJECTION_HEADROOM must be at least 60 seconds, not '{seconds}'" in done.stderr
+    assert done.did == [] and env.read_text() == "WORKER_TOKEN=before\n"
+
+
+@pytest.mark.parametrize("seconds", ["60", "61", "100", "120", "590"])
+def test_make_and_sandboxd_agree_on_the_least_headroom(dom0, seconds):
+    dom0.made("sandboxd", f"INJECTION_HEADROOM := {seconds}")
+    assert dom0.environment()["SANDBOXD_INJECTION_HEADROOM"] == seconds
+    code = "import sandboxd.config as c; print(c.INJECTION_HEADROOM)"
+    for value, accepted in ((seconds, True), ("59", False)):
+        run = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={"SANDBOXD_INJECTION_HEADROOM": value}, capture_output=True, text=True)
+        assert (run.returncode == 0) is accepted, run.stderr
+
+
 # --- too small ----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("total, dom0_mib, settings, need, left", [

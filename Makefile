@@ -81,6 +81,9 @@ $(foreach s,$(SIZES),$(eval override $(s) := $$(strip $$($(s)))))
 WITHOUT_DIGITS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
 MAY_BE_EMPTY := PLATFORM_MIB PLATFORM_VCPUS INJECTION_HEADROOM
 $(foreach s,$(SIZES),$(if $(or $(call WITHOUT_DIGITS,$($(s))),$(filter 0%,$($(s))),$(if $($(s)),,$(filter-out $(MAY_BE_EMPTY),$(s)))),$(error $(s) must be a number above 0, not '$($(s))')))
+# sandboxd does not start with less than 60, and `make sandboxd` has changed the worker's token by then
+TOO_SHORT := 1 2 3 4 5 6 7 8 9 $(foreach t,1 2 3 4 5,$(addprefix $(t),0 1 2 3 4 5 6 7 8 9))
+$(if $(filter $(TOO_SHORT),$(INJECTION_HEADROOM)),$(error INJECTION_HEADROOM must be at least 60 seconds, not '$(INJECTION_HEADROOM)'))
 HOST_SIZE := python3 $(REPO_ROOT)/scripts/host-size.py
 # The configs that make writes, with this host's sizes and its guests' identity: git ignores them. misc/xen-vms/ has git's
 # plain ones, and those of a host that was set up before 2026-12-31, which count until there is one here
