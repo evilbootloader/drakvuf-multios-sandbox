@@ -96,6 +96,10 @@ platform/.venv/bin/python -m pytest sandboxd/tests -q
 428 passed in 15s on 2026-09-15. There is no separate sandboxd virtualenv in
 the development container; the platform one has what it needs.
 
+It needs the rule sets under `sandboxd/data/`, which are submodules. In a new
+clone run `git submodule update --init` first. While one of them is empty the
+suite prints one line that says so and runs nothing (`sandboxd/tests/conftest.py`).
+
 **This suite is also the documentation gate.** It re-runs all three generators
 with `--check` and the reference checker, so it fails on a stale
 `docs/CURRENT-STATE.md`, a stale `docs/INDEX.md`, a drifted `misc/*.cfg`, or a
@@ -152,7 +156,8 @@ Postgres, Garage or running API. Write those down as steps for the host instead
 of approximating them — CI cannot substitute either, and says so in
 `.github/workflows/static-checks.yml`.
 
-CI runs four jobs on push: `static`, `secrets`, `sandboxd`, `platform`. Nothing
+CI runs four jobs on push: `static`, `secrets`, `sandboxd`, `platform`. Only
+`sandboxd` fetches the submodules, all five and none of their own. Nothing
 in it proves `network-setup.sh` still *executes* — only that it parses.
 
 ---

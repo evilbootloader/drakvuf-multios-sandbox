@@ -147,6 +147,34 @@ instead.
 The `sandboxd` suite needs none of this:
 `platform/.venv/bin/python -m pytest sandboxd/tests -q`.
 
+### `no test was run, because these rule sets are empty`, or a thousand `sandboxd` tests fail in CI
+
+**Symptom.** The `sandboxd` suite ends at once with that line. Until 2026-12-31
+it said nothing of the kind: on GitHub 1,162 tests failed, 56 had errors and
+1,021 were skipped, and the same commit passed in the development container.
+
+**Cause.** capa's, Falco's, Elastic's and CAPE's rules under `sandboxd/data/` are
+submodules, and a plain clone leaves their folders empty. So did CI's checkout
+step, which fetches no submodule unless it is told to.
+
+**Fix.** `git submodule update --init`. In CI, `submodules: true` at the
+checkout of the `sandboxd` job; `sandboxd/tests/test_workflows.py` fails when it
+goes missing.
+
+### `test_a_client_that_does_not_read_its_answer_is_closed` fails now and then: `assert 30 >= (11 + 20)`
+
+**Symptom.** One platform test, on GitHub, in some runs. It reads as if the
+server had not accepted one of twenty connections.
+
+**Cause.** **It had accepted all of them, and the number before was one too
+high.** The test counted the server's open descriptors: 10 at rest, and 11 while
+the connection that had just asked whether it is ready was still being closed.
+
+**Fix.** Since 2026-12-31 the test counts the server's connections in
+`/proc/<pid>/net/tcp`, and waits for each state with a limit. A count of
+descriptors also has the files being sent in it, so do not take one for a count
+of clients.
+
 ### `test_objects.py::test_the_region_is_enforced` fails right after a services restart
 
 **Symptom.** One platform test expects `400 AuthorizationHeaderMalformed` and

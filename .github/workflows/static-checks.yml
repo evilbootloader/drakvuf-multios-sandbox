@@ -253,6 +253,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The five submodules at their pins, one commit deep, and none of
+          # their own: drakvuf's include Xen. The four rule sets under
+          # sandboxd/data/ are what the signatures, capa's and Falco's rules
+          # are tested with. Until 2026-12-31 this job ran without them:
+          # 1,162 tests failed. drakvuf is only read, by the tests that
+          # compare this code with the engine it is written for. They are
+          # skipped without it.
+          submodules: true
 
       - uses: actions/setup-python@v7
         with:

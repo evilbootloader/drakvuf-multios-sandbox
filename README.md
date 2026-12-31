@@ -569,6 +569,7 @@ dash -n SCRIPT       # they execute under dash in production — see CLAUDE.md
 shellcheck SCRIPT
 make -n TARGET       # the Makefile: expands a recipe without running it
 
+git submodule update --init                              # once: the rule sets the next line tests with
 platform/.venv/bin/python -m pytest sandboxd/tests -q   # sandboxd; needs no infrastructure
 scripts/dev-services.sh                                  # bring up Postgres + an object store locally
 cd platform && .venv/bin/python -m pytest -q             # platform; needs both

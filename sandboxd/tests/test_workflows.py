@@ -44,6 +44,15 @@ def test_the_projects_workflow_installs_no_package_without_a_hash():
         assert re.search(rf"^{package}==\S+ \\\n +--hash=sha256:", pinned, re.M), package
 
 
+def test_the_sandboxd_job_has_the_rule_sets_and_the_engine():
+    """No test runs without the first (conftest.py), and those that read the second are skipped without it."""
+    [steps] = [job["steps"] for _, name, job, _ in jobs(OWN) if name == "sandboxd"]
+    [checkout] = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@")]
+    [suite] = [i for i, step in enumerate(steps) if "pytest sandboxd/tests" in step.get("run", "")]
+    # not "recursive", which fetches Xen
+    assert checkout < suite and steps[checkout]["with"]["submodules"] is True
+
+
 def test_only_code_scanning_may_write_in_the_engines_workflow():
     writers = {name for file, name, _, may in jobs(ENGINE) if file == "ci.yml"
                and (may is None or "write" in (may.values() if isinstance(may, dict) else [may]))}
