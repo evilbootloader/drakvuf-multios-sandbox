@@ -320,6 +320,8 @@ that of a sample that sent nothing.
 **With any of these the run is not Clean** (2026-12-31): the entries have
 `recording`, and `result-schema.md` says what follows from it. The job is
 `completed` as before, everything recorded is uploaded, and the next one runs.
+A report that reads Clean although `sandboxd` knows of such an entry is not
+uploaded (`report_facts.denies`): the notes say so, and it stays on Dom0.
 **An end that `sandboxd` asked for is no fault of the engine's**
 (`stages._ended_by_us`): after a cancellation or a limit, an exit with 7 or a
 kill is not in the notes as `drakvuf exited N`, and the report says that the last

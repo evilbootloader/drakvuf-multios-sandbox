@@ -411,7 +411,8 @@ API — never through the API itself. Then one terminal call:
 POST /api/v1/worker/jobs/<id>/complete   { manifest, score?, recording_incomplete? }
 ```
 
-`score` (2026-11-14) is CAPE's malscore and its word, `{malscore, malstatus}`,
+`score` (2026-11-14) is CAPE's malscore and its word, `{malscore, malstatus}`
+(and `incomplete`, below),
 which sandboxd reads out of the run's `cape_results.json`
 (`sandboxd/postprocessing/report_facts.py`) for the jobs row the history list
 reads (0014). Optional: a run without a report sends none, and so does a
@@ -437,7 +438,7 @@ and `recording_incomplete` is beside them in all four. The number stays too.
 | Host | Platform | What happens |
 |---|---|---|
 | before | from 0025 on | no field comes: `/complete` reads the manifest's notes (`drakvuf exited …`, `the sample was not seen to start`, `not complete: the trace …`; `host_text.recording_incomplete`). A missing dump is in no note, and stays unsaid |
-| from 2026-12-31 on | before | the field is ignored. The host never sends the word Incomplete, which such a platform would refuse: it sends the number alone, and the history shows that number's word |
+| from 2026-12-31 on | before | the field is ignored. The host never sends the word Incomplete, which such a platform would refuse: it sends the number without a word, and the history shows that number's word. Beside it is `score.incomplete`, which such a platform ignores and one from 0025 on reads as that word. The number alone would not do: 3.96 is Clean where CAPE says so, and Suspicious without a word, because it is shown as 4.0 |
 
 So update the platform first. `0025_recording_incomplete.sql` does once for the
 jobs there are what `/complete` does for a host from before, and changes nothing

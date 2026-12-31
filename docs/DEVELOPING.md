@@ -245,6 +245,11 @@ stops when `VMADDR` is not in `Makefile.local`. A platform from before 2026-12-3
 names no host yet: `make platform_is_ours CONFIRM_PLATFORM=<platform>`, once
 (README, "Whose platform it is").
 
+**`make web_sandbox` ends with 0 after a migration that failed**, and has then
+started the new code on the old schema: the recipe is one shell without `set -e`
+(seen with stand-ins, 2026-12-31). For a change with a migration do 5.4 by hand
+first, with the new commit checked out, and let `make web_sandbox` find it applied.
+
 ### 5.1 Fetch, without starting it
 
 ```bash
