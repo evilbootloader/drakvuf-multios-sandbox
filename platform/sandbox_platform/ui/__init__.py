@@ -57,6 +57,7 @@ from ..config import settings
 from ..db import connection
 from ..enums import CONSOLE_STATES, TERMINAL_STATES, EgressMode, JobState, MalStatus, TargetOs
 from ..routers.jobs import _detail, count_jobs, query_jobs
+from ..verdict import word as verdict_word
 
 _HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
@@ -410,7 +411,7 @@ def _jobs_context(q: str, state, target_os, page: int, identity, name: str = "",
         # no run gets on purpose (Undetected, Failed) stays reachable by URL.
         "verdicts": [(label, value, query(verdict=value)) for label, value in
                      (("All", ""), *((v.value, v.value) for v in (MalStatus.MALICIOUS, MalStatus.SUSPICIOUS,
-                                                                  MalStatus.CLEAN)))],
+                                                                  MalStatus.CLEAN, MalStatus.INCOMPLETE)))],
         "filtered": bool(query()),
     }
 
@@ -1173,6 +1174,7 @@ templates.env.filters["short"] = _short
 templates.env.filters["size"] = _size
 templates.env.filters["secs"] = _secs
 templates.env.filters["attack_url"] = _attack_url
+templates.env.globals["verdict_word"] = verdict_word
 templates.env.globals["is_autostart"] = cape.is_autostart
 templates.env.tests["is_autostart"] = cape.is_autostart
 templates.env.globals["page_of"] = _page_of

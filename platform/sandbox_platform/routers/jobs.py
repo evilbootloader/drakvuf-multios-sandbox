@@ -404,6 +404,10 @@ class JobSummary(BaseModel):
     # `visibility`'s reason above.
     malscore: float | None
     malstatus: MalStatus | None
+    # Something is missing of what was to be recorded (0025): the engine ended
+    # badly or early, or did not dump the sample. With it `malstatus` is never
+    # Clean or Undetected, and a Malicious one was found in a part of the run.
+    recording_incomplete: bool
 
 
 class JobDetail(JobSummary):
@@ -1100,7 +1104,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "      jobs.interacted, jobs.egress_mode, jobs.egress_exit, jobs.egress_applied, jobs.visibility, jobs.manifest, "
             "      jobs.plugins::text[], jobs.drop_location, jobs.drop_subdir, jobs.arguments, jobs.second_run_of, "
             "      jobs.timeout, jobs.use_gpu, jobs.launch_command, jobs.archive_member, jobs.run_as, "
-            "      jobs.malscore, " + VERDICT_SQL + " AS malstatus, "
+            "      jobs.malscore, " + VERDICT_SQL + " AS malstatus, jobs.recording_incomplete, "
             # COALESCE, because since DRAFT-061 an identity provisioned by
             # `resolve_tenant` carries its address in `access_subject` and
             # leaves `email` NULL -- the two keyspaces are separate so that a
@@ -1170,7 +1174,7 @@ def _detail(conn, job_id: UUID, identity: Caller) -> JobDetail:
             "failure_stage", "failure_reason", "attempt", "cancel_requested",
             "interacted",
             "egress_mode", "egress_exit", "egress_applied", "visibility",
-            "drop_location", "drop_subdir", "arguments", "malscore", "malstatus",
+            "drop_location", "drop_subdir", "arguments", "malscore", "malstatus", "recording_incomplete",
             "second_run_of", "timeout", "use_gpu", "launch_command", "archive_member", "run_as",
         )},
         waiting_for_gpu=waiting_for_gpu,
@@ -1318,7 +1322,7 @@ def query_jobs(*, identity, state=None, target_os=None, sha256=None,
         # with a ValidationError. It also has to stay a string for the
         # REDACTED sentinel below to be assignable.
         "SELECT jobs.id, jobs.created_at, jobs.target_os, jobs.submitted_filename, jobs.state, jobs.sha256,"
-        "       jobs.malscore, " + VERDICT_SQL + " AS malstatus,"
+        "       jobs.malscore, " + VERDICT_SQL + " AS malstatus, jobs.recording_incomplete,"
         # COALESCE for the reason `_detail` gives: an Access-provisioned
         # identity holds its address in `access_subject` and leaves `email`
         # NULL. Display only; the scoping is on `jobs.owner`.

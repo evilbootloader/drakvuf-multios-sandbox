@@ -10,7 +10,8 @@
   {%- if e.limit is not none and e.count is not none %}, {% endif %}{% if e.count is not none %}count {{ '{:,}'.format(e.count) }}{% endif %})</span>{% endif %}</li>{% endmacro %}
 {% set total = report.incomplete | length + report.incomplete_more %}
 <div class="note danger incomplete" role="note">
-  <strong>This report is not complete.</strong> {{ total }} thing{{ 's' if total != 1 }} left out, cut or not scanned:
+  {% if report.recording_incomplete %}<strong>The recording of this run is not complete.</strong> What the sample did in the part that is missing is not known.
+  {% else %}<strong>This report is not complete.</strong>{% endif %} {{ total }} thing{{ 's' if total != 1 }} left out, cut or not scanned:
   <ul>{% for e in report.incomplete[:5] %}{{ line(e) }}{% endfor %}</ul>
   {% if total > 5 %}<details><summary>{{ total - 5 }} more</summary>
   <ul>{% for e in report.incomplete[5:] %}{{ line(e) }}{% endfor %}{% if report.incomplete_more %}<li>and {{ '{:,}'.format(report.incomplete_more) }} more, in cape_results.json</li>{% endif %}</ul></details>{% endif %}

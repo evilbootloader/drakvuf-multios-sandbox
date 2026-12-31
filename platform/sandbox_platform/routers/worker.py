@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import jobs as dal
 from .. import manifest as manifest_schema
-from .. import objects
+from .. import host_text, objects, verdict
 from ..auth import LeasedJob, WorkerAuth, authenticated_worker
 from ..config import settings
 from ..credentials import hash_refresh_token
@@ -300,6 +300,9 @@ class CompleteRequest(BaseModel):
     # postprocessing wrote no report has no score, and a sandboxd from before
     # this field sends none -- the row stays NULL until backfill_scores.py.
     score: Score | None = None
+    # Whether something is missing of what was to be recorded (0025). None: a
+    # sandboxd from before the field, whose notes are read instead.
+    recording_incomplete: bool | None = None
     # `cancelled`: the run was ended on request while the sample ran, and this
     # is what it had recorded by then.
     state: Literal[JobState.COMPLETED, JobState.CANCELLED] = JobState.COMPLETED
@@ -804,17 +807,26 @@ def complete(job: LeasedJob, req: CompleteRequest) -> None:
             f"job is {job['state']}; complete is reachable only from cleaning",
         )
 
+    incomplete = req.recording_incomplete
+    if incomplete is None:
+        incomplete = host_text.recording_incomplete({"notes": req.manifest.notes})
+    malscore = req.score.malscore if req.score else None
+    malstatus = req.score.malstatus.value if req.score and req.score.malstatus else None
+    incomplete = incomplete or malstatus == MalStatus.INCOMPLETE.value
+    # The row keeps what CAPE said, but for this one word: verdict.py
+    if verdict.word(malscore, malstatus, incomplete) == MalStatus.INCOMPLETE.value:
+        malstatus = MalStatus.INCOMPLETE.value
+
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE jobs
                SET state = %s, manifest = %s, lease_expires_at = NULL,
-                   malscore = %s, malstatus = %s
+                   malscore = %s, malstatus = %s, recording_incomplete = %s
              WHERE id = %s AND state = %s AND lease_owner = %s
             """,
             (req.state.value, req.manifest.model_dump_json(),
-             req.score.malscore if req.score else None,
-             req.score.malstatus.value if req.score and req.score.malstatus else None,
+             malscore, malstatus, incomplete,
              job["id"], job["state"], job["lease_owner"]),
         )
         _still_leased(cur, job)

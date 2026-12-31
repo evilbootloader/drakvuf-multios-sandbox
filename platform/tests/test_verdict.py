@@ -26,22 +26,27 @@ def test_capes_own_word_stands_whatever_the_number(said):
     assert verdict.word(10.0, said) == verdict.word(0.0, said) == said
 
 
-def _run(conn, name, score, said=None):
+def _run(conn, name, score, said=None, incomplete=False):
     return conn.execute(
-        "INSERT INTO jobs (target_os, submitted_filename, state, malscore, malstatus, owner)"
-        " VALUES ('windows', %s, 'completed', %s, %s, %s) RETURNING id", (name, score, said, owner_id(conn))).fetchone()[0]
+        "INSERT INTO jobs (target_os, submitted_filename, state, malscore, malstatus, recording_incomplete, owner)"
+        " VALUES ('windows', %s, 'completed', %s, %s, %s, %s) RETURNING id", (name, score, said, incomplete, owner_id(conn))).fetchone()[0]
 
 
 def test_the_database_and_python_give_the_same_word(conn):
-    """Every score to the twentieth, with no word and with one: the filter is
-    SQL and the report's own score is Python."""
+    """Every score to the twentieth, with no word and with one, of a whole
+    recording and of a part: the filter is SQL and the report's own score is
+    Python."""
     for i in range(201):
         _run(conn, f"{i}", i / 20)
+        _run(conn, f"part {i}", i / 20, incomplete=True)
     _run(conn, "said", 10.0, "Clean")
+    _run(conn, "part said", 1.0, "Malicious", incomplete=True)
     _run(conn, "none", None)
-    rows = conn.execute(f"SELECT submitted_filename, malscore, malstatus, {verdict.SQL} FROM jobs").fetchall()
-    assert len(rows) == 203
-    assert [r for r in rows if verdict.word(r[1], r[2]) != r[3]] == []
+    _run(conn, "part none", None, incomplete=True)
+    rows = conn.execute(f"SELECT submitted_filename, malscore, malstatus, {verdict.SQL}, recording_incomplete FROM jobs").fetchall()
+    assert len(rows) == 406
+    assert [r for r in rows if verdict.word(r[1], r[2], r[4]) != r[3]] == []
+    assert not {r[3] for r in rows if r[4]} & {"Clean", "Undetected"} and "Incomplete" in {r[3] for r in rows if r[4]}
 
 
 def _names(page: str) -> set[str]:
