@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -73,13 +74,16 @@ class Host:
 
         for tool in REAL:
             (bin_ / tool).symlink_to(shutil.which(tool))
-        note = f'#!/bin/bash\nline="${{0##*/}} $*"; printf "%s\\n" "${{line//$\'\\n\'/ }}" >> {self.log}\n'
+        self.note = note = f'#!/bin/bash\nline="${{0##*/}} $*"; printf "%s\\n" "${{line//$\'\\n\'/ }}" >> {self.log}\n'
         for path in (*(bin_ / tool for tool in LOGGED), self.repo / "drakvuf/libvmi/configure", self.repo / ".venv-sandboxd/bin/pip",
                      tmp / "host/opt/fakenet-ng/bin/pip", tmp / "host/opt/fakenet-ng/bin/python"):
             self._program(path, note)
         self._program(bin_ / "ninja", f"{note}rm -f {self.down}\n")        # the machine that was starting is up by now
-        self._program(bin_ / "xl", note + 'case "$1" in info) echo "total_memory : 32000";; '
-                                          'list) printf "Name ID Mem\\nDomain-0 0 8192\\n";; esac\n')
+        # The memory that clones may have is worked out for real: test_makefile_size.py
+        shutil.copy(ROOT / "scripts/host-size.py", self.repo / "scripts/host-size.py")
+        (self.repo / "sandboxd").symlink_to(ROOT / "sandboxd")
+        self._program(bin_ / "python3", f'{note}case "$1" in */host-size.py) exec {sys.executable} "$@";; esac\n')
+        self.xl(32000, 8192)
         # web_vm: no platform yet, and the pool is there. Nothing else is done, except to write the owner
         self._program(bin_ / "sudo", note + 'case "$1" in lvs) [ "$2" = vg-root/thinpool ];; */platform-owner.sh) "$@";; esac\n')
         self._program(bin_ / "wget", note + 'while [ "$1" != -O ]; do shift; done\n'
@@ -96,6 +100,12 @@ class Host:
         self._program(bin_ / "scp", note + refused + 'case "${@: -1}" in *:*) ;; *) echo file > "${@: -1}";; esac\n')
         if not os.access(bin_ / "ssh", os.X_OK):
             pytest.skip("no file in the temporary directory can be run here (noexec): set TMPDIR")
+
+    def xl(self, total: int, dom0: int, **running: int) -> None:
+        """An `xl` for a host with that much memory, its Dom0's, and that of the domains that run."""
+        domains = "".join(f"{name} {n} {mib} 4 -b---- 1.0\\n" for n, (name, mib) in enumerate({"Domain-0": dom0, **running}.items()))
+        self._program(self.tmp / "bin/xl", f'{self.note}case "$1" in info) echo "total_memory : {total}";; '
+                                           f'list) printf "Name ID Mem VCPUs State Time(s)\\n{domains}";; esac\n')
 
     def _moved(self, text: str) -> str:
         return re.sub(r"(?<![\w$).}/])/(?=(?:etc|opt|var|srv|mnt)\b)", f"{self.tmp}/host/", text)

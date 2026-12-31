@@ -63,8 +63,40 @@ RDTSC_POC ?= 1
 ifneq ($(filter-out 0 1,$(RDTSC_POC))$(words $(RDTSC_POC)),1)
 $(error RDTSC_POC must be 0 or 1, not '$(RDTSC_POC)')
 endif
+# --- The host's size: README.md, "The host's size". Another one goes into Makefile.local, never into a tracked file ---
+# Dom0's MiB and CPUs, on Xen's boot line: from `make xen` and a reboot on
+DOM0_MIB       ?= 8192
+DOM0_VCPUS     ?= 8
+# The platform's. Empty: what CFG says, 4096 MiB (the owner's decision) and 4
+PLATFORM_MIB   ?=
+PLATFORM_VCPUS ?=
+# The Ubuntu and the Windows guest's, of the golden one and of the template of its clones alike
+GUEST_MIB      ?= 8192
+GUEST_VCPUS    ?= 4
+# Seconds that a job's injections have before its sample starts. Empty: 60, sandboxd/config.py, which is the least
+INJECTION_HEADROOM ?=
+SIZES := DOM0_MIB DOM0_VCPUS PLATFORM_MIB PLATFORM_VCPUS GUEST_MIB GUEST_VCPUS INJECTION_HEADROOM
+# One number each, without the blanks that stand before a comment
+$(foreach s,$(SIZES),$(eval override $(s) := $$(strip $$($(s)))))
+WITHOUT_DIGITS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
+MAY_BE_EMPTY := PLATFORM_MIB PLATFORM_VCPUS INJECTION_HEADROOM
+$(foreach s,$(SIZES),$(if $(or $(call WITHOUT_DIGITS,$($(s))),$(filter 0%,$($(s))),$(if $($(s)),,$(filter-out $(MAY_BE_EMPTY),$(s)))),$(error $(s) must be a number above 0, not '$($(s))')))
+HOST_SIZE := python3 $(REPO_ROOT)/scripts/host-size.py
+# The configs that make writes, with this host's sizes and its guests' identity: git ignores them. misc/xen-vms/ has git's
+# plain ones, and those of a host that was set up before 2026-12-31, which count until there is one here
+# (template_config in sandboxd/resources.py)
+XEN_VMS := $(REPO_ROOT)/state/xen-vms
+GOLDEN = $(or $(wildcard $(XEN_VMS)/$(1).cfg),$(REPO_ROOT)/misc/xen-vms/$(1).cfg)
+# A golden guest made here follows a size that was changed since, because it and its template have to agree
+GOLDEN_SIZE = $(if $(wildcard $(XEN_VMS)/$(1).cfg),$(HOST_SIZE) resize $(XEN_VMS)/$(1).cfg $(XEN_VMS)/$(1).cfg memory=$(GUEST_MIB) vcpus=$(GUEST_VCPUS) || exit 1; )
+# The platform's config: CFG itself, or a copy of it with the size set above
+PLATFORM_CFG := $(if $(PLATFORM_MIB)$(PLATFORM_VCPUS),$(XEN_VMS)/$(notdir $(CFG)),$(CFG))
+PLATFORM_SIZE := $(if $(PLATFORM_MIB)$(PLATFORM_VCPUS),$(HOST_SIZE) resize $(CFG) $(PLATFORM_CFG)$(if $(PLATFORM_MIB), memory=$(PLATFORM_MIB))$(if $(PLATFORM_VCPUS), vcpus=$(PLATFORM_VCPUS)) || exit 1; )
+# The MiB that clones may have, SANDBOXD_TOTAL_MIB. Fails, and says why, where no guest fits
+CLONE_MIB = $(HOST_SIZE) room $(PLATFORM_CFG) $(VM) $(GUEST_MIB)
+HEADROOM_SETTING := $(if $(INJECTION_HEADROOM), -e 's|^.SANDBOXD_INJECTION_HEADROOM=.*|SANDBOXD_INJECTION_HEADROOM=$(INJECTION_HEADROOM)|')
 # Xen boot line, see docs/CURRENT-STATE.md §1.2
-XEN_CMDLINE := dom0_mem=8192M,max:8192M dom0_max_vcpus=8 dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit$(if $(filter 1,$(RDTSC_POC)), rdtsc-poc=1)
+XEN_CMDLINE := dom0_mem=$(DOM0_MIB)M,max:$(DOM0_MIB)M dom0_max_vcpus=$(DOM0_VCPUS) dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit$(if $(filter 1,$(RDTSC_POC)), rdtsc-poc=1)
 # Parallel vm_event processing deadlocks dom0 without it:
 # https://lists.xenproject.org/archives/html/xen-devel/2026-10/msg01125.html
 XEN_PATCH := $(REPO_ROOT)/automation/xen-altp2m-pause-vcpu.patch
@@ -148,6 +180,9 @@ xen:
 	sudo apt-get install -y python3-pefile python3-construct; \
 	cd $(REPO_ROOT); \
 	git submodule update --init drakvuf; \
+	# The builds here and in `make sandboxd` patch and move what is below it. `git status` \
+	# keeps showing another commit of drakvuf, and `git -C drakvuf status` all of it \
+	git config submodule.drakvuf.ignore dirty; \
 	cd drakvuf; \
 	git submodule update --init xen; \
 	cd xen; \
@@ -340,7 +375,7 @@ web_vm:
 
 	sudo umount /mnt/$(VM)
 
-	sudo xl create $(CFG)
+	$(PLATFORM_SIZE)sudo xl create $(PLATFORM_CFG)
 
 web_sandbox:
 	# No `bash -c`: ssh joins its arguments, so it would run only `apt`.
@@ -575,10 +610,14 @@ sandboxd:
 	set -e; \
 	# Before an hour of building. A platform that the next line has to start is asked before the certificates \
 	$(PLATFORM_OWNER) check --early $(VMIP) $(PLATFORM_CONFIRMED); \
-	xl domid $(VM) || xl create $(CFG) || echo "Run make web_vm and make web_sandbox"; \
+	# Nor build for an hour on a host where no guest fits \
+	$(PLATFORM_SIZE)$(CLONE_MIB) >/dev/null; \
+	xl domid $(VM) || xl create $(PLATFORM_CFG) || echo "Run make web_vm and make web_sandbox"; \
 	cd $(REPO_ROOT); \
 	git submodule sync; \
 	git submodule update --init; \
+	# As in `make xen` \
+	git config submodule.drakvuf.ignore dirty; \
 	cd drakvuf; \
 	# libvmi moved to the evilbootloader fork, sync brings an existing checkout along \
 	git submodule sync; \
@@ -725,16 +764,9 @@ sandboxd:
 	if [ "$${#TOKEN}" -ne 43 ]; then \
 		echo 'the platform VM printed no worker token of the known shape: sandboxd.env was not written. Look at that VM before running this again' >&2; exit 1; \
 	fi; \
-	# From the totals, not from free_memory at this moment (review L-6): \
-	# the host's RAM less Dom0's fixed allocation (dom0_mem=...,max:), less \
-	# the platform's (its cfg), less 2000 MiB for Xen's own use. The free \
-	# figure counted whatever happened to be running and was wrong in both \
-	# directions; this one is the same on every run. \
-	TOTAL_MIB=$$(( $$(xl info | awk '/^total_memory/ { print $$3 }') \
-		- $$(xl list Domain-0 | awk 'NR == 2 { print $$3 }') \
-		- $$(sed -n 's/^memory *= *\([0-9]*\).*/\1/p' $(CFG)) - 2000 )); \
-	test "$$TOTAL_MIB" -gt 0; \
-	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@WORKER_ID@|$(WORKER_ID)|' -e 's|@GPU_SETTING@|$(GPU_SETTING)|' \
+	# The host's RAM less Dom0's, the platform's and Xen's: scripts/host-size.py \
+	TOTAL_MIB=$$($(CLONE_MIB)); \
+	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@WORKER_ID@|$(WORKER_ID)|' -e 's|@GPU_SETTING@|$(GPU_SETTING)|'$(HEADROOM_SETTING) \
 		-e 's|@REPO_ROOT@|$(REPO_ROOT)|g' -e 's|@ANALYSIS_VM_USER@|$(ANALYSIS_VM_USER)|g' \
 		$(REPO_ROOT)/automation/sandboxd.env.example > /etc/sandboxd/sandboxd.env.new); \
 	# The injection PIDs survive a re-run: setup_hooks_* wrote them, and a \
@@ -906,10 +938,10 @@ ubuntu_analysis_vm:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'ubuntu_analysis'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'cd'" \
 	"hap = 1" \
@@ -931,11 +963,11 @@ ubuntu_analysis_vm:
 	"kernel = '$(REPO_ROOT)/misc/iso/vmlinuz'" \
 	"ramdisk = '$(REPO_ROOT)/misc/iso/initrd'" \
 	"extra = 'autoinstall net.ifnames=0'" \
-		> $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
+		> $(XEN_VMS)/ubuntu.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/ubuntu.cfg; \
 	sudo lvcreate -V 1T --thin -n ubuntu vg-root/thinpool; \
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
-	sed -Ei 's/^kernel.*|^ramdisk.*|^extra.*//g' $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg;
+	xl create $(XEN_VMS)/ubuntu.cfg; \
+	sed -Ei 's/^kernel.*|^ramdisk.*|^extra.*//g' $(XEN_VMS)/ubuntu.cfg;
 	# TODO "/etc/lvm/lvm.conf" 12-baremetal-trial
 	# thin_pool_autoextend_threshold = 80
 	# thin_pool_autoextend_percent   = 20
@@ -1045,10 +1077,10 @@ windows_analysis_vm: win_installers
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'windows_analysis'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'cd'" \
 	"hap = 1" \
@@ -1067,10 +1099,10 @@ windows_analysis_vm: win_installers
 	"altp2m = 2" \
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,bridge=xenbr0' ]" \
-	"disk = [ 'phy:/dev/vg-root/windows,hda,w', 'file:$(REPO_ROOT)/misc/iso/Win11_modified.iso,hdc:cdrom,r' ]" > $(REPO_ROOT)/misc/xen-vms/windows.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/windows.cfg; \
+	"disk = [ 'phy:/dev/vg-root/windows,hda,w', 'file:$(REPO_ROOT)/misc/iso/Win11_modified.iso,hdc:cdrom,r' ]" > $(XEN_VMS)/windows.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/windows.cfg; \
 	sudo lvcreate -V 1T --thin -n windows vg-root/thinpool; \
-	xl create $(REPO_ROOT)/misc/xen-vms/windows.cfg
+	xl create $(XEN_VMS)/windows.cfg
 
 modify_windows:
 	@echo "VNC is on Dom0's loopback: ssh -L 5900:127.0.0.1:5900 root@dom0, connect to localhost:5900, tune the Windows installation, then run setup_hooks_windows"
@@ -1079,18 +1111,18 @@ modify_windows:
 	# LAN had the console of the image every clone is snapshotted from.
 	# The clone templates (misc/xen-vms/*_sandbox.cfg) were on loopback
 	# already; this is the same pattern evasion-tests/rdtsc_vnc.sh documents.
-	xl create $(REPO_ROOT)/misc/xen-vms/windows.cfg
+	$(call GOLDEN_SIZE,windows)xl create $(call GOLDEN,windows)
 
 modify_ubuntu:
 	@echo "VNC is on Dom0's loopback: ssh -L 5900:127.0.0.1:5900 root@dom0, connect to localhost:5900, then tune the Ubuntu installation"
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg
+	$(call GOLDEN_SIZE,ubuntu)xl create $(call GOLDEN,ubuntu)
 
 gen_firmware_vms:
 	python3 $(XEN_IDENTITY) guest-files $(GUEST_FIRMWARE)
 
 
 setup_hooks_windows:
-	kpartx -a /dev/vg-root/windows; \
+	$(call GOLDEN_SIZE,windows)kpartx -a /dev/vg-root/windows; \
 	mount -o ro /dev/mapper/vg--root-windows2 /mnt/; \
 	cd $(REPO_ROOT); \
 	# Every profile, the kernel's windows.json included, fetched over TLS: \
@@ -1113,10 +1145,10 @@ setup_hooks_windows:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'windows_analysis_sandbox'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'dc'" \
 	"hap = 1" \
@@ -1134,9 +1166,9 @@ setup_hooks_windows:
 	"altp2m = 2" \
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,script=vif-openvswitch,bridge=xenbr1' ]" \
-	"disk = [ 'phy:/dev/vg-root/windows_sandbox,hda,w' ]" > $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
-	xl create $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
+	"disk = [ 'phy:/dev/vg-root/windows_sandbox,hda,w' ]" > $(XEN_VMS)/windows_sandbox.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/windows_sandbox.cfg; \
+	xl create $(XEN_VMS)/windows_sandbox.cfg; \
 	sleep 120; \
 	INJECTION_PID=$$(vmi-process-list -d $$(xl domid windows_analysis_sandbox) -j $(REPO_ROOT)/profiles/windows.json \
 	    | grep -Eo "\[\s*[0-9]+\]\s*explorer\.exe" | cut -d']' -f1 | grep -Eo "[0-9]+"); \
@@ -1167,8 +1199,8 @@ setup_hooks_windows:
 	# must not be restarted between now and the save. \
 	echo "windows_analysis_sandbox is running with INJECTION_PID=$$INJECTION_PID and NETCFG_PID=$$NETCFG_PID recorded."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Do not restart the guest. Then, by hand:"; \
-	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg"; \
-	echo "  cp $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg $(REPO_ROOT)/state/"
+	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(XEN_VMS)/windows_sandbox.cfg"; \
+	echo "  cp $(XEN_VMS)/windows_sandbox.cfg $(REPO_ROOT)/state/"
 
 # The template of the analyses that ask for the display card, beside windows_sandbox and from
 # the same golden image. After setup_hooks_windows, whose config it starts from.
@@ -1176,7 +1208,7 @@ setup_hooks_windows_gpu:
 	GPU_VIDEO=$(GPU_VIDEO) $(REPO_ROOT)/scripts/windows-gpu-template.sh $(GPU_PCI)
 
 setup_hooks_ubuntu:
-	set -e; \
+	$(call GOLDEN_SIZE,ubuntu)set -e; \
 	kpartx -a /dev/vg-root/ubuntu; \
 	kpartx -a /dev/mapper/vg--root-ubuntu3; \
 	vgchange -ay ubuntu-vg; \
@@ -1198,10 +1230,10 @@ setup_hooks_ubuntu:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'ubuntu_analysis_sandbox'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'dc'" \
 	"hap = 1" \
@@ -1220,9 +1252,9 @@ setup_hooks_ubuntu:
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,script=vif-openvswitch,bridge=xenbr1' ]" \
 	"disk = ['phy:/dev/vg-root/ubuntu_sandbox,hda,w' ]" \
-		> $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
+		> $(XEN_VMS)/ubuntu_sandbox.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/ubuntu_sandbox.cfg; \
+	xl create $(XEN_VMS)/ubuntu_sandbox.cfg; \
 	# PID 1 by design (systemd); written to the env file like Windows's, \
 	# not sed-edited into sandboxd/config.py (2026-11-03). \
 	if grep -q '^SANDBOXD_INJECTION_PID_UBUNTU=' /etc/sandboxd/sandboxd.env; then sed -i "s/^SANDBOXD_INJECTION_PID_UBUNTU=.*/SANDBOXD_INJECTION_PID_UBUNTU=1/" /etc/sandboxd/sandboxd.env; else echo "SANDBOXD_INJECTION_PID_UBUNTU=1" >> /etc/sandboxd/sandboxd.env; fi; \
@@ -1233,5 +1265,5 @@ setup_hooks_ubuntu:
 	# Ubuntu anchors on PID 1, so nothing else needs the domain running. \
 	echo "ubuntu_analysis_sandbox is running."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Then, by hand:"; \
-	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg"; \
-	echo "  cp $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg $(REPO_ROOT)/state/"
+	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(XEN_VMS)/ubuntu_sandbox.cfg"; \
+	echo "  cp $(XEN_VMS)/ubuntu_sandbox.cfg $(REPO_ROOT)/state/"

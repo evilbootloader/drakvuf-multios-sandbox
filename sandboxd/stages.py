@@ -62,6 +62,7 @@ from .egress import EgressUnavailable, Exit
 from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
 from .passthrough import Passthrough, WithdrawnError, configured
 from .proc import CommandError
+from .resources import template_config
 from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
                                    EXTRACTED_ZIP, IPT_DIR, IPT_ZIP, PROCDUMPS_DIR,
                                    SCREENSHOTS_DIR, SCREENSHOTS_INDEX)
@@ -506,7 +507,7 @@ class Config:
                        netcfg_pids={k: v for k, v in netcfg.items() if v})
 
     def domain_config(self, os_: TargetOs) -> Path:
-        return self.repo_root / "misc" / "xen-vms" / f"{self.origin(os_)}.cfg"
+        return template_config(self.repo_root, self.origin(os_))
 
     def saved_state(self, os_: TargetOs) -> Path:
         return self.repo_root / "state" / f"{self.origin(os_)}.bak"

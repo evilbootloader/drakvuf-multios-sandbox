@@ -26,8 +26,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VG=vg-root
 TEMPLATE=windows_gpu_sandbox
 DOMAIN=windows_analysis_gpu_sandbox
-BASE=$ROOT/misc/xen-vms/windows_sandbox.cfg
-CONFIG=$ROOT/misc/xen-vms/$TEMPLATE.cfg
+# Where make writes them, and where it did until 2026-12-31 (template_config in sandboxd/resources.py)
+BASE=$ROOT/state/xen-vms/windows_sandbox.cfg
+[ -f "$BASE" ] || BASE=$ROOT/misc/xen-vms/windows_sandbox.cfg
+CONFIG=$ROOT/state/xen-vms/$TEMPLATE.cfg
 PROFILE=$ROOT/profiles/windows.json
 ENV_FILE=/etc/sandboxd/sandboxd.env
 VIDEO=${GPU_VIDEO:-1}
