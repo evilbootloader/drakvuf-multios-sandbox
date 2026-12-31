@@ -31,7 +31,8 @@ UPDATE jobs
                         THEN 'Incomplete' ELSE malstatus END
  WHERE jsonb_typeof(manifest -> 'notes') = 'string'
    AND manifest ->> 'notes' ~
-       '(^|; )(drakvuf exited (-?[0-9]+|None)|not complete: (the trace|the sample''s start|the packet capture) \()';
+       '(^|; )(drakvuf exited (-?[0-9]+|None)|the sample was not seen to start'
+       '|not complete: (the trace|the sample''s start|the packet capture) \()';
 
 ALTER TABLE jobs ENABLE TRIGGER jobs_touch;
 

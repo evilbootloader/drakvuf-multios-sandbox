@@ -110,9 +110,11 @@ def run_notes(manifest: object) -> list[str]:
     return [text for text in dict.fromkeys(said) if text]
 
 
-#: How a note begins that says the recording is not whole. The same in 0025, for the rows from before it
+#: How a note begins that says the recording is not whole. The same in 0025, for the rows from before it. From 2026-11-13
+#: to 12-29 a start that was not seen had its own note alone
 _PART_OF_A_RECORDING = re.compile(
-    r"(\A|; )(drakvuf exited (-?[0-9]+|None)|not complete: (the trace|the sample's start|the packet capture) \()")
+    r"(\A|; )(drakvuf exited (-?[0-9]+|None)|the sample was not seen to start"
+    r"|not complete: (the trace|the sample's start|the packet capture) \()")
 
 
 def recording_incomplete(manifest: object) -> bool:

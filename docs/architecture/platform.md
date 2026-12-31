@@ -426,8 +426,9 @@ that (`sandbox_platform/verdict.py`, 2026-12-28).
 
 **A run of which only a part was recorded is never Clean** (2026-12-31).
 `recording_incomplete` says that something is missing in the recording itself:
-DRAKVUF ended badly or early, the run was ended on request or at a limit, or a
-process of the sample that was still running has no dump. `result-schema.md` has
+DRAKVUF or the packet capture ended badly or early, the run was ended on request
+or at a limit, the sample was not seen to start, or a process of it that was still
+running has no dump. `result-schema.md` has
 the rule, at `incomplete[]`. Where such a run would be Clean or Undetected, its
 word is **Incomplete**: in the row, the API, the history with its filter, and on
 the page. Malicious and Suspicious stay, since they were found in what there is,
@@ -435,7 +436,7 @@ and `recording_incomplete` is beside them in all four. The number stays too.
 
 | Host | Platform | What happens |
 |---|---|---|
-| before | from 0025 on | no field comes: `/complete` reads the manifest's notes (`drakvuf exited …`, `not complete: the trace …`; `host_text.recording_incomplete`). A missing dump is in no note, and stays unsaid |
+| before | from 0025 on | no field comes: `/complete` reads the manifest's notes (`drakvuf exited …`, `the sample was not seen to start`, `not complete: the trace …`; `host_text.recording_incomplete`). A missing dump is in no note, and stays unsaid |
 | from 2026-12-31 on | before | the field is ignored. The host never sends the word Incomplete, which such a platform would refuse: it sends the number alone, and the history shows that number's word |
 
 So update the platform first. `0025_recording_incomplete.sql` does once for the

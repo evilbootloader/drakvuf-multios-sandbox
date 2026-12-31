@@ -179,6 +179,7 @@ NOTES = [
     None, "", "procdumps: 3 dumps of processes not the sample's left out",
     "drakvuf exited 7; see trace.stderr", "drakvuf exited -11; see trace.stderr", "drakvuf exited None (timed out); see trace.stderr",
     "the sample was not seen to start: traced for 125s from DRAKVUF's start; drakvuf exited 3; see trace.stderr",
+    "the sample was not seen to start: traced for 125s from DRAKVUF's start", "the sample was not seen to start before the trace was ended",
     "not complete: the trace (it was ended at its size limit)", "not complete: the packet capture (it was ended at its size limit)",
     "not complete: the sample's start (the trace has no record of it)", "archive: 2 files left out: a, b; not complete: the trace (x)",
     "not complete: functions only in the sample's memory (the search failed)", "not complete: 3 of 9 files not uploaded (extracted: 3)",
@@ -216,7 +217,7 @@ def test_the_migration_reads_the_rows_of_before(conn):
         # Any other word stays as it was sent, and none stays none: verdict.py reads it
         now = verdict.word(before, said, incomplete=incomplete)
         assert status == ("Incomplete" if now == "Incomplete" else said), (notes, before, said)
-    assert {rows[int(r[0])][0] for r in after if r[0] != "odd" and r[3]} == set(NOTES[3:11])
+    assert {rows[int(r[0])][0] for r in after if r[0] != "odd" and r[3]} == set(NOTES[3:13])
 
 
 def test_a_report_of_before_says_what_its_row_says(conn):
