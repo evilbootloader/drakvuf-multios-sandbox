@@ -395,6 +395,19 @@ def test_a_run_is_ended_before_the_pool_is_full(tmp_path, monkeypatch):
     assert trace < 60 and "volumes of the analysis machines" in cut[0]["why"] and "not complete: the trace" in notes
 
 
+@pytest.mark.parametrize("program, said", [("raise SystemExit(1)", "exit 1"), ("import time; time.sleep(60)", None)])
+def test_a_capture_that_ends_before_it_is_ended_is_said(tmp_path, program, said):
+    capture = proc.spawn([sys.executable, "-c", program])
+    if said:
+        capture.wait(timeout=30)
+    try:
+        cut = S.disk.RunWatch(tmp_path, S.disk.Limits(free=0), tmp_path / "trace.log", tmp_path / "none", capture).stop()
+    finally:
+        capture.stop(grace=1)
+    assert [(c["what"], c["recording"]) for c in cut] == ([("the packet capture", True)] if said else [])
+    assert not said or said in cut[0]["why"]
+
+
 def test_a_run_asked_to_end_for_the_pool_is_killed_when_it_goes_on_filling_it(tmp_path, monkeypatch):
     """DRAKVUF has up to two minutes to finish, and the sample writes to its volume all that time."""
     monkeypatch.setattr(S.disk, "SUM_EVERY", 0.0)

@@ -119,6 +119,7 @@ class Dom0(T.FakeRunner):
     """The engine is a process, everything else is the usual stand-in."""
 
     plan: dict
+    capture_dies = False
 
     def _engine(self, argv) -> list[str]:
         dumps = argv[argv.index("--procdump-dir") + 1] if "--procdump-dir" in argv else ""
@@ -132,7 +133,9 @@ class Dom0(T.FakeRunner):
 
     def spawn(self, argv, **kw):
         if argv[0] != "drakvuf":
-            return super().spawn(argv, **kw)
+            child = super().spawn(argv, **kw)
+            child.stopped = argv[0] == "tcpdump" and self.capture_dies
+            return child
         self._record(argv, None, "drakvuf", False, None, None, "spawn")
         return proc.spawn(self._engine(argv), **kw)
 
@@ -178,7 +181,7 @@ def postprocess(argv, community: Path) -> Completed:
 
 
 def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False, ended=False, plugins=("procmon", "procdump2"),
-        timeout=1, **plan):
+        timeout=1, seen=True, capture_dies=False, **plan):
     """One job from its lease to `/complete`: the platform as it then is, and the run's outcome."""
     community = tmp_path / "community"
     (community / "modules" / "signatures" / "all").mkdir(parents=True)
@@ -188,6 +191,9 @@ def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False,
     records, pid = recorded(os_, ended)
     ready = T.runner_ready(clone=f"{os_}_sandbox-3-clone", origin=f"{os_}_sandbox")
     runner = Dom0(responses=ready.responses)
+    runner.capture_dies = capture_dies
+    if not seen:        # the record of its start is not there, whatever else is
+        records = [r for r in records if "s.exe" not in json.dumps(r)]
     # Linux's trace has a clock of its own: DRAKVUF ends it. Windows' is ended by sandboxd, a second after the start
     runner.plan = {"records": records, "dumps": [dumped(pid)] if dumps else [], **({"runs": 1.1} if os_ == "ubuntu" and timeout == 1 else {}), **plan}
     runner.hook((sys.executable, "-m", "sandboxd.postprocessing"), lambda argv: postprocess(argv, community))
@@ -308,6 +314,23 @@ def test_an_engine_that_crashes_as_it_is_ended_has_crashed(tmp_path, os_):
 def test_no_dump_is_missing_where_none_was_asked_for(tmp_path, os_):
     api, _ = job(tmp_path, os_, plugins=("procmon",))
     assert api.sent["recording_incomplete"] is False and api.report["malstatus"] == "Clean"
+
+
+@pytest.mark.parametrize("os_", OSES)
+def test_a_cancellation_after_its_time_does_not_hide_that_the_sample_was_never_seen(tmp_path, os_):
+    """The trace ran for all of the time that was asked for, so nothing was cut. Whether the sample ran at all is not known."""
+    api, outcome = job(tmp_path, os_, cancel=True, seen=False, runs=30)
+    assert outcome.state == "cancelled"
+    assert "the trace has no record of it" in missing(api)["the sample's start"]
+    assert api.sent["recording_incomplete"] is True and api.report["malstatus"] not in ("Clean", "Undetected")
+
+
+@pytest.mark.parametrize("os_", OSES)
+def test_a_capture_that_ended_by_itself_is_no_quiet_sample(tmp_path, os_):
+    api, outcome = job(tmp_path, os_, dumps=True, capture_dies=True)
+    assert list(missing(api)) == ["the packet capture"] and "tcpdump ended by itself" in missing(api)["the packet capture"]
+    assert api.sent["recording_incomplete"] is True and api.report["malstatus"] == "Incomplete"
+    assert "not complete: the packet capture (tcpdump ended by itself" in outcome.manifest["notes"]
 
 
 # --- what was recorded is kept, and the host goes on ------------------------------------------------------------------

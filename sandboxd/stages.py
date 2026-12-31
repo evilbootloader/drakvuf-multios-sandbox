@@ -1785,7 +1785,8 @@ class Analysis:
                                          "why": "the run was ended before DRAKVUF was done with them: some may be missing",
                                          "recording": True})
             self._fell_short = cuts[0] if cuts and not stopped and traced < job.options.timeout else None
-            if not (cuts or asked or self._saw_start(job, marker, started)):
+            # Also of a run that was cancelled after its time: it has no cut
+            if not (cuts or size_watch.ended_the_trace or self._saw_start(job, marker, started)):
                 self._incomplete.append({
                     "what": "the sample's start", "limit": None, "count": None, "recording": True,
                     "why": "the trace has no record of it. The sample began before the plugins were in place, or it "

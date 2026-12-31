@@ -279,6 +279,11 @@ class RunWatch:
     def stop(self) -> list[dict]:
         self._over.set()
         self._thread.join()
+        if self._capture is not None and not self._capture.running():
+            # Whoever calls this ends it afterwards. Unsaid, the run looks like one of a sample that sent nothing
+            capture, self._capture = self._capture, None
+            self._ended("the packet capture", f"tcpdump ended by itself (exit {capture.stop().returncode}): "
+                        "the traffic after that, or all of it, is not in it", None)
         return self._cut
 
     def _run(self) -> None:

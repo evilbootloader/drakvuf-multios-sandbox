@@ -313,7 +313,9 @@ list** (`stages._cut_short`, 2026-12-29), not only in the manifest's notes: any
 exit status of DRAKVUF but 0, and a 0 that came too early. A guest that was
 shut down, restarted or crashed is worded as what happened and not as a
 failure, because samples do that. A limit of `disk.RunWatch`, the engine's
-memory limit and a cancellation have sentences of their own.
+memory limit and a cancellation have sentences of their own. So has a `tcpdump`
+that ended before the trace did (2026-12-31): without one the report looked like
+that of a sample that sent nothing.
 
 **With any of these the run is not Clean** (2026-12-31): the entries have
 `recording`, and `result-schema.md` says what follows from it. The job is
