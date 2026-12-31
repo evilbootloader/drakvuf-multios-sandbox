@@ -9,6 +9,8 @@ and a RAT on Windows; a shell dropper and a bot on Ubuntu).
 """
 from __future__ import annotations
 
+import gzip
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,6 +65,14 @@ def run(tmp_path, *records, os_=TargetOs.WINDOWS, sample=None, **cfg):
                                   sample)
 
 
+def written_calls(job: Path) -> dict:
+    """{PID: its calls} of the report on disk. Those of `results` can be read only while run_cape runs."""
+    log = (job / cape_analysis.CALLS_LOG).read_bytes()
+    index = json.loads((job / cape_analysis.CALLS_INDEX).read_bytes())
+    return {p["pid"]: [json.loads(line) for at, length, *_ in p["chunks"] for line in gzip.decompress(log[at:at + length]).splitlines()]
+            for p in index["processes"].values()}
+
+
 def launchers(results):
     return sorted(p["process_id"] for p in results["behavior"]["processes"] if p.get("launcher"))
 
@@ -75,7 +85,10 @@ def test_the_launch_is_in_the_tree_and_out_of_the_behaviour(tmp_path):
     assert launchers(results) == [100, 110, 120]
     # Every process is still a process of the report, with its calls
     assert sorted(p["process_id"] for p in behavior["processes"]) == [100, 110, 120, 130]
-    assert all(len(list(p["calls"])) for p in behavior["processes"])
+    calls = written_calls(tmp_path / "job")
+    assert sorted(calls) == [100, 110, 120, 130]
+    for pid, key in ((100, "ByTheShell"), (110, "ByTheConsoleHost"), (120, "ByTheWait"), (130, "ByTheSample")):
+        assert [by for by, made in calls.items() if key in json.dumps(made)] == [pid]
     written = behavior["summary"]["write_keys"]
     assert len(written) == 1 and "ByTheSample" in written[0]
     # the shell starting the wait and the sample is no command the sample ran
