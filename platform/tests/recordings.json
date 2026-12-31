@@ -1,0 +1,598 @@
+{
+ "ubuntu: a crash": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited -11; see trace.stderr; not complete: the trace (DRAKVUF crashed (signal 11) after 37 of 120 s. What the sample did after that is not recorded)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "DRAKVUF crashed (signal 11) after 37 of 120 s. What the sample did after that is not recorded"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: a missing dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: cancelled": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "not complete: the trace (it was ended on request after 37 of 120 s)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   },
+   "state": "cancelled"
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it was ended on request after 37 of 120 s"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: cancelled and killed": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "not complete: the trace (it was ended on request after 37 of 120 s); not complete: the last files and memory dumps (the run was ended before DRAKVUF was done with them: some may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   },
+   "state": "cancelled"
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it was ended on request after 37 of 120 s"
+    },
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the last files and memory dumps",
+     "why": "the run was ended before DRAKVUF was done with them: some may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: ended early": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
+ "ubuntu: exit 0": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
+ "ubuntu: exit 7": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: exit 7, malicious": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 8.0,
+    "malstatus": "Malicious"
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 8.0,
+   "malstatus": "Malicious",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: exit 7, nothing matched": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.0,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: a crash": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited -11; see trace.stderr; not complete: the trace (DRAKVUF crashed (signal 11) after 37 of 120 s. What the sample did after that is not recorded)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "DRAKVUF crashed (signal 11) after 37 of 120 s. What the sample did after that is not recorded"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: a missing dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: cancelled": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "not complete: the trace (it was ended on request after 37 of 120 s)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   },
+   "state": "cancelled"
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it was ended on request after 37 of 120 s"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: cancelled and killed": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "not complete: the trace (it was ended on request after 37 of 120 s); not complete: the last files and memory dumps (the run was ended before DRAKVUF was done with them: some may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   },
+   "state": "cancelled"
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it was ended on request after 37 of 120 s"
+    },
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the last files and memory dumps",
+     "why": "the run was ended before DRAKVUF was done with them: some may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: ended early": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
+ "windows: exit 0": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
+ "windows: exit 7": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: exit 7, malicious": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 8.0,
+    "malstatus": "Malicious"
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 8.0,
+   "malstatus": "Malicious",
+   "recording_incomplete": true
+  }
+ },
+ "windows: exit 7, nothing matched": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "malscore": 0.0,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    },
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ }
+}

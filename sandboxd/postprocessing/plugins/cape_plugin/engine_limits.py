@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from pathlib import Path
 from typing import Dict, Tuple
 
 from ....guests import TargetOs
@@ -152,7 +153,7 @@ class EngineLimits(_Module):
                 if (plugin, says) in nobodys or len(nobodys) < MAX_OTHERS:
                     nobodys[plugin, says] += 1
             elif rec.get("Event") == "not_tracked":
-                if pid in self.own and RELEARNS not in says and (STATIC not in says or LOADER.search(self.own[pid][0])):
+                if pid in self.own and RELEARNS not in says and (STATIC not in says or LOADER.search(self.own[pid].program)):
                     unwatched.setdefault(pid, says)
             elif plugin == "procdump_fail":
                 if pid in self.own:
@@ -160,8 +161,13 @@ class EngineLimits(_Module):
             elif plugin.endswith("_fail") and ((plugin, says) in other or len(other) < MAX_OTHERS):
                 other[plugin, says] += 1
         self._files(files)
-        self._note_processes("the memory", self._dumps(undumped),
-                             "no dump of it, or an empty one, and nothing of it was scanned with YARA")
+        undumped = self._dumps(undumped)
+        why = "no dump of it, or an empty one, and nothing of it was scanned with YARA"
+        # One that ran on is part of the recording. One that had ended is not:
+        # the engine may have let it go (`procdump_fail` says why)
+        self._note_processes("the memory", {pid: w for pid, w in undumped.items() if self.own[pid].dumped_at_end}, why,
+                             recording=True)
+        self._note_processes("the memory", {pid: w for pid, w in undumped.items() if not self.own[pid].dumped_at_end}, why)
         self._regions()
         self._note_processes("the library calls", unwatched, "not watched, or not all of them; the system calls are there")
         if calls:
@@ -240,12 +246,14 @@ class EngineLimits(_Module):
             elif entry["pid"] in self.own:
                 undumped.setdefault(entry["pid"], "the trace ended before it was finished")
         at_the_end = any(rec.get("DumpReason") == "FinishAnalysis" for rec in aux_records(self.aux_path, "procdump"))
-        if at_the_end or undumped:
-            # The processes still there are dumped at the end: known to have
-            # begun in this trace, so one without a word is one it did not come to
-            for pid, (_, running) in self.own.items():
-                if running:
-                    undumped.setdefault(pid, "the trace ended before its turn came")
+        # The processes still there are dumped at the end, so one without a
+        # word is one it did not come to: where the end was, and in a trace
+        # that has no dump at all because it broke off, or the engine was not
+        # done with the first (sandboxd makes the folder where dumps are asked for)
+        asked = Path(self.procdump_path).is_dir()
+        for pid, process in self.own.items():
+            if process.running and (at_the_end or undumped) or asked and process.dumped_at_end:
+                undumped.setdefault(pid, "the trace ended before its turn came")
         return {pid: why for pid, why in undumped.items() if pid not in dumped}
 
     def _regions(self) -> None:
@@ -274,11 +282,11 @@ class EngineLimits(_Module):
                  "less at the end of what is dumped of one trace. `region_size` in `procmemory` is the whole",
                  count=len(parts.seen))
 
-    def _note_processes(self, what: str, pids: Dict[int, str], why: str) -> None:
+    def _note_processes(self, what: str, pids: Dict[int, str], why: str, recording: bool = False) -> None:
         if not pids:
             return
         first = min(pids)
         reasons = list(dict.fromkeys(pids.values()))[:3]
         note(self.results, f"{what} of processes of the sample, among them "
-             f"{_short(self._process_name(self.own[first][0]) or '?')} (PID {first})",
-             f"{why}: {'; '.join(reasons)}", count=len(pids))
+             f"{_short(self._process_name(self.own[first].program) or '?')} (PID {first})",
+             f"{why}: {'; '.join(reasons)}", count=len(pids), recording=recording)

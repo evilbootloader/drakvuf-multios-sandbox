@@ -45,6 +45,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -185,6 +186,9 @@ class Outcome:
     # CAPE's malscore and its word (report_facts.score), sent with the
     # manifest; None for a run with no report or none in it
     score: dict | None = None
+    # What was recorded of the run is not all of it: an entry of `_incomplete`,
+    # or of the report's list, has `recording`
+    recording_incomplete: bool = False
 
 
 class Heartbeat:
@@ -1759,24 +1763,31 @@ class Analysis:
             # (`run`). Seconds of trace, not of the sample's own time where
             # its start was not seen.
             stopped = beat.cancelled.is_set()
+            # Ended by sandboxd before its time: a cancellation, or a limit of
+            # `disk.RunWatch`. How DRAKVUF took that is no fault of the engine
+            asked = stopped or size_watch.ended_the_trace
+            failed = not result.ok and not (asked and _ended_by_us(result))
             traced = result.duration - (started or 0)
-            limit = None
+            limit, cuts = None, []
             if not result.ok and self._cfg.engine_max_mib and _ran_out_of_memory(job.result_dir / TRACE_STDERR):
                 limit = self._cfg.engine_max_mib << 20
-                cut = (f"DRAKVUF ended {result.duration:.0f} s after its start, out of the memory one may have "
-                       "on this host. What the sample did after that is not recorded")
-            elif stopped and traced < job.options.timeout:    # else it was at its end anyway
-                cut = f"it was ended on request after {traced:.0f} of {job.options.timeout} s"
-            elif size_watch.ended_the_trace:
-                cut = None      # which says so itself, below
+                cuts = [f"DRAKVUF ended {result.duration:.0f} s after its start, out of the memory one may have "
+                        "on this host. What the sample did after that is not recorded"]
             else:
-                cut = _cut_short(result, traced, job.options.timeout)
-            if cut:
-                self._incomplete.append({"what": "the trace", "why": cut, "limit": limit, "count": None})
-            self._fell_short = cut if not stopped and traced < job.options.timeout else None
-            if not (cut or stopped or size_watch.ended_the_trace or self._saw_start(job, marker, started)):
+                if stopped and traced < job.options.timeout:    # else it was at its end anyway
+                    cuts.append(f"it was ended on request after {traced:.0f} of {job.options.timeout} s")
+                if failed or not asked:     # `RunWatch` says itself that it ended it, below
+                    cuts += filter(None, [_cut_short(result, traced, job.options.timeout)])
+            self._incomplete += [{"what": "the trace", "why": cut, "limit": limit, "count": None, "recording": True}
+                                 for cut in cuts]
+            if asked and not failed and not result.ok:
+                self._incomplete.append({"what": "the last files and memory dumps", "limit": None, "count": None,
+                                         "why": "the run was ended before DRAKVUF was done with them: some may be missing",
+                                         "recording": True})
+            self._fell_short = cuts[0] if cuts and not stopped and traced < job.options.timeout else None
+            if not (cuts or asked or self._saw_start(job, marker, started)):
                 self._incomplete.append({
-                    "what": "the sample's start", "limit": None, "count": None,
+                    "what": "the sample's start", "limit": None, "count": None, "recording": True,
                     "why": "the trace has no record of it. The sample began before the plugins were in place, or it "
                            "did not run"})
                 self._fell_short = "the trace has no record of the sample's start"
@@ -1796,17 +1807,15 @@ class Analysis:
             # But completing silently after a trace that never attached is the
             # exact failure this architecture exists to remove: correct-looking
             # output with nothing behind it. So the artifacts are kept, the job
-            # completes, and the status is RECORDED -- a manifest with no
-            # `<plugin>.log` in it at all (trace.log itself is split and never
-            # uploaded), beside a note naming the exit code, is diagnosable
-            # where a bare `completed` is not.
+            # completes, and the status is RECORDED: in this note with its
+            # number, and above as `recording`, with which no run is Clean.
             notes = []
             if marker is not None and started is None:
                 notes.append("the sample was not seen to start"
                              + (" before the trace was ended" if stopped else
                                 f": traced for {job.options.timeout + job.options.launch_slack}s "
                                 "from DRAKVUF's start"))
-            if not result.ok:
+            if failed:
                 notes.append(
                     f"drakvuf exited {result.returncode}"
                     + (" (timed out)" if result.timed_out else "")
@@ -2054,6 +2063,10 @@ class Analysis:
             state="completed", manifest=manifest,
             artifacts=[e["name"] for e in entries],
             score=report_facts.score(report),
+            # The report has the run's own, and the dumps that are missing.
+            # Without a report the run's are all there is
+            recording_incomplete=(report_facts.recording_incomplete(report)
+                                  or any(cut.get("recording") for cut in self._incomplete)),
         )
 
     def _destroy(self, clone, vlan: int) -> list[str]:
@@ -2295,7 +2308,8 @@ class Analysis:
                 "writer of jobs.manifest and it cannot be skipped"
             )
         if outcome.manifest is not None:
-            self._api.complete(lease.job_id, outcome.manifest, outcome.score, state=outcome.state)
+            self._api.complete(lease.job_id, outcome.manifest, outcome.score, state=outcome.state,
+                               recording_incomplete=outcome.recording_incomplete)
             return
 
         self._api.report_state(lease.job_id, outcome.state, **extra)
@@ -2407,6 +2421,13 @@ def _ran_out_of_memory(stderr: Path) -> bool:
 #: started; the plugins were not done in the time they have after the trace;
 #: the guest crashed; it was shut down or restarted.
 _NOT_STARTED, _NOT_STOPPED, _CRASHED, _POWERED_OFF = (2, 3, 4), 7, 10, 11
+
+
+def _ended_by_us(result) -> bool:
+    """Whether a DRAKVUF that was asked to end before its time (a cancellation,
+    `disk.RunWatch`) ended as one does that was not given its time: killed, or
+    not done with its plugins. One that crashed, or whose guest did, has not."""
+    return result.timed_out or result.returncode in (0, _NOT_STOPPED, -signal.SIGINT, -signal.SIGKILL)
 
 
 def _cut_short(result, traced: float, timeout: int) -> str | None:

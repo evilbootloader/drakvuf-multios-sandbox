@@ -146,7 +146,7 @@ class FakeApi:
     def upload_artifact(self, ticket, name, path):
         self.uploaded.append(name)
 
-    def complete(self, job_id, manifest, score=None, state="completed"):
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False):
         self.scores.append(score)
         # Same rule the server enforces: reachable only from `cleaning`, and it
         # is what SETS `completed` -- together with the manifest, in one
@@ -1845,7 +1845,7 @@ class _WatchingApi(FakeApi):
         self.refuse = refuse
         self.existed_at_complete = None
 
-    def complete(self, job_id, manifest, score=None, state="completed"):
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False):
         self.existed_at_complete = self.job_dir.is_dir()
         if self.refuse:
             raise A.ProtocolError("/complete refused with 409: not cleaning")

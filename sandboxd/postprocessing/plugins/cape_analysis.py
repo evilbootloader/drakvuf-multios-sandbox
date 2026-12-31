@@ -35,6 +35,7 @@ from .cape_plugin import (
     CapeOptions, RunProcessing, RunSignatures, load_signatures, split_by_process,
 )
 from .cape_plugin import incomplete
+from .cape_plugin.behaviour import OwnProcess
 from .cape_plugin.filetype import package
 from .cape_plugin.modules import FileInfo, Scans, aux_records
 from .cape_plugin.service_transfers import hosts_of
@@ -682,7 +683,8 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             taken_over=split.taken_over,
             shared_pids=split.shared_pids,
             launcher=split.launcher,
-            own_processes={p.pid: (p.image or p.procname or "", p.ts_to is None)
+            own_processes={p.pid: OwnProcess(p.image or p.procname or "", p.ts_to is None,
+                                             p.ts_to is None and p.by_procmon and bool(p.ts_from or p.seqid in split.roots))
                            for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))},
             file_names=FileNames(split.volumes),
             yara_rules=str(context.config.yara.rules_directory),
@@ -723,6 +725,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             log.exception("the first run was not compared with this one")
             incomplete.module_failed(results, "first_run", e)
         _not_in_its_archive(results, context)
+        incomplete.settle(results)
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,
                       jit=clrjit.Timeline(sample, (analysis_dir / EXTRACTED_DIR, analysis_dir / DUMPS_DIR)))
         # Inside the `with` too: the non-call plugins' records are read from

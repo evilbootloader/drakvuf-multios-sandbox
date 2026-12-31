@@ -327,4 +327,4 @@ class RunWatch:
 
     def _ended(self, what: str, why: str, limit: int | None) -> None:
         log.warning("%s of the run in %s: %s (%s bytes)", what, self._dir, why, limit)
-        self._cut.append({"what": what, "why": why, "limit": limit, "count": None})
+        self._cut.append({"what": what, "why": why, "limit": limit, "count": None, "recording": True})

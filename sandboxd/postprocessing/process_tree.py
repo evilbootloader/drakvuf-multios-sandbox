@@ -48,6 +48,9 @@ class Process:
     # It was not made to run the sample's code but started for it: until its
     # exec it was the guest's, and nothing of the sample is missing there
     started_for_sample: bool = False
+    # procmon has a record of it, so it would have one of its end. False: only
+    # other plugins' records name it (trace_split._Attributor)
+    by_procmon: bool = True
     # Linux: the program and the parent's number in the record of its first
     # thread's exit (_ended_for_this_exec)
     ended_as: Optional[Tuple[Optional[str], Optional[int]]] = field(default=None, repr=False, compare=False)

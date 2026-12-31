@@ -1,7 +1,7 @@
 """What the daemon reads out of a run's `cape_results.json` before reporting
 the run: which processes are the sample's (procdumps.py, for which dumps
-upload) and the run's score (stages, sent with the manifest at `/complete`
-for the platform's jobs row, 0014).
+upload), the run's score, and whether its recording is whole (stages, both
+sent with the manifest at `/complete` for the platform's jobs row, 0014, 0025).
 
 Read once per run and handed to both, rather than once by each: the report
 is read whole, and a large run's is tens of megabytes. Imported by the
@@ -49,7 +49,9 @@ def score(report: Optional[dict]) -> Optional[dict]:
     """`{"malscore": x, "malstatus": word}` for `/complete`, or None for a
     run with no score -- no report, or one without a number calc_scoring
     could have written. A word outside the set is sent as None, the number
-    kept: the platform refuses the whole request otherwise."""
+    kept: the platform refuses the whole request otherwise. So is
+    `Incomplete` (cape_plugin/incomplete.settle), which a platform from before
+    0025 does not know; a later one makes it of `recording_incomplete`."""
     if report is None:
         return None
     value = report.get("malscore")
@@ -58,3 +60,8 @@ def score(report: Optional[dict]) -> Optional[dict]:
         return None
     status = report.get("malstatus")
     return {"malscore": float(value), "malstatus": status if status in MALSTATUS else None}
+
+
+def recording_incomplete(report: Optional[dict]) -> bool:
+    """Whether the report says that the recording it was made of is not whole."""
+    return report is not None and report.get("recording_incomplete") is True

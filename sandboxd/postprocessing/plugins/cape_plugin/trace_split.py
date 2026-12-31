@@ -2707,6 +2707,7 @@ class _Attributor:
             ts_from=float(rec.get("TimeStamp") or 0),
             procname=str(rec.get("ProcessName") or rec.get("RunningProcess") or ""),
             parent=parent)
+        proc.by_procmon = False
         self.by_pid[pid] = [proc]
         self.cache[pid] = (proc, None)
         self.stats.nodes_added += 1

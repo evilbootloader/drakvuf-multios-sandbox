@@ -101,14 +101,14 @@ def analyse(tmp_path, monkeypatch, grows: str, limits: dict) -> tuple:
 def test_a_trace_past_a_limit_is_ended_and_the_job_says_so(tmp_path, monkeypatch, limits, why):
     trace, _, cut, notes = analyse(tmp_path, monkeypatch, "drakvuf", limits)
     assert trace < 60, f"{trace} MiB of the 80 it would write"
-    assert [c["what"] for c in cut] == ["the trace"] and why in cut[0]["why"]
-    assert "not complete: the trace" in notes
+    assert [c["what"] for c in cut] == ["the trace"] and why in cut[0]["why"] and cut[0]["recording"] is True
+    assert "not complete: the trace" in notes and "drakvuf exited" not in notes     # we ended it
 
 
 def test_a_capture_past_its_limit_is_ended_and_the_trace_goes_on(tmp_path, monkeypatch):
     _, capture, cut, notes = analyse(tmp_path, monkeypatch, "tcpdump", {"capture": 10 * MIB})
     assert 10 <= capture < 60, f"{capture} MiB of the 80 it would write"
-    assert [(c["what"], c["limit"]) for c in cut] == [("the packet capture", 10 * MIB)]
+    assert [(c["what"], c["limit"], c["recording"]) for c in cut] == [("the packet capture", 10 * MIB, True)]
     assert "not complete: the packet capture" in notes
 
 
