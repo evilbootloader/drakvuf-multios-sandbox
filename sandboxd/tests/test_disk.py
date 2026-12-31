@@ -57,7 +57,14 @@ class Writers(FakeRunner):
 
     def run(self, argv, *, what=None, **kw):
         if what == "drakvuf" and self.grows == "drakvuf":
-            return proc.run(writer(), what=what, **kw)
+            started, log = kw.pop("started"), Path(kw["stdout_path"])
+
+            def writing(child):
+                # Known to the watch only now: asked to end while Python starts, it would not know how
+                while child.running() and not log.stat().st_size:
+                    time.sleep(0.01)
+                started(child)
+            return proc.run(writer(), what=what, started=writing, **kw)
         kw.pop("started", None)
         if what == "drakvuf":
             time.sleep(1.8)
