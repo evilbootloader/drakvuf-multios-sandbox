@@ -16,6 +16,12 @@ VMIP := $(firstword $(subst /, ,$(VMADDR)))
 VMROUTE	?= 192.168.1.1
 RSA_KEY	?=
 SANDBOX_WEB ?= sandbox.evilbootloader.com
+# This host's name as a worker of the platform: web_sandbox enrols it, sandboxd gives it a new token and writes both into
+# sandboxd.env. Two hosts of one platform need two names, because the new token shuts out whoever had the old one.
+WORKER_ID ?= dom0-1
+ifneq ($(words $(WORKER_ID)),1)
+$(error WORKER_ID must be one word, not '$(WORKER_ID)')
+endif
 GARAGE_V ?= v2.4.1
 # Garage publishes no checksum file (migrate-object-store-to-garage.md probed
 # for one on 2026-10-02). This is the sha256 of the v2.4.1 musl binary as
@@ -547,7 +553,7 @@ web_sandbox:
 	[ "$$got" = "$${want%%/*}" ] || { echo "the web front should have answered $${want%%/*}" >&2; exit 1; }; done; \
 	cd /opt/platform/src/platform; \
 	sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
-	 .venv/bin/python create_worker.py dom0-1 || echo "worker dom0-1 exists already; make sandboxd rotates its token"; \
+	 .venv/bin/python create_worker.py $(WORKER_ID) || echo "worker $(WORKER_ID) exists already; make sandboxd rotates its token"; \
 	'
 
 sandboxd:
@@ -693,7 +699,7 @@ sandboxd:
 	# appended to: `>>` added a second copy of every line on each re-run. The
 	# token is this host's own, rotated on the platform; written under umask 077
 	# so it is never readable by anyone else, even for a moment.
-	TOKEN=$$(ssh $(VMIP) 'sudo -u platform DATABASE_URL=postgresql:///sandbox_platform /opt/platform/src/platform/.venv/bin/python /opt/platform/src/platform/create_worker.py dom0-1 --rotate;' | grep -Eo 'WORKER_TOKEN=.*' | cut -d= -f2-); \
+	TOKEN=$$(ssh $(VMIP) 'sudo -u platform DATABASE_URL=postgresql:///sandbox_platform /opt/platform/src/platform/.venv/bin/python /opt/platform/src/platform/create_worker.py $(WORKER_ID) --rotate;' | grep -Eo 'WORKER_TOKEN=.*' | cut -d= -f2-); \
 	# What the platform VM prints is the text of a less trusted machine. Below \
 	# it is part of sed's program, and then of a file that root's shell sources: \
 	# until 2026-12-24 `x$$(command)` in it ran here. So nothing passes but the \
@@ -711,7 +717,7 @@ sandboxd:
 		- $$(xl list Domain-0 | awk 'NR == 2 { print $$3 }') \
 		- $$(sed -n 's/^memory *= *\([0-9]*\).*/\1/p' $(CFG)) - 2000 )); \
 	test "$$TOTAL_MIB" -gt 0; \
-	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@GPU_SETTING@|$(GPU_SETTING)|' \
+	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@WORKER_ID@|$(WORKER_ID)|' -e 's|@GPU_SETTING@|$(GPU_SETTING)|' \
 		-e 's|@REPO_ROOT@|$(REPO_ROOT)|g' -e 's|@ANALYSIS_VM_USER@|$(ANALYSIS_VM_USER)|g' \
 		$(REPO_ROOT)/automation/sandboxd.env.example > /etc/sandboxd/sandboxd.env.new); \
 	# The injection PIDs survive a re-run: setup_hooks_* wrote them, and a \
