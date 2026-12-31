@@ -68,7 +68,10 @@ class Dom0(Host):
         self._program(repo / "drakvuf/xen/configure", self.note)
         self._program(repo / "drakvuf/dwarf2json/dwarf2json", self.note)
         (repo / "drakvuf/xen/Config.mk").write_text("OVMF_UPSTREAM_URL ?= x\nOVMF_UPSTREAM_REVISION ?= y\n")
+        git(repo / "drakvuf/volatility3", "init", "-q")
+        git(repo / "drakvuf/volatility3", "commit", "-q", "--allow-empty", "-m", "the pin")
         git(repo / "drakvuf", "init", "-q")
+        git(repo / "drakvuf", "submodule", "--quiet", "add", str(repo / "drakvuf/volatility3"), "volatility3")
         git(repo / "drakvuf", "add", "-A")
         git(repo / "drakvuf", "commit", "-qm", "the engine")
 
@@ -140,6 +143,7 @@ def test_without_settings_every_size_is_todays(dom0):
     for os_ in GUESTS:
         golden, template = (dom0.repo / f"state/xen-vms/{os_}{kind}.cfg" for kind in ("", "_sandbox"))
         assert started(dom0.made(f"{os_}_analysis_vm")) == [str(golden)]
+        assert size(golden) == guest(8192, 4)
         assert started(dom0.made(f"setup_hooks_{os_}")) == [str(template)]
         assert size(golden) == size(template) == guest(8192, 4)
     assert not (dom0.repo / "state/xen-vms/platform.cfg").exists()
@@ -163,8 +167,9 @@ def test_a_host_with_16_gb_and_4_cpus_needs_makefile_local_only(dom0):
 
     for os_ in GUESTS:
         dom0.made(f"{os_}_analysis_vm", *SMALL)
+        assert size(dom0.repo / f"state/xen-vms/{os_}.cfg") == guest(6144, 2)
         dom0.made(f"setup_hooks_{os_}", *SMALL)
-        assert size(dom0.repo / f"state/xen-vms/{os_}.cfg") == size(dom0.repo / f"state/xen-vms/{os_}_sandbox.cfg") == guest(6144, 2)
+        assert size(dom0.repo / f"state/xen-vms/{os_}_sandbox.cfg") == guest(6144, 2)
         need = required_mib(template_config(dom0.repo, f"{os_}_sandbox"))
         assert need == 6294 <= int(dom0.environment()["SANDBOXD_TOTAL_MIB"]) == 16384 - 4096 - 3072 - 2000
 
@@ -268,16 +273,19 @@ def test_the_guests_that_are_saved_decide_and_one_that_fits_is_enough(dom0):
 def test_git_status_stays_clean_after_every_target(dom0, settings):
     dom0.xl(32000, 4096)
     for target in EVERY:
+        if target == "sandboxd":        # also where Xen was built before `make xen` said it
+            git(dom0.repo, "config", "--unset", "submodule.drakvuf.ignore")
         dom0.made(target, *settings)
         # What the builds leave below drakvuf: files they patched, submodules at another commit, new files
         if target in ("xen", "sandboxd"):
             (dom0.repo / "drakvuf/xen/Config.mk").write_text("patched\n")
             (dom0.repo / "drakvuf/build").write_text("new\n")
+            git(dom0.repo / "drakvuf/volatility3", "commit", "-q", "--allow-empty", "-m", "pull request 650")
         assert dom0.status() == "", target
     assert {file.name for file in (dom0.repo / "state/xen-vms").glob("*.cfg")} - {"platform.cfg"} == {
         f"{os_}{kind}.cfg" for os_ in GUESTS for kind in ("", "_sandbox")}
 
-    git(dom0.repo / "drakvuf", "commit", "-qam", "another commit of the engine")
+    git(dom0.repo / "drakvuf", "commit", "-q", "--allow-empty", "-m", "another commit of the engine")
     assert dom0.status() == " M drakvuf\n", "that is not the build's doing, and shows"
 
 
