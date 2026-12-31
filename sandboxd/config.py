@@ -18,11 +18,12 @@ at all — there is no safe guess for how much memory a Dom0 may hand to malware
 `Settings.from_env` in `daemon.py` reads those and refuses to start without
 them.
 
-**Not here either, since 2026-11-03: the five values that belong to ONE
-Dom0** — where the checkout is, which user the analysis guests run as, and the
-PID each guest's injection anchors on. Those come from the same environment
-file (`SANDBOXD_REPO_ROOT`, `SANDBOXD_ANALYSIS_USERNAME`,
-`SANDBOXD_INJECTION_PID_*`); the assignments below are the defaults a fresh
+**Not here either, since 2026-11-03: the values that belong to ONE
+Dom0** — where the checkout is, which user the analysis guests run as, the
+PID each guest's injection anchors on, and how long the injections may take.
+Those come from the same environment file (`SANDBOXD_REPO_ROOT`,
+`SANDBOXD_ANALYSIS_USERNAME`, `SANDBOXD_INJECTION_PID_*`,
+`SANDBOXD_INJECTION_HEADROOM`); the assignments below are the defaults a fresh
 checkout has. Until then `make sandboxd` and `make setup_hooks_*` wrote them
 into this tracked file with `sed -i`, which dirtied Dom0's checkout on every
 deploy and could leave `INJECTION_PID_WINDOWS = ` with nothing after it.
@@ -151,9 +152,9 @@ DOM0_PCPUS = "0,2,4,6,8,10,12,14"
 #: set; it is not divided per slot and does not need to be, because memory
 #: binds concurrency long before cores do.
 #:
-#: **Not in force** (2026-12-28): clones are restored with
-#: `misc/xen-vms/*_sandbox.cfg` (`stages.Config.domain_config`), which the
-#: Makefile writes without a `cpus` line, so they run on any pCPU.
+#: **Not in force** (2026-12-28): clones are restored with the configs that the
+#: Makefile writes (`resources.template_config`), without a `cpus` line, so they
+#: run on any pCPU.
 CLONE_PCPUS = "16-27"
 
 #: The platform DomU, written into `misc/xen-vms/platform.cfg`. Disjoint from
@@ -607,6 +608,18 @@ PASSTHROUGH_WINDOWS = os.environ.get("SANDBOXD_PASSTHROUGH_WINDOWS") or ""
 #: `make setup_hooks_windows_gpu` writes all three. 0: there is no such state.
 INJECTION_PID_WINDOWS_GPU = _env_int("SANDBOXD_INJECTION_PID_WINDOWS_GPU", 0)
 INJECTION_PID_WINDOWS_GPU_NETCFG = _env_int("SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG", 0)
+
+#: Seconds that all injections of a job have together before its sample starts,
+#: beside the waits that are deliberate (`timing.budgets`). 60 is what the lab's
+#: host works with, and the least: Windows' network step took 19 s of it there,
+#: and Ubuntu's PID 1 up to 26 s to be scheduled for one injection. A host with
+#: fewer or slower CPUs may need more: INJECTION_HEADROOM in `Makefile.local`,
+#: which `make sandboxd` renders.
+INJECTION_HEADROOM = _env_int("SANDBOXD_INJECTION_HEADROOM", 60)
+if INJECTION_HEADROOM < 60:
+    raise SystemExit(
+        f"sandboxd: SANDBOXD_INJECTION_HEADROOM={INJECTION_HEADROOM} is too "
+        f"short, 60 is the least (/etc/sandboxd/sandboxd.env)")
 
 #: The user the analysis guests run as; the staging path is its Desktop
 #: (guests.PATHS). `SANDBOXD_ANALYSIS_USERNAME` when set, rendered by
