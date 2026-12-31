@@ -13,11 +13,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import struct
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+from sandboxd.tests.test_makefile_platform_owner import pytestmark as needs_make
+from sandboxd.tests.test_makefile_size import GUESTS, Dom0
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "xen-identity.py"
@@ -143,34 +147,42 @@ def test_an_identity_from_before_gets_drive_details_for_its_own_models(tmp_path)
     assert "2.5+" not in lines and "QM000" not in lines
 
 
-def test_the_display_adapter_is_a_real_card_and_reaches_the_guest_configs(tmp_path):
-    """QEMU's VGA is 1234:1111 with the subsystem 1af4:1100, which Direct3D
-    handed a stealer as the adapter's vendor (job c12bc2b5, 2026-11-13: it read
-    Enum\\PCI\\VEN_1234&DEV_1111&SUBSYS_11001AF4 and left)."""
-    module = _script()
-    for name, vendor, device, subsystem_vendor, subsystem, revision in module.GPUS:
-        assert vendor == 0x10DE, name                  # hvmloader gives an Intel one an OpRegion
-        assert (vendor, device) != (0x1234, 0x1111) and (subsystem_vendor, subsystem) != (0x1AF4, 0x1100)
-        assert all(0 < v <= 0xFFFF for v in (device, subsystem_vendor, subsystem)) and 0 < revision <= 0xFF
+#: As an identity drawn from 2026-11-14 to 2026-11-20 has it
+GPU = {"name": "GeForce RTX 3070", "vendor": 0x10DE, "device": 0x2484, "subsystem_vendor": 0x10DE, "subsystem": 0x146B, "revision": 0xA1}
 
+
+def test_the_display_adapter_has_qemus_own_ids_whatever_the_identity_holds(tmp_path):
+    """A real card's were tried and taken back (guest-identity.md, section 3). QEMU can still be given them, and an old identity
+    still has some."""
     state = tmp_path / "xen-identity.json"
-    gpu = json.loads(_run(state, "show").stdout)["gpu"]
-    line = [l for l in _run(state, "xl-cfg", str(tmp_path)).stdout.splitlines() if l.startswith("device_model_args_hvm")][0]
-    for prop, key in (("vendor-id", "vendor"), ("device-id", "device"), ("subsystem-vendor-id", "subsystem_vendor"),
-                      ("subsystem-id", "subsystem"), ("revision", "revision")):
-        assert "'-global', 'VGA.%s=0x%04x'" % (prop, gpu[key]) in line
+    identity = json.loads(_run(state, "show").stdout)
+    assert "gpu" not in identity
+    for kept in (identity, {**identity, "gpu": GPU}):
+        state.write_text(json.dumps(kept))
+        lines = _run(state, "xl-cfg", str(tmp_path)).stdout
+        assert "'-global', 'ide-hd.model=" in lines and "VGA." not in lines
+        assert json.loads(state.read_text()) == kept, "the file stays as it is"
 
 
-def test_an_identity_from_before_gets_a_display_adapter_and_keeps_it(tmp_path):
-    state = tmp_path / "xen-identity.json"
+@needs_make
+def test_no_target_writes_a_display_adapters_ids_into_a_guests_config(tmp_path):
+    """The recipes of all four configs with the real script, on a host whose identity has a card."""
+    dom0 = Dom0(tmp_path)
+    shutil.copy(SCRIPT, dom0.repo / "scripts/xen-identity.py")
+    state = dom0.repo / "state/xen-identity.json"
     _run(state, "show")
-    identity = json.loads(state.read_text())
-    del identity["gpu"]
-    state.write_text(json.dumps(identity))
-
-    first = json.loads(_run(state, "show").stdout)["gpu"]
-    assert json.loads(_run(state, "show").stdout)["gpu"] == first
-    assert first["name"] in [g[0] for g in _script().GPUS]
+    state.write_text(json.dumps({**json.loads(state.read_text()), "gpu": GPU}))
+    dom0._program(tmp_path / "bin/iasl", dom0.note + 'echo table > "$2.aml"\n')
+    dom0._program(tmp_path / "bin/python3", f'{dom0.note}case "$1" in */host-size.py|*/xen-identity.py) exec {sys.executable} "$@";; esac\n')
+    for os_ in GUESTS:
+        dom0.made(f"{os_}_analysis_vm")
+        dom0.made(f"setup_hooks_{os_}")
+    configs = {file.name: file.read_text() for file in (dom0.repo / "state/xen-vms").glob("*.cfg")}
+    assert set(configs) == {f"{os_}{kind}.cfg" for os_ in GUESTS for kind in ("", "_sandbox")}
+    for name, config in configs.items():
+        assert "'-global', 'ide-hd.model=" in config and "vga = 'stdvga'" in config, name
+        assert "VGA." not in config, name
+    assert json.loads(state.read_text())["gpu"] == GPU
 
 
 def test_the_wsmt_is_a_table_firmware_would_accept(tmp_path):

@@ -110,8 +110,8 @@ XEN_IDENTITY_PATCH := $(REPO_ROOT)/automation/xen-guest-identity.patch
 # QEMU's CD-ROM answers INQUIRY with its ide-cd.model instead of "QEMU QEMU DVD-ROM";
 # applied to the qemu-xen tree the Xen build clones
 QEMU_CDROM_PATCH := $(REPO_ROOT)/automation/qemu-xen-cdrom-inquiry.patch
-# QEMU's VGA card answers with the PCI IDs the identity gives it (VGA.vendor-id and the
-# rest in device_model_args_hvm) instead of 1234:1111 and the subsystem 1af4:1100
+# QEMU's VGA card can answer with other PCI IDs than 1234:1111 and the subsystem 1af4:1100
+# (VGA.vendor-id and the rest in device_model_args_hvm). No guest's config gives it any
 QEMU_VGA_PATCH := $(REPO_ROOT)/automation/qemu-xen-vga-ids.patch
 XEN_IDENTITY := $(REPO_ROOT)/scripts/xen-identity.py
 # The guests' firmware files, from the identity (not tracked, like the identity)
@@ -871,9 +871,6 @@ ubuntu_analysis_vm:
 	# With nopv it still finds them (dmesg keeps "Hypervisor detected: Xen \
 	# HVM") and runs as on bare hardware: TSC clocksource, LAPIC timer. \
 	# guest-identity.md, section 4, has what has to be measured again. \
-	# GRUB_GFXMODE: with the display adapter's own PCI IDs the bochs driver \
-	# no longer binds, and the desktop is the firmware's framebuffer in the \
-	# mode GRUB left: 1280x800, the size it had under bochs. \
 	printf "%s\n" \
 	"#cloud-config" \
 	"autoinstall:" \
