@@ -315,6 +315,15 @@ shut down, restarted or crashed is worded as what happened and not as a
 failure, because samples do that. A limit of `disk.RunWatch`, the engine's
 memory limit and a cancellation have sentences of their own.
 
+**With any of these the run is not Clean** (2026-12-31): the entries have
+`recording`, and `result-schema.md` says what follows from it. The job is
+`completed` as before, everything recorded is uploaded, and the next one runs.
+**An end that `sandboxd` asked for is no fault of the engine's**
+(`stages._ended_by_us`): after a cancellation or a limit, an exit with 7 or a
+kill is not in the notes as `drakvuf exited N`, and the report says that the last
+files and memory dumps may be missing. A crash of DRAKVUF at that moment is still
+one.
+
 **The launch's own processes are not the sample** (2026-11-12, same status).
 On Windows the injected `cmd.exe`, its `conhost.exe` and the `ping` are marked
 `launcher` in `cape_results.json` and feed no signature, summary or capa;

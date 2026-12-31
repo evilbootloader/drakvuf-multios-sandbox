@@ -217,6 +217,12 @@ the easier way to look.
 - [ ] **DRAKVUF, interrupted, stops its plugins and exits cleanly.**
   Observable: no `drakvuf exited N` in `notes`; `extracted.zip` and the
   finish-time dump are present as on a job that ran to `-t`.
+- [ ] **An ordinary job is not `Incomplete`.** Of ten harmless programs that keep
+  running until the end, each with `procdump2`: `recording_incomplete` is `false`
+  in `/api/v1/jobs/<id>`. Where it is `true`, the box above the tabs says why. A
+  program among them whose memory was not dumped is what this box looks for: the
+  rule that it should have been (`behaviour.OwnProcess.dumped_at_end`) is read out
+  of DRAKVUF's source and was not measured. The same on Ubuntu.
 - [ ] **The marker matches a real record.** It is two byte strings on one
   line, `"Plugin":"procmon"` and `"Method":"NtCreateUserProcess"`, with no
   space after the colons, and the sample's whole path in `ImagePathName` or
