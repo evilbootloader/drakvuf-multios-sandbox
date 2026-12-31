@@ -166,9 +166,12 @@ goes missing.
 **Symptom.** One platform test, on GitHub, in some runs. It reads as if the
 server had not accepted one of twenty connections.
 
-**Cause.** **It had accepted all of them, and the number before was one too
-high.** The test counted the server's open descriptors: 10 at rest, and 11 while
-the connection that had just asked whether it is ready was still being closed.
+**Cause.** The test counted the server's open descriptors: 10 at rest, and 11
+while the connection that had just asked whether it is ready was still being
+closed. **Most likely all twenty were accepted and the number before was one too
+high**: 10 + 20 is the 30 it saw. That is worked out from the numbers. Under load
+in the development container the old test failed too, with 11 before, but at its
+next check (`30 < 11 + 10`).
 
 **Fix.** Since 2026-12-31 the test counts the server's connections in
 `/proc/<pid>/net/tcp`, and waits for each state with a limit. A count of
