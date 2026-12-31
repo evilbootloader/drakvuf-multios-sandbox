@@ -68,7 +68,7 @@ def test_the_makefile_replaces_the_old_block_and_nothing_else(tmp_path, old, fou
     """The step of `make sandboxd`. The denylist's last line had no newline: what was appended after it starts on the line of its
     closing brace. And where vg-root is not found with the new filter, the next boot would have no root: the old file is back."""
     root = CONF.parents[1]
-    recipe = subprocess.run(["make", "-C", str(root), "-n", "sandboxd"], capture_output=True, text=True, check=True).stdout
+    recipe = subprocess.run(["make", "-C", str(root), "-n", "sandboxd", "VMADDR=10.0.0.2/24"], capture_output=True, text=True, check=True).stdout
     step = recipe[recipe.index("if ! grep", recipe.index("must never parse a clone volume")):]
     step = step[:step.index("fi; \\\n", step.index("fi; \\\n") + 1) + 3]
     conf = tmp_path / "lvmlocal.conf"
@@ -91,7 +91,7 @@ MDADM = CONF.with_name("mdadm-dom0.conf")
 def _array_step(tmp_path, conf: str, slaves: str = ""):
     """The step of `make sandboxd` that keeps mdadm away from the clones, in a directory for a root: (how often it made the initramfs, what it said)."""
     root = CONF.parents[1]
-    recipe = subprocess.run(["make", "-C", str(root), "-n", "sandboxd"], capture_output=True, text=True, check=True).stdout
+    recipe = subprocess.run(["make", "-C", str(root), "-n", "sandboxd", "VMADDR=10.0.0.2/24"], capture_output=True, text=True, check=True).stdout
     step = recipe[recipe.index("if [ -d /etc/mdadm ]"):]
     step = step[:step.index("\nfi; \\\n") + 4]
     etc = tmp_path / "etc"

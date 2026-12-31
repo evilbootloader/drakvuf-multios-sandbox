@@ -146,7 +146,7 @@ def test_the_install_counts_both_handlers():
     shell: with an unbalanced parenthesis in the pattern make joined every line after it, and the first `#` ended the
     installation there."""
     check = 'grep -c "NoActiveMode, "'
-    recipe = subprocess.run(["make", "-C", str(ROOT), "-n", "sandboxd"], capture_output=True, text=True, check=True).stdout
+    recipe = subprocess.run(["make", "-C", str(ROOT), "-n", "sandboxd", "VMADDR=10.0.0.2/24"], capture_output=True, text=True, check=True).stdout
     [line] = [line for line in recipe.splitlines() if check in line]
     count = re.fullmatch(r'test "\$\(grep -c "NoActiveMode, " "\$SP/fakenet/listeners/FTPListener\.py"\)" -eq (\d+); \\', line)
     assert count, line[:200]

@@ -231,8 +231,14 @@ hand (5.3). With no job running, and the dump taken:
 
 ```bash
 # DOM0 (Xen), as root. <platform> is the address in CURRENT-STATE.md 1.3
-cd /root/drakvuf-multios-sandbox && ssh root@<platform> 'systemctl stop sandbox-api' ; make web_sandbox
+cd /root/drakvuf-multios-sandbox && make platform_is_ours && { ssh root@<platform> 'systemctl stop sandbox-api' ; make web_sandbox ; }
 ```
+
+`make platform_is_ours` comes before the stop: `make web_sandbox` refuses a
+platform that does not name this host, and the API would then stay down. It also
+stops when `VMADDR` is not in `Makefile.local`. A platform from before 2026-12-31
+names no host yet: `make platform_is_ours CONFIRM_PLATFORM=<platform>`, once
+(README, "Whose platform it is").
 
 ### 5.1 Fetch, without starting it
 
@@ -376,7 +382,8 @@ ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0*    # dated now
 ```
 
 libvmi and DRAKVUF are built and installed together because they go together.
-The target does more than build: it rotates this host's worker token, **writes
+The target does more than build: it rotates the token of the worker `WORKER_ID`
+(this host's name on the platform, `dom0-1` by default), **writes
 `sandboxd.env` again from its template, keeping only the injection PIDs** — any
 other line you added by hand is in the copy taken above — and reinstalls the
 egress responders. What each step prints is in

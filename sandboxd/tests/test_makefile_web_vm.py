@@ -37,7 +37,8 @@ def web_vm(tmp_path):
     def run(keyring: Path) -> tuple[subprocess.CompletedProcess, list[str]]:
         log = tmp_path / "log"
         log.write_text("")
-        recipe = subprocess.run(["make", "-s", "-C", str(ROOT), "-n", "web_vm", "RSA_KEY=ssh-ed25519 AAAA t", f"DEBIAN_KEYRING={keyring}"],
+        recipe = subprocess.run(["make", "-s", "-C", str(ROOT), "-n", "web_vm", "VMADDR=10.0.0.2/24", "RSA_KEY=ssh-ed25519 AAAA t",
+                                 f"DEBIAN_KEYRING={keyring}"],
                                 capture_output=True, text=True, check=True).stdout
         done = subprocess.run(["bash", "-c", SUDO + recipe], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "LOG": str(log)},
                               stdin=subprocess.DEVNULL, timeout=60)

@@ -60,25 +60,50 @@ None of this is done by a target.
 ### `Makefile.local`
 
 Host values live in an **untracked** `Makefile.local` at the repository root.
-The Makefile reads it first and every default yields to it. Four are required:
+The Makefile reads it first and every default yields to it. Five are required:
 
 ```make
 RSA_KEY := ssh-ed25519 AAAA... root@dom0   # Dom0 root's PUBLIC key, one line: goes into the DomU and the Ubuntu guest
+VMADDR := 192.0.2.10/24                    # THIS host's platform DomU: its address, written into it and dialled afterwards. No default
 SANDBOX_WEB := sandbox.example.com         # the browser-facing name: TLS SANs, BROWSER_ORIGIN, api.env. No DNS: the address in VMADDR
 ANALYSIS_VM_USER := user                   # the analysis guests' user; also SANDBOXD_ANALYSIS_USERNAME
 ANALYSIS_VM_PASS := ...                    # the analysis guests' password
 # Only when the Makefile's defaults are wrong for this host:
-#VMADDR := 192.168.1.12/24                 # the platform DomU's address, written into it and dialled afterwards
-#VMROUTE := 192.168.1.1                    # its gateway
+#VMROUTE := 192.168.1.1                    # the platform's gateway
+#WORKER_ID := dom0-1                       # this host's name on the platform. Two hosts of one platform need two names
 #SANDBOXDIP := 192.168.1.6                 # Dom0's address: a SAN of the dom0-lab certificate
 #S3_QUOTA := 400                           # GiB: the object store's layout and bucket quota
 #S3_RETENTION := 30                        # days
-#INSTALLERS_MIRROR := https://192.168.1.12:9100/win-installers   # where win_installers looks first; empty disables it
+#INSTALLERS_MIRROR :=                      # win_installers looks first on the platform, port 9100; empty disables it
 #RDTSC_POC := 0                            # no RDTSC compensation. Read "Before the first start" below before you set it
 ```
 
 `scripts/check-secrets.sh` does not read Makefiles. The file being untracked
 is what keeps the password out of history; never commit it.
+
+### Whose platform it is
+
+`make web_sandbox`, `make sandboxd` and `make win_installers_mirror` change the
+platform at `VMADDR`. **They ask it first which Dom0 it belongs to**
+(`scripts/platform-owner.sh`), because an address does not say that. The platform
+answers with `/etc/drakvuf-dom0`: a hash of that Dom0's machine-id, and its name.
+`make web_vm` writes the file into the platform it builds.
+
+| The platform | The target |
+|---|---|
+| names this host | runs |
+| has no such file, as every platform built before 2026-12-31 | stops before its first write. Add `CONFIRM_PLATFORM=<its address>` to the command, **once**: the file is then written |
+| names another host | stops before its first write. With `CONFIRM_PLATFORM=<its address>` it runs, that one time, and the file stays as it is |
+
+The confirmation counts only on the command line, not in `Makefile.local` or in
+the environment. `make platform_is_ours` only asks, and with the confirmation
+writes a missing file.
+
+- **A second host that works for the same platform** needs a `WORKER_ID` of its
+  own. `make sandboxd` gives that worker a new token, and the host that had the
+  old one is locked out.
+- **A reinstalled Dom0 counts as another host.** To give it the platform, remove
+  `/etc/drakvuf-dom0` there and confirm once.
 
 ### The sequence
 
@@ -455,8 +480,9 @@ guest state in `state/`; neither is git-tracked. See `profiles/README.md`,
 - `scripts/` — repository tooling: the suite-enforced generators
   (`gen-current-state.py`, `gen-doc-index.py`, `gen-xen-configs.py`),
   `check-refs.py`, `check-secrets.sh`, `xen-identity.py` (the guests'
-  hardware identity, used by `make xen` and the guest targets) and
-  `windows-symbol-profiles.py`.
+  hardware identity, used by `make xen` and the guest targets),
+  `platform-owner.sh` (whose platform it is, asked before a target writes to it)
+  and `windows-symbol-profiles.py`.
 - `profiles/` — LibVMI/DRAKVUF kernel profiles: `linux.json`, `windows.json`
   and the Windows DLL profiles, written by `make setup_hooks_*`. **Not
   git-tracked**: tens of MB of `dwarf2json`/`pdbconv` output per kernel build.

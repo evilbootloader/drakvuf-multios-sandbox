@@ -479,7 +479,8 @@ are the ones the states of 2026-11-02 were saved with.
 ## 1.2 Write `Makefile.local`
 
 Untracked (`.gitignore`), at the repository root, read by the Makefile first;
-every `?=` default yields to it. **Four values are required**, the rest only
+every `?=` default yields to it. **Five values are required** (`VMADDR` since
+2026-12-31, when its default was taken away), the rest only
 when the default is wrong for the host. The values came from the local commit
 being retired (the user `carlos`, its password) and from the host. **Written
 on 2026-11-04 already**, the four lines, before 1.1c: the Makefile at
@@ -493,6 +494,9 @@ below is done and only the masked check remains to paste.
 # DomU's authorized_keys, ubuntu_analysis_vm into the Ubuntu guest's. The Makefile
 # then reaches the DomU as root with the matching private key.
 RSA_KEY := ssh-ed25519 AAAA... root@dom0
+# Required. The address of this host's own platform DomU: written into it by web_vm,
+# dialled by web_sandbox and sandboxd.
+VMADDR := 192.168.1.12/24
 # Required. The browser-facing name: TLS SANs (web_sandbox), BROWSER_ORIGIN, api.env.
 SANDBOX_WEB := sandbox.evilbootloader.com
 # Required. The analysis guests' user and password (autoinstall, autounattend.xml);
@@ -501,8 +505,7 @@ ANALYSIS_VM_USER := carlos
 ANALYSIS_VM_PASS := ...
 #
 # Only when they differ from the Makefile's defaults:
-#VMADDR := 192.168.1.12/24      # the platform DomU's address: written into it by web_vm,
-#VMROUTE := 192.168.1.1         # dialled by web_sandbox and sandboxd; its gateway
+#VMROUTE := 192.168.1.1         # the platform's gateway
 #SANDBOXDIP := 192.168.1.6      # Dom0's address: a SAN of the dom0-lab certificate
 #S3_QUOTA := 400                # GiB: Garage's layout and the bucket quota
 #S3_RETENTION := 30             # days
@@ -512,7 +515,7 @@ ANALYSIS_VM_PASS := ...
 
 ```bash
 # DOM0 (Xen), as root. Writes the file with a placeholder password
-cd /root/drakvuf-multios-sandbox && (umask 077; printf '%s\n' "RSA_KEY := $(cat /root/.ssh/id_ed25519.pub)" 'SANDBOX_WEB := sandbox.evilbootloader.com' 'ANALYSIS_VM_USER := carlos' 'ANALYSIS_VM_PASS := CHANGE-ME' > Makefile.local) && echo "now put the password in with an editor"
+cd /root/drakvuf-multios-sandbox && (umask 077; printf '%s\n' "RSA_KEY := $(cat /root/.ssh/id_ed25519.pub)" 'VMADDR := 192.168.1.12/24' 'SANDBOX_WEB := sandbox.evilbootloader.com' 'ANALYSIS_VM_USER := carlos' 'ANALYSIS_VM_PASS := CHANGE-ME' > Makefile.local) && echo "now put the password in with an editor"
 ```
 
 Put the password in with an editor, not on a command line that lands in
@@ -1238,6 +1241,10 @@ does not stop the API before the migrations nor restart it after
 > **The recipe restarts it since 2026-12-25.** Before, the deployment of
 > 2026-12-24 left the process of 2026-12-23 running. The migrations still run
 > under the old code, so the stop below stays right.
+>
+> **Since 2026-12-31 run `make platform_is_ours` before the stop below.** `make
+> web_sandbox` refuses a platform that does not name this Dom0, and the API would
+> stay down (README, "Whose platform it is").
 
 ```bash
 # DOM0 (Xen), as root. The platform is down from here to the restart below

@@ -11,8 +11,12 @@ SHELL	:= /bin/bash
 
 VM      ?= platform
 CFG     ?= misc/xen-vms/platform.cfg
-VMADDR	?= 192.168.1.12/24
-VMIP := $(firstword $(subst /, ,$(VMADDR)))
+# The platform's address has no default, on purpose. Until 2026-12-31 it was the lab's own platform's, and a target
+# that somebody ran on another host wrote to that one. What needs it takes PLATFORM_ADDRESS or VMIP: without VMADDR
+# both end make while it reads the recipe, before its first command runs.
+VMADDR	?=
+PLATFORM_ADDRESS = $(or $(strip $(VMADDR)),$(error VMADDR is not set, the address of this host's own platform. Put it in Makefile.local, like this: VMADDR := 192.0.2.10/24))
+VMIP = $(firstword $(subst /, ,$(PLATFORM_ADDRESS)))
 VMROUTE	?= 192.168.1.1
 RSA_KEY	?=
 SANDBOX_WEB ?= sandbox.evilbootloader.com
@@ -105,6 +109,12 @@ FAKENET_COMMIT := 82c01b00f8da2f29fc4ae77c6f5546bb26dd8904
 # when it is not. Until 2026-11-03 the DomU got whatever the default branch's
 # tip was at the time, reviewed or not (review M-1).
 PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse HEAD)
+# Whose platform it is, asked before the first write of every target that writes to one: scripts/platform-owner.sh. That
+# of another host, or one that does not say, needs CONFIRM_PLATFORM=<its address>, and only on the command line: what
+# stands in Makefile.local or in the environment was not said for this run.
+PLATFORM_OWNER := $(REPO_ROOT)/scripts/platform-owner.sh
+PLATFORM_CONFIRMED = $(if $(filter command,$(origin CONFIRM_PLATFORM)),'$(CONFIRM_PLATFORM)')
+PLATFORM_CHECK = $(PLATFORM_OWNER) check $(VMIP) $(PLATFORM_CONFIRMED)
 # The installers vendored into the modified ISO: automation/win-installers.list
 # names each file, the SHA-256 it had when it was listed and where it comes from.
 WIN_INSTALLERS := $(REPO_ROOT)/misc/iso/win-installers
@@ -115,8 +125,9 @@ WIN_INSTALLERS_LIST := $(REPO_ROOT)/automation/win-installers.list
 # only when the mirror has no such file or is not there yet.
 # `win_installers_mirror` publishes Dom0's cache to it. Why: Chrome's URL is an
 # unversioned redirect. With the mirror, what the image gets is what this lab
-# published once, not what a vendor serves today. Empty disables it.
-INSTALLERS_MIRROR ?= https://$(VMIP):9100/win-installers
+# published once, not what a vendor serves today. Empty disables it. Not empty by
+# itself when VMADDR is missing: the vendors' files would take the mirror's place unsaid.
+INSTALLERS_MIRROR ?= $(if $(strip $(VMADDR)),https://$(VMIP):9100/win-installers,$(error VMADDR is not set, so the installers' mirror on the platform is not known. Put one of these in Makefile.local: VMADDR := 192.0.2.10/24 with the platform's address, or INSTALLERS_MIRROR := with nothing after it, to take the installers from their vendors))
 INSTALLERS_MIRROR_CA ?= /etc/sandboxd/tls/ca.crt
 INSTALLERS_MIRROR_DIR := /srv/vendor/win-installers
 INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
@@ -124,7 +135,7 @@ INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
 # Of the package debian-archive-keyring
 DEBIAN_KEYRING := /usr/share/keyrings/debian-archive-keyring.gpg
 
-.PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets
+.PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets platform_is_ours
 
 xen:
 	@echo "Building and installing Xen with the altp2m deadlock fix and RDTSC compensation, then reboot into it"
@@ -290,7 +301,7 @@ web_vm:
 			"" \
 			"auto eth0" \
 			"iface eth0 inet static" \
-			"    address $(VMADDR)" \
+			"    address $(PLATFORM_ADDRESS)" \
 			"    gateway $(VMROUTE)" \
 			> /etc/network/interfaces; \
 		printf "%s\n" \
@@ -312,6 +323,8 @@ web_vm:
 	# quoted word to printf, piped into install, which also sets the modes.
 	sudo install -d -m 700 -o root -g root /mnt/$(VM)/root/.ssh
 	printf '%s\n' '$(RSA_KEY)' | sudo install -m 600 -o root -g root /dev/stdin /mnt/$(VM)/root/.ssh/authorized_keys
+	# And whose platform it is, so that web_sandbox and sandboxd need no CONFIRM_PLATFORM here
+	sudo $(PLATFORM_OWNER) write /mnt/$(VM)
 
 	sudo mkdir -p /var/lib/xen/$(VM)
 
@@ -338,6 +351,7 @@ web_sandbox:
 	# live store, appended a second JWT key to api.env and moved a new CA
 	# inside the old one. Now the remote script stops at its first failure
 	# (set -e), and each thing it would create is kept when it already exists.
+	$(PLATFORM_CHECK) || exit 1
 	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
@@ -559,6 +573,8 @@ web_sandbox:
 sandboxd:
 	@echo "Installing libvmi, drakvuf and sandboxd orquestrator"
 	set -e; \
+	# Before an hour of building. A platform that the next line has to start is asked before the certificates \
+	$(PLATFORM_OWNER) check --early $(VMIP) $(PLATFORM_CONFIRMED); \
 	xl domid $(VM) || xl create $(CFG) || echo "Run make web_vm and make web_sandbox"; \
 	cd $(REPO_ROOT); \
 	git submodule sync; \
@@ -658,6 +674,7 @@ sandboxd:
 	systemctl start drakvuf-tor@1; \
 	systemctl restart fakenet; \
 	systemctl is-active drakvuf-tor@1 fakenet; \
+	$(PLATFORM_CHECK); \
 	mkdir /etc/sandboxd/tls -p; \
 	# Each by its own name: into a directory, the other side could name the file \
 	scp $(VMIP):/etc/sandbox_platform/tls/ca.crt /etc/sandboxd/tls/ca.crt; \
@@ -964,7 +981,11 @@ win_installers:
 	  fi; \
 	done
 
-win_installers_mirror: win_installers
+# For win_installers_mirror, which would download the installers before it asks
+platform_is_ours:
+	@$(PLATFORM_CHECK)
+
+win_installers_mirror: platform_is_ours win_installers
 	# Publishes Dom0's cache to the platform's mirror (2026-11-04): every file
 	# is copied to a .part name, renamed into place, and the nginx listener
 	# installed or refreshed from automation/win-installers-mirror.conf. Then
@@ -978,6 +999,7 @@ win_installers_mirror: win_installers
 	set -e; \
 	test -n "$(INSTALLERS_MIRROR)" || { echo "INSTALLERS_MIRROR is empty: nothing to publish to" >&2; exit 1; }; \
 	test -r "$(INSTALLERS_MIRROR_CA)" || { echo "$(INSTALLERS_MIRROR_CA) is not readable: run make sandboxd first, it installs the CA Dom0 verifies the mirror with" >&2; exit 1; }; \
+	$(PLATFORM_CHECK); \
 	ssh root@$(VMIP) 'install -d -m 755 -o root -g root $(INSTALLERS_MIRROR_DIR)'; \
 	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file _ _; do \
 	  scp -q "$(WIN_INSTALLERS)/$$file" "root@$(VMIP):$(INSTALLERS_MIRROR_DIR)/$$file.part"; \
