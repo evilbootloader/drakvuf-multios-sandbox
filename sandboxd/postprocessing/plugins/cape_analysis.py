@@ -683,9 +683,9 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             taken_over=split.taken_over,
             shared_pids=split.shared_pids,
             launcher=split.launcher,
-            own_processes={p.pid: OwnProcess(p.image or p.procname or "", p.ts_to is None,
-                                             p.ts_to is None and p.by_procmon and bool(p.ts_from or p.seqid in split.roots))
-                           for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))},
+            own_processes=[OwnProcess(p.pid, p.ts_from or 0.0, p.image or p.procname or "", p.ts_to is None,
+                                      p.ts_to is None and p.by_procmon and bool(p.ts_from or p.seqid in split.roots))
+                           for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))],
             file_names=FileNames(split.volumes),
             yara_rules=str(context.config.yara.rules_directory),
             cape_yara_rules=str(cape_yara_rules(cfg)),

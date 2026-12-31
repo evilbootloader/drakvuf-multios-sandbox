@@ -417,6 +417,20 @@ class Dropped(_Module):
 
 # -- procdump -----------------------------------------------------------------
 
+def dump_is_empty(entry: dict) -> bool:
+    """Whether the file of this entry of `procdump` has none of the process's
+    memory, whatever its sidecar says. gzip makes 20 bytes of nothing."""
+    if not entry["size"]:
+        return True
+    if str(entry.get("compression") or "").lower() != "gzip":
+        return False
+    try:
+        with gzip.open(entry["path"], "rb") as f:
+            return not f.read(1)
+    except (OSError, EOFError, zlib.error):
+        return True
+
+
 class ProcDump(_Module):
     """procdump2's process dumps (`procdumps/`, one data file and a
     `.metadata` sidecar each), as CAPE's `procdump`. A compressed dump

@@ -1,6 +1,7 @@
 """What DRAKVUF says it could not do is in the report, once for each kind, and only where it is about the sample."""
 from __future__ import annotations
 
+import gzip
 import json
 
 import pytest
@@ -283,6 +284,89 @@ def test_a_linux_sample_without_a_dump_counts_where_dumps_were_asked_for(tmp_pat
     if asked:
         (tmp_path / "procdumps").mkdir()
     assert recording(linux(tmp_path)) == ([("the memory of processes of the sample, among them s.elf (PID 100)", 2)] if asked else [])
+
+
+# --- the dump is that process's own, and there is something in it ----------------------------------------------------
+
+def dump(job, n, pid, at, name="s.exe", content=b"x" * 10, compression="none", status="Success", reason="FinishAnalysis"):
+    """procdump2's dump `n`, finished at `at`: its file and what is beside it. Its record, whose SN is the number."""
+    (job / "procdumps").mkdir(exist_ok=True)
+    (job / "procdumps" / f"procdump.{n}").write_bytes(content)
+    (job / "procdumps" / f"procdump.{n}.metadata").write_text(json.dumps(
+        {"DataFileName": f"procdump.{n}", "SequenceNumber": n, "PID": pid, "ProcessName": name, "TargetPID": pid, "TargetName": name,
+         "Compression": compression, "DumpSize": "0xa", "Status": status}))
+    return {**rec("procdump", 0xffff, pid, TargetPID=pid, TargetName=name, DumpReason=reason, DumpSize=10, SN=n, Status=status),
+            "TimeStamp": f"{at:.6f}"}
+
+
+@pytest.mark.parametrize("os_", ["ubuntu", "windows"])
+@pytest.mark.parametrize("content, compression, status, missing", [
+    (b"x", "none", "Success", False), (b"", "none", "Success", True), (b"", "none", "Truncated", True),
+    (gzip.compress(b"x"), "gzip", "Success", False), (gzip.compress(b""), "gzip", "Success", True), (b"", "gzip", "Success", True),
+    (gzip.compress(b"x")[:10], "gzip", "Success", True), (gzip.compress(b"x")[:-8], "gzip", "Truncated", False),
+], ids=["data", "no-byte", "truncated-to-nothing", "gzip", "gzip-of-nothing", "gzip-no-byte", "gzip-header", "gzip-cut"])
+def test_a_dump_with_nothing_in_it_is_no_dump(tmp_path, os_, content, compression, status, missing):
+    """gzip, which sandboxd asks for, makes a file of 20 bytes of no memory at all."""
+    pid = 130 if os_ == "windows" else BOT
+    others = [] if os_ == "windows" else [dump(tmp_path, 1, 100, 3000, "s.elf")]
+    results = (windows if os_ == "windows" else linux)(
+        tmp_path, *others, dump(tmp_path, 0, pid, 3000, content=content, compression=compression, status=status))
+    assert [(f"(PID {pid})" in what, count) for what, count in recording(results)] == ([(True, 1)] if missing else [])
+    if missing:
+        assert "has nothing in it" in next(e["why"] for e in results["incomplete"] if e.get("recording"))
+
+
+def one_after_the_other(os_, *between, second="second"):
+    """The trace's records of two processes of the sample that had PID 131. The first ends at 1000.048, the second begins at 1000.064."""
+    if os_ == "windows":
+        return [created(0x20, 130, 131, "C:\\Users\\u\\first.exe", "first.exe"), *between,
+                rec("procmon", 0x30, 131, method="MmCleanProcessAddressSpace", ExitPid=131, ProcessName="\\Device\\HarddiskVolume2\\Users\\u\\first.exe"),
+                created(0x40, 130, 131, f"C:\\Users\\u\\{second}.exe", f"{second}.exe")]
+    trace = Trace()
+    trace.uid = 0x20
+    trace.clone(trace.pid, 131)
+    trace.exec(131, "/tmp/first", "/tmp/first")
+    trace.uid = 0x30
+    trace._record("procmon", 131, "do_exit", ExitStatus=0, ExitStatusStr="0")
+    trace.uid = 0x3f
+    trace.clone(trace.pid, 131)
+    trace.exec(131, f"/tmp/{second}", f"/tmp/{second}")
+    return [*trace.records, *between]
+
+
+@pytest.mark.parametrize("os_", ["ubuntu", "windows"])
+@pytest.mark.parametrize("second", ["second", "first"], ids=["another-program", "the-same-program"])
+@pytest.mark.parametrize("dumps, missing", [
+    ((1000.035,), True), ((1000.035, 3000), False), ((3000,), False), ((), True), ((None,), True), ((None, 3000), False),
+], ids=["the-first's", "both", "its-own", "none", "no-record-says-whose", "no-record-and-its-own"])
+def test_the_dump_of_the_process_that_had_the_pid_before_is_no_dump_of_this_one(tmp_path, os_, second, dumps, missing):
+    """By the time of the dump's record, and not by the program: a sample that starts itself again and again is one program."""
+    suffix = ".exe" if os_ == "windows" else ""
+    records = [dump(tmp_path, 0, 130 if os_ == "windows" else 100, 3000)]
+    for n, at in enumerate(dumps, 1):
+        record = dump(tmp_path, n, 131, at or 0, f"{'first' if at != 3000 else second}{suffix}",
+                      reason="FinishAnalysis" if at == 3000 else "TerminateProcess")
+        if at:
+            records.append(record)
+    run = one_after_the_other(os_, second=second)
+    results = report(tmp_path, TargetOs.WINDOWS, launched(*run, *records)) if os_ == "windows" else report(tmp_path, TargetOs.UBUNTU, [*run, *records])
+    assert recording(results) == ([(f"the memory of processes of the sample, among them {second}{suffix} (PID 131)", 1)] if missing else [])
+
+
+def test_a_failed_dump_is_of_the_process_it_was_tried_on(tmp_path):
+    """The first one's failed, which is said and no fault of the recording; the second one has its dump."""
+    run = one_after_the_other("windows", rec("procdump_fail", 0x28, 131, Message="Failed to read process memory"))
+    results = windows(tmp_path, *run, dump(tmp_path, 0, 130, 3000), dump(tmp_path, 1, 131, 3000, "second.exe"))
+    [entry] = results["incomplete"]
+    assert "first.exe (PID 131)" in entry["what"] and "could not be read" in entry["why"] and recording(results) == []
+
+
+def test_the_dump_of_the_guests_process_that_had_the_pid_is_no_dump_of_the_samples(tmp_path):
+    svchost = "C:\\Windows\\System32\\svchost.exe"
+    before = [created(0x18, 50, 131, svchost, "svchost.exe"), rec("procmon", 0x1a, 131, method="MmCleanProcessAddressSpace", ExitPid=131),
+              created(0x20, 130, 131, svchost, "svchost.exe")]
+    results = windows(tmp_path, *before, dump(tmp_path, 0, 130, 3000), dump(tmp_path, 1, 131, 1000.025, svchost, reason="TerminateProcess"))
+    assert recording(results) == [("the memory of processes of the sample, among them svchost.exe (PID 131)", 1)]
 
 
 def test_what_was_not_compared_of_the_kernel_is_no_rootkit(tmp_path):
