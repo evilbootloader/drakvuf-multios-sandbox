@@ -1,4 +1,23 @@
 {
+ "ubuntu: a PID used again": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
  "ubuntu: a crash": {
   "complete": {
    "manifest": {
@@ -10,6 +29,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -46,6 +66,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -65,6 +86,66 @@
    "recording_incomplete": true
   }
  },
+ "ubuntu: an empty dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 100)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the file of its dump has nothing in it"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: another's dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them second.exe (PID 7500)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
  "ubuntu: cancelled": {
   "complete": {
    "manifest": {
@@ -76,6 +157,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    },
@@ -114,6 +196,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    },
@@ -186,6 +269,25 @@
    "malstatus": "Clean"
   }
  },
+ "ubuntu: exit 0, almost 4": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 3.96,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 3.96,
+   "malstatus": "Clean"
+  }
+ },
  "ubuntu: exit 7": {
   "complete": {
    "manifest": {
@@ -197,6 +299,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -219,6 +322,37 @@
     }
    ],
    "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "ubuntu: exit 7, almost 4": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 3.96,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    }
+   ],
+   "malscore": 3.96,
    "malstatus": "Incomplete",
    "recording_incomplete": true
   }
@@ -271,6 +405,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.0,
     "malstatus": null
    }
@@ -297,6 +432,25 @@
    "recording_incomplete": true
   }
  },
+ "windows: a PID used again": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 0.5,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 0.5,
+   "malstatus": "Clean"
+  }
+ },
  "windows: a crash": {
   "complete": {
    "manifest": {
@@ -308,6 +462,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -344,6 +499,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -363,6 +519,66 @@
    "recording_incomplete": true
   }
  },
+ "windows: an empty dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them s.exe (PID 7404)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the file of its dump has nothing in it"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: another's dump": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 0.5,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": 1,
+     "limit": null,
+     "recording": true,
+     "what": "the memory of processes of the sample, among them second.exe (PID 7500)",
+     "why": "no dump of it, or an empty one, and nothing of it was scanned with YARA: the trace ended before its turn came"
+    }
+   ],
+   "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
  "windows: cancelled": {
   "complete": {
    "manifest": {
@@ -374,6 +590,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    },
@@ -412,6 +629,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    },
@@ -484,6 +702,25 @@
    "malstatus": "Clean"
   }
  },
+ "windows: exit 0, almost 4": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": false,
+   "score": {
+    "malscore": 3.96,
+    "malstatus": "Clean"
+   }
+  },
+  "report": {
+   "malscore": 3.96,
+   "malstatus": "Clean"
+  }
+ },
  "windows: exit 7": {
   "complete": {
    "manifest": {
@@ -495,6 +732,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.5,
     "malstatus": null
    }
@@ -517,6 +755,37 @@
     }
    ],
    "malscore": 0.5,
+   "malstatus": "Incomplete",
+   "recording_incomplete": true
+  }
+ },
+ "windows: exit 7, almost 4": {
+  "complete": {
+   "manifest": {
+    "artifacts": [],
+    "documents": [],
+    "notes": "drakvuf exited 7; see trace.stderr; not complete: the trace (it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing)",
+    "schema_version": 1,
+    "truncated": false
+   },
+   "recording_incomplete": true,
+   "score": {
+    "incomplete": true,
+    "malscore": 3.96,
+    "malstatus": null
+   }
+  },
+  "report": {
+   "incomplete": [
+    {
+     "count": null,
+     "limit": null,
+     "recording": true,
+     "what": "the trace",
+     "why": "it ran its time, and the plugins were not done with their work in the time they have after it: the last files and memory dumps may be missing"
+    }
+   ],
+   "malscore": 3.96,
    "malstatus": "Incomplete",
    "recording_incomplete": true
   }
@@ -569,6 +838,7 @@
    },
    "recording_incomplete": true,
    "score": {
+    "incomplete": true,
     "malscore": 0.0,
     "malstatus": null
    }

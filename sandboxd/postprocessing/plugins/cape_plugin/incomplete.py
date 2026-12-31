@@ -4,7 +4,8 @@
 that was cut, a file that was not scanned, a trace that was stopped. Without
 it a cut reads as "the sample did nothing more". Facts from outside
 postprocessing arrive through `incomplete.json` in the job's staging directory
-(sandboxd/stages.py writes it, cape_analysis reads it).
+(sandboxd/stages.py writes it, cape_analysis reads it), and those about the
+recording on the child's command line as well (child.py).
 
 Most of it is about what was made of the recording. An entry with `recording`
 is about the recording itself: the trace ended early, or the engine did not
@@ -16,12 +17,7 @@ from __future__ import annotations
 import os
 import re
 
-
-#: `malstatus` of a run whose recording is not whole and shows nothing bad. Not
-#: one of CAPE's words: the platform's enums.MalStatus.INCOMPLETE
-INCOMPLETE = "Incomplete"
-#: From this score on, one without a word reads Suspicious (the platform's verdict.py)
-SUSPICIOUS_FROM = 4
+from ...report_facts import INCOMPLETE, nothing_found
 
 
 def note(results: dict, what: str, why: str, limit: int | None = None, count: int | None = None,
@@ -45,7 +41,7 @@ def settle(results: dict) -> None:
         return
     results["recording_incomplete"] = True
     score, word = results.get("malscore"), results.get("malstatus")
-    if score is not None and (word in ("Clean", "Undetected") or word is None and round(score, 1) < SUSPICIOUS_FROM):
+    if score is not None and nothing_found(score, word):
         results["malstatus"] = INCOMPLETE
 
 

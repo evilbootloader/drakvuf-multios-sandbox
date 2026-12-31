@@ -288,6 +288,9 @@ class Score(BaseModel):
     is calc_scoring's own clamp; 0014 checks both again."""
     malscore: float = Field(ge=0, le=10, allow_inf_nan=False)
     malstatus: MalStatus | None = None
+    # The report's own word is Incomplete. In a field of its own, with no word
+    # beside it, because a platform from before 0025 refuses that word.
+    incomplete: bool = False
 
 
 class CompleteRequest(BaseModel):
@@ -812,6 +815,8 @@ def complete(job: LeasedJob, req: CompleteRequest) -> None:
         incomplete = host_text.recording_incomplete({"notes": req.manifest.notes})
     malscore = req.score.malscore if req.score else None
     malstatus = req.score.malstatus.value if req.score and req.score.malstatus else None
+    if malstatus is None and req.score and req.score.incomplete:
+        malstatus = MalStatus.INCOMPLETE.value
     incomplete = incomplete or malstatus == MalStatus.INCOMPLETE.value
     # The row keeps what CAPE said, but for this one word: verdict.py
     if verdict.word(malscore, malstatus, incomplete) == MalStatus.INCOMPLETE.value:

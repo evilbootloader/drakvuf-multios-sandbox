@@ -163,17 +163,19 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
     return {"category": "file", "file": file}
 
 
-def _cut_during_the_run(results: dict, work_dir: Optional[Path]) -> None:
+def _cut_during_the_run(results: dict, work_dir: Optional[Path], recording_cuts: list = ()) -> None:
     """What the daemon cut or passed over while the sample ran, as it left it
-    in the job's staging directory (stages.Analysis._write_incomplete)."""
-    if work_dir is None:
-        return
-    try:
-        said = json.loads((work_dir / "incomplete.json").read_text())
-    except (OSError, ValueError):
-        return
-    for entry in said:
-        incomplete.note(results, **entry)
+    in the job's staging directory (stages.Analysis._write_incomplete).
+    `recording_cuts`: those of the recording once more, from the command line,
+    because a file that could not be written or read must not make a run Clean."""
+    said = []
+    if work_dir is not None:
+        try:
+            said = json.loads((work_dir / "incomplete.json").read_text())
+        except (OSError, ValueError):
+            pass
+    for entry in (*said, *recording_cuts):
+        incomplete.note(results, **entry)       # each of them once
 
 
 def _hints_placed(results: dict, work_dir: Optional[Path], aux_dir: Optional[Path]) -> None:
@@ -547,7 +549,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         "statistics": {"processing": [], "signatures": [], "reporting": []},
         **cut,
     }
-    _cut_during_the_run(results, work_dir)
+    _cut_during_the_run(results, work_dir, getattr(context, "recording_cuts", ()))
     with tempfile.TemporaryDirectory(dir=analysis_dir, prefix=".cape-") as tmp:
         logs = Path(tmp) / "logs"
         paths = PATHS[context.target_os]

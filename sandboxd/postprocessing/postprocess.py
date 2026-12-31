@@ -1,6 +1,6 @@
 import logging
 import pathlib
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 from .plugins import POSTPROCESS_PLUGINS
 from .plugins.plugin_base import PostprocessContext, PostprocessPlugin, PostprocessingConfig
@@ -60,7 +60,7 @@ def run_postprocessing(context: PostprocessContext) -> Dict[str, str]:
 def postprocess_analysis_dir(
     analysis_dir: pathlib.Path, config: PostprocessingConfig, os_: TargetOs,
     vlan: Optional[int] = None, sample: Optional[pathlib.Path] = None,
-    work_dir: Optional[pathlib.Path] = None) -> Dict[str, str]:
+    work_dir: Optional[pathlib.Path] = None, recording_cuts: Sequence[dict] = ()) -> Dict[str, str]:
     """Run every plugin whose inputs exist. Never raises.
 
     Returns the plugins that failed and what each raised, for the child's exit
@@ -78,6 +78,7 @@ def postprocess_analysis_dir(
     )
     context.sample = sample
     context.work_dir = work_dir
+    context.recording_cuts = recording_cuts
     try:
         return run_postprocessing(context)
     except Exception as exc:  # noqa: BLE001 - the trace is the result, not this

@@ -46,15 +46,19 @@ plan, dumps = json.loads(sys.argv[1]), sys.argv[2]
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 asked = []
 signal.signal(signal.SIGINT, signal.SIG_IGN if plan.get("deaf") else lambda *_: asked.append(1))
-def record(r): print(json.dumps(r, separators=(",", ":")), flush=True)
+numbers = iter(range(1000))
+def record(r):
+    if r["Plugin"] == "procdump":       # the file and what is beside it are there before the record is
+        n = next(numbers)
+        with open(f"{dumps}/procdump.{n}", "wb") as f: f.write(b"" if plan.get("empty") else b"MDMP" * 100)
+        with open(f"{dumps}/procdump.{n}.metadata", "w") as f:
+            json.dump({**r, "DataFileName": f"procdump.{n}", "SequenceNumber": n, "Compression": "none", "DumpSize": "0x190"}, f)
+        r = {**r, "SN": n}
+    print(json.dumps(r, separators=(",", ":")), flush=True)
 for r in plan["records"]: record(r)
 end = time.monotonic() + plan.get("runs", 30)
 while not asked and time.monotonic() < end: time.sleep(0.02)
-for n, r in enumerate(plan.get("dumps", ())):
-    record(r)
-    with open(f"{dumps}/procdump.{n}", "wb") as f: f.write(b"MDMP" * 100)
-    with open(f"{dumps}/procdump.{n}.metadata", "w") as f:
-        json.dump({**r, "DataFileName": f"procdump.{n}", "Compression": "none", "DumpSize": "0x190"}, f)
+for r in plan.get("dumps", ()): record(r)
 code = plan.get("exit", 0)
 if code < 0: os.kill(os.getpid(), -code)
 sys.exit(code)
@@ -73,9 +77,14 @@ class Minor(Signature):
 class Bad(Signature):
     name, description, severity, confidence, weight, categories = "bad", "d", 3, 100, 1, ["trojan"]
     def run(self): return os.environ.get("MATCHES") == "bad"
+class Almost(Signature):        # 3.96: CAPE's word is Clean, and the number is shown as 4.0
+    name, description, severity, confidence, weight, categories = "almost", "d", 2, 99, 4, ["generic"]
+    def run(self): return os.environ.get("MATCHES") == "almost"
 """
 
-#: What the engine does, whether the job is cancelled, and what matches. `dumps`: the sample's at the end of the trace
+#: What the engine does, whether the job is cancelled, and what matches. `dumps`: the sample's at the end of the trace.
+#: `empty`: every dump's file has no byte. `again`: a child ended and had its dump, and its PID went to another, which
+#: runs on: "old", without a dump of its own; "both", with one
 CASES = {
     "exit 0": dict(dumps=True),
     "exit 7": dict(exit=7),
@@ -86,20 +95,41 @@ CASES = {
     "ended early": dict(ended=True),
     "cancelled": dict(cancel=True, timeout=30),
     "cancelled and killed": dict(cancel=True, deaf=True, timeout=30),
+    "an empty dump": dict(dumps=True, empty=True),
+    "another's dump": dict(dumps=True, again="old"),
+    "a PID used again": dict(dumps=True, again="both"),
+    "exit 0, almost 4": dict(dumps=True, matches="almost"),
+    "exit 7, almost 4": dict(dumps=True, matches="almost", exit=7),
 }
 # The times leave a slow machine room: what is to be before the end of a trace is so by half a minute, and sandboxd looks
 # for the sample's start twice before the crash and the cancellation
 
 
-def recorded(os_: str, ended: bool) -> tuple[list, int]:
-    """The trace of a sample that runs, or `ended`; and its PID."""
+#: The PID that two processes had, one after the other
+AGAIN = 7500
+
+
+def recorded(os_: str, ended: bool, again: str | None = None) -> tuple[list, int]:
+    """The trace of a sample that runs, or `ended`; and its PID. `again`: as in CASES."""
     if os_ == "windows":
         trace = windows.Trace().launched(f"C:\\Users\\{S.config.ANALYSIS_USERNAME}\\Desktop\\s.exe", "")
+        for name in ("first.exe", "second.exe") if again else ():
+            trace.create(windows.SAMPLE, AGAIN, f"{windows.TEMP}\\{name}")
+            trace.loads(AGAIN)
+            if name == "first.exe":
+                trace.records.append(dumped(AGAIN, "TerminateProcess", trace.name[AGAIN], trace.records[-1]["TimeStamp"]))
+                trace.exits(AGAIN)
         if ended:
             trace.exits(windows.SAMPLE)
         return trace.records, windows.SAMPLE
     file = f"/home/{S.config.ANALYSIS_USERNAME}/Desktop/s.exe"
     trace = linux.Trace(image=file)
+    for name in ("first.exe", "second.exe") if again else ():
+        trace.clone(trace.pid, AGAIN)
+        trace.exec(AGAIN, f"/tmp/{name}", f"/tmp/{name}")
+        if name == "first.exe":
+            trace._record("procmon", AGAIN, "do_exit", ExitStatus=0, ExitStatusStr="0")
+            trace.records.append(dumped(AGAIN, "TerminateProcess", f"/tmp/{name}", trace.records[-1]["TimeStamp"]))
     trace.clone(trace.pid, 102)
     if ended:
         for pid in (102, trace.pid):
@@ -109,9 +139,9 @@ def recorded(os_: str, ended: bool) -> tuple[list, int]:
     return trace.records, trace.pid
 
 
-def dumped(pid: int, why: str = "FinishAnalysis") -> dict:
-    return {"Plugin": "procdump", "TimeStamp": "1789666800.000000", "PID": pid, "PPID": 1, "TID": pid, "UserId": 0, "ProcessName": "s.exe",
-            "Method": "NtTerminateProcess", "EventUID": "0xffff", "TargetPID": pid, "TargetName": "s.exe", "DumpReason": why,
+def dumped(pid: int, why: str = "FinishAnalysis", name: str = "s.exe", at: str = "1789666800.000000") -> dict:
+    return {"Plugin": "procdump", "TimeStamp": at, "PID": pid, "PPID": 1, "TID": pid, "UserId": 0, "ProcessName": name,
+            "Method": "NtTerminateProcess", "EventUID": "0xffff", "TargetPID": pid, "TargetName": name, "DumpReason": why,
             "DumpSize": 400, "Status": "Success"}
 
 
@@ -175,28 +205,29 @@ def postprocess(argv, community: Path) -> Completed:
     args = parse_args(list(argv[3:]))
     failed = postprocess_analysis_dir(
         args.analysis_dir, PostprocessingConfig(cape=CapeConfigSection(capa=False, community=community)),
-        TargetOs(args.os_name), args.vlan, sample=args.sample, work_dir=args.work_dir)
+        TargetOs(args.os_name), args.vlan, sample=args.sample, work_dir=args.work_dir, recording_cuts=args.recording_cuts)
     assert not failed, failed
     return Completed(argv=tuple(argv), returncode=0, stdout="", stderr="", duration=0.0)
 
 
 def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False, ended=False, plugins=("procmon", "procdump2"),
-        timeout=1, seen=True, capture_dies=False, **plan):
+        again=None, timeout=1, seen=True, capture_dies=False, child=postprocess, **plan):
     """One job from its lease to `/complete`: the platform as it then is, and the run's outcome."""
     community = tmp_path / "community"
     (community / "modules" / "signatures" / "all").mkdir(parents=True)
     (community / "modules" / "signatures" / "all" / "ours.py").write_text(SIGNATURES)
     (community / "data" / "yara" / "CAPE").mkdir(parents=True)
     (community / "data" / "yara" / "CAPE" / "ours.yar").write_text('rule ours { strings: $a = "in no file here" condition: $a }')
-    records, pid = recorded(os_, ended)
+    records, pid = recorded(os_, ended, again)
     ready = T.runner_ready(clone=f"{os_}_sandbox-3-clone", origin=f"{os_}_sandbox")
     runner = Dom0(responses=ready.responses)
     runner.capture_dies = capture_dies
     if not seen:        # the record of its start is not there, whatever else is
         records = [r for r in records if "s.exe" not in json.dumps(r)]
     # Linux's trace has a clock of its own: DRAKVUF ends it. Windows' is ended by sandboxd, a second after the start
-    runner.plan = {"records": records, "dumps": [dumped(pid)] if dumps else [], **({"runs": 1.1} if os_ == "ubuntu" and timeout == 1 else {}), **plan}
-    runner.hook((sys.executable, "-m", "sandboxd.postprocessing"), lambda argv: postprocess(argv, community))
+    last = [dumped(pid), *([dumped(AGAIN, name="second.exe")] if again == "both" else [])]
+    runner.plan = {"records": records, "dumps": last if dumps else [], **({"runs": 1.1} if os_ == "ubuntu" and timeout == 1 else {}), **plan}
+    runner.hook((sys.executable, "-m", "sandboxd.postprocessing"), lambda argv: child(argv, community))
     api = Platform(sample_bytes=SAMPLES[os_])
     api.cancel = cancel
     cfg = T.config(tmp_path)
@@ -247,12 +278,12 @@ def missing(api) -> dict:
 # --- the recordings that are whole ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("os_", OSES)
-@pytest.mark.parametrize("case", ["exit 0", "ended early"])
-def test_a_whole_recording_keeps_its_word(ran, os_, case):
+@pytest.mark.parametrize("case, score", [("exit 0", 0.5), ("ended early", 0.5), ("a PID used again", 0.5), ("exit 0, almost 4", 3.96)])
+def test_a_whole_recording_keeps_its_word(ran, os_, case, score):
     """A sample that ended has no dump at the end of the trace, and that is no fault."""
     api, outcome = ran(os_, case)
     assert missing(api) == {} and "recording_incomplete" not in api.report
-    assert api.report["malstatus"] == "Clean" and api.sent["score"] == {"malscore": 0.5, "malstatus": "Clean"}
+    assert api.report["malstatus"] == "Clean" and api.sent["score"] == {"malscore": score, "malstatus": "Clean"}
     assert api.sent["recording_incomplete"] is False and "notes" not in outcome.manifest
 
 
@@ -265,14 +296,18 @@ def test_a_whole_recording_keeps_its_word(ran, os_, case):
     ("a missing dump", "the memory of processes of the sample, among them s.exe", "no dump of it", ""),
     ("cancelled", "the trace", "it was ended on request after ", ""),
     ("cancelled and killed", "the last files and memory dumps", "the run was ended before DRAKVUF was done with them", ""),
+    ("an empty dump", "the memory of processes of the sample, among them s.exe", "the file of its dump has nothing in it", ""),
+    ("another's dump", "the memory of processes of the sample, among them second.exe (PID 7500)", "before its turn came", ""),
+    ("exit 7, almost 4", "the trace", "the plugins were not done with their work", "drakvuf exited 7"),
 ])
 def test_a_recording_that_is_not_whole_is_never_clean(ran, os_, case, what, why, note):
     api, outcome = ran(os_, case)
     said = missing(api)
     assert [w for w in said if w.startswith(what)] and any(why in text for text in said.values()), said
     assert api.report["recording_incomplete"] is True and api.report["malstatus"] == "Incomplete"
-    # The number stays. The word is not one of CAPE's, and a platform of before refuses any other
-    assert api.sent["score"] == {"malscore": 0.5, "malstatus": None} and api.sent["recording_incomplete"] is True
+    # The number stays. The word is not one of CAPE's, and a platform of before refuses any other: it is said beside it
+    assert api.sent["score"] == {"malscore": 3.96 if "almost" in case else 0.5, "malstatus": None, "incomplete": True}
+    assert api.sent["recording_incomplete"] is True
     notes = outcome.manifest.get("notes", "")
     assert ("drakvuf exited" in notes) is bool(note) and note in notes
 
@@ -289,7 +324,7 @@ def test_a_sample_without_its_dump_is_said_beside_the_exit_too(ran, os_):
 def test_malicious_stays_and_nothing_matched_is_no_good_news(ran, os_):
     api, _ = ran(os_, "exit 7, malicious")
     assert api.report["malstatus"] == "Malicious" and api.report["recording_incomplete"] is True
-    assert api.sent["score"]["malstatus"] == "Malicious" and api.sent["recording_incomplete"] is True
+    assert api.sent["score"] == {"malscore": api.report["malscore"], "malstatus": "Malicious"} and api.sent["recording_incomplete"] is True
     api, _ = ran(os_, "exit 7, nothing matched")
     assert api.report["malscore"] == 0 and api.report["malstatus"] == "Incomplete"
 
@@ -331,6 +366,58 @@ def test_a_capture_that_ended_by_itself_is_no_quiet_sample(tmp_path, os_):
     assert list(missing(api)) == ["the packet capture"] and "tcpdump ended by itself" in missing(api)["the packet capture"]
     assert api.sent["recording_incomplete"] is True and api.report["malstatus"] == "Incomplete"
     assert "not complete: the packet capture (tcpdump ended by itself" in outcome.manifest["notes"]
+
+
+# --- what the host knows reaches the report --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("os_", OSES)
+@pytest.mark.parametrize("fails", [None, "write_text", "read_text"])
+def test_a_file_that_fails_takes_nothing_from_what_is_said_of_the_recording(tmp_path, monkeypatch, os_, fails):
+    """incomplete.json is the way for everything the run cut. A disk that takes or gives no file must not make a run Clean."""
+    refused = []
+    if fails:
+        real = getattr(Path, fails)
+
+        def refuse(path, *args, **kw):
+            if path.name == "incomplete.json":
+                refused.append(path)
+                raise OSError(28, "No space left on device")
+            return real(path, *args, **kw)
+        monkeypatch.setattr(Path, fails, refuse)
+    api, outcome = job(tmp_path, os_, exit=7, dumps=True)
+    assert bool(refused) is bool(fails)
+    [entry] = api.report["incomplete"]
+    assert entry["what"] == "the trace" and "the plugins were not done" in entry["why"] and entry["recording"] is True
+    assert api.report["recording_incomplete"] is True and api.report["malstatus"] == "Incomplete"
+    assert api.sent["recording_incomplete"] is True and "cape_results.json" in api.uploaded
+    assert outcome.manifest["truncated"] is False
+
+
+def deaf_child(argv, community):
+    """A child that makes the report of another run, or an older one: nothing of what the host said is in it."""
+    at = argv.index("--recording-cuts")
+    work_dir = Path(argv[argv.index("--work-dir") + 1])
+    (work_dir / "incomplete.json").unlink()
+    return postprocess([*argv[:at], *argv[at + 2:]], community)
+
+
+@pytest.mark.parametrize("os_", OSES)
+def test_a_report_that_says_clean_against_the_host_is_not_published(tmp_path, os_):
+    api, outcome = job(tmp_path, os_, exit=7, dumps=True, child=deaf_child)
+    assert api.report is None and "cape_results.json" not in api.uploaded and "trace.log.gz" in api.uploaded
+    assert api.sent["recording_incomplete"] is True
+    notes = outcome.manifest["notes"]
+    assert "drakvuf exited 7" in notes and "cape_results.json: 1" in notes and "does not say that the recording is not whole" in notes
+    # It stays on Dom0, as whatever was not uploaded
+    [kept] = tmp_path.rglob("cape_results.json")
+    assert json.loads(kept.read_text())["malstatus"] == "Clean"
+
+
+@pytest.mark.parametrize("os_", OSES)
+def test_what_was_found_is_published_all_the_same(tmp_path, os_):
+    api, _ = job(tmp_path, os_, exit=7, dumps=True, matches="bad", child=deaf_child)
+    assert api.report["malstatus"] == "Malicious" and api.sent["score"]["malstatus"] == "Malicious"
+    assert api.sent["recording_incomplete"] is True
 
 
 # --- what was recorded is kept, and the host goes on ------------------------------------------------------------------

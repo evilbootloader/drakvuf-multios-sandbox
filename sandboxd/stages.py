@@ -64,7 +64,7 @@ from .guests import Interaction, Job, SampleKind, TargetOs, TraceOptions
 from .passthrough import Passthrough, WithdrawnError, configured
 from .proc import CommandError
 from .resources import template_config
-from .postprocessing.paths import (DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
+from .postprocessing.paths import (CAPE_RESULTS, DUMPS_DIR, DUMPS_ZIP, EXTRACTED_DIR,
                                    EXTRACTED_ZIP, IPT_DIR, IPT_ZIP, PROCDUMPS_DIR,
                                    SCREENSHOTS_DIR, SCREENSHOTS_INDEX)
 # The child-process runner, not the plugins: since 2026-11-03 the daemon does
@@ -761,7 +761,8 @@ class Analysis:
                     self._runner, job_dir, os_.value, vlan,
                     max_mib=self._cfg.postprocess_max_mib,
                     timeout=timing.POSTPROCESS_BUDGET, sample=sample,
-                    work_dir=_work_dir(sample), started=None if stopped else beat.ends)
+                    work_dir=_work_dir(sample), started=None if stopped else beat.ends,
+                    recording_cuts=self._recording_cuts())
 
                 if not stopped:
                     self._check(beat)
@@ -1241,7 +1242,12 @@ class Analysis:
         try:
             out.write_text(json.dumps(self._incomplete))
         except OSError as exc:
-            log.warning("what the run cut is not in the report: %s", exc)
+            log.warning("what the run cut is not in the report, but for the recording's own: %s", exc)
+
+    def _recording_cuts(self) -> list[dict]:
+        """What is known to be missing in the recording itself, with which no
+        run is Clean. The report's maker is told of these without a file."""
+        return [cut for cut in self._incomplete if cut.get("recording")]
 
     def _stage_hints(self, job: Job, sample: Path, asked: bool = True,
                      started=None) -> Path | None:
@@ -1970,6 +1976,11 @@ class Analysis:
         # The report, read once: for which dumps upload, and for the score
         # `/complete` carries to the jobs row (report_facts.py)
         report = report_facts.read(job_dir)
+        # What the child was told is in the report it made. One that says Clean
+        # all the same was not made by it, or not of this run: not sent, and so
+        # kept here (`_remove_results`)
+        cuts = self._recording_cuts()
+        denied = {CAPE_RESULTS} if cuts and report_facts.denies(report) else set()
         not_sample = procdumps.outside_sample(job_dir, report)
         left_out = not_sample or set()
         procdump_note = ""
@@ -1996,7 +2007,7 @@ class Analysis:
                        key=order)
         wanted = [(str(p.relative_to(job_dir)), p.stat().st_size) for p in found]
         too_large = [(name, size) for name, size in wanted if size > MAX_ARTIFACT_BYTES]
-        to_send = [entry for entry in wanted if entry[1] <= MAX_ARTIFACT_BYTES][:MAX_ARTIFACTS]
+        to_send = [(name, size) for name, size in wanted if size <= MAX_ARTIFACT_BYTES and name not in denied][:MAX_ARTIFACTS]
 
         # Hashing is in this budget, a file at a time and after its ticket:
         # what the platform has no room for is not read.
@@ -2042,6 +2053,8 @@ class Analysis:
         if too_large:
             upload_note += (f"; {len(too_large)} of them larger than the {MAX_ARTIFACT_BYTES} bytes the platform takes "
                             "as one file: " + ", ".join(f"{name[:200]!r} ({size} bytes)" for name, size in too_large[:3]))
+        if denied:
+            upload_note += f"; {CAPE_RESULTS} does not say that the recording is not whole, and would read Clean"
 
         # The capability documents this run produced, each of which must also
         # be among what was UPLOADED -- the platform refuses a manifest that
@@ -2066,8 +2079,7 @@ class Analysis:
             score=report_facts.score(report),
             # The report has the run's own, and the dumps that are missing.
             # Without a report the run's are all there is
-            recording_incomplete=(report_facts.recording_incomplete(report)
-                                  or any(cut.get("recording") for cut in self._incomplete)),
+            recording_incomplete=report_facts.recording_incomplete(report) or bool(cuts),
         )
 
     def _destroy(self, clone, vlan: int) -> list[str]:

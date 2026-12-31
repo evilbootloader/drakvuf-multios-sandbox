@@ -22,10 +22,13 @@ from test_worker_api import FREE_MIB, SMALL_MIB, claim
 HERE = Path(__file__).resolve().parent
 SENT = json.loads((HERE / "recordings.json").read_text())
 MIGRATION = HERE.parent / "migrations" / "0025_recording_incomplete.sql"
-WHOLE = ("exit 0", "ended early")
+WHOLE = ("exit 0", "ended early", "a PID used again", "exit 0, almost 4")
+#: That something is missing is in no note of a host from before
+UNSAID = ("a missing dump", "an empty dump", "another's dump")
 CASES = [(os_, case) for os_ in ("ubuntu", "windows")
          for case in ("exit 0", "exit 7", "exit 7, malicious", "exit 7, nothing matched", "a crash", "a missing dump", "ended early",
-                      "cancelled", "cancelled and killed")]
+                      "cancelled", "cancelled and killed", "an empty dump", "another's dump", "a PID used again", "exit 0, almost 4",
+                      "exit 7, almost 4")]
 
 
 def text_of(page: str) -> str:
@@ -130,6 +133,7 @@ def from_before(sent: dict) -> dict:
     word = "Clean" if old["report"]["malscore"] else "Undetected"
     if old["report"]["malstatus"] == "Incomplete":
         old["report"]["malstatus"] = old["complete"]["score"]["malstatus"] = word
+        del old["complete"]["score"]["incomplete"]
     for entry in old["report"].get("incomplete", ()):
         entry.pop("recording", None)
     return old
@@ -141,10 +145,32 @@ def test_an_old_host_still_completes_and_its_notes_are_read(client, conn, ended,
     if case == "cancelled and killed":
         old["complete"]["manifest"]["notes"] = "drakvuf exited -9 (timed out); see trace.stderr"
     said = everywhere(client, conn, ended(os_, old["complete"], None if case == "cancelled and killed" else old["report"]))
-    # A dump that is missing is in no note of such a host
-    whole = case in (*WHOLE, "a missing dump")
+    whole = case in (*WHOLE, *UNSAID)
     want = ("Clean", False) if whole else ("Malicious" if case == "exit 7, malicious" else "Incomplete", True)
     assert set(said.values()) == {want}, said
+
+
+def test_a_number_without_a_word_is_read_as_it_is_shown(client, conn, ended):
+    """3.96 is shown as 4.0. With CAPE's word it was Clean, and is Incomplete; of a script, which CAPE gives no word, it is
+    Suspicious. Only the host knows which of the two it was."""
+    sent = json.loads(json.dumps(SENT["windows: exit 7, almost 4"]))
+    assert sent["complete"]["score"] == {"malscore": 3.96, "malstatus": None, "incomplete": True}
+    del sent["complete"]["score"]["incomplete"]
+    sent["report"]["malstatus"] = None
+    said = everywhere(client, conn, ended("windows", sent["complete"], sent["report"]))
+    row = said.pop("database")
+    assert row == (None, True) and set(said.values()) == {("Suspicious", True)}, said
+
+
+@pytest.mark.parametrize("word, want", [("Malicious", "Malicious"), ("Clean", "Incomplete"), ("Incomplete", "Incomplete"), (None, "Incomplete")])
+def test_the_score_can_say_incomplete_by_itself(client, conn, ended, word, want):
+    """The mark is about the word that is not there. One that is there is read, and the flag beside the score follows."""
+    sent = json.loads(json.dumps(SENT["windows: exit 0"]))
+    sent["complete"]["score"] = {"malscore": 3.96, "malstatus": word, "incomplete": True}
+    sent["complete"]["recording_incomplete"] = word is not None
+    row = conn.execute("SELECT malstatus, recording_incomplete FROM jobs WHERE id = %s",
+                       (uuid.UUID(ended("windows", sent["complete"], None)),)).fetchone()
+    assert row == (want, True)
 
 
 def test_the_field_wins_over_the_notes(client, conn, ended):
