@@ -60,7 +60,6 @@ import os
 import re
 import resource
 import shutil
-import subprocess
 import struct
 import sys
 import time
@@ -68,6 +67,8 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional
+
+from . import proc
 
 DATA = Path(__file__).resolve().parent / "data"
 FLIRT_DIR = DATA / "flirt"
@@ -93,6 +94,9 @@ MAX_SYMBOLS = 200_000
 #: that named one table 400 times held this child to its budget (2026-12-24).
 MAX_ELF_STEPS = MAX_SYMBOLS + 65_536
 MAX_ELF_SECONDS = 30
+#: Of c++filt's answer: several times what all the names that are read can
+#: hold. One name of 140 characters can be written as 400 MB (2026-12-31).
+MAX_DEMANGLED = 64 << 20
 #: Executable ranges of a program: Linux loads none with more than 64 KiB of
 #: program headers, 1,170 of them. (All of them hold the file twice at most.)
 MAX_CODE_RANGES = 1200
@@ -1129,6 +1133,19 @@ def _rust_hook_path(decoded: str) -> str:
     return decoded
 
 
+def _demangle(filt: str, names: str) -> proc.Completed:
+    """c++filt's answer to `names`, a line each."""
+    child = proc.spawn([filt, "--format=rust"], capture=True, stdin=names.encode("utf-8", "replace"),
+                       keep_first=MAX_DEMANGLED)
+    try:
+        return child.wait(timeout=15)
+    finally:
+        # Interrupted, by whoever ends this process at its time limit: that
+        # signal is for this process's group, and c++filt has its own
+        if child.running():
+            child.stop(grace=0)
+
+
 def _rust_paths(located: list, hooks: dict, said: Callable[[str], None] = lambda why: None) -> dict:
     """Raw Rust symbol -> allowlisted demangled path (or none).
 
@@ -1150,17 +1167,17 @@ def _rust_paths(located: list, hooks: dict, said: Callable[[str], None] = lambda
         why = "c++filt is not installed"
     else:
         try:
-            result = subprocess.run([filt, "--format=rust"],
-                                    input="\n".join(n[1:] if n.startswith(("__R", "__ZN"))
-                                                    else n for n in raw) + "\n",
-                                    capture_output=True, encoding="utf-8", errors="replace",
-                                    timeout=15, check=True)
-            rows = result.stdout.removesuffix("\n").split("\n")
-            if len(rows) == len(raw):
+            done = _demangle(filt, "\n".join(n[1:] if n.startswith(("__R", "__ZN"))
+                                             else n for n in raw) + "\n")
+            rows = done.stdout.removesuffix("\n").split("\n")
+            if not done.ok:
+                # subprocess's names for them, which reports have had since 2026-12-30
+                why = "c++filt: " + ("TimeoutExpired" if done.timed_out else "CalledProcessError")
+            elif done.complete and len(rows) == len(raw):
                 demangled = rows
             else:
                 why = "c++filt gave another number of names"
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError) as exc:
             why = f"c++filt: {type(exc).__name__}"
     if why and not all(name.startswith("std::") for name in raw):
         said(f"its Rust names could not be read, and none of Rust's functions is hooked ({why})")
