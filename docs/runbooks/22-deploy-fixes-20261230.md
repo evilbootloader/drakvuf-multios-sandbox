@@ -489,7 +489,10 @@ systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout
 
 **Dom0's** engine goes back with the copies, and the Python and the signatures with
 the checkout. The four modified `.cfg` stay as they are, because no commit in
-between touches them. The worker token stays the new one.
+between touches them. **The worker token goes back with the platform's dump**: with
+the new one `sandboxd` then gets 401, so put the `WORKER_TOKEN=` line of
+`$B/sandboxd.env` into `/etc/sandboxd/sandboxd.env`. Only if the platform stays as it
+is does the new token stay.
 
 ```bash
 # DOM0 (Xen), as root, with sandboxd stopped

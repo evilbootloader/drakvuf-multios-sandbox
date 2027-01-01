@@ -35,12 +35,14 @@ job should be running, because the target restarts Garage, the API and nginx.
 
 ```bash
 # DOM0 (Xen), as root. In Makefile.local, SANDBOX_WEB is the name browsers use and VMADDR is 192.168.1.12/24
-cd /root/drakvuf-multios-sandbox && git pull --ff-only && make platform_is_ours && { ssh root@192.168.1.12 'systemctl stop sandbox-api' ; make web_sandbox 2>&1 | tee /root/make-web_sandbox-$(date +%Y%m%d-%H%M).log | tail -12 ; }
+cd /root/drakvuf-multios-sandbox && git pull --ff-only
 ```
 
-If `make platform_is_ours` says that the platform names no host, nothing was
-stopped yet: `make platform_is_ours CONFIRM_PLATFORM=192.168.1.12`, once, then
-the line again.
+Then the block of `docs/DEVELOPING.md`, section 5, which has to end with
+`DEPLOYED to 192.168.1.12`. It asks whose platform it is, stops the API and runs
+`make web_sandbox`, all at one address, and it goes no further after a failure.
+It stops before it has changed anything if the platform names no host yet, or if
+the commit brings a migration: what to do then is below it.
 
 Expect, near the end, `/healthz: 200`, `/api/v1/worker/claim: 404` and
 `/analysis: 403`, each with `https://<SANDBOX_WEB>` before it. The target stops
