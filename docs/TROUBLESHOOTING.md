@@ -1109,6 +1109,9 @@ take. **This is bare-metal-only** — it cannot be reproduced in the old lab.
 `dom0_max_vcpus` to 5 so the boot line and reality agree. A floating vCPU can
 share a physical core with a pinned one, which is invisible contention.
 
+Not seen with `dom0_max_vcpus=8` on Xen 4.22.1 (2027-01-01): all eight took their
+pin.
+
 *Source: `docs/runbooks/12-baremetal-trial.md` FINDING C-1.*
 
 ### `cpus = "6-11"` in a guest config gave the clone Dom0's cores

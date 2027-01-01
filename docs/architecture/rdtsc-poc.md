@@ -3,7 +3,8 @@
 > **Status: on Dom0, installed by `make xen` since 2026-11-04**
 > (`docs/runbooks/18-deploy-with-makefile.md` §2). The measurements below are of
 > 2026-11-01, on Xen 4.20.1 builds of the search tooling; Dom0 has run 4.22.0
-> since 2026-11-22, and they have not been repeated on it. The Xen code is
+> since 2026-11-22 and 4.22.1 since 2027-01-01, and they have not been repeated
+> on either. The Xen code is
 > `automation/xen-rdtsc-poc.patch`, a squash of the operator's `drakvuf-dev/xen`
 > branch `rdtsc-poc` (5fa34725a4, dc30449605, 18aaea8adf). `make xen` applies it
 > and puts `rdtsc-poc=1` on the boot line; `automation/xen-rdtsc-poc.service`
