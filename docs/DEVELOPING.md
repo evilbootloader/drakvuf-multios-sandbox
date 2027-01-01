@@ -243,7 +243,9 @@ cd /root/drakvuf-multios-sandbox && make platform_is_ours && { ssh root@<platfor
 platform that does not name this host, and the API would then stay down. It also
 stops when `VMADDR` is not in `Makefile.local`. A platform from before 2026-12-31
 names no host yet: `make platform_is_ours CONFIRM_PLATFORM=<platform>`, once
-(README, "Whose platform it is").
+(README, "Whose platform it is"). **Only after the plain call has said that it
+"does not say whose platform it is"**: with the confirmation the platform of another
+host passes as well.
 
 **`make web_sandbox` ends with 0 after a migration that failed**, and has then
 started the new code on the old schema: the recipe is one shell without `set -e`
@@ -336,10 +338,14 @@ transaction so the schema change and its bookkeeping row commit together.
 there are no down-migrations here, by design:
 
 ```bash
-# PLATFORM DOMU
-sudo -u postgres pg_dump -Fc sandbox_platform \
-  > /var/backups/sandbox_platform-pre-NNNN-$(date +%F).dump
+# PLATFORM DOMU, as root
+D=$(mktemp /var/backups/sandbox_platform-pre-NNNN-$(date +%F)-XXXXXX.dump) && sudo -u postgres pg_dump -Fc sandbox_platform > "$D" && ls -l "$D"    # expect: -rw------- root
 ```
+
+**Only root may read it**, because `tenant_credentials` is in it: the password
+hashes, and the TOTP secrets in the clear. `mktemp` makes the file so, and a plain
+`> file` does not. `postgres` cannot open it either, so a restore gets it from
+root's shell: `sudo -u postgres pg_restore --clean --if-exists --single-transaction -d sandbox_platform < "$D"`.
 
 That dump is the rollback. Job rows and the `manifest` JSON cannot be rebuilt;
 the store's objects are not in it — so a restore
