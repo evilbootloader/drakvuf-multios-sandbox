@@ -246,7 +246,7 @@ new=$(ls platform/migrations | grep '^[0-9].*[.]sql$' | tail -1)
 [ "$at" = "$new" ] || { echo "$P is at $at and this commit at $new: migrate by hand first, 5.4" >&2; exit 1; }
 ssh -n root@$P 'systemctl stop sandbox-api'
 L=/root/make-web-$(date +%Y%m%d-%H%M%S).log
-make web_sandbox VMIP=$P '.SHELLFLAGS=-e -o pipefail -c' 2>&1 | tee "$L" | tail -40     # without the flags it goes on after a failure
+make web_sandbox VMIP=$P 2>&1 | tee "$L" | tail -40
 echo "DEPLOYED to $P" )
 ```
 
@@ -260,10 +260,11 @@ and those of 5.4 ran with stand-ins for the machines on 2027-01-01, not on Dom0.
   `VMIP=$P`, because a line there can also be for one target only, and the platform
   that is asked has to be the one that is stopped and deployed. Without a `VMADDR`
   the block ends there.
-- **`make web_sandbox` typed by itself ends with 0 after a failure in the first two of
-  its three parts**, and has then restarted the API all the same: the recipe is one
-  shell without `set -e`. `.SHELLFLAGS` gives it one (seen with stand-ins, each part
-  failing in turn, 2027-01-01).
+- **Not from a checkout older than 2027-01-01.** When Postgres does not answer,
+  `make web_sandbox` drops the database there, and after a failure of its first two
+  parts it goes on and ends with 0. Now it ends at the first failure, and drops
+  nothing on a platform that is set up (`docs/TROUBLESHOOTING.md`, "`make web_sandbox`
+  ends with `Nothing was dropped`").
 - **`make platform_is_ours` comes before the stop**: `make web_sandbox` refuses a
   platform that does not name this host, and the API would then stay down. A
   platform from before 2026-12-31 names no host yet:

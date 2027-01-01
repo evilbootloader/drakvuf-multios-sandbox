@@ -2883,6 +2883,43 @@ It says `second factor removed from <their address>` and how many codes and
 sessions went. `nothing changed` means that there is no such address, or that its
 factor was not on.
 
+### `make web_sandbox` ends with `Nothing was dropped`
+
+**Symptom.** One of these two, and `make` ends with an error:
+
+- `Postgres does not list its databases. Nothing was dropped: repair it and run this again`
+- `This platform is set up, but Postgres has no database sandbox_platform. Nothing was dropped`
+
+Both lines are from 2027-01-01 and were seen with stand-ins only. **A Makefile from before
+that day says nothing in either case: it drops the Postgres cluster, with every job in
+it, makes an empty one and can end with 0.** Don't run `make web_sandbox` from such a checkout
+on a platform that holds data.
+
+**Cause.** The target asks Postgres for its databases, to see whether this is a new
+platform. For the first line there was no answer: the cluster is down, or is still
+starting, after an upgrade of its package for example. `systemctl is-active
+postgresql` says `active` all the same, because that unit only stands for the
+cluster's own, `postgresql@17-main`. For the second line Postgres answered, and the
+database is gone although the platform has an `api.env`, which is written after it.
+
+**Fix for the first.** Look at the cluster, start it, and run the target again:
+
+```bash
+# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
+pg_lsclusters; journalctl -u postgresql@17-main -n 30 --no-pager; df -h /var/lib/postgresql
+systemctl restart postgresql@17-main && sudo -u postgres psql -lqt
+```
+
+**Fix for the second.** Find out first where the database went: it can have another name in
+the list above. Then rename it back, or make an empty one and put the last dump
+into it, with the API stopped. The target finds it there and keeps it:
+
+```bash
+# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
+sudo -u postgres createdb -O platform -E UTF8 -T template0 sandbox_platform
+sudo -u postgres pg_restore --single-transaction -d sandbox_platform < DUMP
+```
+
 ### The upload is blocked by CORS on a platform without the Cloudflare tunnel
 
 **Symptom.** The UI opens at `https://<name>:8000` and signing in works, but

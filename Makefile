@@ -387,14 +387,29 @@ web_sandbox:
 	# Postgres cluster -- every job row and manifest -- cloned over an
 	# existing checkout, rewrote /etc/garage.toml with new secrets over the
 	# live store, appended a second JWT key to api.env and moved a new CA
-	# inside the old one. Now the remote script stops at its first failure
-	# (set -e), and each thing it would create is kept when it already exists.
-	$(PLATFORM_CHECK) || exit 1
+	# inside the old one. Each thing it would create is kept when it already
+	# exists.
+	#
+	# It ends at its first failure, here and on the platform (2027-01-01). Until
+	# then it went on when one of its first two ssh calls failed, and restarted
+	# the API. `set -e` does not see every failure: not that of a command inside
+	# an `if`, nor one before the last `&&` of a line. So what has to succeed
+	# stands by itself below, or says `exit 1`. test_makefile_web_sandbox.py lets
+	# every command fail in turn.
+	set -e -o pipefail
+	$(PLATFORM_CHECK)
+	#
+	# A Postgres that does not answer is not one without a database. Until
+	# 2027-01-01 it was taken for that: the cluster was dropped, and the run could
+	# end well. And a platform that has an api.env had its database before: when that
+	# is gone, somebody has to look, and no new cluster takes its place.
 	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
 	useradd -r -m -s /usr/sbin/nologin platform || true; \
-	if su - postgres -c "psql -lqt" | grep -qw sandbox_platform; then echo "sandbox_platform exists: keeping the cluster and the database"; else \
+	DBS=$$(su - postgres -c "psql -lqt") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
+	if echo "$$DBS" | grep -qw sandbox_platform; then echo "sandbox_platform exists: keeping the cluster and the database"; \
+	elif [ -e /etc/sandbox_platform/api.env ]; then echo "This platform is set up, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md" >&2; exit 1; else \
 	pg_dropcluster --stop 17 main; \
 	pg_createcluster 17 main --locale=C.UTF-8 --start; \
 	systemctl restart postgresql; \
@@ -450,7 +465,7 @@ web_sandbox:
 	"[admin]" \
 	"api_bind_addr = \"127.0.0.1:3903\"" \
 	"admin_token   = \"$$ADMIN_TOKEN\"" > /etc/garage.toml ; \
-	chown root:garage /etc/garage.toml && chmod 640 /etc/garage.toml; fi; \
+	chown root:garage /etc/garage.toml; chmod 640 /etc/garage.toml; fi; \
 	printf "%s\n" \
 	"[Unit]" \
 	"Description=Garage object store (analysis bucket)" \
@@ -479,7 +494,7 @@ web_sandbox:
 	"" \
 	"[Install]" \
 	"WantedBy=multi-user.target " > /etc/systemd/system/garage.service; \
-        systemctl daemon-reload && systemctl stop garage && sleep 3 && systemctl enable garage && systemctl start garage && sleep 3; \
+	systemctl daemon-reload; systemctl stop garage; sleep 3; systemctl enable garage; systemctl start garage; sleep 3; \
 	G="garage -c /etc/garage.toml"; \
 	$$G status; \
 	if [ "$$FIRST" = 1 ]; then NODE=$$($$G node id -q | cut -d@ -f1) ; \
@@ -492,10 +507,11 @@ web_sandbox:
 	chmod 750 /etc/sandbox_platform ; \
 	BROWSER_ORIGIN=https://$(SANDBOX_WEB) BUCKET_QUOTA=$(S3_QUOTA)GiB RETENTION_DAYS=$(S3_RETENTION) /opt/platform/src/platform/garage/provision.sh; \
 	'
+	JWT_KEY=$$(openssl rand -hex 32)
 	sed -e 's|@VMIP@|$(VMIP)|g' -e 's|@SANDBOX_WEB@|$(SANDBOX_WEB)|g' \
 	    -e 's|@RETENTION_DAYS@|$(S3_RETENTION)|g' \
 	    -e 's|@ANALYSIS_USERNAME@|$(ANALYSIS_VM_USER)|g' \
-	    -e "s|@JWT_SIGNING_KEY@|$$(openssl rand -hex 32)|" \
+	    -e "s|@JWT_SIGNING_KEY@|$$JWT_KEY|" \
 	    $(REPO_ROOT)/automation/api.env.example \
 	  | ssh root@$(VMIP) 'if grep -q "^JWT_SIGNING_KEY=" /etc/sandbox_platform/api.env 2>/dev/null; then echo "api.env already rendered: keeping it"; cat >/dev/null; else umask 077; cat >> /etc/sandbox_platform/api.env; fi'
 	# Appended, not written: provision.sh put the S3 keys in that file first.
@@ -592,7 +608,7 @@ web_sandbox:
 	PYTHONPATH=/opt/platform/src/platform /opt/platform/src/platform/.venv/bin/python -m sandbox_platform.upload_ticket > /etc/nginx/upload-ticket.conf.new; \
 	mv /etc/nginx/upload-ticket.conf.new /etc/nginx/upload-ticket.conf; \
 	nginx -t; \
-	systemctl reload nginx && systemctl restart nginx; \
+	systemctl restart nginx; \
 	/opt/platform/src/platform/.venv/bin/python \
 	  /opt/platform/src/platform/garage/conformance.py \
 	    --front  https://$(VMIP):9000 \
@@ -604,8 +620,11 @@ web_sandbox:
 	echo "https://$(SANDBOX_WEB)/$${want#*/}: $$got"; \
 	[ "$$got" = "$${want%%/*}" ] || { echo "the web front should have answered $${want%%/*}" >&2; exit 1; }; done; \
 	cd /opt/platform/src/platform; \
-	sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
-	 .venv/bin/python create_worker.py $(WORKER_ID) || echo "worker $(WORKER_ID) exists already; make sandboxd rotates its token"; \
+	MADE=$$(sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
+	 .venv/bin/python create_worker.py $(WORKER_ID) 2>&1) || case "$$MADE" in \
+	*"already exists"*) MADE="worker $(WORKER_ID) exists already; make sandboxd rotates its token";; \
+	*) echo "$$MADE" >&2; exit 1;; esac; \
+	echo "$$MADE"; \
 	'
 
 sandboxd:

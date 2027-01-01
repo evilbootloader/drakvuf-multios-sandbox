@@ -91,10 +91,11 @@ class Host:
         # The question whose platform it is, and its answer, are carried out. What else is sent is only written down. As the
         # real one, it takes the rest of its input when it is not told to leave it
         refused = f'[ ! -e {self.down} ] || {{ echo "ssh: connect to host: No route to host" >&2; exit 255; }}\n'
-        self._program(bin_ / "ssh", "#!/bin/bash\n" + refused + "leave=\nwhile [[ $1 == -* ]]; do\n  case $1 in -n) leave=1;; -o) shift;; esac; shift\ndone\n"
+        self.asked = ("#!/bin/bash\n" + refused + "leave=\nwhile [[ $1 == -* ]]; do\n  case $1 in -n) leave=1;; -o) shift;; esac; shift\ndone\n"
                       f'where=$1; shift; line="$*"; own=/etc/drakvuf-dom0\n'
                       f'if [[ $line == *$own* ]]; then exec bash -c "${{line//$own/{self.owner}}}"; fi\n'
-                      f'printf "%s\\n" "ssh $where ${{line//$\'\\n\'/ }}" >> {self.log}\n[ -n "$leave" ] || cat > /dev/null\n'
+                      f'printf "%s\\n" "ssh $where ${{line//$\'\\n\'/ }}" >> {self.log}\n')
+        self._program(bin_ / "ssh", self.asked + '[ -n "$leave" ] || cat > /dev/null\n'
                       f'case $line in *--rotate*) echo "  WORKER_TOKEN={TOKEN}";; esac\n')
         (bin_ / "bash").symlink_to("/bin/bash")
         self._program(bin_ / "scp", note + refused + 'case "${@: -1}" in *:*) ;; *) echo file > "${@: -1}";; esac\n')
@@ -308,7 +309,7 @@ def test_the_machine_id_itself_is_not_given_away(host):
 @pytest.mark.parametrize("settings, name", [([], "dom0-1"), (["WORKER_ID := lab-2"], "lab-2")])
 def test_the_worker_has_one_name_everywhere(host, settings, name):
     web = host.make("web_sandbox", *settings, CONFIRM)
-    assert f"create_worker.py {name} ||" in web.sent[-1] and f"worker {name} exists already" in web.sent[-1]
+    assert f"create_worker.py {name} 2>&1" in web.sent[-1] and f"worker {name} exists already" in web.sent[-1]
     done = host.make("sandboxd", *settings)
     assert f"create_worker.py {name} --rotate" in done.sent[-1]
     env = (host.tmp / "host/etc/sandboxd/sandboxd.env").read_text().splitlines()
