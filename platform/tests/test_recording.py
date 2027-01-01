@@ -22,13 +22,14 @@ from test_worker_api import FREE_MIB, SMALL_MIB, claim
 HERE = Path(__file__).resolve().parent
 SENT = json.loads((HERE / "recordings.json").read_text())
 MIGRATION = HERE.parent / "migrations" / "0025_recording_incomplete.sql"
-WHOLE = ("exit 0", "ended early", "a PID used again", "exit 0, almost 4")
+WHOLE = ("exit 0", "ended early", "a PID used again", "exit 0, almost 4", "a dump, its log unread", "a dump, a failure unread")
 #: That something is missing is in no note of a host from before
-UNSAID = ("a missing dump", "an empty dump", "another's dump")
+UNSAID = ("a missing dump", "an empty dump", "another's dump", "an empty dump, its log unread", "no dump, its failure unread")
 CASES = [(os_, case) for os_ in ("ubuntu", "windows")
          for case in ("exit 0", "exit 7", "exit 7, malicious", "exit 7, nothing matched", "a crash", "a missing dump", "ended early",
                       "cancelled", "cancelled and killed", "an empty dump", "another's dump", "a PID used again", "exit 0, almost 4",
-                      "exit 7, almost 4")]
+                      "exit 7, almost 4", "an empty dump, its log unread", "no dump, its failure unread", "a dump, its log unread",
+                      "a dump, a failure unread")]
 
 
 def text_of(page: str) -> str:

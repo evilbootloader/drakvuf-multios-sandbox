@@ -84,7 +84,8 @@ class Almost(Signature):        # 3.96: CAPE's word is Clean, and the number is 
 
 #: What the engine does, whether the job is cancelled, and what matches. `dumps`: the sample's at the end of the trace.
 #: `empty`: every dump's file has no byte. `again`: a child ended and had its dump, and its PID went to another, which
-#: runs on: "old", without a dump of its own; "both", with one
+#: runs on: "old", without a dump of its own; "both", with one. `fails`: DRAKVUF says that a dump of the sample failed.
+#: `unread`: Dom0 cannot read this log when it makes the report
 CASES = {
     "exit 0": dict(dumps=True),
     "exit 7": dict(exit=7),
@@ -100,6 +101,10 @@ CASES = {
     "a PID used again": dict(dumps=True, again="both"),
     "exit 0, almost 4": dict(dumps=True, matches="almost"),
     "exit 7, almost 4": dict(dumps=True, matches="almost", exit=7),
+    "an empty dump, its log unread": dict(dumps=True, empty=True, unread="procdump.log"),
+    "no dump, its failure unread": dict(fails=True, unread="engine_limits.log"),
+    "a dump, its log unread": dict(dumps=True, unread="procdump.log"),
+    "a dump, a failure unread": dict(dumps=True, fails=True, unread="engine_limits.log"),
 }
 # The times leave a slow machine room: what is to be before the end of a trace is so by half a minute, and sandboxd looks
 # for the sample's start twice before the crash and the cancellation
@@ -143,6 +148,19 @@ def dumped(pid: int, why: str = "FinishAnalysis", name: str = "s.exe", at: str =
     return {"Plugin": "procdump", "TimeStamp": at, "PID": pid, "PPID": 1, "TID": pid, "UserId": 0, "ProcessName": name,
             "Method": "NtTerminateProcess", "EventUID": "0xffff", "TargetPID": pid, "TargetName": name, "DumpReason": why,
             "DumpSize": 400, "Status": "Success"}
+
+
+def refuse(patch, name: str) -> list:
+    """From now on Dom0 cannot read a file of this name, and can write it; the times that it was asked for."""
+    asked, real = [], Path.open
+
+    def opened(path, mode="r", *args, **kw):
+        if path.name == name and "r" in mode:
+            asked.append(path)
+            raise OSError(5, "Input/output error")
+        return real(path, mode, *args, **kw)
+    patch.setattr(Path, "open", opened)
+    return asked
 
 
 class Dom0(T.FakeRunner):
@@ -211,7 +229,7 @@ def postprocess(argv, community: Path) -> Completed:
 
 
 def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False, ended=False, plugins=("procmon", "procdump2"),
-        again=None, timeout=1, seen=True, capture_dies=False, child=postprocess, **plan):
+        again=None, timeout=1, seen=True, capture_dies=False, child=postprocess, fails=False, unread=None, **plan):
     """One job from its lease to `/complete`: the platform as it then is, and the run's outcome."""
     community = tmp_path / "community"
     (community / "modules" / "signatures" / "all").mkdir(parents=True)
@@ -226,7 +244,8 @@ def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False,
         records = [r for r in records if "s.exe" not in json.dumps(r)]
     # Linux's trace has a clock of its own: DRAKVUF ends it. Windows' is ended by sandboxd, a second after the start
     last = [dumped(pid), *([dumped(AGAIN, name="second.exe")] if again == "both" else [])]
-    runner.plan = {"records": records, "dumps": last if dumps else [], **({"runs": 1.1} if os_ == "ubuntu" and timeout == 1 else {}), **plan}
+    failed = [{**dumped(pid), "Plugin": "procdump_fail", "Message": "Timeout"}] if fails else []
+    runner.plan = {"records": records, "dumps": failed + (last if dumps else []), **({"runs": 1.1} if os_ == "ubuntu" and timeout == 1 else {}), **plan}
     runner.hook((sys.executable, "-m", "sandboxd.postprocessing"), lambda argv: child(argv, community))
     api = Platform(sample_bytes=SAMPLES[os_])
     api.cancel = cancel
@@ -240,11 +259,13 @@ def job(tmp_path: Path, os_: str, *, matches="minor", cancel=False, dumps=False,
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("MATCHES", matches)
         patch.setattr(S.timing, "CANCEL_GRACE", 0.3)
+        asked = refuse(patch, unread) if unread else []
         try:
             outcome = S.Analysis(api, runner, cfg).run(lease, 3)
         finally:
             forget_signatures()
     assert outcome.failure_reason is None, outcome
+    assert bool(asked) is bool(unread), "nothing wanted to read it, so the case shows nothing"
     return api, outcome
 
 
@@ -278,7 +299,8 @@ def missing(api) -> dict:
 # --- the recordings that are whole ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("os_", OSES)
-@pytest.mark.parametrize("case, score", [("exit 0", 0.5), ("ended early", 0.5), ("a PID used again", 0.5), ("exit 0, almost 4", 3.96)])
+@pytest.mark.parametrize("case, score", [("exit 0", 0.5), ("ended early", 0.5), ("a PID used again", 0.5), ("exit 0, almost 4", 3.96),
+                                         ("a dump, its log unread", 0.5), ("a dump, a failure unread", 0.5)])
 def test_a_whole_recording_keeps_its_word(ran, os_, case, score):
     """A sample that ended has no dump at the end of the trace, and that is no fault."""
     api, outcome = ran(os_, case)
@@ -299,6 +321,9 @@ def test_a_whole_recording_keeps_its_word(ran, os_, case, score):
     ("an empty dump", "the memory of processes of the sample, among them s.exe", "the file of its dump has nothing in it", ""),
     ("another's dump", "the memory of processes of the sample, among them second.exe (PID 7500)", "before its turn came", ""),
     ("exit 7, almost 4", "the trace", "the plugins were not done with their work", "drakvuf exited 7"),
+    ("an empty dump, its log unread", "the memory of processes of the sample, among them s.exe", "the file of its dump has nothing in it", ""),
+    ("no dump, its failure unread", "the memory of processes of the sample, among them s.exe",
+     "before its turn came, or what DRAKVUF wrote about its dump could not be read", ""),
 ])
 def test_a_recording_that_is_not_whole_is_never_clean(ran, os_, case, what, why, note):
     api, outcome = ran(os_, case)
@@ -318,6 +343,16 @@ def test_a_sample_without_its_dump_is_said_beside_the_exit_too(ran, os_):
     for case in ("exit 7", "a crash"):
         [why] = [w for what, w in missing(ran(os_, case)[0]).items() if what.startswith("the memory of processes")]
         assert "the trace ended before its turn came" in why
+
+
+@pytest.mark.parametrize("os_", OSES)
+@pytest.mark.parametrize("case", [case for case in CASES if "unread" in case])
+def test_a_log_that_could_not_be_read_is_said_and_is_no_fault_of_the_recording(ran, os_, case):
+    """A sample without its dump is Incomplete for that, and one with it is Clean. Of the log, the report says the same in both."""
+    api, _ = ran(os_, case)
+    assert [(f["key"], f["error"]) for f in api.report["statistics"]["processing_failures"]] == [("engine_limits", "OSError")]
+    [entry] = [e for e in api.report["incomplete"] if e["what"].startswith("`engine_limits` of this report")]
+    assert "Input/output error" in entry["why"] and "recording" not in entry and "engine_limits" not in api.report
 
 
 @pytest.mark.parametrize("os_", OSES)
