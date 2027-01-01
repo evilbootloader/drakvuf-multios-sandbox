@@ -41,8 +41,9 @@ cd /root/drakvuf-multios-sandbox && git pull --ff-only
 Then the block of `docs/DEVELOPING.md`, section 5, which has to end with
 `DEPLOYED to 192.168.1.12`. It asks whose platform it is, stops the API and runs
 `make web_sandbox`, all at one address, and it goes no further after a failure.
-It stops before it has changed anything if the platform names no host yet, or if
-the commit brings a migration: what to do then is below it.
+It stops before it has changed anything if the platform names no host yet, if its
+API uses another database, or if the commit brings a migration: what to do then is
+below it.
 
 Expect, near the end, `/healthz: 200`, `/api/v1/worker/claim: 404` and
 `/analysis: 403`, each with `https://<SANDBOX_WEB>` before it. The target stops
