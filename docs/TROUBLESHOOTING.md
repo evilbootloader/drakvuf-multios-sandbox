@@ -1205,6 +1205,32 @@ reproduced on Dom0 2026-11-01 with `make -n install-docs` both ways.
 **Fix.** The `xen` recipe unsets `MAKEFLAGS MFLAGS MAKELEVEL` before it
 builds. With an older checkout, `make --no-print-directory xen` does the same.
 
+### `make xen` after a moved pin — `Your local changes … would be overwritten by checkout`
+
+**Symptom.** The pin of `drakvuf/xen` names another release, and `make xen`
+stops before it builds anything, on the plain kernel and with the platform
+down:
+
+```
+error: Your local changes to the following files would be overwritten by checkout:
+	xen/arch/x86/hvm/vmx/vmx.c
+```
+
+Or it runs through, and `/boot` has the older release's `xen-<version>.gz` beside
+the new one. Found in the development container on 2026-12-31, before the pin
+moved to 4.22.1; it was not seen on Dom0.
+
+**Cause.** `make xen` leaves our patches in the tree, and git does not check
+another commit out over a file they changed. The recipe dropped them only after
+the update. The second: Xen's `make install` adds to `dist/install` and never
+empties it, `debball` packs all of it, and `apt install ./dist/xen*.deb` also
+matched the older package.
+
+**Fix.** Since 2026-12-31 the recipe drops the changes before the update, empties
+`dist/install` and installs the package it has just built, by name
+(`sandboxd/tests/test_makefile_xen.py`). With an older checkout, before
+`make xen`: `git -C drakvuf/xen checkout -- .`, and move `drakvuf/xen/dist` away.
+
 ### `make xen` — `__builtin_strncpy output truncated` in `tools/libacpi/build.c`
 
 **Symptom.** `-Werror=stringop-truncation` at `fixed_strcpy(...oem_id,

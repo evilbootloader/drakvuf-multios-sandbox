@@ -50,7 +50,7 @@ MOVE_LOGS=${MOVE_LOGS:-1}
 # file it changed from XEN_BASE is uploaded to REMOTE_XEN. Its hvmloader and libacpi lack the
 # guest identity (scripts/xen-identity.py patch-xen): run make xen again after such a search.
 #LOCAL_XEN=${LOCAL_XEN:-$HOME/src/xen}
-#XEN_BASE=${XEN_BASE:-RELEASE-4.20.1}
+#XEN_BASE=${XEN_BASE:-RELEASE-4.22.1}
 #REMOTE_XEN=${REMOTE_XEN:-/root/src/xen}
 # 0 skips the check that dom0's drakvuf source is this checkout's (it is still built there)
 #DRAKVUF_SOURCE_CHECK=${DRAKVUF_SOURCE_CHECK:-1}

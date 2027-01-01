@@ -22,7 +22,7 @@ REMOTE_XEN=${REMOTE_XEN:-$REMOTE_REPO/drakvuf/xen}
 # A Xen tree of your own to build the variants from (every file changed from XEN_BASE is
 # uploaded to REMOTE_XEN). Empty: a variant changes only vmx.c and vmcs.h of dom0's make xen tree.
 LOCAL_XEN=${LOCAL_XEN-}
-XEN_BASE=${XEN_BASE:-RELEASE-4.20.1}
+XEN_BASE=${XEN_BASE:-RELEASE-4.22.1}
 # dom0: job logs, installed variant, originals of the overwritten sources, uploaded test programs
 REMOTE_STATE=${REMOTE_STATE:-/root/evasion-tests}
 # dom0: the benchmarks' output, DRAKVUF logs included: tens of GB per al-khaser run

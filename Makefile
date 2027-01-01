@@ -132,10 +132,13 @@ xen:
 	cd $(REPO_ROOT); \
 	git submodule update --init drakvuf; \
 	cd drakvuf; \
+	# From the pinned commit every time: the identity rewrites strings the patches leave. \
+	# Before the update, since an earlier run leaves all of it in the tree, and git does not \
+	# check a moved pin out over a file it changed: the run would stop here, with the platform \
+	# down (found 2026-12-31, before the pin moved to 4.22.1). A new clone has no tree yet \
+	if [ -e xen/.git ]; then git -C xen checkout -- .; fi; \
 	git submodule update --init xen; \
 	cd xen; \
-	# From the pinned commit every time: the identity rewrites strings the patches leave \
-	git checkout -- .; \
 	git apply $(XEN_PATCH); \
 	git apply $(XEN_RDTSC_PATCH); \
 	git apply $(XEN_IDENTITY_PATCH); \
@@ -150,6 +153,10 @@ xen:
 	git -C tools/qemu-xen-dir-remote checkout -- .; \
 	git -C tools/qemu-xen-dir-remote apply $(QEMU_CDROM_PATCH); \
 	git -C tools/qemu-xen-dir-remote apply $(QEMU_VGA_PATCH); \
+	# Xen's install only adds to dist/install, and debball packs all of it: after a new \
+	# release, the older one's hypervisor too, which GRUB would then list as well. The older \
+	# package stays in dist/, so the new one is installed by its name \
+	rm -rf dist/install; \
 	make -j$$(nproc) dist-xen; \
 	make -j$$(nproc) dist-tools; \
 	make -j$$(nproc) debball; \
@@ -161,7 +168,8 @@ xen:
 	# packages and nothing else; the || true stays because a host with no \
 	# such packages makes apt exit non-zero, and that is not a failure here. \
 	sudo apt-get remove -y '^xen-' '^libxen' || true; \
-	sudo apt install -y ./dist/xen*.deb; \
+	XEN_BUILT=$$(make -s --no-print-directory -C xen xenversion); \
+	sudo apt install -y ./dist/xen-upstream-$$XEN_BUILT.deb; \
 	# The boot line and Xen as the default entry, in the file grub-mkconfig reads last \
 	sudo install -d /etc/default/grub.d; \
 	$(XEN_GRUB) | sudo tee /etc/default/grub.d/xen.cfg >/dev/null; \
