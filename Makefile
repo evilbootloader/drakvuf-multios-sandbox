@@ -143,7 +143,9 @@ FAKENET_COMMIT := 82c01b00f8da2f29fc4ae77c6f5546bb26dd8904
 # since the DomU fetches it from GitHub, and web_sandbox fails at the checkout
 # when it is not. Until 2026-11-03 the DomU got whatever the default branch's
 # tip was at the time, reviewed or not (review M-1).
-PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse HEAD)
+# make does not see it when this command fails, and --verify leaves nothing
+# then instead of the word HEAD: web_sandbox refuses an empty one.
+PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse --verify HEAD)
 # Whose platform it is, asked before the first write of every target that writes to one: scripts/platform-owner.sh. That
 # of another host, or one that does not say, needs CONFIRM_PLATFORM=<its address>, and only on the command line: what
 # stands in Makefile.local or in the environment was not said for this run.
@@ -394,33 +396,38 @@ web_sandbox:
 	# then it went on when one of its first two ssh calls failed, and restarted
 	# the API. `set -e` does not see every failure: not that of a command inside
 	# an `if`, nor one before the last `&&` of a line. So what has to succeed
-	# stands by itself below, or says `exit 1`. test_makefile_web_sandbox.py lets
-	# every command fail in turn.
+	# stands by itself below, or says `exit 1`. And grep has three answers: 0 is
+	# yes, 1 is no, and 2 is that it could not look, which is never taken for a no.
+	# test_makefile_web_sandbox.py lets every command fail in turn.
 	set -e -o pipefail
+	# Without a commit, `git checkout --detach` leaves the platform on its old one and ends well
+	SHA="$(PLATFORM_SHA)"
+	[ -n "$$SHA" ] || { echo "git does not say which commit this checkout is at, so there is nothing to deploy. Nothing was changed on the platform" >&2; exit 1; }
 	$(PLATFORM_CHECK)
 	#
-	# A Postgres that does not answer is not one without a database. Until
-	# 2027-01-01 it was taken for that: the cluster was dropped, and the run could
-	# end well. And a platform that has an api.env had its database before: when that
-	# is gone, somebody has to look, and no new cluster takes its place.
+	# A new cluster takes the place of one that is seen to be empty, and of no
+	# other: Postgres lists its own database `postgres` alone, and the platform has
+	# no api.env, which is written after the database. Until 2027-01-01 a Postgres
+	# that did not answer was taken for a new one: the cluster was dropped, and the
+	# run could end well.
 	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
 	useradd -r -m -s /usr/sbin/nologin platform || true; \
-	DBS=$$(su - postgres -c "psql -lqt") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
-	if echo "$$DBS" | grep -qw sandbox_platform; then echo "sandbox_platform exists: keeping the cluster and the database"; \
-	elif [ -e /etc/sandbox_platform/api.env ]; then echo "This platform is set up, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md" >&2; exit 1; else \
+	DBS=$$(su - postgres -c "psql -Atc \"SELECT string_agg(datname, chr(32)) FROM pg_database WHERE NOT datistemplate\"") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
+	case " $$DBS " in *" sandbox_platform "*) echo "sandbox_platform exists: keeping the cluster and the database";; \
+	*) [ "$$DBS" = postgres ] && [ ! -e /etc/sandbox_platform/api.env ] || { echo "This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md. Postgres has: $$DBS" >&2; exit 1; }; \
 	pg_dropcluster --stop 17 main; \
 	pg_createcluster 17 main --locale=C.UTF-8 --start; \
 	systemctl restart postgresql; \
 	su - postgres -c "createuser platform"; \
-	su - postgres -c "createdb -O platform -E UTF8 -T template0 sandbox_platform"; \
-	fi; \
+	su - postgres -c "createdb -O platform -E UTF8 -T template0 sandbox_platform";; \
+	esac; \
 	su - platform -s /bin/bash -c "psql -d sandbox_platform -tAc \"select current_user\""; \
 	apt-get install -y git; \
 	install -d -o platform -g platform /opt/platform; \
 	if [ ! -d /opt/platform/src/.git ]; then su - platform -s /bin/bash -c "git clone --no-checkout https://github.com/evilbootloader/drakvuf-multios-sandbox.git /opt/platform/src"; fi; \
-	su - platform -s /bin/bash -c "git -C /opt/platform/src fetch --quiet origin && git -C /opt/platform/src checkout --quiet --detach $(PLATFORM_SHA) && git -C /opt/platform/src log -1 --format=\"platform at %h %s\""; \
+	su - platform -s /bin/bash -c "git -C /opt/platform/src fetch --quiet origin && git -C /opt/platform/src checkout --quiet --detach '"$$SHA"' && git -C /opt/platform/src log -1 --format=\"platform at %h %s\""; \
 	su - platform -s /bin/bash -c "set -e; cd /opt/platform/src/platform; \
 	python3 -m venv .venv; \
 	.venv/bin/pip install --require-hashes -r requirements.txt; \
@@ -438,7 +445,7 @@ web_sandbox:
 	ADMIN_TOKEN=$$(openssl rand -base64 32); \
 	mkdir -p /srv/garagehq/meta /srv/garagehq/data; \
 	chown -R garage:garage /srv/garagehq; \
-	printf "%s\n" \
+	(umask 077; printf "%s\n" \
 	"metadata_dir = \"/srv/garagehq/meta\"" \
 	"data_dir     = \"/srv/garagehq/data\"" \
 	"db_engine    = \"lmdb\"" \
@@ -464,8 +471,8 @@ web_sandbox:
 	"" \
 	"[admin]" \
 	"api_bind_addr = \"127.0.0.1:3903\"" \
-	"admin_token   = \"$$ADMIN_TOKEN\"" > /etc/garage.toml ; \
-	chown root:garage /etc/garage.toml; chmod 640 /etc/garage.toml; fi; \
+	"admin_token   = \"$$ADMIN_TOKEN\"" > /etc/garage.toml.new); \
+	chown root:garage /etc/garage.toml.new; chmod 640 /etc/garage.toml.new; mv /etc/garage.toml.new /etc/garage.toml; fi; \
 	printf "%s\n" \
 	"[Unit]" \
 	"Description=Garage object store (analysis bucket)" \
@@ -513,7 +520,10 @@ web_sandbox:
 	    -e 's|@ANALYSIS_USERNAME@|$(ANALYSIS_VM_USER)|g' \
 	    -e "s|@JWT_SIGNING_KEY@|$$JWT_KEY|" \
 	    $(REPO_ROOT)/automation/api.env.example \
-	  | ssh root@$(VMIP) 'if grep -q "^JWT_SIGNING_KEY=" /etc/sandbox_platform/api.env 2>/dev/null; then echo "api.env already rendered: keeping it"; cat >/dev/null; else umask 077; cat >> /etc/sandbox_platform/api.env; fi'
+	  | ssh root@$(VMIP) 'set -e; K=0; grep -q "^JWT_SIGNING_KEY=" /etc/sandbox_platform/api.env || K=$$?; \
+	case $$K in 0) echo "api.env already rendered: keeping it"; cat >/dev/null;; \
+	1) umask 077; cat >> /etc/sandbox_platform/api.env;; \
+	*) echo "api.env cannot be read. It was not changed" >&2; exit 1;; esac'
 	# Appended, not written: provision.sh put the S3 keys in that file first.
 	# A placeholder left unrendered is a failure, not a line in the output.
 	#
@@ -541,15 +551,16 @@ web_sandbox:
 	# On every run, because provision.sh may have changed that key; in one move,
 	# because nginx does not start without the file. The key goes from api.env to
 	# the program in the environment, never in an argument.
-	ssh root@$(VMIP) 'set -e; ! grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || { echo "api.env: unrendered placeholder" >&2; exit 1; }; \
+	ssh root@$(VMIP) 'set -e; K=0; grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || K=$$?; \
+	[ $$K = 1 ] || { echo "api.env: unrendered placeholder, or it cannot be read" >&2; exit 1; }; \
 	sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER=$$/&CF-Connecting-IP/" -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://$(SANDBOX_WEB)|" /etc/sandbox_platform/api.env; \
 	chmod 600 /etc/sandbox_platform/api.env; \
 	chown platform:platform /etc/sandbox_platform/api.env; \
 	if [ -d /etc/sandbox_platform/tls ]; then echo "/etc/sandbox_platform/tls exists: keeping the certificates"; else \
-	su - platform -s /bin/bash -c "export CA_ALLOW_HERE=1; /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
+	su - platform -s /bin/bash -c "set -e; export CA_ALLOW_HERE=1; [ -f /opt/platform/src/tls/ca/ca.key ] || /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
 	mv /opt/platform/src/tls/ca/ /etc/sandbox_platform/tls; \
-	openssl x509 -in /etc/sandbox_platform/tls/ca.crt -noout -fingerprint -sha256 -enddate; \
 	shred -u /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl 2>/dev/null || rm -f /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl; \
+	openssl x509 -in /etc/sandbox_platform/tls/ca.crt -noout -fingerprint -sha256 -enddate; \
 	echo "ca.key destroyed on this host; the three leaf certificates are issued for 825 days. A renewal is a new CA: rm -r /etc/sandbox_platform/tls; make web_sandbox; make sandboxd (installs the new ca.crt on Dom0)."; \
 	fi; \
 	test ! -f /etc/sandbox_platform/tls/ca.key || { echo "/etc/sandbox_platform/tls/ca.key exists on the platform. The CA root key must not live here (tls/README.md, Custody): shred -u /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl, then run this again." >&2; exit 1; }; \

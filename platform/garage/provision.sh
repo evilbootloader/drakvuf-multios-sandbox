@@ -95,8 +95,11 @@ bucket_exists() { g bucket info "$BUCKET" >/dev/null 2>&1; }
 
 # How many keys carry this NAME. Not `key info <name>`: that exits 1 both for
 # "absent" and for "2 matching keys", and those two want opposite responses.
+# A list that fails is not an empty one (2027-01-01): a second key with the
+# same name was made then, and every later run refused to choose between them.
 keys_named() {
-  g key list 2>/dev/null | awk -v want="$1" 'NR > 1 && $3 == want { n++ } END { print n + 0 }'
+  keys=$(g key list) || die "the store does not list its keys. Nothing was changed"
+  printf '%s\n' "$keys" | awk -v want="$1" 'NR > 1 && $3 == want { n++ } END { print n + 0 }'
 }
 
 key_id_of()     { g key info "$1" 2>/dev/null | awk '/^Key ID:/ { print $3 }'; }
@@ -196,7 +199,8 @@ step "api key $API_KEY_NAME"
 # the same name and no way to tell which one api.env holds (measured
 # 2026-10-03). Count first, and refuse rather than guess when the damage has
 # already been done.
-case $(keys_named "$API_KEY_NAME") in
+named=$(keys_named "$API_KEY_NAME")
+case $named in
   0) g key create "$API_KEY_NAME" >/dev/null
      printf 'created\n' ;;
   1) printf 'exists; reusing it\n' ;;
@@ -218,7 +222,7 @@ printf 'granted read+write (NOT owner)\n'
 step "ephemeral owner key"
 # A leftover from an aborted run is ours by name; remove it rather than
 # accumulating credentials.
-while [ "$(keys_named "$PROV_KEY_NAME")" != 0 ]; do
+while named=$(keys_named "$PROV_KEY_NAME") || exit 1; [ "$named" != 0 ]; do
   stale=$(g key list | awk -v want="$PROV_KEY_NAME" 'NR > 1 && $3 == want { print $1; exit }')
   printf 'removing a leftover %s (%s)\n' "$PROV_KEY_NAME" "$stale"
   g key delete "$stale" --yes >/dev/null
@@ -346,9 +350,13 @@ step "done"
 # runbook measured (Part K7) never covered because that run had no api.env.
 api_env=/etc/sandbox_platform/api.env
 api_secret=$(key_secret_of "$API_KEY_NAME")
+[ -n "$api_secret" ] || die "could not read the secret of key '$API_KEY_NAME'. $api_env was not changed"
 if [ -f "$api_env" ]; then
   tmp=$(mktemp "$api_env.XXXXXX")
-  grep -vE '^S3_(ACCESS|SECRET)_KEY=' "$api_env" > "$tmp" || true
+  # 1 is a file with no other line. 2 is one that could not be read, and then
+  # the move below would throw away the JWT signing key and every other line.
+  grep -vE '^S3_(ACCESS|SECRET)_KEY=' "$api_env" > "$tmp" || [ $? -eq 1 ] \
+    || { rm -f "$tmp"; die "$api_env could not be read. It was not changed"; }
   printf 'S3_ACCESS_KEY=%s\nS3_SECRET_KEY=%s\n' "$api_id" "$api_secret" >> "$tmp"
   chown --reference="$api_env" "$tmp"
   chmod 600 "$tmp"

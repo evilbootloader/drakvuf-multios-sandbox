@@ -2888,7 +2888,7 @@ factor was not on.
 **Symptom.** One of these two, and `make` ends with an error:
 
 - `Postgres does not list its databases. Nothing was dropped: repair it and run this again`
-- `This platform is set up, but Postgres has no database sandbox_platform. Nothing was dropped`
+- `This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped`
 
 Both lines are from 2027-01-01 and were seen with stand-ins only. **A Makefile from before
 that day says nothing in either case: it drops the Postgres cluster, with every job in
@@ -2900,7 +2900,9 @@ platform. For the first line there was no answer: the cluster is down, or is sti
 starting, after an upgrade of its package for example. `systemctl is-active
 postgresql` says `active` all the same, because that unit only stands for the
 cluster's own, `postgresql@17-main`. For the second line Postgres answered, and the
-database is gone although the platform has an `api.env`, which is written after it.
+database is gone although the platform has an `api.env`, which is written after it, or
+Postgres has databases beside its own `postgres`. Only a cluster without any, on a platform
+without an `api.env`, is replaced by a new one. The end of the line names what is there.
 
 **Fix for the first.** Look at the cluster, start it, and run the target again:
 
@@ -2909,6 +2911,9 @@ database is gone although the platform has an `api.env`, which is written after 
 pg_lsclusters; journalctl -u postgresql@17-main -n 30 --no-pager; df -h /var/lib/postgresql
 systemctl restart postgresql@17-main && sudo -u postgres psql -lqt
 ```
+
+If `pg_lsclusters` lists none, and only on a platform that never had jobs, the run before this one
+ended between the old cluster and the new: `pg_createcluster 17 main --locale=C.UTF-8 --start`.
 
 **Fix for the second.** Find out first where the database went: it can have another name in
 the list above. Then rename it back, or make an empty one and put the last dump

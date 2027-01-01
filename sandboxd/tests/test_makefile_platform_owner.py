@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = (ROOT / "Makefile").read_text()
 ADDRESS = "10.0.0.2"
 TOKEN = "t" * 43
+#: What Dom0's checkout is at
+COMMIT = "c" * 40
 #: What each target that writes to the platform sends it, in order. "ssh" and "scp" are told apart by what they hold
 WRITES = {
     "web_sandbox": ["apt install -y postgresql", "cat >> /etc/sandbox_platform/api.env", "systemctl restart sandbox-api"],
@@ -75,9 +77,10 @@ class Host:
         for tool in REAL:
             (bin_ / tool).symlink_to(shutil.which(tool))
         self.note = note = f'#!/bin/bash\nline="${{0##*/}} $*"; printf "%s\\n" "${{line//$\'\\n\'/ }}" >> {self.log}\n'
-        for path in (*(bin_ / tool for tool in LOGGED), self.repo / "drakvuf/libvmi/configure", self.repo / ".venv-sandboxd/bin/pip",
+        for path in (*(bin_ / tool for tool in LOGGED if tool != "git"), self.repo / "drakvuf/libvmi/configure", self.repo / ".venv-sandboxd/bin/pip",
                      tmp / "host/opt/fakenet-ng/bin/pip", tmp / "host/opt/fakenet-ng/bin/python"):
             self._program(path, note)
+        self._program(bin_ / "git", f'{note}case "$*" in *" rev-parse "*) [ -z "$NO_COMMIT" ] || exit 128; echo {COMMIT};; esac\n')
         self._program(bin_ / "ninja", f"{note}rm -f {self.down}\n")        # the machine that was starting is up by now
         # The memory that clones may have is worked out for real: test_makefile_size.py
         shutil.copy(ROOT / "scripts/host-size.py", self.repo / "scripts/host-size.py")
@@ -128,7 +131,7 @@ class Host:
                               env={"PATH": str(self.tmp / "bin"), "HOME": str(self.tmp), **(env or {})}, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=120)
         # make itself asks git for the commit when it reads the recipe
-        done.did = [line.replace(f"{self.tmp}/host/", "/") for line in self.log.read_text().splitlines() if not line.endswith("rev-parse HEAD")]
+        done.did = [line.replace(f"{self.tmp}/host/", "/") for line in self.log.read_text().splitlines() if "rev-parse" not in line]
         done.sent = [line for line in done.did if line.startswith(("ssh ", "scp "))]
         return done
 
