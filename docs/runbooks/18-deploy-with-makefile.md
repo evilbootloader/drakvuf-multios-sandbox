@@ -1251,8 +1251,8 @@ does not stop the API before the migrations nor restart it after
 ssh root@192.168.1.12 'systemctl stop sandbox-api; systemctl is-active sandbox-api' ; cd /root/drakvuf-multios-sandbox && git log --oneline -1 && make web_sandbox 2>&1 | tee /root/make-web_sandbox-$(date +%Y%m%d-%H%M).log | grep -nE 'exists: keeping|already rendered|platform at|OK$|FAIL|rror|Fingerprint|conformance|worker' | head -40; ssh root@192.168.1.12 'systemctl restart sandbox-api; sleep 3; systemctl is-active postgresql garage sandbox-api nginx'
 ```
 
-Expect the four keep lines — `sandbox_platform exists: keeping the cluster
-and the database`, `/etc/garage.toml exists: keeping the store, its secrets
+Expect the four keep lines — `sandbox_platform exists: keeping it` (longer
+before 2027-01-01), `/etc/garage.toml exists: keeping the store, its secrets
 and its layout`, `api.env already rendered: keeping it`,
 `/etc/sandbox_platform/tls exists: keeping the certificates` — `platform at
 <HEAD>`, `garage.new: OK`, `conformance.py` passing, `worker dom0-1 exists
