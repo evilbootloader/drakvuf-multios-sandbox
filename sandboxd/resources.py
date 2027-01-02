@@ -51,6 +51,18 @@ from .config import DOMAIN_OVERHEAD_MIB
 _MEMORY = re.compile(r"^\s*memory\s*=\s*(\d+)", re.M)
 
 
+def template_config(repo_root: Path, origin: str) -> Path:
+    """The Xen config that clones of `origin` are restored with.
+
+    `make` writes it to `state/xen-vms/`, which git ignores: it holds this
+    deployment's identity and its sizes. Until 2026-12-31 it wrote over git's
+    plain version in `misc/xen-vms/`, so a Dom0 set up before then has its own
+    there, and that one counts until there is one in the new place.
+    """
+    own = repo_root / "state" / "xen-vms" / f"{origin}.cfg"
+    return own if own.is_file() else repo_root / "misc" / "xen-vms" / own.name
+
+
 def required_mib(config: Path, *, overhead: int = DOMAIN_OVERHEAD_MIB) -> int:
     """What one clone of this template costs the host.
 

@@ -103,7 +103,7 @@ class Platform:
     def artifact_tickets(self, job_id, sizes): return {n: A.Ticket(url="x", fields={}, expires_in=900) for n in sizes}
     def upload_artifact(self, ticket, name, path):
         to = a.out / "kept" / name; to.parent.mkdir(parents=True, exist_ok=True); shutil.copy(path, to)
-    def complete(self, job_id, manifest, score=None, state="completed"): self.manifest = manifest
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False): self.manifest = manifest
 
 
 work = a.out / "work"

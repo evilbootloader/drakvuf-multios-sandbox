@@ -11,11 +11,21 @@ SHELL	:= /bin/bash
 
 VM      ?= platform
 CFG     ?= misc/xen-vms/platform.cfg
-VMADDR	?= 192.168.1.12/24
-VMIP := $(firstword $(subst /, ,$(VMADDR)))
+# The platform's address has no default, on purpose. Until 2026-12-31 it was the lab's own platform's, and a target
+# that somebody ran on another host wrote to that one. What needs it takes PLATFORM_ADDRESS or VMIP: without VMADDR
+# both end make while it reads the recipe, before its first command runs.
+VMADDR	?=
+PLATFORM_ADDRESS = $(or $(strip $(VMADDR)),$(error VMADDR is not set, the address of this host's own platform. Put it in Makefile.local, like this: VMADDR := 192.0.2.10/24))
+VMIP = $(firstword $(subst /, ,$(PLATFORM_ADDRESS)))
 VMROUTE	?= 192.168.1.1
 RSA_KEY	?=
 SANDBOX_WEB ?= sandbox.evilbootloader.com
+# This host's name as a worker of the platform: web_sandbox enrols it, sandboxd gives it a new token and writes both into
+# sandboxd.env. Two hosts of one platform need two names, because the new token shuts out whoever had the old one.
+WORKER_ID ?= dom0-1
+ifneq ($(words $(WORKER_ID)),1)
+$(error WORKER_ID must be one word, not '$(WORKER_ID)')
+endif
 GARAGE_V ?= v2.4.1
 # Garage publishes no checksum file (migrate-object-store-to-garage.md probed
 # for one on 2026-10-02). This is the sha256 of the v2.4.1 musl binary as
@@ -53,8 +63,43 @@ RDTSC_POC ?= 1
 ifneq ($(filter-out 0 1,$(RDTSC_POC))$(words $(RDTSC_POC)),1)
 $(error RDTSC_POC must be 0 or 1, not '$(RDTSC_POC)')
 endif
+# --- The host's size: README.md, "The host's size". Another one goes into Makefile.local, never into a tracked file ---
+# Dom0's MiB and CPUs, on Xen's boot line: from `make xen` and a reboot on
+DOM0_MIB       ?= 8192
+DOM0_VCPUS     ?= 8
+# The platform's. Empty: what CFG says, 4096 MiB (the owner's decision) and 4
+PLATFORM_MIB   ?=
+PLATFORM_VCPUS ?=
+# The Ubuntu and the Windows guest's, of the golden one and of the template of its clones alike
+GUEST_MIB      ?= 8192
+GUEST_VCPUS    ?= 4
+# Seconds that a job's injections have before its sample starts. Empty: 60, sandboxd/config.py, which is the least
+INJECTION_HEADROOM ?=
+SIZES := DOM0_MIB DOM0_VCPUS PLATFORM_MIB PLATFORM_VCPUS GUEST_MIB GUEST_VCPUS INJECTION_HEADROOM
+# One number each, without the blanks that stand before a comment
+$(foreach s,$(SIZES),$(eval override $(s) := $$(strip $$($(s)))))
+WITHOUT_DIGITS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
+MAY_BE_EMPTY := PLATFORM_MIB PLATFORM_VCPUS INJECTION_HEADROOM
+$(foreach s,$(SIZES),$(if $(or $(call WITHOUT_DIGITS,$($(s))),$(filter 0%,$($(s))),$(if $($(s)),,$(filter-out $(MAY_BE_EMPTY),$(s)))),$(error $(s) must be a number above 0, not '$($(s))')))
+# sandboxd does not start with less than 60, and `make sandboxd` has changed the worker's token by then
+TOO_SHORT := 1 2 3 4 5 6 7 8 9 $(foreach t,1 2 3 4 5,$(addprefix $(t),0 1 2 3 4 5 6 7 8 9))
+$(if $(filter $(TOO_SHORT),$(INJECTION_HEADROOM)),$(error INJECTION_HEADROOM must be at least 60 seconds, not '$(INJECTION_HEADROOM)'))
+HOST_SIZE := python3 $(REPO_ROOT)/scripts/host-size.py
+# The configs that make writes, with this host's sizes and its guests' identity: git ignores them. misc/xen-vms/ has git's
+# plain ones, and those of a host that was set up before 2026-12-31, which count until there is one here
+# (template_config in sandboxd/resources.py)
+XEN_VMS := $(REPO_ROOT)/state/xen-vms
+GOLDEN = $(or $(wildcard $(XEN_VMS)/$(1).cfg),$(REPO_ROOT)/misc/xen-vms/$(1).cfg)
+# A golden guest made here follows a size that was changed since, because it and its template have to agree
+GOLDEN_SIZE = $(if $(wildcard $(XEN_VMS)/$(1).cfg),$(HOST_SIZE) resize $(XEN_VMS)/$(1).cfg $(XEN_VMS)/$(1).cfg memory=$(GUEST_MIB) vcpus=$(GUEST_VCPUS) || exit 1; )
+# The platform's config: CFG itself, or a copy of it with the size set above
+PLATFORM_CFG := $(if $(PLATFORM_MIB)$(PLATFORM_VCPUS),$(XEN_VMS)/$(notdir $(CFG)),$(CFG))
+PLATFORM_SIZE := $(if $(PLATFORM_MIB)$(PLATFORM_VCPUS),$(HOST_SIZE) resize $(CFG) $(PLATFORM_CFG)$(if $(PLATFORM_MIB), memory=$(PLATFORM_MIB))$(if $(PLATFORM_VCPUS), vcpus=$(PLATFORM_VCPUS)) || exit 1; )
+# The MiB that clones may have, SANDBOXD_TOTAL_MIB. Fails, and says why, where no guest fits
+CLONE_MIB = $(HOST_SIZE) room $(PLATFORM_CFG) $(VM) $(GUEST_MIB)
+HEADROOM_SETTING := $(if $(INJECTION_HEADROOM), -e 's|^.SANDBOXD_INJECTION_HEADROOM=.*|SANDBOXD_INJECTION_HEADROOM=$(INJECTION_HEADROOM)|')
 # Xen boot line, see docs/CURRENT-STATE.md §1.2
-XEN_CMDLINE := dom0_mem=8192M,max:8192M dom0_max_vcpus=8 dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit$(if $(filter 1,$(RDTSC_POC)), rdtsc-poc=1)
+XEN_CMDLINE := dom0_mem=$(DOM0_MIB)M,max:$(DOM0_MIB)M dom0_max_vcpus=$(DOM0_VCPUS) dom0_vcpus_pin=1 force-ept=1 ept=ad=0 hap_1gb=0 hap_2mb=0 altp2m=1 hpet=legacy-replacement smt=0 sched=credit$(if $(filter 1,$(RDTSC_POC)), rdtsc-poc=1)
 # Parallel vm_event processing deadlocks dom0 without it:
 # https://lists.xenproject.org/archives/html/xen-devel/2026-10/msg01125.html
 XEN_PATCH := $(REPO_ROOT)/automation/xen-altp2m-pause-vcpu.patch
@@ -68,8 +113,8 @@ XEN_IDENTITY_PATCH := $(REPO_ROOT)/automation/xen-guest-identity.patch
 # QEMU's CD-ROM answers INQUIRY with its ide-cd.model instead of "QEMU QEMU DVD-ROM";
 # applied to the qemu-xen tree the Xen build clones
 QEMU_CDROM_PATCH := $(REPO_ROOT)/automation/qemu-xen-cdrom-inquiry.patch
-# QEMU's VGA card answers with the PCI IDs the identity gives it (VGA.vendor-id and the
-# rest in device_model_args_hvm) instead of 1234:1111 and the subsystem 1af4:1100
+# QEMU's VGA card can answer with other PCI IDs than 1234:1111 and the subsystem 1af4:1100
+# (VGA.vendor-id and the rest in device_model_args_hvm). No guest's config gives it any
 QEMU_VGA_PATCH := $(REPO_ROOT)/automation/qemu-xen-vga-ids.patch
 XEN_IDENTITY := $(REPO_ROOT)/scripts/xen-identity.py
 # The guests' firmware files, from the identity (not tracked, like the identity)
@@ -98,7 +143,15 @@ FAKENET_COMMIT := 82c01b00f8da2f29fc4ae77c6f5546bb26dd8904
 # since the DomU fetches it from GitHub, and web_sandbox fails at the checkout
 # when it is not. Until 2026-11-03 the DomU got whatever the default branch's
 # tip was at the time, reviewed or not (review M-1).
-PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse HEAD)
+# make does not see it when this command fails, and --verify leaves nothing
+# then instead of the word HEAD: web_sandbox refuses an empty one.
+PLATFORM_SHA ?= $(shell git -C $(REPO_ROOT) rev-parse --verify HEAD)
+# Whose platform it is, asked before the first write of every target that writes to one: scripts/platform-owner.sh. That
+# of another host, or one that does not say, needs CONFIRM_PLATFORM=<its address>, and only on the command line: what
+# stands in Makefile.local or in the environment was not said for this run.
+PLATFORM_OWNER := $(REPO_ROOT)/scripts/platform-owner.sh
+PLATFORM_CONFIRMED = $(if $(filter command,$(origin CONFIRM_PLATFORM)),'$(CONFIRM_PLATFORM)')
+PLATFORM_CHECK = $(PLATFORM_OWNER) check $(VMIP) $(PLATFORM_CONFIRMED)
 # The installers vendored into the modified ISO: automation/win-installers.list
 # names each file, the SHA-256 it had when it was listed and where it comes from.
 WIN_INSTALLERS := $(REPO_ROOT)/misc/iso/win-installers
@@ -109,8 +162,9 @@ WIN_INSTALLERS_LIST := $(REPO_ROOT)/automation/win-installers.list
 # only when the mirror has no such file or is not there yet.
 # `win_installers_mirror` publishes Dom0's cache to it. Why: Chrome's URL is an
 # unversioned redirect. With the mirror, what the image gets is what this lab
-# published once, not what a vendor serves today. Empty disables it.
-INSTALLERS_MIRROR ?= https://$(VMIP):9100/win-installers
+# published once, not what a vendor serves today. Empty disables it. Not empty by
+# itself when VMADDR is missing: the vendors' files would take the mirror's place unsaid.
+INSTALLERS_MIRROR ?= $(if $(strip $(VMADDR)),https://$(VMIP):9100/win-installers,$(error VMADDR is not set, so the installers' mirror on the platform is not known. Put one of these in Makefile.local: VMADDR := 192.0.2.10/24 with the platform's address, or INSTALLERS_MIRROR := with nothing after it, to take the installers from their vendors))
 INSTALLERS_MIRROR_CA ?= /etc/sandboxd/tls/ca.crt
 INSTALLERS_MIRROR_DIR := /srv/vendor/win-installers
 INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
@@ -118,7 +172,7 @@ INSTALLERS_MIRROR_CONF := $(REPO_ROOT)/automation/win-installers-mirror.conf
 # Of the package debian-archive-keyring
 DEBIAN_KEYRING := /usr/share/keyrings/debian-archive-keyring.gpg
 
-.PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets
+.PHONY: xen gpu_host web_vm web_sandbox sandboxd win_installers win_installers_mirror signature_sets platform_is_ours
 
 xen:
 	@echo "Building and installing Xen with the altp2m deadlock fix and RDTSC compensation, then reboot into it"
@@ -131,6 +185,9 @@ xen:
 	sudo apt-get install -y python3-pefile python3-construct; \
 	cd $(REPO_ROOT); \
 	git submodule update --init drakvuf; \
+	# The builds here and in `make sandboxd` patch and move what is below it. `git status` \
+	# keeps showing another commit of drakvuf, and `git -C drakvuf status` all of it \
+	git config submodule.drakvuf.ignore dirty; \
 	cd drakvuf; \
 	# From the pinned commit every time: the identity rewrites strings the patches leave. \
 	# Before the update, since an earlier run leaves all of it in the tree, and git does not \
@@ -292,7 +349,7 @@ web_vm:
 			"" \
 			"auto eth0" \
 			"iface eth0 inet static" \
-			"    address $(VMADDR)" \
+			"    address $(PLATFORM_ADDRESS)" \
 			"    gateway $(VMROUTE)" \
 			> /etc/network/interfaces; \
 		printf "%s\n" \
@@ -314,6 +371,8 @@ web_vm:
 	# quoted word to printf, piped into install, which also sets the modes.
 	sudo install -d -m 700 -o root -g root /mnt/$(VM)/root/.ssh
 	printf '%s\n' '$(RSA_KEY)' | sudo install -m 600 -o root -g root /dev/stdin /mnt/$(VM)/root/.ssh/authorized_keys
+	# And whose platform it is, so that web_sandbox and sandboxd need no CONFIRM_PLATFORM here
+	sudo $(PLATFORM_OWNER) write /mnt/$(VM)
 
 	sudo mkdir -p /var/lib/xen/$(VM)
 
@@ -329,7 +388,7 @@ web_vm:
 
 	sudo umount /mnt/$(VM)
 
-	sudo xl create $(CFG)
+	$(PLATFORM_SIZE)sudo xl create $(PLATFORM_CFG)
 
 web_sandbox:
 	# No `bash -c`: ssh joins its arguments, so it would run only `apt`.
@@ -338,24 +397,42 @@ web_sandbox:
 	# Postgres cluster -- every job row and manifest -- cloned over an
 	# existing checkout, rewrote /etc/garage.toml with new secrets over the
 	# live store, appended a second JWT key to api.env and moved a new CA
-	# inside the old one. Now the remote script stops at its first failure
-	# (set -e), and each thing it would create is kept when it already exists.
+	# inside the old one. Each thing it would create is kept when it already
+	# exists.
+	#
+	# It ends at its first failure, here and on the platform (2027-01-01). Until
+	# then it went on when one of its first two ssh calls failed, and restarted
+	# the API. `set -e` does not see every failure: not that of a command inside
+	# an `if`, nor one before the last `&&` of a line. So what has to succeed
+	# stands by itself below, or says `exit 1`. And grep has three answers: 0 is
+	# yes, 1 is no, and 2 is that it could not look, which is never taken for a no.
+	# test_makefile_web_sandbox.py lets every command fail in turn.
+	set -e -o pipefail
+	# Without a commit, `git checkout --detach` leaves the platform on its old one and ends well
+	SHA="$(PLATFORM_SHA)"
+	[ -n "$$SHA" ] || { echo "git does not say which commit this checkout is at, so there is nothing to deploy. Nothing was changed on the platform" >&2; exit 1; }
+	$(PLATFORM_CHECK)
+	#
+	# Nothing here drops a database or a cluster. Until 2027-01-01 a new platform got
+	# a cluster of its own, only for its locale, and a Postgres that did not answer
+	# was taken for a new one. createdb gives the one database that locale on any
+	# cluster. A platform that has an api.env, which is written after the database,
+	# gets no empty one in place of one that is gone.
 	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
 	useradd -r -m -s /usr/sbin/nologin platform || true; \
-	if su - postgres -c "psql -lqt" | grep -qw sandbox_platform; then echo "sandbox_platform exists: keeping the cluster and the database"; else \
-	pg_dropcluster --stop 17 main; \
-	pg_createcluster 17 main --locale=C.UTF-8 --start; \
-	systemctl restart postgresql; \
-	su - postgres -c "createuser platform"; \
-	su - postgres -c "createdb -O platform -E UTF8 -T template0 sandbox_platform"; \
-	fi; \
+	DBS=$$(su - postgres -c "psql -Atc \"SELECT string_agg(datname, chr(32)) FROM pg_database\"") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
+	case " $$DBS " in *" sandbox_platform "*) echo "sandbox_platform exists: keeping it";; \
+	*) [ ! -e /etc/sandbox_platform/api.env ] || { echo "This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md. Postgres has: $$DBS" >&2; exit 1; }; \
+	su - postgres -c "createuser platform" || true; \
+	su - postgres -c "createdb -O platform -E UTF8 --locale=C.UTF-8 -T template0 sandbox_platform";; \
+	esac; \
 	su - platform -s /bin/bash -c "psql -d sandbox_platform -tAc \"select current_user\""; \
 	apt-get install -y git; \
 	install -d -o platform -g platform /opt/platform; \
 	if [ ! -d /opt/platform/src/.git ]; then su - platform -s /bin/bash -c "git clone --no-checkout https://github.com/evilbootloader/drakvuf-multios-sandbox.git /opt/platform/src"; fi; \
-	su - platform -s /bin/bash -c "git -C /opt/platform/src fetch --quiet origin && git -C /opt/platform/src checkout --quiet --detach $(PLATFORM_SHA) && git -C /opt/platform/src log -1 --format=\"platform at %h %s\""; \
+	su - platform -s /bin/bash -c "git -C /opt/platform/src fetch --quiet origin && git -C /opt/platform/src checkout --quiet --detach '"$$SHA"' && git -C /opt/platform/src log -1 --format=\"platform at %h %s\""; \
 	su - platform -s /bin/bash -c "set -e; cd /opt/platform/src/platform; \
 	python3 -m venv .venv; \
 	.venv/bin/pip install --require-hashes -r requirements.txt; \
@@ -373,7 +450,7 @@ web_sandbox:
 	ADMIN_TOKEN=$$(openssl rand -base64 32); \
 	mkdir -p /srv/garagehq/meta /srv/garagehq/data; \
 	chown -R garage:garage /srv/garagehq; \
-	printf "%s\n" \
+	(umask 077; printf "%s\n" \
 	"metadata_dir = \"/srv/garagehq/meta\"" \
 	"data_dir     = \"/srv/garagehq/data\"" \
 	"db_engine    = \"lmdb\"" \
@@ -399,8 +476,8 @@ web_sandbox:
 	"" \
 	"[admin]" \
 	"api_bind_addr = \"127.0.0.1:3903\"" \
-	"admin_token   = \"$$ADMIN_TOKEN\"" > /etc/garage.toml ; \
-	chown root:garage /etc/garage.toml && chmod 640 /etc/garage.toml; fi; \
+	"admin_token   = \"$$ADMIN_TOKEN\"" > /etc/garage.toml.new); \
+	chown root:garage /etc/garage.toml.new; chmod 640 /etc/garage.toml.new; mv /etc/garage.toml.new /etc/garage.toml; fi; \
 	printf "%s\n" \
 	"[Unit]" \
 	"Description=Garage object store (analysis bucket)" \
@@ -429,7 +506,7 @@ web_sandbox:
 	"" \
 	"[Install]" \
 	"WantedBy=multi-user.target " > /etc/systemd/system/garage.service; \
-        systemctl daemon-reload && systemctl stop garage && sleep 3 && systemctl enable garage && systemctl start garage && sleep 3; \
+	systemctl daemon-reload; systemctl stop garage; sleep 3; systemctl enable garage; systemctl start garage; sleep 3; \
 	G="garage -c /etc/garage.toml"; \
 	$$G status; \
 	if [ "$$FIRST" = 1 ]; then NODE=$$($$G node id -q | cut -d@ -f1) ; \
@@ -442,12 +519,16 @@ web_sandbox:
 	chmod 750 /etc/sandbox_platform ; \
 	BROWSER_ORIGIN=https://$(SANDBOX_WEB) BUCKET_QUOTA=$(S3_QUOTA)GiB RETENTION_DAYS=$(S3_RETENTION) /opt/platform/src/platform/garage/provision.sh; \
 	'
+	JWT_KEY=$$(openssl rand -hex 32)
 	sed -e 's|@VMIP@|$(VMIP)|g' -e 's|@SANDBOX_WEB@|$(SANDBOX_WEB)|g' \
 	    -e 's|@RETENTION_DAYS@|$(S3_RETENTION)|g' \
 	    -e 's|@ANALYSIS_USERNAME@|$(ANALYSIS_VM_USER)|g' \
-	    -e "s|@JWT_SIGNING_KEY@|$$(openssl rand -hex 32)|" \
+	    -e "s|@JWT_SIGNING_KEY@|$$JWT_KEY|" \
 	    $(REPO_ROOT)/automation/api.env.example \
-	  | ssh root@$(VMIP) 'if grep -q "^JWT_SIGNING_KEY=" /etc/sandbox_platform/api.env 2>/dev/null; then echo "api.env already rendered: keeping it"; cat >/dev/null; else umask 077; cat >> /etc/sandbox_platform/api.env; fi'
+	  | ssh root@$(VMIP) 'set -e; K=0; grep -q "^JWT_SIGNING_KEY=" /etc/sandbox_platform/api.env || K=$$?; \
+	case $$K in 0) echo "api.env already rendered: keeping it"; cat >/dev/null;; \
+	1) umask 077; cat >> /etc/sandbox_platform/api.env;; \
+	*) echo "api.env cannot be read. It was not changed" >&2; exit 1;; esac'
 	# Appended, not written: provision.sh put the S3 keys in that file first.
 	# A placeholder left unrendered is a failure, not a line in the output.
 	#
@@ -459,7 +540,9 @@ web_sandbox:
 	# breath, so on a Makefile-built platform the root key exists nowhere.
 	# The cost: a renewal (leaves last 825 days) is a new CA and a new trust
 	# anchor on Dom0, which `make sandboxd` installs. A ca.key found on the
-	# platform at any later run stops the run and says how to remove it.
+	# platform at any later run stops the run and says how to remove it. What is
+	# in the checkout's tls/ca was never in use: a key there without its
+	# certificate is of a run that failed between the two, and is made again.
 	#
 	# The browser's front on 443 (automation/web-front.conf). Two lines of an
 	# api.env from before it are brought up to date. No client-address header:
@@ -475,15 +558,16 @@ web_sandbox:
 	# On every run, because provision.sh may have changed that key; in one move,
 	# because nginx does not start without the file. The key goes from api.env to
 	# the program in the environment, never in an argument.
-	ssh root@$(VMIP) 'set -e; ! grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || { echo "api.env: unrendered placeholder" >&2; exit 1; }; \
+	ssh root@$(VMIP) 'set -e; K=0; grep -n "@[A-Z_]*@" /etc/sandbox_platform/api.env || K=$$?; \
+	[ $$K = 1 ] || { echo "api.env: unrendered placeholder, or it cannot be read" >&2; exit 1; }; \
 	sed -i -e "s/^TRUSTED_CLIENT_IP_HEADER=$$/&CF-Connecting-IP/" -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://$(SANDBOX_WEB)|" /etc/sandbox_platform/api.env; \
 	chmod 600 /etc/sandbox_platform/api.env; \
 	chown platform:platform /etc/sandbox_platform/api.env; \
 	if [ -d /etc/sandbox_platform/tls ]; then echo "/etc/sandbox_platform/tls exists: keeping the certificates"; else \
-	su - platform -s /bin/bash -c "export CA_ALLOW_HERE=1; /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
+	su - platform -s /bin/bash -c "set -e; export CA_ALLOW_HERE=1; [ -s /opt/platform/src/tls/ca/ca.crt ] || rm -f /opt/platform/src/tls/ca/ca.key; [ -f /opt/platform/src/tls/ca/ca.key ] || /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
 	mv /opt/platform/src/tls/ca/ /etc/sandbox_platform/tls; \
-	openssl x509 -in /etc/sandbox_platform/tls/ca.crt -noout -fingerprint -sha256 -enddate; \
 	shred -u /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl 2>/dev/null || rm -f /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl; \
+	openssl x509 -in /etc/sandbox_platform/tls/ca.crt -noout -fingerprint -sha256 -enddate; \
 	echo "ca.key destroyed on this host; the three leaf certificates are issued for 825 days. A renewal is a new CA: rm -r /etc/sandbox_platform/tls; make web_sandbox; make sandboxd (installs the new ca.crt on Dom0)."; \
 	fi; \
 	test ! -f /etc/sandbox_platform/tls/ca.key || { echo "/etc/sandbox_platform/tls/ca.key exists on the platform. The CA root key must not live here (tls/README.md, Custody): shred -u /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl, then run this again." >&2; exit 1; }; \
@@ -542,7 +626,7 @@ web_sandbox:
 	PYTHONPATH=/opt/platform/src/platform /opt/platform/src/platform/.venv/bin/python -m sandbox_platform.upload_ticket > /etc/nginx/upload-ticket.conf.new; \
 	mv /etc/nginx/upload-ticket.conf.new /etc/nginx/upload-ticket.conf; \
 	nginx -t; \
-	systemctl reload nginx && systemctl restart nginx; \
+	systemctl restart nginx; \
 	/opt/platform/src/platform/.venv/bin/python \
 	  /opt/platform/src/platform/garage/conformance.py \
 	    --front  https://$(VMIP):9000 \
@@ -554,17 +638,26 @@ web_sandbox:
 	echo "https://$(SANDBOX_WEB)/$${want#*/}: $$got"; \
 	[ "$$got" = "$${want%%/*}" ] || { echo "the web front should have answered $${want%%/*}" >&2; exit 1; }; done; \
 	cd /opt/platform/src/platform; \
-	sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
-	 .venv/bin/python create_worker.py dom0-1 || echo "worker dom0-1 exists already; make sandboxd rotates its token"; \
+	MADE=$$(sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
+	 .venv/bin/python create_worker.py $(WORKER_ID) 2>&1) || case "$$MADE" in \
+	*"already exists"*) MADE="worker $(WORKER_ID) exists already; make sandboxd rotates its token";; \
+	*) echo "$$MADE" >&2; exit 1;; esac; \
+	echo "$$MADE"; \
 	'
 
 sandboxd:
 	@echo "Installing libvmi, drakvuf and sandboxd orquestrator"
 	set -e; \
-	xl domid $(VM) || xl create $(CFG) || echo "Run make web_vm and make web_sandbox"; \
+	# Before an hour of building. A platform that the next line has to start is asked before the certificates \
+	$(PLATFORM_OWNER) check --early $(VMIP) $(PLATFORM_CONFIRMED); \
+	# Nor build for an hour on a host where no guest fits \
+	$(PLATFORM_SIZE)$(CLONE_MIB) >/dev/null; \
+	xl domid $(VM) || xl create $(PLATFORM_CFG) || echo "Run make web_vm and make web_sandbox"; \
 	cd $(REPO_ROOT); \
 	git submodule sync; \
 	git submodule update --init; \
+	# As in `make xen` \
+	git config submodule.drakvuf.ignore dirty; \
 	cd drakvuf; \
 	# libvmi moved to the evilbootloader fork, sync brings an existing checkout along \
 	git submodule sync; \
@@ -660,6 +753,7 @@ sandboxd:
 	systemctl start drakvuf-tor@1; \
 	systemctl restart fakenet; \
 	systemctl is-active drakvuf-tor@1 fakenet; \
+	$(PLATFORM_CHECK); \
 	mkdir /etc/sandboxd/tls -p; \
 	# Each by its own name: into a directory, the other side could name the file \
 	scp $(VMIP):/etc/sandbox_platform/tls/ca.crt /etc/sandboxd/tls/ca.crt; \
@@ -701,7 +795,7 @@ sandboxd:
 	# appended to: `>>` added a second copy of every line on each re-run. The
 	# token is this host's own, rotated on the platform; written under umask 077
 	# so it is never readable by anyone else, even for a moment.
-	TOKEN=$$(ssh $(VMIP) 'sudo -u platform DATABASE_URL=postgresql:///sandbox_platform /opt/platform/src/platform/.venv/bin/python /opt/platform/src/platform/create_worker.py dom0-1 --rotate;' | grep -Eo 'WORKER_TOKEN=.*' | cut -d= -f2-); \
+	TOKEN=$$(ssh $(VMIP) 'sudo -u platform DATABASE_URL=postgresql:///sandbox_platform /opt/platform/src/platform/.venv/bin/python /opt/platform/src/platform/create_worker.py $(WORKER_ID) --rotate;' | grep -Eo 'WORKER_TOKEN=.*' | cut -d= -f2-); \
 	# What the platform VM prints is the text of a less trusted machine. Below \
 	# it is part of sed's program, and then of a file that root's shell sources: \
 	# until 2026-12-24 `x$$(command)` in it ran here. So nothing passes but the \
@@ -710,16 +804,9 @@ sandboxd:
 	if [ "$${#TOKEN}" -ne 43 ]; then \
 		echo 'the platform VM printed no worker token of the known shape: sandboxd.env was not written. Look at that VM before running this again' >&2; exit 1; \
 	fi; \
-	# From the totals, not from free_memory at this moment (review L-6): \
-	# the host's RAM less Dom0's fixed allocation (dom0_mem=...,max:), less \
-	# the platform's (its cfg), less 2000 MiB for Xen's own use. The free \
-	# figure counted whatever happened to be running and was wrong in both \
-	# directions; this one is the same on every run. \
-	TOTAL_MIB=$$(( $$(xl info | awk '/^total_memory/ { print $$3 }') \
-		- $$(xl list Domain-0 | awk 'NR == 2 { print $$3 }') \
-		- $$(sed -n 's/^memory *= *\([0-9]*\).*/\1/p' $(CFG)) - 2000 )); \
-	test "$$TOTAL_MIB" -gt 0; \
-	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@GPU_SETTING@|$(GPU_SETTING)|' \
+	# The host's RAM less Dom0's, the platform's and Xen's: scripts/host-size.py \
+	TOTAL_MIB=$$($(CLONE_MIB)); \
+	(umask 077; sed -e 's|@VMIP@|$(VMIP)|g' -e "s|@TOTAL_MIB@|$$TOTAL_MIB|" -e "s|@WORKER_TOKEN@|$$TOKEN|" -e 's|@WORKER_ID@|$(WORKER_ID)|' -e 's|@GPU_SETTING@|$(GPU_SETTING)|'$(HEADROOM_SETTING) \
 		-e 's|@REPO_ROOT@|$(REPO_ROOT)|g' -e 's|@ANALYSIS_VM_USER@|$(ANALYSIS_VM_USER)|g' \
 		$(REPO_ROOT)/automation/sandboxd.env.example > /etc/sandboxd/sandboxd.env.new); \
 	# The injection PIDs survive a re-run: setup_hooks_* wrote them, and a \
@@ -824,9 +911,6 @@ ubuntu_analysis_vm:
 	# With nopv it still finds them (dmesg keeps "Hypervisor detected: Xen \
 	# HVM") and runs as on bare hardware: TSC clocksource, LAPIC timer. \
 	# guest-identity.md, section 4, has what has to be measured again. \
-	# GRUB_GFXMODE: with the display adapter's own PCI IDs the bochs driver \
-	# no longer binds, and the desktop is the firmware's framebuffer in the \
-	# mode GRUB left: 1280x800, the size it had under bochs. \
 	printf "%s\n" \
 	"#cloud-config" \
 	"autoinstall:" \
@@ -891,10 +975,10 @@ ubuntu_analysis_vm:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'ubuntu_analysis'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'cd'" \
 	"hap = 1" \
@@ -916,11 +1000,11 @@ ubuntu_analysis_vm:
 	"kernel = '$(REPO_ROOT)/misc/iso/vmlinuz'" \
 	"ramdisk = '$(REPO_ROOT)/misc/iso/initrd'" \
 	"extra = 'autoinstall net.ifnames=0'" \
-		> $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
+		> $(XEN_VMS)/ubuntu.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/ubuntu.cfg; \
 	sudo lvcreate -V 1T --thin -n ubuntu vg-root/thinpool; \
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg; \
-	sed -Ei 's/^kernel.*|^ramdisk.*|^extra.*//g' $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg;
+	xl create $(XEN_VMS)/ubuntu.cfg; \
+	sed -Ei 's/^kernel.*|^ramdisk.*|^extra.*//g' $(XEN_VMS)/ubuntu.cfg;
 	# TODO "/etc/lvm/lvm.conf" 12-baremetal-trial
 	# thin_pool_autoextend_threshold = 80
 	# thin_pool_autoextend_percent   = 20
@@ -966,7 +1050,11 @@ win_installers:
 	  fi; \
 	done
 
-win_installers_mirror: win_installers
+# For win_installers_mirror, which would download the installers before it asks
+platform_is_ours:
+	@$(PLATFORM_CHECK)
+
+win_installers_mirror: platform_is_ours win_installers
 	# Publishes Dom0's cache to the platform's mirror (2026-11-04): every file
 	# is copied to a .part name, renamed into place, and the nginx listener
 	# installed or refreshed from automation/win-installers-mirror.conf. Then
@@ -980,6 +1068,7 @@ win_installers_mirror: win_installers
 	set -e; \
 	test -n "$(INSTALLERS_MIRROR)" || { echo "INSTALLERS_MIRROR is empty: nothing to publish to" >&2; exit 1; }; \
 	test -r "$(INSTALLERS_MIRROR_CA)" || { echo "$(INSTALLERS_MIRROR_CA) is not readable: run make sandboxd first, it installs the CA Dom0 verifies the mirror with" >&2; exit 1; }; \
+	$(PLATFORM_CHECK); \
 	ssh root@$(VMIP) 'install -d -m 755 -o root -g root $(INSTALLERS_MIRROR_DIR)'; \
 	grep -vE '^\s*(#|$$)' $(WIN_INSTALLERS_LIST) | while read -r file _ _; do \
 	  scp -q "$(WIN_INSTALLERS)/$$file" "root@$(VMIP):$(INSTALLERS_MIRROR_DIR)/$$file.part"; \
@@ -1025,10 +1114,10 @@ windows_analysis_vm: win_installers
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'windows_analysis'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'cd'" \
 	"hap = 1" \
@@ -1047,10 +1136,10 @@ windows_analysis_vm: win_installers
 	"altp2m = 2" \
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,bridge=xenbr0' ]" \
-	"disk = [ 'phy:/dev/vg-root/windows,hda,w', 'file:$(REPO_ROOT)/misc/iso/Win11_modified.iso,hdc:cdrom,r' ]" > $(REPO_ROOT)/misc/xen-vms/windows.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/windows.cfg; \
+	"disk = [ 'phy:/dev/vg-root/windows,hda,w', 'file:$(REPO_ROOT)/misc/iso/Win11_modified.iso,hdc:cdrom,r' ]" > $(XEN_VMS)/windows.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/windows.cfg; \
 	sudo lvcreate -V 1T --thin -n windows vg-root/thinpool; \
-	xl create $(REPO_ROOT)/misc/xen-vms/windows.cfg
+	xl create $(XEN_VMS)/windows.cfg
 
 modify_windows:
 	@echo "VNC is on Dom0's loopback: ssh -L 5900:127.0.0.1:5900 root@dom0, connect to localhost:5900, tune the Windows installation, then run setup_hooks_windows"
@@ -1059,18 +1148,18 @@ modify_windows:
 	# LAN had the console of the image every clone is snapshotted from.
 	# The clone templates (misc/xen-vms/*_sandbox.cfg) were on loopback
 	# already; this is the same pattern evasion-tests/rdtsc_vnc.sh documents.
-	xl create $(REPO_ROOT)/misc/xen-vms/windows.cfg
+	$(call GOLDEN_SIZE,windows)xl create $(call GOLDEN,windows)
 
 modify_ubuntu:
 	@echo "VNC is on Dom0's loopback: ssh -L 5900:127.0.0.1:5900 root@dom0, connect to localhost:5900, then tune the Ubuntu installation"
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu.cfg
+	$(call GOLDEN_SIZE,ubuntu)xl create $(call GOLDEN,ubuntu)
 
 gen_firmware_vms:
 	python3 $(XEN_IDENTITY) guest-files $(GUEST_FIRMWARE)
 
 
 setup_hooks_windows:
-	kpartx -a /dev/vg-root/windows; \
+	$(call GOLDEN_SIZE,windows)kpartx -a /dev/vg-root/windows; \
 	mount -o ro /dev/mapper/vg--root-windows2 /mnt/; \
 	cd $(REPO_ROOT); \
 	# Every profile, the kernel's windows.json included, fetched over TLS: \
@@ -1093,10 +1182,10 @@ setup_hooks_windows:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'windows_analysis_sandbox'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'dc'" \
 	"hap = 1" \
@@ -1114,9 +1203,9 @@ setup_hooks_windows:
 	"altp2m = 2" \
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,script=vif-openvswitch,bridge=xenbr1' ]" \
-	"disk = [ 'phy:/dev/vg-root/windows_sandbox,hda,w' ]" > $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
-	xl create $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg; \
+	"disk = [ 'phy:/dev/vg-root/windows_sandbox,hda,w' ]" > $(XEN_VMS)/windows_sandbox.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/windows_sandbox.cfg; \
+	xl create $(XEN_VMS)/windows_sandbox.cfg; \
 	sleep 120; \
 	INJECTION_PID=$$(vmi-process-list -d $$(xl domid windows_analysis_sandbox) -j $(REPO_ROOT)/profiles/windows.json \
 	    | grep -Eo "\[\s*[0-9]+\]\s*explorer\.exe" | cut -d']' -f1 | grep -Eo "[0-9]+"); \
@@ -1147,8 +1236,8 @@ setup_hooks_windows:
 	# must not be restarted between now and the save. \
 	echo "windows_analysis_sandbox is running with INJECTION_PID=$$INJECTION_PID and NETCFG_PID=$$NETCFG_PID recorded."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Do not restart the guest. Then, by hand:"; \
-	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg"; \
-	echo "  cp $(REPO_ROOT)/misc/xen-vms/windows_sandbox.cfg $(REPO_ROOT)/state/"
+	echo "  xl save windows_analysis_sandbox $(REPO_ROOT)/state/windows_sandbox.bak $(XEN_VMS)/windows_sandbox.cfg"; \
+	echo "  cp $(XEN_VMS)/windows_sandbox.cfg $(REPO_ROOT)/state/"
 
 # The template of the analyses that ask for the display card, beside windows_sandbox and from
 # the same golden image. After setup_hooks_windows, whose config it starts from.
@@ -1156,7 +1245,7 @@ setup_hooks_windows_gpu:
 	GPU_VIDEO=$(GPU_VIDEO) $(REPO_ROOT)/scripts/windows-gpu-template.sh $(GPU_PCI)
 
 setup_hooks_ubuntu:
-	set -e; \
+	$(call GOLDEN_SIZE,ubuntu)set -e; \
 	kpartx -a /dev/vg-root/ubuntu; \
 	kpartx -a /dev/mapper/vg--root-ubuntu3; \
 	vgchange -ay ubuntu-vg; \
@@ -1178,10 +1267,10 @@ setup_hooks_ubuntu:
 	printf "%s\n" \
 	"arch = 'x86_64'" \
 	"name = 'ubuntu_analysis_sandbox'" \
-	"maxmem = 8192" \
-	"memory = 8192" \
-	"vcpus = 4" \
-	"maxvcpus = 4" \
+	"maxmem = $(GUEST_MIB)" \
+	"memory = $(GUEST_MIB)" \
+	"vcpus = $(GUEST_VCPUS)" \
+	"maxvcpus = $(GUEST_VCPUS)" \
 	"builder = 'hvm'" \
 	"boot = 'dc'" \
 	"hap = 1" \
@@ -1200,9 +1289,9 @@ setup_hooks_ubuntu:
 	"shadow_memory = 128" \
 	"vif = [ 'type=ioemu,model=e1000,mac=$$MAC,script=vif-openvswitch,bridge=xenbr1' ]" \
 	"disk = ['phy:/dev/vg-root/ubuntu_sandbox,hda,w' ]" \
-		> $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
-	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
-	xl create $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg; \
+		> $(XEN_VMS)/ubuntu_sandbox.cfg; \
+	python3 $(XEN_IDENTITY) xl-cfg $(GUEST_FIRMWARE) >> $(XEN_VMS)/ubuntu_sandbox.cfg; \
+	xl create $(XEN_VMS)/ubuntu_sandbox.cfg; \
 	# PID 1 by design (systemd); written to the env file like Windows's, \
 	# not sed-edited into sandboxd/config.py (2026-11-03). \
 	if grep -q '^SANDBOXD_INJECTION_PID_UBUNTU=' /etc/sandboxd/sandboxd.env; then sed -i "s/^SANDBOXD_INJECTION_PID_UBUNTU=.*/SANDBOXD_INJECTION_PID_UBUNTU=1/" /etc/sandboxd/sandboxd.env; else echo "SANDBOXD_INJECTION_PID_UBUNTU=1" >> /etc/sandboxd/sandboxd.env; fi; \
@@ -1213,5 +1302,5 @@ setup_hooks_ubuntu:
 	# Ubuntu anchors on PID 1, so nothing else needs the domain running. \
 	echo "ubuntu_analysis_sandbox is running."; \
 	echo "Leave it running for AT LEAST 20 MINUTES before saving: every clone restores with this uptime, and a two-minute uptime is a sandbox tell samples check. Then, by hand:"; \
-	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg"; \
-	echo "  cp $(REPO_ROOT)/misc/xen-vms/ubuntu_sandbox.cfg $(REPO_ROOT)/state/"
+	echo "  xl save ubuntu_analysis_sandbox $(REPO_ROOT)/state/ubuntu_sandbox.bak $(XEN_VMS)/ubuntu_sandbox.cfg"; \
+	echo "  cp $(XEN_VMS)/ubuntu_sandbox.cfg $(REPO_ROOT)/state/"

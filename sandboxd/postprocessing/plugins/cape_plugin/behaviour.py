@@ -7,7 +7,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 import orjson
 
@@ -33,6 +33,20 @@ from .syscall_origin import undecided as origin_undecided
 from .winpaths import FileNames
 
 log = logging.getLogger(__name__)
+
+
+class OwnProcess(NamedTuple):
+    """A process of the sample's, for what the engine says about one (EngineLimits)."""
+    pid: int
+    since: float            # when it began, 0.0 for one that ran before the trace: another can have had its PID until then
+    program: str
+    running: bool           # no record has its end
+    #: And the engine was to dump it at the trace's end (procdump2,
+    #: --procdump-new-processes-on-finish): it began during the trace, or is
+    #: the one DRAKVUF started. Not where procmon has no record of it: its end is
+    #: then not known. Such are those that begin while the plugins are being
+    #: stopped, for up to two minutes, after procmon and before the others.
+    dumped_at_end: bool
 
 
 @dataclass
@@ -63,10 +77,9 @@ class CapeOptions:
     # Seqids of the processes of sandboxd's own launch of the sample
     # (SplitResult.launcher): left out of the behaviour by mark_launcher.
     launcher: Optional[Set[int]] = None
-    # The others of the sample: PID -> (program, whether no record has its
-    # end). Those that no record is of but their creation are among them
-    # (EngineLimits), and are not in `behavior.processes`.
-    own_processes: Dict[int, Tuple[str, bool]] = field(default_factory=dict)
+    # The others of the sample. Those that no record is of but their creation
+    # are among them (EngineLimits), and are not in `behavior.processes`.
+    own_processes: List[OwnProcess] = field(default_factory=list)
     yara_rules: Optional[str] = None
     # CAPE's family rules (the community checkout's data/yara/CAPE): `cape_yara`
     cape_yara_rules: Optional[str] = None

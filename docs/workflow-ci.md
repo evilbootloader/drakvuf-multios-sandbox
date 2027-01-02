@@ -190,7 +190,8 @@ fi
 2026-09-15** — there is no Perl left in this repository.
 
 The real coverage at this tier is now the two pytest jobs the workflow
-also runs: `sandboxd` (which needs no infrastructure, and which re-runs
+also runs: `sandboxd` (which needs no infrastructure but the five submodules,
+fetched at their pins by its checkout step, and which re-runs
 all three generators and the reference checker) and `platform` (Postgres
 as a service container, and Garage started by a step). Those are what actually exercise the
 pipeline's logic.

@@ -70,8 +70,8 @@ to the qemu-xen tree Xen's build clones, so a CD-ROM given the identity's model
 does not still answer as `QEMU QEMU DVD-ROM` (`guest-identity.md` §3).
 
 Added 2026-11-14: **`qemu-xen-vga-ids.patch`**, which `make xen` applies to the
-same tree after it: QEMU's VGA card answers with the PCI IDs the identity
-gives it (`guest-identity.md` §3). And **`fakenet-custom.ini`** with
+same tree after it: QEMU's VGA card can answer with other PCI IDs than its own.
+No guest's config gives it any since 2026-11-20 (`guest-identity.md` §3). And **`fakenet-custom.ini`** with
 **`fakenet_raw_silent.py`**, which `make sandboxd` installs in `/etc` beside
 `fakenet.ini`: FakeNet's raw listeners read and answer nothing, where
 upstream's echo (`networking.md`, "simulated").
@@ -329,8 +329,9 @@ defect rather than a broken deployment.
 `misc/`, not `automation/`: `misc/ubuntu.cfg` (golden `ubuntu`),
 `misc/ubuntu_sandbox.cfg` (`ubuntu_sandbox`), `misc/android.cfg` (golden
 `android`), `misc/android_sandbox.cfg` (`android_sandbox`), `misc/windows.cfg`.
-**The configs in use are in `misc/xen-vms/`** since the Makefile writes them
-(2026-10-11): the Ubuntu and Windows ones, and `platform.cfg`.
+**The configs in use are those the Makefile writes**, the Ubuntu and Windows ones:
+in `state/xen-vms/`, not tracked, and until 2026-12-31 in `misc/xen-vms/`, where
+`platform.cfg` still is.
 
 These were renamed from `linux.cfg`/`linux_sandbox.cfg` in issue #1 — those
 names were historical and misleading, since the files define Ubuntu domains and

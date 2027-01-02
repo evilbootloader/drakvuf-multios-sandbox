@@ -122,6 +122,12 @@ class Server:
         assert r.status_code == 204, r.text
         return f"sandbox_access={r.cookies['sandbox_access']}"
 
+    def connections(self) -> int:
+        """Those it has accepted and not closed. Its descriptors say less: the files it is sending are among them."""
+        rows = [line.split() for line in Path(f"/proc/{self.process.pid}/net/tcp").read_text().splitlines()[1:]]
+        # The local address, the state (0A: it listens), and the inode, 0 where no process has the socket
+        return sum(row[1].endswith(f":{self.port:04X}") and row[3] != "0A" and row[9] != "0" for row in rows)
+
     def output(self) -> str:
         self.log.seek(0)
         return self.log.read()[-3000:]
@@ -289,21 +295,33 @@ def test_a_client_that_keeps_the_server_waiting_is_closed_and_one_that_waits_for
         stream.close()
 
 
+def within(seconds, condition) -> bool:
+    """Whether it came true in that time."""
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def test_a_client_that_does_not_read_its_answer_is_closed(certificate, world):
+    """The write limit closes it, and not before its time. The request limit is far behind what is waited here."""
     big = b"GET /ui/static/novnc/core/rfb.js HTTP/1.1\r\nHost: x\r\n\r\n" * 40
-    with running(certificate, WRITE_TIMEOUT="1", REQUEST_TIMEOUT="60") as server:
-        def descriptors():
-            return len(os.listdir(f"/proc/{server.process.pid}/fd"))
-        before = descriptors()
-        held = [server.connect(big, receive_buffer=4096) for _ in range(20)]
-        time.sleep(0.5)
-        during = descriptors()
-        time.sleep(3)
-        after = descriptors()
-        for s in held:
-            s.close()
-        assert during >= before + 20
-        assert after < before + 10, (before, during, after)
+    with running(certificate, WRITE_TIMEOUT="3", REQUEST_TIMEOUT="600") as server:
+        # The question whether it is ready had a connection too, which the server closes a moment after the answer
+        assert within(10, lambda: server.connections() == 0)
+        start, held = time.monotonic(), []
+        try:
+            for _ in range(20):
+                held.append(server.connect(big, receive_buffer=4096))       # back from the handshake: it was accepted
+            # On a slow machine the first one's time can be over before the last one is there: then this is true at once
+            assert within(30, lambda: server.connections() < 20), "none was closed"
+            assert time.monotonic() - start > 3, "one was closed before its time"
+            assert within(30, lambda: server.connections() == 0), f"{server.connections()} of 20 are still open"
+        finally:
+            for s in held:
+                s.close()
 
 
 def test_a_console_socket_still_opens_through_the_listeners_protocol(certificate, world):

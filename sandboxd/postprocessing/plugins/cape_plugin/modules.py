@@ -417,6 +417,35 @@ class Dropped(_Module):
 
 # -- procdump -----------------------------------------------------------------
 
+def dump_is_empty(entry: dict) -> bool:
+    """Whether the file of this entry of `procdump` has none of the process's
+    memory, whatever its sidecar says. gzip makes 20 bytes of nothing."""
+    if not entry["size"]:
+        return True
+    if str(entry.get("compression") or "").lower() != "gzip":
+        return False
+    try:
+        with gzip.open(entry["path"], "rb") as f:
+            return not f.read(1)
+    except (OSError, EOFError, zlib.error):
+        return True
+
+
+def dumps_on_disk(directory: Path) -> List[dict]:
+    """What EngineLimits reads of an entry of `procdump`, from the files alone: for a report where making that key failed.
+    A dump whose sidecar cannot be read is nobody's, because nothing says whose it is."""
+    found = []
+    for sidecar in sorted(directory.glob("*.metadata")):
+        try:
+            meta = json.loads(sidecar.read_text(errors="replace"))
+            data = directory / posixpath.basename(str(meta.get("DataFileName") or sidecar.stem))
+            found.append({"name": [data.name], "path": str(data), "size": data.stat().st_size, "pid": dumped(meta)[0],
+                          "compression": meta.get("Compression"), "status": meta.get("Status")})
+        except (OSError, ValueError, AttributeError) as e:
+            log.warning("process dump of %s is not known: %s", sidecar.name, e)
+    return found
+
+
 class ProcDump(_Module):
     """procdump2's process dumps (`procdumps/`, one data file and a
     `.metadata` sidecar each), as CAPE's `procdump`. A compressed dump

@@ -21,13 +21,18 @@ state/*.cfg
 # The display card's firmware, and what a sample made of it (runbook 19 §2)
 state/*.rom
 state/*.flash
-# Written whole by scripts/windows-gpu-template.sh, with that identity in it
+# The guests' configs that make writes, with that identity and this host's sizes in them, and the platform's when
+# Makefile.local gives it another size
+state/xen-vms/*.cfg
+# Written whole by scripts/windows-gpu-template.sh until 2026-12-31, with that identity in it
 misc/xen-vms/windows_gpu_sandbox.cfg
 
 # LibVMI/DRAKVUF kernel profiles: ~48MB and ~62MB of dwarf2json output,
 # regenerated per kernel build rather than authored. Tracked under misc/
 # until issue #4; see profiles/README.md for hashes and regeneration.
 profiles/*.json
+# The .NET hook list of this host's Windows image, beside them (scripts/dotnet-index.py)
+profiles/hooks-dotnet.txt
 
 # Secrets / local config
 .env

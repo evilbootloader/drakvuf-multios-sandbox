@@ -73,7 +73,7 @@
 
 /* What a verdict or a severity paints, read by everything inside it */
 [data-status="Malicious"], [data-level="high"] { --tone: var(--red); --tone-dim: var(--red-dim); --tone-wash: var(--red-wash); }
-[data-status="Suspicious"], [data-level="medium"] { --tone: var(--amber); --tone-dim: var(--amber-dim); --tone-wash: var(--amber-wash); }
+[data-status="Suspicious"], [data-status="Incomplete"], [data-level="medium"] { --tone: var(--amber); --tone-dim: var(--amber-dim); --tone-wash: var(--amber-wash); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -196,6 +196,7 @@ a.proc:hover { border-color: var(--fg-faint); }
 .score { display: inline-flex; align-items: center; gap: 0.6rem; white-space: nowrap; }
 .score .num { font-family: var(--mono); }
 .score b { color: var(--tone); font-weight: 600; }
+.score[data-status="Incomplete"] .word { border-style: dashed; }
 .score .of { color: var(--fg-faint); font-size: var(--t-xs); }
 /* The verdict as a tag. Clean and Undetected have the outline and no hue */
 .score .word { padding: 0 0.5rem; border: 1px solid var(--tone-dim, var(--line)); border-radius: var(--radius); background: var(--tone-wash, none);

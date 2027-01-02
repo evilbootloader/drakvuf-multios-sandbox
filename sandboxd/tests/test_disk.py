@@ -57,7 +57,14 @@ class Writers(FakeRunner):
 
     def run(self, argv, *, what=None, **kw):
         if what == "drakvuf" and self.grows == "drakvuf":
-            return proc.run(writer(), what=what, **kw)
+            started, log = kw.pop("started"), Path(kw["stdout_path"])
+
+            def writing(child):
+                # Known to the watch only now: asked to end while Python starts, it would not know how
+                while child.running() and not log.stat().st_size:
+                    time.sleep(0.01)
+                started(child)
+            return proc.run(writer(), what=what, started=writing, **kw)
         kw.pop("started", None)
         if what == "drakvuf":
             time.sleep(1.8)
@@ -101,14 +108,14 @@ def analyse(tmp_path, monkeypatch, grows: str, limits: dict) -> tuple:
 def test_a_trace_past_a_limit_is_ended_and_the_job_says_so(tmp_path, monkeypatch, limits, why):
     trace, _, cut, notes = analyse(tmp_path, monkeypatch, "drakvuf", limits)
     assert trace < 60, f"{trace} MiB of the 80 it would write"
-    assert [c["what"] for c in cut] == ["the trace"] and why in cut[0]["why"]
-    assert "not complete: the trace" in notes
+    assert [c["what"] for c in cut] == ["the trace"] and why in cut[0]["why"] and cut[0]["recording"] is True
+    assert "not complete: the trace" in notes and "drakvuf exited" not in notes     # we ended it
 
 
 def test_a_capture_past_its_limit_is_ended_and_the_trace_goes_on(tmp_path, monkeypatch):
     _, capture, cut, notes = analyse(tmp_path, monkeypatch, "tcpdump", {"capture": 10 * MIB})
     assert 10 <= capture < 60, f"{capture} MiB of the 80 it would write"
-    assert [(c["what"], c["limit"]) for c in cut] == [("the packet capture", 10 * MIB)]
+    assert [(c["what"], c["limit"], c["recording"]) for c in cut] == [("the packet capture", 10 * MIB, True)]
     assert "not complete: the packet capture" in notes
 
 
@@ -386,6 +393,19 @@ def test_a_run_is_ended_before_the_pool_is_full(tmp_path, monkeypatch):
     monkeypatch.setattr(S.disk, "pool_free", lambda runner, vg: 49 << 30)
     trace, _, cut, notes = analyse(tmp_path, monkeypatch, "drakvuf", {})
     assert trace < 60 and "volumes of the analysis machines" in cut[0]["why"] and "not complete: the trace" in notes
+
+
+@pytest.mark.parametrize("program, said", [("raise SystemExit(1)", "exit 1"), ("import time; time.sleep(60)", None)])
+def test_a_capture_that_ends_before_it_is_ended_is_said(tmp_path, program, said):
+    capture = proc.spawn([sys.executable, "-c", program])
+    if said:
+        capture.wait(timeout=30)
+    try:
+        cut = S.disk.RunWatch(tmp_path, S.disk.Limits(free=0), tmp_path / "trace.log", tmp_path / "none", capture).stop()
+    finally:
+        capture.stop(grace=1)
+    assert [(c["what"], c["recording"]) for c in cut] == ([("the packet capture", True)] if said else [])
+    assert not said or said in cut[0]["why"]
 
 
 def test_a_run_asked_to_end_for_the_pool_is_killed_when_it_goes_on_filling_it(tmp_path, monkeypatch):

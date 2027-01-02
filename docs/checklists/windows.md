@@ -40,8 +40,8 @@
 >
 > - `misc/windows_sandbox.cfg` **exists** (`f0b44a3`), and carries
 >   `cpus = "16-27"`, written by `scripts/gen-xen-configs.py`. Clones are not
->   restored with it but with `misc/xen-vms/windows_sandbox.cfg`, which has no
->   such line.
+>   restored with it but with the `windows_sandbox.cfg` that `make` writes, which
+>   has no such line.
 > - The **kernel GUID has been read**: `windows_symbols.md` at the repository
 >   root records a real `vmi-win-guid domid 52` run, PDB GUID
 >   `72c69e726c648bc18257af38fa78a2f21`, and the command that makes
@@ -217,6 +217,12 @@ the easier way to look.
 - [ ] **DRAKVUF, interrupted, stops its plugins and exits cleanly.**
   Observable: no `drakvuf exited N` in `notes`; `extracted.zip` and the
   finish-time dump are present as on a job that ran to `-t`.
+- [ ] **An ordinary job is not `Incomplete`.** Of ten harmless programs that keep
+  running until the end, each with `procdump2`: `recording_incomplete` is `false`
+  in `/api/v1/jobs/<id>`. Where it is `true`, the box above the tabs says why. A
+  program among them whose memory was not dumped is what this box looks for: the
+  rule that it should have been (`behaviour.OwnProcess.dumped_at_end`) is read out
+  of DRAKVUF's source and was not measured. The same on Ubuntu.
 - [ ] **The marker matches a real record.** It is two byte strings on one
   line, `"Plugin":"procmon"` and `"Method":"NtCreateUserProcess"`, with no
   space after the colons, and the sample's whole path in `ImagePathName` or

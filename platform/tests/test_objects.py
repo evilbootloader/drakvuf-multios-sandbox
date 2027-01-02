@@ -148,10 +148,11 @@ def test_a_presigned_url_expires(put_object):
     key = f"samples/{uuid.uuid4()}/x.bin"
     put_object(key, b"data")
 
-    url = objects.presigned_get(key, objects.Audience.WORKER, ttl=1)
+    # Not 1: the signature's time is in whole seconds, and one made at x.99 was too old 10 ms later (2026-12-31)
+    url = objects.presigned_get(key, objects.Audience.WORKER, ttl=2)
     assert httpx.get(url).status_code == 200
 
-    time.sleep(2)
+    time.sleep(3)
     expired = httpx.get(url)
     # **The property is "refused", and the two stores say it differently.**
     # MinIO answers 403 with `Expired`; Garage answers

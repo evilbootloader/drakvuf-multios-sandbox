@@ -23,6 +23,7 @@ from sandboxd import config as C  # noqa: E402
 from sandboxd import daemon as D  # noqa: E402
 from sandboxd import timing as T  # noqa: E402
 from sandboxd.api import Idle, Lease, ProtocolError, Reserved  # noqa: E402
+from sandboxd.guests import TargetOs  # noqa: E402
 from sandboxd.stages import Config  # noqa: E402
 from sandboxd.tests.fake import FakeRunner  # noqa: E402
 
@@ -90,7 +91,7 @@ class FakeApi:
     def upload_artifact(self, ticket, name, path):
         pass
 
-    def complete(self, job_id, manifest, score=None, state="completed"):
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False):
         # /complete is what SETS `completed`, together with the manifest, in
         # one committed row -- that is what makes publication atomic. The
         # worker never reports `completed` through /state, and a fake that did
@@ -182,6 +183,24 @@ def test_capacity_is_registered_from_the_templates_own_configs(tmp_path):
 
     assert api.registered["pipelines"] == {"ubuntu": 8342, "windows": 8342}
     assert api.registered["total_vlans"] == 4
+
+
+@pytest.mark.parametrize("os_", ["ubuntu", "windows"])
+def test_the_memory_a_job_needs_follows_the_config_that_make_wrote(tmp_path, os_):
+    """Nothing else holds it: GUEST_MIB in Makefile.local reaches the platform
+    by way of `state/xen-vms/`. A guest that has no config there, as on a Dom0
+    set up before 2026-12-31, keeps the one in `misc/xen-vms/`."""
+    cfg, api = config(tmp_path), FakeApi()
+    old = cfg.domain_config(TargetOs(os_))
+    assert old == cfg.repo_root / "misc" / "xen-vms" / f"{os_}_sandbox.cfg"
+    new = cfg.repo_root / "state" / "xen-vms" / old.name
+    new.parent.mkdir()
+    new.write_text(old.read_text().replace("= 8192", "= 6144"))
+
+    D.Daemon(settings(tmp_path), cfg, runner(), api).start()
+
+    assert cfg.domain_config(TargetOs(os_)) == new
+    assert api.registered["pipelines"] == {"ubuntu": 8342, "windows": 8342} | {os_: 6294}
 
 
 def test_a_guest_with_no_template_is_not_offered(tmp_path):

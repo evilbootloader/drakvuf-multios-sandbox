@@ -32,7 +32,9 @@
     <tr{% if job.malstatus %} data-status="{{ job.malstatus }}"{% endif %}>
       {# The row's copy of the report's malscore (0014): a list of thirty jobs
          must not read thirty reports out of the store. An em dash for none. #}
-      <td class="nowrap">{% if job.malscore is not none %}{{ score(job.malscore, job.malstatus) }}{% else %}<span class="dim">—</span>{% endif %}</td>
+      <td class="nowrap">{% if job.malscore is not none %}{{ score(job.malscore, job.malstatus) }}{% else %}<span class="dim">—</span>{% endif %}
+        {#- The word says it itself where nothing bad was found #}
+        {%- if job.recording_incomplete and (job.malscore is none or job.malstatus != 'Incomplete') %} <span class="chip" data-kind="limit" title="Something is missing in the recording of this run">incomplete</span>{% endif %}</td>
       {#
         Attacker-controlled, rendered verbatim and autoescaped. `.filename`
         isolates bidi overrides so a name containing U+202E cannot reverse the

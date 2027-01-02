@@ -67,14 +67,14 @@ one grep instead of reading a 3,000-line checklist or guessing at keywords.
 |---|---|
 | `automation/` | **not the pipeline** — host provisioning and deployment assets: `network-setup.sh` (run by `sandboxd` at every daemon start), host-global `platform.env`, the egress configs, and the Xen patch and GRUB config `make xen` installs. The shell/C pipeline that lived here was deleted 2026-09-15 |
 | `sandboxd/` | **the pipeline**, and the Dom0 orchestrator: clone, preconfig, trace, collect, destroy. Python, with its own tests |
-| `misc/` | **the Xen guest `.cfg` files**. The ones in use are in `misc/xen-vms/`: golden, `_sandbox` templates, and `platform.cfg`. `misc/*.cfg` is an older set. Not in `automation/` |
+| `misc/` | **the Xen `.cfg` files that git tracks**: `misc/xen-vms/platform.cfg`, and plain versions of the guests'. **The guests' own, golden and `_sandbox` templates, are in `state/xen-vms/`**, written by the Makefile and not tracked. `misc/*.cfg` is an older set. Not in `automation/` |
 | `platform/` | the FastAPI service, migrations, Garage provisioning, UI, tests |
 | `scripts/` | repository tooling: the three **suite-enforced** generators (`gen-current-state.py`, `gen-doc-index.py`, `gen-xen-configs.py`), `check-refs.py`, `dev-services.sh`, and `gen-hook-lists.py` — which is **not** in that set, because its inputs (capa-rules, win32metadata, phnt) are not in the repository. Its output is committed and `sandboxd/tests` pins invariants of it instead |
 | `drakvuf/` | **a git submodule, and not our code** — the DRAKVUF engine from our own fork `evilbootloader/drakvuf`, added 2026-09-26 for when we patch it. Recursive: its own `xen`, `libvmi`, `volatility3` and `dwarf2json` submodules are initialised too, so the tree can build. **A fresh checkout needs `git submodule update --init --recursive` or this is an empty directory.** **Dom0's binaries are built from this submodule** in its own checkout, by `make sandboxd`, so a moved pin is not deployed until that has run (`docs/DEVELOPING.md` §6) |
 | `evasion-tests/` | the **RDTSC and al-khaser searches**: build Xen variants on Dom0 and record whether a red pill or al-khaser detects the sandbox under DRAKVUF. **Bash, not dash**, and run from a second machine, because they **reboot Dom0** twice per Xen build. They test the DRAKVUF built in Dom0's `drakvuf` submodule and refuse to run when it differs from this checkout's. Host settings go in an untracked `site.conf`; `evasion-tests/README.md` |
 | `injection-tests/` | the **cross-process tests**: small programs that run code in a process they did not start, one technique each (akamai's Linux examples, a Windows injector, controls), and the scripts that run them in clones on Dom0 with a private engine build and a private copy of `sandboxd`, neither installed, and print what the report followed. Run them after a change to `trace_split.py`, the plugins that feed it or an injection signature. Host settings go in an untracked `site.conf`; `injection-tests/README.md`, evidence in `docs/runbooks/21-verify-injection-following.md` |
 | `.claude/skills/` | **tracked** — routers to the docs below: `deployment-state`, `runbook`, `dom0-handoff`. The rest of `.claude/` is not |
-| `profiles/`, `state/`, `tls/` | LibVMI profiles, saved guest memory images, certificates — **none git-tracked** |
+| `profiles/`, `state/`, `tls/` | LibVMI profiles, saved guest memory images and the guests' configs, certificates — **none git-tracked** |
 
 **A runbook is the commands that worked**, in order, with the output they
 printed and the date they were run — the procedure for deploying an
@@ -202,9 +202,13 @@ Editing an assignment or a `cpus =` line by hand is reverted on the next run.
 generator rewrites values only.
 
 **That does not pin the clones.** `sandboxd` restores them with
-`misc/xen-vms/*_sandbox.cfg`, which the Makefile writes and which has no `cpus`
+`state/xen-vms/*_sandbox.cfg`, which the Makefile writes and which has no `cpus`
 line; `misc/*_sandbox.cfg` is an older set that nothing restores with
 (`docs/CURRENT-STATE.md` §1.2, "Capacity").
+
+**A host's memory and CPUs are settings of `Makefile.local`** (README.md, "The
+host's size"). No make target writes a tracked file, so do not add one that does:
+`sandboxd/tests/test_makefile_size.py` runs them and asks `git status`.
 
 After changing shared Ubuntu/Android code, verify Ubuntu behaviour is unchanged.
 

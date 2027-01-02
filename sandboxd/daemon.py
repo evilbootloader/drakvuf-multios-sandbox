@@ -81,9 +81,10 @@ RECLAIM_EVERY = 60.0
 
 # The values of ONE Dom0 that `config.py` takes from the environment since
 # 2026-11-03 (it used to be sed-edited by the Makefile): where the checkout
-# is, which user the guests run as, and the PID each guest's injection anchors
-# on. Named here, each in its own quotes, so `scripts/gen-current-state.py`
-# lists them with the rest of what this daemon reads; `main` echoes them.
+# is, which user the guests run as, the PID each guest's injection anchors on,
+# and how long the injections may take. Named here, each in its own quotes, so
+# `scripts/gen-current-state.py` lists them with the rest of what this daemon
+# reads; `main` echoes them.
 HOST_VALUE_VARS = (
     "SANDBOXD_REPO_ROOT",
     "SANDBOXD_ANALYSIS_USERNAME",
@@ -93,6 +94,7 @@ HOST_VALUE_VARS = (
     "SANDBOXD_INJECTION_PID_WINDOWS_NETCFG",
     "SANDBOXD_INJECTION_PID_WINDOWS_GPU",
     "SANDBOXD_INJECTION_PID_WINDOWS_GPU_NETCFG",
+    "SANDBOXD_INJECTION_HEADROOM",
     "SANDBOXD_PASSTHROUGH_WINDOWS",
 )
 
@@ -942,8 +944,8 @@ def main(argv=None) -> int:
         log.error("%s", exc)
         return 1
 
-    # What this host will inject into, and as whom -- the five values that
-    # used to live in a sed-edited config.py. Echoed at every start so a
+    # What this host will inject into, and as whom -- the values of this host
+    # that config.py takes from the environment. Echoed at every start so a
     # Windows anchor of 1 (the unset default: no such PID on Windows) is
     # visible before the first job silently injects into nothing.
     log.info("host values: %s", ", ".join(

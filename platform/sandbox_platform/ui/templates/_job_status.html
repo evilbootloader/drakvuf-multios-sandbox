@@ -17,7 +17,8 @@
 {#- The row's score (0014) outlives the report past retention; the report's is
     for a run finished before the column and not yet backfilled. #}
 {% set points = job.malscore if job.malscore is not none else (report.malscore if report else none) %}
-{% set word = job.malstatus if job.malscore is not none else (report.malstatus if report else none) %}
+{% set recording_incomplete = job.recording_incomplete or (job.malscore is none and report and report.recording_incomplete) %}
+{% set word = job.malstatus if job.malscore is not none else (verdict_word(report.malscore, report.malstatus, recording_incomplete) if report else none) %}
 {#
   Two lists in one box: the verdict, which a reader opens a finished run for,
   and the facts that wrap beside it. On every tab.
@@ -50,6 +51,9 @@
     {% endif %}
   </dd>
   </div>
+  {# Beside the verdict on every tab: a Malicious one stays, and is of a part
+     of the run. What is missing is in the box above the tabs. #}
+  {% if recording_incomplete %}<div><dt>Recording</dt><dd><span class="chip" data-kind="limit">not complete</span></dd></div>{% endif %}
   <div><dt>System</dt><dd>{{ job.target_os.value }}</dd></div>
   {# What the sample could reach decides how every other tab reads: an empty
      Network tab says nothing about a sample that had no network (DRAFT-057). #}

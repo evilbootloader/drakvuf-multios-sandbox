@@ -147,6 +147,37 @@ instead.
 The `sandboxd` suite needs none of this:
 `platform/.venv/bin/python -m pytest sandboxd/tests -q`.
 
+### `no test was run, because these rule sets are empty`, or a thousand `sandboxd` tests fail in CI
+
+**Symptom.** The `sandboxd` suite ends at once with that line. Until 2026-12-31
+it said nothing of the kind: on GitHub 1,162 tests failed, 56 had errors and
+1,021 were skipped, and the same commit passed in the development container.
+
+**Cause.** capa's, Falco's, Elastic's and CAPE's rules under `sandboxd/data/` are
+submodules, and a plain clone leaves their folders empty. So did CI's checkout
+step, which fetches no submodule unless it is told to.
+
+**Fix.** `git submodule update --init`. In CI, `submodules: true` at the
+checkout of the `sandboxd` job; `sandboxd/tests/test_workflows.py` fails when it
+goes missing.
+
+### `test_a_client_that_does_not_read_its_answer_is_closed` fails now and then: `assert 30 >= (11 + 20)`
+
+**Symptom.** One platform test, on GitHub, in some runs. It reads as if the
+server had not accepted one of twenty connections.
+
+**Cause.** The test counted the server's open descriptors: 10 at rest, and 11
+while the connection that had just asked whether it is ready was still being
+closed. **Most likely all twenty were accepted and the number before was one too
+high**: 10 + 20 is the 30 it saw. That is worked out from the numbers. Under load
+in the development container the old test failed too, with 11 before, but at its
+next check (`30 < 11 + 10`).
+
+**Fix.** Since 2026-12-31 the test counts the server's connections in
+`/proc/<pid>/net/tcp`, and waits for each state with a limit. A count of
+descriptors also has the files being sent in it, so do not take one for a count
+of clients.
+
 ### `test_objects.py::test_the_region_is_enforced` fails right after a services restart
 
 **Symptom.** One platform test expects `400 AuthorizationHeaderMalformed` and
@@ -1032,10 +1063,12 @@ header and no packet. The job runs its full time and ends `completed`. Jobs with
 the display card are fine. Since the check described below, the job fails
 instead: `… is not the config ubuntu_sandbox.bak was saved with: …`.
 
-**Cause.** The template in `misc/xen-vms/` is not the one the saved state was
-made with. `make` writes those files for the host, git tracks a plain version of
-them, and `git checkout .`, `git stash` or `git reset --hard` puts the plain one
-back. That happened on 2026-12-23 at 19:45, to clear local changes that were in
+**Cause.** The template is not the one the saved state was made with. It is in
+`state/xen-vms/`, or in `misc/xen-vms/` on a Dom0 set up before 2026-12-31. There,
+`make` wrote it over a plain version that git tracks, and `git checkout .`,
+`git stash` or `git reset --hard` puts the plain one back. In `state/xen-vms/`, a
+`make setup_hooks_*` after the save, with another size say, does the same.
+The first happened on 2026-12-23 at 19:45, to clear local changes that were in
 the way of a pull. `windows_gpu_sandbox.cfg` is ignored by git and survived.
 
 One setting of it is enough. Four throwaway clones of the same saved state, 25 s
@@ -1056,7 +1089,7 @@ exits 0 and QEMU's log is the same line for line, so neither says so.
 
 ```bash
 # DOM0
-cd /root/drakvuf-multios-sandbox && cp state/ubuntu_sandbox.cfg state/windows_sandbox.cfg misc/xen-vms/
+cd /root/drakvuf-multios-sandbox && cp state/ubuntu_sandbox.cfg state/windows_sandbox.cfg state/xen-vms/
 ```
 
 A running clone has its own copy of the config and is not affected. Without
@@ -1064,9 +1097,9 @@ that copy, Ubuntu's is git's file with these changes:
 
 ```bash
 # DOM0
-cfg=misc/xen-vms/ubuntu_sandbox.cfg
+cfg=state/xen-vms/ubuntu_sandbox.cfg
 mac=$(python3 scripts/xen-identity.py mac ubuntu)
-sed -i "s/^viridian = 0/viridian = 1/; s/^shadow_memory = 32/shadow_memory = 128/; s/model=e1000,/model=e1000,mac=$mac,/" $cfg
+git show HEAD:misc/xen-vms/ubuntu_sandbox.cfg | sed "s/^viridian = 0/viridian = 1/; s/^shadow_memory = 32/shadow_memory = 128/; s/model=e1000,/model=e1000,mac=$mac,/" > $cfg
 python3 scripts/xen-identity.py xl-cfg state/firmware >> $cfg
 ```
 
@@ -2014,7 +2047,9 @@ the saved state; the last row, the same crash of the same process, says that
 
 **What to do.** Run the job again. KNOWN GAP: `sandboxd` does not do that by
 itself, and reports the job as `completed`. Its report says since 2026-12-29
-that it is not complete: `the trace: the sample was not started`.
+that it is not complete: `the trace: the sample was not started`. Since
+2026-12-31 its verdict is `Incomplete` and no longer `Clean` or `Undetected`, so
+the history's filter of that name finds such jobs.
 
 # The platform, TLS and the tunnel
 
@@ -2352,9 +2387,10 @@ marked as read only"* — the deploy key is intentionally read-only.
 
 **Fix.** The deployment is a **consumer** of the repository, not a place to
 commit from. Inspect and discard local changes there rather than merging around
-them, one file at a time by name. **On Dom0 four files are not to be discarded**:
-the configs in `misc/xen-vms/`, which `make` wrote for that host. Without them
-no job has a display ("Guest has not initialized the display", above).
+them, one file at a time by name. **On a Dom0 set up before 2026-12-31 four files
+are not to be discarded**: the configs in `misc/xen-vms/`, which `make` wrote for
+that host. Without them no job has a display ("Guest has not initialized the
+display", above). `state/README.md` moves them to where git does not see them.
 
 ### `git reset --hard origin/master` on Dom0 refused: a cfg is `not uptodate`
 
@@ -2413,9 +2449,30 @@ display and no network (seen 2026-12-23). The two files then show as modified,
 and that is the honest state. Do not set the bit again, and **do not commit
 them**: the identity is per deployment and unpublished by design
 (`docs/architecture/guest-identity.md`), and these two files are the only
-place it appears outside `state/`. The tracked copies have to be brought to
-the Makefile's values, or the Makefile has to write somewhere untracked; that
-decision is open in the same runbook.
+place it appears outside `state/`. **Since 2026-12-31 the Makefile writes them to
+`state/xen-vms/`**, which git ignores, and `state/README.md` says how the four of
+an older Dom0 get there.
+
+### `make sandboxd` stops: `no guest fits on this host`
+
+**Symptom.** Before it builds anything:
+
+```
+host-size: no guest fits on this host. One needs 8342 MiB, and 2096 MiB are there.
+```
+
+**Cause.** The host's memory less Dom0's, the platform's and 2000 MiB for Xen is
+less than one guest takes. The lines below it have each number. Until 2026-12-31
+the target only wanted more than nothing left, went through, and no job ever ran.
+Three of them do not follow `Makefile.local` at once:
+
+- **Dom0's** is what it has now. `DOM0_MIB` counts after `make xen` and a reboot.
+- **The platform's** is what it was started with, if that is more. The message says
+  so: `xl shutdown platform`, then `make sandboxd` starts it with `PLATFORM_MIB`.
+- **The guest's** is that of the saved guests, once there are any. `GUEST_MIB`
+  counts for them after `make setup_hooks_*` and a new `xl save`.
+
+**Fix.** Smaller sizes: README.md, "The host's size".
 
 ### A `make web_vm` domain drops to the initramfs shell: its root label does not exist
 
@@ -2854,6 +2911,48 @@ sudo -u platform DATABASE_URL=postgresql:///sandbox_platform \
 It says `second factor removed from <their address>` and how many codes and
 sessions went. `nothing changed` means that there is no such address, or that its
 factor was not on.
+
+### `make web_sandbox` ends with `Nothing was dropped`
+
+**Symptom.** One of these two, and `make` ends with an error:
+
+- `Postgres does not list its databases. Nothing was dropped: repair it and run this again`
+- `This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped`
+
+Both lines are from 2027-01-01 and were seen with stand-ins only. **A Makefile from before
+that day says nothing in either case: it drops the Postgres cluster, with every job in
+it, makes an empty one and can end with 0.** Don't run `make web_sandbox` from such a checkout
+on a platform that holds data.
+
+**Cause.** The target asks Postgres for its databases, to see whether this is a new
+platform. For the first line there was no answer: the cluster is down, or is still
+starting, after an upgrade of its package for example. `systemctl is-active
+postgresql` says `active` all the same, because that unit only stands for the
+cluster's own, `postgresql@17-main`. For the second line Postgres answered, and the
+database is gone although the platform has an `api.env`, which is written after it. The end
+of the line names what is there. The target drops nothing: on a platform without an
+`api.env` it makes `sandbox_platform` beside whatever Postgres has.
+
+**Fix for the first.** Look at the cluster, start it, and run the target again:
+
+```bash
+# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
+pg_lsclusters; journalctl -u postgresql@17-main -n 30 --no-pager; df -h /var/lib/postgresql
+systemctl restart postgresql@17-main && sudo -u postgres psql -lqt
+```
+
+If `pg_lsclusters` lists none, a run of an older Makefile may have ended between the old cluster and
+the new. Only on a platform that never had jobs: `pg_createcluster 17 main --locale=C.UTF-8 --start`.
+
+**Fix for the second.** Find out first where the database went: it can have another name in
+the list above. Then rename it back, or make an empty one and put the last dump
+into it, with the API stopped. The target finds it there and keeps it:
+
+```bash
+# PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
+sudo -u postgres createdb -O platform -E UTF8 --locale=C.UTF-8 -T template0 sandbox_platform
+sudo -u postgres pg_restore --single-transaction -d sandbox_platform < DUMP
+```
 
 ### The upload is blocked by CORS on a platform without the Cloudflare tunnel
 

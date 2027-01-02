@@ -25,6 +25,7 @@ and the point is that the daemon no longer loads capa and vivisect at all.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -55,7 +56,8 @@ MODULE = "sandboxd.postprocessing"
 def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
                      max_mib: int, python: str | None = None,
                      sample: Path | None = None,
-                     work_dir: Path | None = None) -> list[str]:
+                     work_dir: Path | None = None,
+                     recording_cuts: list[dict] | None = None) -> list[str]:
     """The child's command line.
 
     `python` defaults to the daemon's own interpreter, so the child runs in the
@@ -70,6 +72,11 @@ def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
     # incomplete.json): not beside the sample, whose name could be theirs.
     if work_dir is not None:
         argv += ["--work-dir", str(work_dir)]
+    # What is known to be missing in the recording. In incomplete.json as well,
+    # with everything else the run cut; here because no report may say Clean
+    # for want of that file. A handful of sandboxd's own sentences.
+    if recording_cuts:
+        argv += ["--recording-cuts", json.dumps(recording_cuts)]
     # The staged sample, for CAPE's `target` (hashes, type, YARA, PE): still
     # on disk here, `_remove_staging` runs after the child.
     if sample is not None:
@@ -80,7 +87,8 @@ def argv_postprocess(analysis_dir: Path, os_name: str, vlan: int | None,
 def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
                          vlan: int | None, *, max_mib: int,
                          timeout: float, sample: Path | None = None,
-                         work_dir: Path | None = None, started=None) -> str | None:
+                         work_dir: Path | None = None, started=None,
+                         recording_cuts: list[dict] | None = None) -> str | None:
     """Run the plugins over a finished trace. Returns a note, or None.
 
     `started` is given the child, for whoever may have to end it earlier.
@@ -92,7 +100,8 @@ def postprocess_in_child(runner, analysis_dir: Path, os_name: str,
     memory limit the usual reason is a `MemoryError`, a fact about the trace's
     size.
     """
-    result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample, work_dir=work_dir),
+    result = runner.run(argv_postprocess(analysis_dir, os_name, vlan, max_mib, sample=sample, work_dir=work_dir,
+                                         recording_cuts=recording_cuts),
                         timeout=timeout, what="postprocess", started=started)
     tail = _tail(result.stderr)
     if result.truncated:

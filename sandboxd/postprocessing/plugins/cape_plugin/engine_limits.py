@@ -20,13 +20,17 @@ key `engine_limits`.
 """
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections import Counter
-from typing import Dict, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from ....guests import TargetOs
-from .incomplete import note
-from .modules import CAPPED, Dropped, _Module, aux_records
+from .behaviour import OwnProcess
+from .incomplete import module_failed, note
+from .modules import CAPPED, Dropped, _Module, aux_records, dump_is_empty, dumps_on_disk
 from .trace_split import LIMITS_LOG
 
 # Files, regions told apart; past it they are counted no further
@@ -126,11 +130,55 @@ class EngineLimits(_Module):
         # Without sandboxd's own launch. And no PID 0: that is a process in the
         # moment of its creation, before the kernel gave it its PID, with which
         # it is there as well
-        self.own = {pid: process for pid, process in self.options.own_processes.items() if pid}
+        self.own: Dict[int, List[OwnProcess]] = {}
+        for process in sorted(self.options.own_processes, key=lambda p: p.since):
+            if process.pid:
+                self.own.setdefault(process.pid, []).append(process)
         files = {kind: _Names() for kind in WHY}
         calls, other, nobodys = Counter(), Counter(), Counter()
-        unwatched: Dict[int, str] = {}      # PID -> why
-        undumped: Dict[int, str] = {}
+        unwatched: Dict[OwnProcess, str] = {}       # why
+        undumped: Dict[OwnProcess, str] = {}
+        # Each step by itself: one that cannot read its file fails the module as ever, at the end, and keeps no other
+        # from its word. Above all not `_dumps`: a sample whose memory nobody has would be Clean without it
+        errors: List[Exception] = []
+        heard = self._try(errors, self._read, files, calls, other, nobodys, unwatched, undumped)
+        self._try(errors, self._files, files)
+        undumped = self._dumps(undumped, heard, errors)
+        why = "no dump of it, or an empty one, and nothing of it was scanned with YARA"
+        # One that ran on is part of the recording. One that had ended is not:
+        # the engine may have let it go (`procdump_fail` says why)
+        self._note_processes("the memory", {p: w for p, w in undumped.items() if p.dumped_at_end}, why, recording=True)
+        self._note_processes("the memory", {p: w for p, w in undumped.items() if not p.dumped_at_end}, why)
+        self._try(errors, self._regions)
+        self._note_processes("the library calls", unwatched, "not watched, or not all of them; the system calls are there")
+        if calls:
+            note(self.results, f"calls of the guest's processes ({', '.join(sorted(calls))})",
+                 "more calls had not returned than DRAKVUF keeps: the oldest are in no record, and it is not known "
+                 "which processes made them", count=sum(calls.values()))
+        for (plugin, says), n in nobodys.items():
+            note(self.results, NOBODYS.get(plugin, f"what {plugin} records"), f"DRAKVUF says: {_short(says)}", count=n)
+        for (plugin, says), n in other.items():
+            note(self.results, f"what {plugin[:-len('_fail')]} records of the sample", f"DRAKVUF says: {_short(says)}", count=n)
+        for error in errors[1:]:
+            module_failed(self.results, self.key, error)
+        if errors:
+            raise errors[0]
+        return [{"plugin": plugin, "says": says, "records": n, "of_sample": own}
+                for (plugin, says), (n, own) in sorted(self.counts.items(), key=lambda kv: -kv[1][0])]
+
+    @staticmethod
+    def _try(errors: List[Exception], step, *args) -> bool:
+        try:
+            step(*args)
+        except Exception as e:  # noqa: BLE001 - `run` raises it when everything is said
+            errors.append(e)
+            return False
+        return True
+
+    # -- the records ----------------------------------------------------------
+
+    def _read(self, files: Dict[str, _Names], calls: Counter, other: Counter, nobodys: Counter,
+              unwatched: Dict[OwnProcess, str], undumped: Dict[OwnProcess, str]) -> None:
         for rec in aux_records(self.aux_path, LIMITS_LOG):
             plugin, says = str(rec.get("Plugin")), str(rec.get("Message") or rec.get("Reason") or rec.get("Event") or "")
             pid = rec.get("PID")
@@ -152,30 +200,21 @@ class EngineLimits(_Module):
                 if (plugin, says) in nobodys or len(nobodys) < MAX_OTHERS:
                     nobodys[plugin, says] += 1
             elif rec.get("Event") == "not_tracked":
-                if pid in self.own and RELEARNS not in says and (STATIC not in says or LOADER.search(self.own[pid][0])):
-                    unwatched.setdefault(pid, says)
+                process = self._process(pid)        # libmon gives no time
+                if process and RELEARNS not in says and (STATIC not in says or LOADER.search(process.program)):
+                    unwatched.setdefault(process, says)
             elif plugin == "procdump_fail":
-                if pid in self.own:
-                    undumped.setdefault(pid, NO_DUMP.get(says) or f"DRAKVUF says: {_short(says)}")
+                process = self._process(pid, self._when(rec) or None)
+                if process:
+                    undumped.setdefault(process, NO_DUMP.get(says) or f"DRAKVUF says: {_short(says)}")
             elif plugin.endswith("_fail") and ((plugin, says) in other or len(other) < MAX_OTHERS):
                 other[plugin, says] += 1
-        self._files(files)
-        self._note_processes("the memory", self._dumps(undumped),
-                             "no dump of it, or an empty one, and nothing of it was scanned with YARA")
-        self._regions()
-        self._note_processes("the library calls", unwatched, "not watched, or not all of them; the system calls are there")
-        if calls:
-            note(self.results, f"calls of the guest's processes ({', '.join(sorted(calls))})",
-                 "more calls had not returned than DRAKVUF keeps: the oldest are in no record, and it is not known "
-                 "which processes made them", count=sum(calls.values()))
-        for (plugin, says), n in nobodys.items():
-            note(self.results, NOBODYS.get(plugin, f"what {plugin} records"), f"DRAKVUF says: {_short(says)}", count=n)
-        for (plugin, says), n in other.items():
-            note(self.results, f"what {plugin[:-len('_fail')]} records of the sample", f"DRAKVUF says: {_short(says)}", count=n)
-        return [{"plugin": plugin, "says": says, "records": n, "of_sample": own}
-                for (plugin, says), (n, own) in sorted(self.counts.items(), key=lambda kv: -kv[1][0])]
 
-    # -- the records ----------------------------------------------------------
+    def _process(self, pid, ts: Optional[float] = None) -> Optional[OwnProcess]:
+        """The sample's process that had this PID at `ts`: the last one that
+        had begun by then. Without a time, the last one of all."""
+        had = self.own.get(pid) or ()
+        return next((p for p in reversed(had) if ts is None or p.since <= ts), None)
 
     def _count(self, plugin: str, says: str, own: bool) -> None:
         key = plugin, re.sub(r"0x[0-9A-Fa-f]+|\d+", "N", says)[:200]
@@ -230,23 +269,53 @@ class EngineLimits(_Module):
             note(self.results, "files written in the guest late in the trace",
                  "not copied out of it: the copies of one trace have a limit together, and it was reached")
 
-    def _dumps(self, undumped: Dict[int, str]) -> Dict[int, str]:
-        """PID -> why there is no dump, of the sample's processes without a whole one."""
+    def _dumps(self, undumped: Dict[OwnProcess, str], heard: bool, errors: List[Exception]) -> Dict[OwnProcess, str]:
+        """Why there is no dump, of the sample's processes without one. It is decided by the processes and the files of
+        the dumps, and the logs only add to it: when a dump was finished, and why there is none (`heard`: that one was
+        read)."""
         dumped = set()
-        for entry in self.results.get("procdump") or ():
-            # A Truncated one is there and was scanned; ProcDump says what it lacks
-            if entry.get("status") in (None, "Success", "Truncated"):
-                dumped.add(entry["pid"])
-            elif entry["pid"] in self.own:
-                undumped.setdefault(entry["pid"], "the trace ended before it was finished")
-        at_the_end = any(rec.get("DumpReason") == "FinishAnalysis" for rec in aux_records(self.aux_path, "procdump"))
-        if at_the_end or undumped:
-            # The processes still there are dumped at the end: known to have
-            # begun in this trace, so one without a word is one it did not come to
-            for pid, (_, running) in self.own.items():
-                if running:
-                    undumped.setdefault(pid, "the trace ended before its turn came")
-        return {pid: why for pid, why in undumped.items() if pid not in dumped}
+        at_the_end, made = False, {}        # name of a dump's file -> when it was finished
+        try:
+            for rec in aux_records(self.aux_path, "procdump"):
+                at_the_end = at_the_end or rec.get("DumpReason") == "FinishAnalysis"
+                made[f"procdump.{rec.get('SN')}"] = self._when(rec) or None
+        except Exception as e:  # noqa: BLE001 - a dump without its time counts below, but for a PID that several had
+            errors.append(e)
+            heard = False
+        entries = self.results.get("procdump")
+        late = "the trace ended before its turn came"
+        if not heard or entries is None:
+            late += ", or what DRAKVUF wrote about its dump could not be read"
+        if entries is None:     # making it failed, which is said. The dumps are there all the same
+            entries = dumps_on_disk(Path(self.procdump_path))
+        shared = getattr(self.options, "shared_pids", None) or {}
+        for entry in entries:
+            pid, when = entry["pid"], made.get(entry["name"][0])
+            if when is None and (pid in shared or len(self.own.get(pid, ())) > 1):
+                continue        # of which of those that had the PID, nothing says: a dump of one is none of another
+            process = self._process(pid, when)
+            if process is None:
+                continue
+            if entry.get("status") not in (None, "Success", "Truncated"):
+                undumped.setdefault(process, "the trace ended before it was finished")
+            elif dump_is_empty(entry):
+                undumped.setdefault(process, "the file of its dump has nothing in it")
+            else:       # A Truncated one is there and was scanned; ProcDump says what it lacks
+                dumped.add(process)
+        # The processes still there are dumped at the end, so one without a
+        # word is one it did not come to: where the end was, and in a trace
+        # that has no dump at all because it broke off, or the engine was not
+        # done with the first (sandboxd makes the folder where dumps are asked for)
+        try:
+            asked = stat.S_ISDIR(os.stat(self.procdump_path).st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            asked = False
+        except OSError:     # it is there, and cannot be read
+            asked = True
+        for process in (p for had in self.own.values() for p in had):
+            if process.running and (at_the_end or undumped) or asked and process.dumped_at_end:
+                undumped.setdefault(process, late)
+        return {process: why for process, why in undumped.items() if process not in dumped}
 
     def _regions(self) -> None:
         regions, parts = _Names(), _Names()
@@ -274,11 +343,11 @@ class EngineLimits(_Module):
                  "less at the end of what is dumped of one trace. `region_size` in `procmemory` is the whole",
                  count=len(parts.seen))
 
-    def _note_processes(self, what: str, pids: Dict[int, str], why: str) -> None:
-        if not pids:
+    def _note_processes(self, what: str, processes: Dict[OwnProcess, str], why: str, recording: bool = False) -> None:
+        if not processes:
             return
-        first = min(pids)
-        reasons = list(dict.fromkeys(pids.values()))[:3]
+        first = min(processes)      # by its PID
+        reasons = list(dict.fromkeys(processes.values()))[:3]
         note(self.results, f"{what} of processes of the sample, among them "
-             f"{_short(self._process_name(self.own[first][0]) or '?')} (PID {first})",
-             f"{why}: {'; '.join(reasons)}", count=len(pids))
+             f"{_short(self._process_name(first.program) or '?')} (PID {first.pid})",
+             f"{why}: {'; '.join(reasons)}", count=len(processes), recording=recording)

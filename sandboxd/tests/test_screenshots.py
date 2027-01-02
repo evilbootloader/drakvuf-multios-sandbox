@@ -312,9 +312,11 @@ class ScriptedGrab:
 
 
 def capture(tmp_path, grab, **kw) -> SS.Capture:
+    """Its clock stands still unless one is given: a tick that is an interval late is a missed one, and this one is short."""
     job_dir = tmp_path / "results" / JOB
     job_dir.mkdir(parents=True)
     kw.setdefault("interval", 0.02)
+    kw.setdefault("clock", lambda: 0.0)
     return SS.Capture(JOB, job_dir, grab=grab, **kw)
 
 
@@ -398,7 +400,7 @@ def test_every_tick_failing_is_failed_with_the_first_reason(tmp_path):
 
 
 def test_marks_are_offsets_from_the_first_tick(tmp_path):
-    cap = capture(tmp_path, ScriptedGrab())
+    cap = capture(tmp_path, ScriptedGrab(), clock=time.monotonic)
     cap.start(5900)
     time.sleep(0.05)
     cap.mark("trace_start")

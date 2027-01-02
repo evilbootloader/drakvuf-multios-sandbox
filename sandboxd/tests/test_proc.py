@@ -262,6 +262,23 @@ def test_output_under_the_limit_is_whole_and_says_so():
         assert cut or r.stdout == "a" * size
 
 
+def test_a_child_reads_what_it_is_given_and_nothing_otherwise():
+    """More than a pipe holds, to a child that answers while it reads."""
+    given = b"line\n" * 100_000
+    child = proc.spawn(["/bin/cat"], capture=True, stdin=given)
+    r = child.wait(timeout=30)
+    assert r.ok and r.stdout.encode() == given and not r.truncated
+    assert proc.spawn(["/bin/cat"], capture=True).wait(timeout=30).stdout == ""
+
+
+def test_a_caller_may_keep_more_of_the_output():
+    n = 2 * (proc.KEEP_FIRST + proc.KEEP_LAST)
+    write = [sys.executable, "-c", f"import sys; sys.stdout.write('a' * {n})"]
+    assert proc.spawn(write, capture=True).wait(timeout=60).truncated
+    r = proc.spawn(write, capture=True, keep_first=n).wait(timeout=60)
+    assert r.complete and r.stdout == "a" * n
+
+
 def test_a_descendant_that_keeps_the_pipe_does_not_hold_the_daemon():
     """It left the group with setsid, so the kill does not reach it."""
     began = time.monotonic()

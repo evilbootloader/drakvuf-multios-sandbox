@@ -110,6 +110,21 @@ def run_notes(manifest: object) -> list[str]:
     return [text for text in dict.fromkeys(said) if text]
 
 
+#: How a note begins that says the recording is not whole. The same in 0025, for the rows from before it. From 2026-11-13
+#: to 12-29 a start that was not seen had its own note alone
+_PART_OF_A_RECORDING = re.compile(
+    r"(\A|; )(drakvuf exited (-?[0-9]+|None)|the sample was not seen to start"
+    r"|not complete: (the trace|the sample's start|the packet capture) \()")
+
+
+def recording_incomplete(manifest: object) -> bool:
+    """Whether a host that has no field for it says so in its notes (sandboxd
+    from before 2026-12-31). A name that a sample chose can be in a note and
+    read like one of these: at worst a run is Incomplete that was not."""
+    notes = manifest.get("notes") if isinstance(manifest, dict) else None
+    return isinstance(notes, str) and _PART_OF_A_RECORDING.search(notes) is not None
+
+
 def _names(manifest: dict) -> set[str]:
     return {a.name for a in parse(manifest).artifacts}
 

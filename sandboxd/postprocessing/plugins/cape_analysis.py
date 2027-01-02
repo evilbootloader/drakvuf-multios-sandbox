@@ -35,6 +35,7 @@ from .cape_plugin import (
     CapeOptions, RunProcessing, RunSignatures, load_signatures, split_by_process,
 )
 from .cape_plugin import incomplete
+from .cape_plugin.behaviour import OwnProcess
 from .cape_plugin.filetype import package
 from .cape_plugin.modules import FileInfo, Scans, aux_records
 from .cape_plugin.service_transfers import hosts_of
@@ -162,17 +163,19 @@ def _target(os_: TargetOs, sample: Optional[Path], yara_rules, cape_rules=None,
     return {"category": "file", "file": file}
 
 
-def _cut_during_the_run(results: dict, work_dir: Optional[Path]) -> None:
+def _cut_during_the_run(results: dict, work_dir: Optional[Path], recording_cuts: list = ()) -> None:
     """What the daemon cut or passed over while the sample ran, as it left it
-    in the job's staging directory (stages.Analysis._write_incomplete)."""
-    if work_dir is None:
-        return
-    try:
-        said = json.loads((work_dir / "incomplete.json").read_text())
-    except (OSError, ValueError):
-        return
-    for entry in said:
-        incomplete.note(results, **entry)
+    in the job's staging directory (stages.Analysis._write_incomplete).
+    `recording_cuts`: those of the recording once more, from the command line,
+    because a file that could not be written or read must not make a run Clean."""
+    said = []
+    if work_dir is not None:
+        try:
+            said = json.loads((work_dir / "incomplete.json").read_text())
+        except (OSError, ValueError):
+            pass
+    for entry in (*said, *recording_cuts):
+        incomplete.note(results, **entry)       # each of them once
 
 
 def _hints_placed(results: dict, work_dir: Optional[Path], aux_dir: Optional[Path]) -> None:
@@ -546,7 +549,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
         "statistics": {"processing": [], "signatures": [], "reporting": []},
         **cut,
     }
-    _cut_during_the_run(results, work_dir)
+    _cut_during_the_run(results, work_dir, getattr(context, "recording_cuts", ()))
     with tempfile.TemporaryDirectory(dir=analysis_dir, prefix=".cape-") as tmp:
         logs = Path(tmp) / "logs"
         paths = PATHS[context.target_os]
@@ -682,8 +685,9 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             taken_over=split.taken_over,
             shared_pids=split.shared_pids,
             launcher=split.launcher,
-            own_processes={p.pid: (p.image or p.procname or "", p.ts_to is None)
-                           for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))},
+            own_processes=[OwnProcess(p.pid, p.ts_from or 0.0, p.image or p.procname or "", p.ts_to is None,
+                                      p.ts_to is None and p.by_procmon and bool(p.ts_from or p.seqid in split.roots))
+                           for p in (split.tree.processes[s] for s in sorted(split.sample - split.launcher))],
             file_names=FileNames(split.volumes),
             yara_rules=str(context.config.yara.rules_directory),
             cape_yara_rules=str(cape_yara_rules(cfg)),
@@ -723,6 +727,7 @@ def _run_cape(context: PostprocessContext, cfg: CapeConfigSection,
             log.exception("the first run was not compared with this one")
             incomplete.module_failed(results, "first_run", e)
         _not_in_its_archive(results, context)
+        incomplete.settle(results)
         write_results(analysis_dir / CAPE_RESULTS, results, sample=split.sample,
                       jit=clrjit.Timeline(sample, (analysis_dir / EXTRACTED_DIR, analysis_dir / DUMPS_DIR)))
         # Inside the `with` too: the non-call plugins' records are read from

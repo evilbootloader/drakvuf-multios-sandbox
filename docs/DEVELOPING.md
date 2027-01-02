@@ -96,6 +96,10 @@ platform/.venv/bin/python -m pytest sandboxd/tests -q
 428 passed in 15s on 2026-09-15. There is no separate sandboxd virtualenv in
 the development container; the platform one has what it needs.
 
+It needs the rule sets under `sandboxd/data/`, which are submodules. In a new
+clone run `git submodule update --init` first. While one of them is empty the
+suite prints one line that says so and runs nothing (`sandboxd/tests/conftest.py`).
+
 **This suite is also the documentation gate.** It re-runs all three generators
 with `--check` and the reference checker, so it fails on a stale
 `docs/CURRENT-STATE.md`, a stale `docs/INDEX.md`, a drifted `misc/*.cfg`, or a
@@ -152,7 +156,8 @@ Postgres, Garage or running API. Write those down as steps for the host instead
 of approximating them — CI cannot substitute either, and says so in
 `.github/workflows/static-checks.yml`.
 
-CI runs four jobs on push: `static`, `secrets`, `sandboxd`, `platform`. Nothing
+CI runs four jobs on push: `static`, `secrets`, `sandboxd`, `platform`. Only
+`sandboxd` fetches the submodules, all five and none of their own. Nothing
 in it proves `network-setup.sh` still *executes* — only that it parses.
 
 ---
@@ -227,12 +232,49 @@ that commit has to be pushed first. It then installs the requirements, applies
 the pending migrations and restarts Garage, the API and nginx. Three things it
 leaves to you: it takes no dump (5.4), it does not stop the API before it
 migrates, and it keeps an existing `api.env`, so a new setting still goes in by
-hand (5.3). With no job running, and the dump taken:
+hand (5.3). With no job running:
 
 ```bash
-# DOM0 (Xen), as root. <platform> is the address in CURRENT-STATE.md 1.3
-cd /root/drakvuf-multios-sandbox && ssh root@<platform> 'systemctl stop sandbox-api' ; make web_sandbox
+# DOM0 (Xen), as root
+( set -e -o pipefail; cd /root/drakvuf-multios-sandbox
+P=$(make -s --eval='address: ; @echo $(VMIP)' address)      # the address that make takes: the one for every line below
+make platform_is_ours VMIP=$P
+U=postgresql:///sandbox_platform         # the database that make migrates. The API has to use it too
+[ "$(ssh -n root@$P "grep '^[^#]*DATABASE_URL=' /etc/sandbox_platform/api.env")" = DATABASE_URL=$U ] || { echo "$P: api.env does not have DATABASE_URL=$U, once and as it stands here: see 5.4" >&2; exit 1; }
+at=$(ssh -n root@$P "sudo -u postgres psql -At $U -c 'SELECT max(filename) FROM schema_migrations'")
+new=$(ls platform/migrations | grep '^[0-9].*[.]sql$' | tail -1)
+[ "$at" = "$new" ] || { echo "$P is at $at and this commit at $new: migrate by hand first, 5.4" >&2; exit 1; }
+ssh -n root@$P 'systemctl stop sandbox-api'
+L=/root/make-web-$(date +%Y%m%d-%H%M%S).log
+make web_sandbox VMIP=$P 2>&1 | tee "$L" | tail -40
+echo "DEPLOYED to $P" )
 ```
+
+**Without the line `DEPLOYED to …` it failed**, whatever else it printed. Up to
+the stop nothing was changed. After it the API can be down, or run without the
+rest: find the error in the log, and run the block again. **Candidate**: this block
+and those of 5.4 ran with stand-ins for the machines on 2027-01-01, not on Dom0.
+
+- **The address comes from `make`**, not from `Makefile.local` read by eye: of two
+  `VMADDR` lines there the last one counts. Each `make` after that gets it as
+  `VMIP=$P`, because a line there can also be for one target only, and the platform
+  that is asked has to be the one that is stopped and deployed. Without a `VMADDR`
+  the block ends there.
+- **Not from a checkout older than 2027-01-01.** When Postgres does not answer,
+  `make web_sandbox` drops the database there, and after a failure of its first two
+  parts it goes on and ends with 0. Now it ends at the first failure, and drops
+  nothing on a platform that is set up (`docs/TROUBLESHOOTING.md`, "`make web_sandbox`
+  ends with `Nothing was dropped`").
+- **`make platform_is_ours` comes before the stop**: `make web_sandbox` refuses a
+  platform that does not name this host, and the API would then stay down. A
+  platform from before 2026-12-31 names no host yet:
+  `make platform_is_ours VMIP=<the address it names> CONFIRM_PLATFORM=<the same>`,
+  once (README, "Whose platform it is"). Only after the plain call has said that it "does not say
+  whose platform it is": with the confirmation the platform of another host passes
+  as well.
+- **A change with a migration is refused here**, because `make web_sandbox` takes no
+  dump. So do 5.4 by hand first, dump included, with the new commit checked out.
+  This block then finds it applied.
 
 ### 5.1 Fetch, without starting it
 
@@ -292,20 +334,45 @@ The order is the point. New code that cannot read an old row must not serve
 traffic during the migration, and a running listener would do exactly that.
 
 ```bash
-# PLATFORM DOMU
-sudo systemctl stop sandbox-api
-systemctl is-active sandbox-api        # expect: inactive
-
-cd /opt/platform/src/platform
-sudo -u platform env $(grep -h '^DATABASE_URL=' /etc/sandbox_platform/api.env) \
-  .venv/bin/python migrations/run.py --status     # read this before applying
-sudo -u platform env $(grep -h '^DATABASE_URL=' /etc/sandbox_platform/api.env) \
-  .venv/bin/python migrations/run.py
-
-sudo systemctl start sandbox-api
-systemctl is-active sandbox-api
-sudo journalctl -u sandbox-api -n 20 --no-pager
+# PLATFORM DOMU, as root. NNNN is the number of the first new migration
+( set -e; cd /opt/platform/src/platform
+U=postgresql:///sandbox_platform         # the one database: the API's, the dump's and the migration's
+[ "$(grep '^[^#]*DATABASE_URL=' /etc/sandbox_platform/api.env)" = DATABASE_URL=$U ] || { echo "api.env does not have DATABASE_URL=$U, once and as it stands here: nothing was done" >&2; exit 1; }
+systemctl stop sandbox-api
+if systemctl is-active sandbox-api; then echo 'the API still runs' >&2; exit 1; fi
+D=$(mktemp /var/backups/sandbox_platform-pre-NNNN-$(date +%F)-XXXXXX.dump)
+sudo -u postgres pg_dump -Fc $U > "$D"; ls -l "$D"      # expect: -rw------- root
+sudo -u platform env DATABASE_URL=$U .venv/bin/python migrations/run.py --status     # read this before applying
+echo 'STOPPED AND DUMPED' )
 ```
+
+```bash
+# PLATFORM DOMU, as root, only after STOPPED AND DUMPED
+( set -e; cd /opt/platform/src/platform
+U=postgresql:///sandbox_platform         # the one database: the API's, the dump's and the migration's
+[ "$(grep '^[^#]*DATABASE_URL=' /etc/sandbox_platform/api.env)" = DATABASE_URL=$U ] || { echo "api.env does not have DATABASE_URL=$U, once and as it stands here: nothing was done" >&2; exit 1; }
+sudo -u platform env DATABASE_URL=$U .venv/bin/python migrations/run.py
+systemctl start sandbox-api
+systemctl is-active sandbox-api
+journalctl -u sandbox-api -n 20 --no-pager
+echo MIGRATED )
+```
+
+**Without `MIGRATED`, look at both before you do anything else**, because the block can
+have ended before or after the start of the API:
+
+```bash
+# PLATFORM DOMU, as root. Read-only
+systemctl is-active sandbox-api; cd /opt/platform/src/platform && sudo -u platform env DATABASE_URL=postgresql:///sandbox_platform .venv/bin/python migrations/run.py --status
+```
+
+After a migration that failed, the API is down, and the schema is at the last one that is
+`applied`: one migration is one transaction. If all are `applied`, the schema is the new
+one, the API may run on it already, and the way back is the dump.
+
+**If a block says that `api.env` does not have that line**, the API may use another
+database than the one that is dumped here. Settle that first. The line itself can hold
+a password.
 
 `--status` first, and read it. **A digest mismatch on an already-applied file
 means an applied migration was edited — stop.** The fix is a conversation, not
@@ -316,18 +383,19 @@ Once applied, a migration is immutable. The next change is a new numbered file
 with an `ALTER`. No `BEGIN`/`COMMIT` inside one — the runner owns the
 transaction so the schema change and its bookkeeping row commit together.
 
-**Back up first when the migration is not reversible**, which is all of them —
-there are no down-migrations here, by design:
-
-```bash
-# PLATFORM DOMU
-sudo -u postgres pg_dump -Fc sandbox_platform \
-  > /var/backups/sandbox_platform-pre-NNNN-$(date +%F).dump
-```
+**The dump comes first because no migration is reversible** — there are no
+down-migrations here, by design. **Only root may read it**, because
+`tenant_credentials` is in it: the password hashes, and the TOTP secrets in the
+clear. `mktemp` makes the file so, and a plain `> file` does not. `postgres` cannot
+open it either, so a restore gets it from root's shell, with the API stopped and after
+the same look at `api.env` as in the two blocks:
+`sudo -u postgres pg_restore --clean --if-exists --single-transaction -d sandbox_platform < DUMP`.
 
 That dump is the rollback. Job rows and the `manifest` JSON cannot be rebuilt;
 the store's objects are not in it — so a restore
 gives you rows pointing at artifacts the lifecycle rule may since have expired.
+**It also brings the worker token of its day back**, which locks `sandboxd` out
+when `make sandboxd` has run since: section 9.
 
 ---
 
@@ -341,12 +409,17 @@ environment `/etc/sandboxd/sandboxd.env` at mode 600.
 cd /root/drakvuf-multios-sandbox && git pull --ff-only && git log --oneline -1
 ```
 
-**Never `git checkout .`, `git stash` or `git reset --hard` here.** The four
-configs in `misc/xen-vms/` show as modified because `make` wrote this host's
-hardware identity into them, and git's versions do not fit the saved states:
-every Ubuntu and ordinary Windows job then has no display and no network, and
-since 2026-12-23 `sandboxd` refuses it (`docs/TROUBLESHOOTING.md`). If a pull is
-refused over another file, check out that file by name.
+**Never `git checkout .`, `git stash` or `git reset --hard` here** as long as
+`git status` lists the four guest configs in `misc/xen-vms/`. `make` wrote this
+host's hardware identity into them until 2026-12-31, and git's versions do not fit
+the saved states: `sandboxd` then refuses every Ubuntu and ordinary Windows job
+(`docs/TROUBLESHOOTING.md`). `make` writes to `state/xen-vms/` now, which git
+ignores, and `state/README.md` has the two commands that move the four there. If
+a pull is refused over another file, check out that file by name.
+
+**`git status` says nothing about changes below `drakvuf/`** once `make xen` or
+`make sandboxd` has run: their builds patch and move what is in it. It still shows
+another commit of `drakvuf`, and `git -C drakvuf status` shows the rest.
 
 **`git pull` does not touch submodules**, and this repository has five:
 `drakvuf/`, the engine from our own fork, and four rule sets under
@@ -370,13 +443,20 @@ restarting `sandboxd` alone runs the new Python on the old engine. With
 
 ```bash
 # DOM0 (Xen), as root
-cd /root/drakvuf-multios-sandbox && cp -a /etc/sandboxd/sandboxd.env /root/sandboxd.env.before-$(date +%Y%m%d) && make sandboxd 2>&1 | tee /root/make-sandboxd-$(date +%Y%m%d-%H%M).log | tail -40
+( set -e -o pipefail; cd /root/drakvuf-multios-sandbox
+cp -a /etc/sandboxd/sandboxd.env /root/sandboxd.env.before-$(date +%Y%m%d-%H%M%S)
+make sandboxd 2>&1 | tee /root/make-sandboxd-$(date +%Y%m%d-%H%M).log | tail -40
 ls -la /usr/local/bin/drakvuf /usr/local/lib/libvmi.so.0*    # dated now
-/usr/local/bin/drakvuf -h 2>&1 | grep -m1 ' v[0-9]'          # v1.1-<the pin's first digits>
+V=$(/usr/local/bin/drakvuf -h 2>&1 || true); grep -m1 ' v[0-9]' <<< "$V"     # v1.1-<the pin's first digits>
+echo INSTALLED )
 ```
 
+**Without `INSTALLED` it failed**, and nothing is said about the programs that are there:
+they can be the old ones.
+
 libvmi and DRAKVUF are built and installed together because they go together.
-The target does more than build: it rotates this host's worker token, **writes
+The target does more than build: it rotates the token of the worker `WORKER_ID`
+(this host's name on the platform, `dom0-1` by default), **writes
 `sandboxd.env` again from its template, keeping only the injection PIDs** — any
 other line you added by hand is in the copy taken above — and reinstalls the
 egress responders. What each step prints is in
@@ -595,7 +675,7 @@ Candidate must never appear inside an `EVIDENCE` block.
 | Layer | How |
 |---|---|
 | Code, either host | `git checkout <previous-sha>` in the checkout, then restart that host's service |
-| Schema | restore the `pg_dump` taken in §5.4. There are no down-migrations |
+| Schema | stop `sandboxd`, then restore the `pg_dump` taken in §5.4. There are no down-migrations. **If `make sandboxd` has run since the dump, `sandboxd` then gets 401**, because the restored database knows the token of before: put the `WORKER_TOKEN=` line of the copy that §6 took before the first such run back into `sandboxd.env`, or run `make sandboxd` once more |
 | A DomU environment change | `api.env` is not in git — keep the previous value in the runbook step that changed it |
 | A worker credential | `create_worker.py --rotate`; the old token stops working immediately, an open console within 30 s |
 

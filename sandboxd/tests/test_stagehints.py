@@ -546,6 +546,8 @@ def _two_traces(tmp_path, monkeypatch, first: dict, second: dict) -> tuple:
     outcome, _ = stages.run(tmp_path, runner=r, lease=Lease(plugins=PLUGINS))
     assert outcome.state == "completed" and state["clones"] == 2 and outcome.cleanup_status == "clean"
     assert len(state["first_run"]) == (seen[0][0] == 2)         # the first run is looked at where it is not the result
+    # And whether the recording is whole is said of the run that is the result
+    assert outcome.recording_incomplete is ("the trace" in seen[0][1])
     return *seen[0], outcome.manifest["notes"]
 
 

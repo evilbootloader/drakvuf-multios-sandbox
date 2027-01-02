@@ -140,6 +140,12 @@ class Incomplete:
     why: str = ""
     limit: int | None = None
     count: int | None = None
+    recording: bool = False     # it is missing in what was recorded, and not in what was made of it
+
+
+#: The entries about the recording in a report from before they were marked (2026-12-31), as "what: why". The capture's
+#: name is on another one too: that it was not read to its end, and then it is there
+_OF_THE_RECORDING = re.compile(r"(the trace|the sample's start): |the packet capture: it was ended at its size limit")
 
 
 def _left_out(said: object, cuts: dict[str, int | None], errors: dict[str, str]) -> list[Incomplete]:
@@ -149,7 +155,9 @@ def _left_out(said: object, cuts: dict[str, int | None], errors: dict[str, str])
     for entry in said or []:
         what = _line(entry.get("what")) if isinstance(entry, dict) else ""
         if what:
-            out.append(Incomplete(what, _line(entry.get("why")), _count(entry.get("limit")), _count(entry.get("count"))))
+            why = _line(entry.get("why"))
+            out.append(Incomplete(what, why, _count(entry.get("limit")), _count(entry.get("count")),
+                                  entry.get("recording") is True or _OF_THE_RECORDING.match(f"{what}: {why}") is not None))
         else:
             bad += 1
     if bad:
@@ -884,7 +892,7 @@ SUMMARY_KEYS = ("files", "read_files", "write_files", "delete_files", "keys", "r
                 "created_services", "started_services")
 
 # What CAPE's calc_scoring can call a run: enums.MalStatus, one definition
-# for the report, the request model and the column's CHECK (0014).
+# for the report, the request model and the column's CHECK (0025).
 MALSTATUS = tuple(s.value for s in MalStatus)
 
 
@@ -1150,6 +1158,12 @@ class Report:
             left_out.insert(0, Incomplete("processes that are not in the list of processes",
                                           "what the report credits to one of them is shown with its PID alone"
                                           + (", and may be the guest's own" if everybody else ""), count=self.unlisted))
+        #: As `jobs.recording_incomplete`, from the report itself
+        self.recording_incomplete = (document.get("recording_incomplete") is True or self.malstatus == MalStatus.INCOMPLETE.value
+                                     or any(e.recording for e in left_out))
+        self.malstatus = verdict.word(self.malscore, self.malstatus, self.recording_incomplete)
+        # First what changes the verdict: the page shows five, and the others on a click
+        left_out.sort(key=lambda e: not e.recording)
         self.incomplete, self.incomplete_more = left_out[:MAX_INCOMPLETE], len(left_out[MAX_INCOMPLETE:])
         self.first_run = _first_run(document.get("first_run"))
 

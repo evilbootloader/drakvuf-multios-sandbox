@@ -21,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from sandboxd import samplehooks as sh, stagehints, stagehooks as st  # noqa: E402
+from sandboxd import proc, samplehooks as sh, stagehints, stagehooks as st  # noqa: E402
 from sandboxd.runner import Runner  # noqa: E402
 from sandboxd.tests import test_elf_limits as E, test_samplehooks as S, test_stagehints as H  # noqa: E402
 
@@ -365,10 +365,10 @@ RUST = {"std::fs::read": "no-retval,log"}
 MANGLED = ["_ZN3std2fs4read17h0123456789abcdefE", "_RNvNtCsgEmMMaR7Bfr_3std2fs4read"]
 
 
-def rust_lines(names: list) -> tuple:
-    image = elf(toolchain="rust")
+def rust_lines(names: list, image=None, path: str = "/tmp/s") -> tuple:
+    image = image or elf(toolchain="rust")
     found = [sh.Located(name, 0x401000 + 16 * i, "symtab") for i, name in enumerate(names)]
-    return sh.lines_for(image, found, {}, "/tmp/s", rust=RUST), image.cut
+    return sh.lines_for(image, found, {}, path, rust=RUST), image.cut
 
 
 @pytest.mark.skipif(not shutil.which("c++filt"), reason="no c++filt")
@@ -383,7 +383,65 @@ def test_rust_names_that_cannot_be_read_are_said(monkeypatch, tmp_path):
     assert rust_lines(MANGLED) == ([], "its Rust names could not be read, and none of Rust's functions is hooked (c++filt is not installed)")
     assert rust_lines(["std::fs::read"])[1] == ""
     monkeypatch.setattr(sh.shutil, "which", lambda name: sys.executable)     # exits 2 on c++filt's option
-    assert "CalledProcessError" in rust_lines(MANGLED)[1]
+    assert "(c++filt: CalledProcessError)" in rust_lines(MANGLED)[1]
+    monkeypatch.setattr(sh.shutil, "which", lambda name: str(tmp_path / "gone"))
+    assert "(c++filt: FileNotFoundError)" in rust_lines(MANGLED)[1]
+
+
+@pytest.mark.skipif(not shutil.which("c++filt"), reason="no c++filt")
+@pytest.mark.parametrize("image,path", [(elf, "/tmp/s"), (pe, "C:\\Users\\u\\s.exe")], ids=["ubuntu", "windows"])
+def test_the_rust_names_of_a_large_program_are_all_read(image, path):
+    """Together they are more than proc keeps of a command's output for the daemon."""
+    names = MANGLED + [f"_ZN4core3ptr100{'f' * 90}{i:010d}17h{i:016x}E" for i in range(15_000)]
+    assert sum(map(len, names)) > proc.KEEP_FIRST + proc.KEEP_LAST
+    image = image()
+    image.toolchain, image.code = "rust", [(0x401000, 0, b"\x90" * 16 * len(names))]
+    lines, cut = rust_lines(names, image, path)
+    assert [line.split(",")[1] for line in lines] == ["std::fs::read"] * 2 and cut == ""
+
+
+def doubled(times: int) -> str:
+    """A Rust name with a pair of a type and of a reference back to it, in such a pair, and so on."""
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    return "_RIC1a" + "T" * times + "h" + "".join(f"B{digits[3 + times - i]}_E" for i in range(times)) + "E"
+
+
+@pytest.mark.skipif(not shutil.which("c++filt"), reason="no c++filt")
+def test_a_rust_name_that_grows_without_end_is_not_all_kept(monkeypatch):
+    monkeypatch.setattr(sh, "MAX_DEMANGLED", 1 << 20)
+    assert len(rust_lines(MANGLED + [doubled(10)])[0]) == 2         # 6 KB
+    name = doubled(20)                                              # 6 MB
+    assert len(name) < 120
+    assert rust_lines(MANGLED + [name]) == (
+        [], "its Rust names could not be read, and none of Rust's functions is hooked (c++filt gave another number of names)")
+
+
+@pytest.mark.parametrize("ends", ["at its time limit", "with this process"])
+def test_a_demangler_that_does_not_end_is_ended(monkeypatch, tmp_path, ends):
+    """`with this process`: the daemon ends the search at its budget, by a signal to the group that c++filt is not in."""
+    filt = tmp_path / "c++filt"
+    filt.write_text("#!/bin/sh\nexec sleep 60\n")
+    filt.chmod(0o755)
+    if not os.access(filt, os.X_OK):
+        pytest.skip("the temporary directory runs no programs")
+    monkeypatch.setattr(sh.shutil, "which", lambda name: str(filt))
+    children, limits, wait = [], [], proc.Child.wait
+
+    def first(self, *, timeout=None, **kw):
+        if timeout is None:                 # from stop()
+            return wait(self, **kw)
+        children.append(self)
+        limits.append(timeout)
+        if ends == "with this process":
+            raise KeyboardInterrupt
+        return wait(self, timeout=0.2, grace=0.2)
+    monkeypatch.setattr(proc.Child, "wait", first)
+    if ends == "with this process":
+        with pytest.raises(KeyboardInterrupt):
+            rust_lines(MANGLED)
+    else:
+        assert "(c++filt: TimeoutExpired)" in rust_lines(MANGLED)[1]
+    assert limits == [15] and not children[0].running()
 
 
 # --- what the report holds of one program -------------------------------------------------

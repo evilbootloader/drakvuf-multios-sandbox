@@ -498,15 +498,17 @@ class WorkerAPI:
                 for name, t in body.items()}
 
     def complete(self, job_id: str, manifest: dict, score: dict | None = None,
-                 state: str = "completed") -> None:
+                 state: str = "completed", recording_incomplete: bool = False) -> None:
         """Terminal. **This one call is what makes publication atomic** -- the
         artifacts are already in the store, but nothing serves them as finished
         until this row commits. `score` rides along for the jobs row (0014):
         left out when there is none, which a platform from before the field
         would also accept. `state` is `cancelled` for a run that was ended on
         request and has results; a platform from before the field ignores it
-        and records `completed`, with the manifest's notes saying what it was."""
-        body = {"manifest": manifest}
+        and records `completed`, with the manifest's notes saying what it was.
+        `recording_incomplete` (0025) is beside the manifest and not in it:
+        there a platform from before the field refuses one it does not know."""
+        body = {"manifest": manifest, "recording_incomplete": recording_incomplete}
         if score is not None:
             body["score"] = score
         if state != "completed":

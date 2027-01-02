@@ -93,6 +93,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import config
 from .guests import PLUGIN_STOP_WAIT, SampleKind, TargetOs
 
 # --- individual waits --------------------------------------------------------
@@ -146,8 +147,9 @@ UNPACKED_POLL = 1.0
 # which is measured -- notably the 12 MB `writefile`. Was an implicit `* 3`
 # multiplier on the sleep, which stopped meaning anything once the sleep became
 # a ceiling that is usually not reached: tripling a 90s ceiling would have given
-# a 270s guard for a phase that normally finishes in seconds.
-PRECONFIG_INJECTION_HEADROOM = 60.0
+# a 270s guard for a phase that normally finishes in seconds. 60 unless the
+# host has another value.
+PRECONFIG_INJECTION_HEADROOM = float(config.INJECTION_HEADROOM)
 
 # The post-destroy settle. MEASURED on Dom0 2026-08-14: `xl destroy` returns
 # before the block device is released, and `lvremove` immediately after it

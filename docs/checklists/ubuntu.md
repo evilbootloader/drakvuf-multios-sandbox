@@ -174,7 +174,7 @@ Three things the same run surfaced that are **not** fixed:
   `sandboxd` derives the preconfig budget from what the phase contains plus
   `PRECONFIG_INJECTION_HEADROOM` (`sandboxd/timing.py::budgets`), floored at
   the old 60, so the margin is no longer a fixed constant to be raised by
-  hand. **The 54 s measurement itself is not superseded** and is the number
+  hand. A slower host has `INJECTION_HEADROOM` in `Makefile.local` for it. **The 54 s measurement itself is not superseded** and is the number
   any future tightening must be checked against.
 
 - [ ] **The launch delay is not validated on Dom0** (added 2026-10-02).

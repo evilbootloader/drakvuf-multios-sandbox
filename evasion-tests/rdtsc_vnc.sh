@@ -7,7 +7,7 @@
 #
 # Usage: ./rdtsc_vnc.sh   (Ctrl-C closes the viewers)
 #   VNC_HOST=192.0.2.10 VNC_PORTS="5900 5901" VNC_VIEWER=vncviewer ./rdtsc_vnc.sh
-# The guests' cfgs from misc/xen-vms listen on 127.0.0.1 only: with them, forward the ports
+# The guests' cfgs that make writes listen on 127.0.0.1 only: with them, forward the ports
 # first (ssh -L 5900:127.0.0.1:5900 -L 5901:127.0.0.1:5901 root@dom0) and keep VNC_HOST=127.0.0.1.
 set -uo pipefail
 IFS=$'\n\t'

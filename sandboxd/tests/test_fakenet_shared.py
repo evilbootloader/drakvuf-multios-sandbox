@@ -223,7 +223,7 @@ def test_the_unit_takes_packets_of_clones_and_of_no_one_else():
 def test_the_install_counts_every_change():
     """`patch --forward` skips a file it finds partly patched, and says so where nobody looks. Each count `make sandboxd` asks
     for is one the patch makes, with grep's own reading of the pattern."""
-    recipe = subprocess.run(["make", "-C", str(ROOT), "-n", "sandboxd"], capture_output=True, text=True, check=True).stdout
+    recipe = subprocess.run(["make", "-C", str(ROOT), "-n", "sandboxd", "VMADDR=10.0.0.2/24"], capture_output=True, text=True, check=True).stdout
     checks = re.findall(r'^test "\$\(grep -c "(.*)" "\$SP/fakenet/listeners/(.*?)"\)" -eq (\d+); \\$', recipe, re.M)
     assert {file for _, file, _ in checks} == set(re.findall(r"^\+\+\+ b/fakenet/listeners/(\S+)$", PATCH, re.M))
     for pattern, file, count in checks:

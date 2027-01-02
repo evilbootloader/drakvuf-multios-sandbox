@@ -73,7 +73,9 @@ def test_a_program_without_a_type_table_costs_its_own_names_only(tmp_path):
 
 
 def test_a_program_that_takes_too_long_to_read_is_said(tmp_path, monkeypatch):
-    monkeypatch.setattr(clrjit, "MAX_SECONDS", 0.3)
+    (tmp_path / "x.mm").write_bytes(assembly())
+    clrjit.method_bodies(tmp_path / "x.mm")         # the parser's import is not what is timed
+    monkeypatch.setattr(clrjit, "MAX_SECONDS", 2)
     read = clrjit.method_bodies
 
     def slow(path):

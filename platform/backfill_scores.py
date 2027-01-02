@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fill `jobs.malscore` and `jobs.malstatus` (0014) for runs that finished
-before the worker reported them.
+before the worker reported them, and `jobs.recording_incomplete` (0025) where
+the report knows more of it than the notes did.
 
     cd platform && .venv/bin/python backfill_scores.py [--dry-run] [--limit N]
 
@@ -26,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 
-from sandbox_platform import cape
+from sandbox_platform import cape, verdict
 from sandbox_platform.config import settings
 from sandbox_platform.enums import JobState
 
@@ -41,11 +42,11 @@ def backfill(conn, dry_run: bool = False, limit: int | None = None) -> Counter:
     """Score every completed job that has none and whose report says one;
     what happened to each, counted."""
     rows = conn.execute(
-        "SELECT id, manifest, key_prefix, created_at FROM jobs"
+        "SELECT id, manifest, key_prefix, created_at, recording_incomplete FROM jobs"
         " WHERE state = %s AND malscore IS NULL ORDER BY created_at DESC LIMIT %s",
         (JobState.COMPLETED.value, limit)).fetchall()
     outcome: Counter = Counter()
-    for job_id, manifest, key_prefix, created_at in rows:
+    for job_id, manifest, key_prefix, created_at, incomplete in rows:
         if _expired(created_at):
             outcome["expired"] += 1
             continue
@@ -54,9 +55,10 @@ def backfill(conn, dry_run: bool = False, limit: int | None = None) -> Counter:
             outcome["no score in a report"] += 1
             continue
         if not dry_run:
-            conn.execute("UPDATE jobs SET malscore = %s, malstatus = %s"
+            incomplete = incomplete or report.recording_incomplete
+            conn.execute("UPDATE jobs SET malscore = %s, malstatus = %s, recording_incomplete = %s"
                          " WHERE id = %s AND malscore IS NULL",
-                         (report.malscore, report.malstatus, job_id))
+                         (report.malscore, verdict.word(report.malscore, report.malstatus, incomplete), incomplete, job_id))
             conn.commit()
         outcome["scored"] += 1
     return outcome

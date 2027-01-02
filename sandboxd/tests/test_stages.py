@@ -146,7 +146,7 @@ class FakeApi:
     def upload_artifact(self, ticket, name, path):
         self.uploaded.append(name)
 
-    def complete(self, job_id, manifest, score=None, state="completed"):
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False):
         self.scores.append(score)
         # Same rule the server enforces: reachable only from `cleaning`, and it
         # is what SETS `completed` -- together with the manifest, in one
@@ -391,6 +391,9 @@ def test_a_run_without_a_report_completes_without_a_score(tmp_path):
     # A word calc_scoring never writes: the number kept, the word dropped,
     # because the platform refuses the whole /complete otherwise
     ({"malscore": 4.0, "malstatus": "<b>bad</b>"}, {"malscore": 4.0, "malstatus": None}),
+    # Ours, which a platform from before 0025 refuses: beside the word, where it ignores it
+    ({"malscore": 3.96, "malstatus": "Incomplete"}, {"malscore": 3.96, "malstatus": None, "incomplete": True}),
+    ({"malscore": 3.96, "malstatus": None, "recording_incomplete": True}, {"malscore": 3.96, "malstatus": None}),
     ({"malscore": 11}, None), ({"malscore": -1}, None), ({"malscore": True}, None),
     ({"malscore": float("nan")}, None), ({"malscore": "7"}, None), ({}, None),
 ])
@@ -398,6 +401,18 @@ def test_a_score_is_one_calc_scoring_could_have_written(doc, expected):
     from sandboxd.postprocessing import report_facts
     assert report_facts.score(doc) == expected
     assert report_facts.score(None) is None
+
+
+@pytest.mark.parametrize("doc, denied", [
+    ({"malscore": 1.0, "malstatus": "Clean"}, True), ({"malscore": 0.0, "malstatus": "Undetected"}, True), ({"malscore": 3.96, "malstatus": "Clean"}, True),
+    # Without a word it is shown as its number is
+    ({"malscore": 3.9}, True), ({"malscore": 3.96}, False), ({"malscore": 9.0}, False), ({}, False), ({"malstatus": "Clean"}, True),
+    ({"malscore": 5.0, "malstatus": "Suspicious"}, False), ({"malscore": 9.0, "malstatus": "Malicious"}, False), ({"malscore": 0.0, "malstatus": "Failed"}, False),
+    ({"malscore": 1.0, "malstatus": "Incomplete", "recording_incomplete": True}, False), (None, False),
+])
+def test_which_report_reads_clean_and_says_nothing_of_a_recording_that_is_not_whole(doc, denied):
+    from sandboxd.postprocessing import report_facts
+    assert report_facts.denies(doc) is denied
 
 
 def test_without_a_report_every_procdump_uploads(tmp_path):
@@ -1190,7 +1205,7 @@ def test_the_sample_is_still_staged_for_postprocessing(tmp_path, monkeypatch):
     goes only once collection is done."""
     seen = {}
 
-    def postprocess(runner, job_dir, os_name, vlan, *, max_mib, timeout, sample=None, work_dir=None, started=None):
+    def postprocess(runner, job_dir, os_name, vlan, *, max_mib, timeout, sample=None, work_dir=None, started=None, recording_cuts=None):
         seen["sample"] = sample.exists() and sample.name == FakeLease().submitted_filename
         return None
 
@@ -1845,7 +1860,7 @@ class _WatchingApi(FakeApi):
         self.refuse = refuse
         self.existed_at_complete = None
 
-    def complete(self, job_id, manifest, score=None, state="completed"):
+    def complete(self, job_id, manifest, score=None, state="completed", recording_incomplete=False):
         self.existed_at_complete = self.job_dir.is_dir()
         if self.refuse:
             raise A.ProtocolError("/complete refused with 409: not cleaning")

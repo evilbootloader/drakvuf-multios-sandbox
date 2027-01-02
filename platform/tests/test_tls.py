@@ -107,6 +107,47 @@ def _connect(port: int, ctx: ssl.SSLContext, server_hostname="127.0.0.1"):
             return tls.recv(2), tls.version(), tls.cipher()
 
 
+# --- a CA that was not finished -------------------------------------------
+
+def test_a_ca_is_there_whole_or_not_at_all(tmp_path):
+    """`init` failed after the key until 2027-01-01, and every later one then
+    said that the CA exists, while nothing could be signed without its
+    certificate. Each command of it fails in turn here."""
+    bin_, count = tmp_path / "bin", tmp_path / "count"
+    bin_.mkdir()
+    for tool in ("chmod", "mkdir", "mv", "openssl"):
+        program = bin_ / tool
+        program.write_text(f'#!/bin/sh\necho {tool} >> {count}\n[ "$(wc -l < {count})" != "$FAIL_AT" ] || exit 1\nexec /usr/bin/{tool} "$@"\n')
+        program.chmod(0o755)
+
+    def init(ca_dir: Path, fail_at: int) -> int:
+        count.unlink(missing_ok=True)
+        return subprocess.run([str(ISSUE), "init"], capture_output=True, env={
+            "PATH": f"{bin_}:/usr/bin:/bin", "CA_DIR": str(ca_dir), "CA_ALLOW_HERE": "1", "FAIL_AT": str(fail_at)}).returncode
+
+    assert init(tmp_path / "whole", 0) == 0
+    commands = count.read_text().split()
+    assert commands.count("mv") == 2 and commands.count("openssl") >= 2
+    # The last one only shows the date
+    for number in range(1, len(commands)):
+        ca_dir = tmp_path / f"ca-{number}"
+        assert init(ca_dir, number) != 0
+        assert not (ca_dir / "ca.key").exists(), f"{commands[number - 1]} failed"
+        assert all(file.stat().st_mode & 0o077 == 0 for file in ca_dir.glob("*"))
+        assert init(ca_dir, 0) == 0, "the next one repairs it"
+        assert sorted(file.name for file in ca_dir.iterdir()) == ["ca.crt", "ca.key"]
+        _issue(ca_dir, "server", "api", "127.0.0.1")
+        subprocess.run(["openssl", "verify", "-CAfile", str(ca_dir / "ca.crt"), str(ca_dir / "api.crt")], check=True, capture_output=True)
+
+
+def test_a_ca_that_exists_is_not_replaced(tmp_path):
+    _issue(tmp_path, "init")
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    with pytest.raises(subprocess.CalledProcessError):
+        _issue(tmp_path, "init")
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == before
+
+
 # --- positive -------------------------------------------------------------
 
 def test_a_valid_client_certificate_connects(ca, mtls_server):

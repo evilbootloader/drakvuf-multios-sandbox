@@ -152,9 +152,10 @@ def _validate(argv: list[str] | tuple[str, ...]) -> tuple[str, ...]:
 class _Drain(threading.Thread):
     """Reads a child's pipe to its end and keeps its first and last part."""
 
-    def __init__(self, stream) -> None:
+    def __init__(self, stream, keep_first: int) -> None:
         super().__init__(daemon=True, name="proc-drain")
         self._stream = stream
+        self._keep_first = keep_first
         self._first = bytearray()
         self._last = bytearray()
         self._dropped = 0
@@ -163,7 +164,7 @@ class _Drain(threading.Thread):
     def run(self) -> None:
         with self._stream as stream:
             while piece := os.read(stream.fileno(), 1 << 16):
-                room = KEEP_FIRST - len(self._first)
+                room = self._keep_first - len(self._first)
                 self._first += piece[:room]
                 self._last += piece[room:]
                 if len(self._last) > 2 * KEEP_LAST:
@@ -191,6 +192,17 @@ def _sink(path, capture):
     return subprocess.PIPE if capture else subprocess.DEVNULL
 
 
+def _source(data: bytes | None):
+    """A child's standard input: `data` as a file in memory, which needs nobody
+    to feed it while the output is read, as a pipe does."""
+    if data is None:
+        return subprocess.DEVNULL
+    source = open(os.memfd_create("stdin"), "w+b")
+    source.write(data)
+    source.seek(0)
+    return source
+
+
 @dataclass
 class Child:
     """A running command. The only thing that owns a process here.
@@ -204,10 +216,11 @@ class Child:
     argv: tuple[str, ...]
     _proc: subprocess.Popen = field(repr=False)
     _started: float = field(repr=False, default_factory=time.monotonic)
+    _keep_first: int = field(repr=False, default=KEEP_FIRST)
 
     def __post_init__(self) -> None:
         # From the start, not from `wait()`: a pipe nobody reads yet fills
-        self._out, self._err = (_Drain(s) if s is not None else None
+        self._out, self._err = (_Drain(s, self._keep_first) if s is not None else None
                                 for s in (self._proc.stdout, self._proc.stderr))
 
     @property
@@ -324,8 +337,16 @@ def spawn(
     capture: bool = False,
     env: dict[str, str] | None = None,
     data_limit: int | None = None,
+    stdin: bytes | None = None,
+    keep_first: int = KEEP_FIRST,
 ) -> Child:
     """Start a command in its own process group.
+
+    `stdin`: what it reads there; nothing by default.
+
+    `keep_first`: how much of the first part of a captured stream is kept. More
+    than KEEP_FIRST only where this process is not the daemon and has a memory
+    limit of its own.
 
     `data_limit`: its `RLIMIT_DATA` in bytes, and that of whatever it starts.
     Set from here once the program runs, a moment after its first instruction:
@@ -346,6 +367,7 @@ def spawn(
     offer.
     """
     argv_t = _validate(argv)
+    in_f = _source(stdin)
     out_f = _sink(stdout_path, capture)
     err_f = _sink(stderr_path, capture)
     try:
@@ -354,13 +376,13 @@ def spawn(
             shell=False,
             stdout=out_f,
             stderr=err_f,
-            stdin=subprocess.DEVNULL,
+            stdin=in_f,
             start_new_session=True,
             env=env,
         )
     finally:
         # Only the file objects we opened; PIPE/DEVNULL are ints.
-        for f in (out_f, err_f):
+        for f in (in_f, out_f, err_f):
             if hasattr(f, "close"):
                 f.close()
     if data_limit:
@@ -368,7 +390,7 @@ def spawn(
             resource.prlimit(proc.pid, resource.RLIMIT_DATA, (data_limit, data_limit))
         except ProcessLookupError:
             pass    # it has ended already
-    return Child(argv=argv_t, _proc=proc)
+    return Child(argv=argv_t, _proc=proc, _keep_first=keep_first)
 
 
 def run(

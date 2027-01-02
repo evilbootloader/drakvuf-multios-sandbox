@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,9 @@ def recipe(etc: Path, cfg: Path) -> str:
     start = next(i for i, line in enumerate(lines) if line.startswith("\tTOKEN=$$(ssh "))
     stop = next(i for i, line in enumerate(lines) if i > start and line.startswith("\trm -f /etc/sandboxd/"))
     text = "\n".join(line.removeprefix("\t") for line in lines[start:stop + 1])
-    for name, value in {"VMIP": "10.0.0.2", "CFG": str(cfg), "GPU_SETTING": "", "REPO_ROOT": str(ROOT),
-                        "ANALYSIS_VM_USER": "user"}.items():
+    for name, value in {"VMIP": "10.0.0.2", "WORKER_ID": "dom0-1", "CFG": str(cfg), "GPU_SETTING": "", "REPO_ROOT": str(ROOT),
+                        "ANALYSIS_VM_USER": "user", "HEADROOM_SETTING": "",
+                        "CLONE_MIB": f"python3 {ROOT}/scripts/host-size.py room {cfg} platform 8192"}.items():
         text = text.replace(f"$({name})", value)
     assert not re.search(r"(?<!\$)\$\([A-Z_]+\)", text), "a make variable is left"
     return "set -e; \\\n" + text.replace("$$", "$").replace("/etc/sandboxd/", f"{etc}/") + "\n"
@@ -56,6 +58,7 @@ def deploy(tmp_path):
     # shell went on to the real ssh, with the command that rotates the worker's token
     for tool in TOOLS:
         (bin_ / tool).symlink_to(shutil.which(tool))
+    (bin_ / "python3").symlink_to(sys.executable)
 
     def run(printed: str) -> tuple:
         """(the recipe's result, the environment a root shell gets from the file it left)"""
@@ -80,6 +83,7 @@ def test_a_token_is_written_and_the_file_can_be_sourced(deploy):
     done, env = deploy(printed(TOKEN))
     assert done.returncode == 0, done.stderr
     assert env["WORKER_TOKEN"] == TOKEN and env["SANDBOXD_TOTAL_MIB"] == str(32000 - 8192 - 4096 - 2000)
+    assert env["SANDBOXD_WORKER_ID"] == "dom0-1", "the name the token was made for"
     assert env["SANDBOXD_INJECTION_PID_WINDOWS"] == "4696", "the anchors survive a re-run"
     # A line of the old file that is no number is not carried on
     assert "SANDBOXD_INJECTION_PID_UBUNTU" not in env and not deploy.marker.exists()

@@ -138,9 +138,9 @@ command line still wins.
 
 The benchmark restores the guest's saved state with its own Xen config, onto a
 fresh **thin snapshot** of the guest's LV for every run, and destroys both
-afterwards. Make one config per test VM on Dom0 from the guest's
-`misc/xen-vms/<guest>_sandbox.cfg`. On Dom0, `make` has already added the
-identity's lines to that file.
+afterwards. Make one config per test VM on Dom0 from `state/<guest>_sandbox.cfg`,
+the copy of the config that the guest was saved with, the identity's lines
+included.
 
 **Never restore onto the origin.** Those templates' `disk` names the golden LV
 the saved state belongs to, and a restore onto it advances the disk past the
@@ -155,7 +155,7 @@ for g in $GUESTS; do for n in 1 2; do
     f=/root/evasion-tests/${g}_test$n.cfg
     sed -e "s|^name *=.*|name = '${g}_test$n'|" \
         -e "s|/dev/vg-root/${g}_sandbox,|/dev/vg-root/${g}_sandbox-test$n,|" \
-        /root/drakvuf-multios-sandbox/misc/xen-vms/${g}_sandbox.cfg > $f
+        /root/drakvuf-multios-sandbox/state/${g}_sandbox.cfg > $f
     [ $n = 1 ] || sed -i -E 's/mac=[0-9A-Fa-f:]+,//' $f      # two guests never share a MAC
     echo "vncdisplay = $((n - 1))" >> $f
 done; done

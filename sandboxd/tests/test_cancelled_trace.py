@@ -200,7 +200,9 @@ def test_a_drakvuf_that_does_not_end_when_asked_is_killed(tmp_path, monkeypatch)
     runner = dom0(argv=("sh", "-c", "trap '' INT; sleep $0"))
     outcome = analysis(tmp_path, api, runner).run(T.FakeLease(), 3)
     assert outcome.state == "cancelled" and 0.3 <= runner.took < TRACE / 2
-    assert "drakvuf exited -9" in outcome.manifest["notes"]
+    # We killed it, and that is no fault of the engine's. What it had not written yet is missing
+    assert "drakvuf exited" not in outcome.manifest["notes"]
+    assert "not complete: the last files and memory dumps (the run was ended before DRAKVUF was done" in outcome.manifest["notes"]
 
 
 def test_the_lease_is_kept_for_as_long_as_the_clone_is_there(tmp_path):

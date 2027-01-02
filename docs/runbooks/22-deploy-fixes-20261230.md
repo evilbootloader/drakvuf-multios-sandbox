@@ -480,16 +480,20 @@ one by its score. A finished job keeps the report it has.
 **The platform** goes back with its dump, because the code of `8af9d3689` was not
 tried on the new schema. Jobs submitted after the dump are lost. nginx goes back
 with it: the older API gives out URLs without a ticket, which the new
-`objects.conf` refuses.
+`objects.conf` refuses. Root's shell opens the dump (`<`), because `postgres` cannot
+where only root may read it.
 
 ```bash
 # PLATFORM DOMU, as root
-systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 8af9d3689 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform /var/backups/sandbox_platform-pre-0022-<date>.dump && cp -a /root/before-20261230/objects.conf /root/before-20261230/web-front.conf /etc/nginx/conf.d/ && nginx -t && systemctl reload nginx && systemctl start sandbox-api
+systemctl stop sandbox-api && sudo -u platform git -C /opt/platform/src checkout --quiet --detach 8af9d3689 && sudo -u postgres pg_restore --clean --if-exists -d sandbox_platform < /var/backups/sandbox_platform-pre-0022-<date>.dump && cp -a /root/before-20261230/objects.conf /root/before-20261230/web-front.conf /etc/nginx/conf.d/ && nginx -t && systemctl reload nginx && systemctl start sandbox-api
 ```
 
 **Dom0's** engine goes back with the copies, and the Python and the signatures with
 the checkout. The four modified `.cfg` stay as they are, because no commit in
-between touches them. The worker token stays the new one.
+between touches them. **The worker token goes back with the platform's dump**: with
+the new one `sandboxd` then gets 401, so put the `WORKER_TOKEN=` line of
+`$B/sandboxd.env` into `/etc/sandboxd/sandboxd.env`. Only if the platform stays as it
+is does the new token stay.
 
 ```bash
 # DOM0 (Xen), as root, with sandboxd stopped

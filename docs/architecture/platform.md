@@ -276,7 +276,8 @@ POST /api/v1/worker/register
                  {os: "windows", required_mib: 6294} ] }
 ```
 
-Each number is derived on Dom0 as `misc/<os>_sandbox.cfg`'s `memory` plus a
+Each number is derived on Dom0 as the `memory` of the template's config
+(`state/xen-vms/<os>_sandbox.cfg`, `GUEST_MIB` in `Makefile.local`) plus a
 per-host domain overhead — `4096 + 150` for Ubuntu and Android, `6144 + 150`
 for Windows. Ubuntu and Android moved from `2048 + 150 = 2198` on 2026-08-29,
 when both templates were rebuilt at 4096: Ubuntu because 22.04's desktop idles
@@ -407,10 +408,11 @@ Artifacts upload **directly to MinIO** via presigned POSTs requested from the
 API — never through the API itself. Then one terminal call:
 
 ```text
-POST /api/v1/worker/jobs/<id>/complete   { manifest, score? }
+POST /api/v1/worker/jobs/<id>/complete   { manifest, score?, recording_incomplete? }
 ```
 
-`score` (2026-11-14) is CAPE's malscore and its word, `{malscore, malstatus}`,
+`score` (2026-11-14) is CAPE's malscore and its word, `{malscore, malstatus}`
+(and `incomplete`, below),
 which sandboxd reads out of the run's `cape_results.json`
 (`sandboxd/postprocessing/report_facts.py`) for the jobs row the history list
 reads (0014). Optional: a run without a report sends none, and so does a
@@ -422,6 +424,25 @@ arrives with a score and no word, and the row keeps it so; every reader (the
 history, its verdict filter, the report and the API) gives it the word an
 executable has in that range: Malicious from 7, Suspicious from 4, Clean under
 that (`sandbox_platform/verdict.py`, 2026-12-28).
+
+**A run of which only a part was recorded is never Clean** (2026-12-31).
+`recording_incomplete` says that something is missing in the recording itself:
+DRAKVUF or the packet capture ended badly or early, the run was ended on request
+or at a limit, the sample was not seen to start, or a process of it that was still
+running has no dump. `result-schema.md` has
+the rule, at `incomplete[]`. Where such a run would be Clean or Undetected, its
+word is **Incomplete**: in the row, the API, the history with its filter, and on
+the page. Malicious and Suspicious stay, since they were found in what there is,
+and `recording_incomplete` is beside them in all four. The number stays too.
+
+| Host | Platform | What happens |
+|---|---|---|
+| before | from 0025 on | no field comes: `/complete` reads the manifest's notes (`drakvuf exited …`, `the sample was not seen to start`, `not complete: the trace …`; `host_text.recording_incomplete`). A missing dump is in no note, and stays unsaid |
+| from 2026-12-31 on | before | the field is ignored. The host never sends the word Incomplete, which such a platform would refuse: it sends the number without a word, and the history shows that number's word. Beside it is `score.incomplete`, which such a platform ignores and one from 0025 on reads as that word. The number alone would not do: 3.96 is Clean where CAPE says so, and Suspicious without a word, because it is shown as 4.0 |
+
+So update the platform first. `0025_recording_incomplete.sql` does once for the
+jobs there are what `/complete` does for a host from before, and changes nothing
+else of them.
 
 The job is not `completed` until that row lands. A half-uploaded result set
 is therefore never served as finished, which closed the atomic-publication
@@ -1002,7 +1023,8 @@ jobs
   vlan               integer     -- nullable; recorded, not authoritative
   manifest           jsonb       -- nullable until complete
   malscore           real        -- nullable; 0 to 10, from /complete (0014)
-  malstatus          text        -- nullable; enums.MalStatus (0014); read through verdict.py
+  malstatus          text        -- nullable; enums.MalStatus (0014, 0025); read through verdict.py
+  recording_incomplete boolean   -- a part of the run was not recorded (0025); never beside Clean or Undetected
 ```
 
 `vlan` and `clone_domain` are **recorded for diagnostics and reconciliation,
