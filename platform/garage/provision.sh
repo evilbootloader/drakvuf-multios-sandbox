@@ -102,8 +102,11 @@ keys_named() {
   printf '%s\n' "$keys" | awk -v want="$1" 'NR > 1 && $3 == want { n++ } END { print n + 0 }'
 }
 
-key_id_of()     { g key info "$1" 2>/dev/null | awk '/^Key ID:/ { print $3 }'; }
-key_secret_of() { g key info "$1" --show-secret 2>/dev/null | awk '/^Secret key:/ { print $3 }'; }
+# Nothing when the question fails, also when it has printed a part of its answer
+# (2027-01-01): six characters of a secret went into api.env as the whole one.
+key_info()      { said=$(g key info "$@" 2>/dev/null) || return 0; printf '%s\n' "$said"; }
+key_id_of()     { key_info "$1" | awk '/^Key ID:/ { print $3 }'; }
+key_secret_of() { key_info "$1" --show-secret | awk '/^Secret key:/ { print $3 }'; }
 
 # --- preconditions --------------------------------------------------------
 #

@@ -56,18 +56,22 @@ cmd_init() {
     [ -f "$CA_DIR/ca.key" ] && die "CA already exists at $CA_DIR -- refusing to overwrite.
        Replacing it invalidates every certificate already issued."
 
+    # Under other names until both are there, and the key last: one that a run
+    # left without its certificate was taken for a CA ever after (2027-01-01).
     mkdir -p "$CA_DIR"
-    openssl genrsa -out "$CA_DIR/ca.key" 4096
-    chmod 600 "$CA_DIR/ca.key"
+    openssl genrsa -out "$CA_DIR/ca.key.new" 4096
+    chmod 600 "$CA_DIR/ca.key.new"
 
     # pathlen:0 -- this CA signs leaf certificates and cannot sign another CA.
     # Nothing here needs a chain, and forbidding one removes a class of
     # mistake rather than documenting it.
-    openssl req -x509 -new -key "$CA_DIR/ca.key" -sha256 -days "$DAYS_CA" \
-        -out "$CA_DIR/ca.crt" \
+    openssl req -x509 -new -key "$CA_DIR/ca.key.new" -sha256 -days "$DAYS_CA" \
+        -out "$CA_DIR/ca.crt.new" \
         -subj "/CN=DRAKVUF sandbox internal CA" \
         -addext "basicConstraints=critical,CA:true,pathlen:0" \
         -addext "keyUsage=critical,keyCertSign,cRLSign"
+    mv "$CA_DIR/ca.crt.new" "$CA_DIR/ca.crt"
+    mv "$CA_DIR/ca.key.new" "$CA_DIR/ca.key"
 
     echo "CA created at $CA_DIR"
     echo

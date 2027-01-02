@@ -2900,9 +2900,9 @@ platform. For the first line there was no answer: the cluster is down, or is sti
 starting, after an upgrade of its package for example. `systemctl is-active
 postgresql` says `active` all the same, because that unit only stands for the
 cluster's own, `postgresql@17-main`. For the second line Postgres answered, and the
-database is gone although the platform has an `api.env`, which is written after it, or
-Postgres has databases beside its own `postgres`. Only a cluster without any, on a platform
-without an `api.env`, is replaced by a new one. The end of the line names what is there.
+database is gone although the platform has an `api.env`, which is written after it. The end
+of the line names what is there. The target drops nothing: on a platform without an
+`api.env` it makes `sandbox_platform` beside whatever Postgres has.
 
 **Fix for the first.** Look at the cluster, start it, and run the target again:
 
@@ -2912,8 +2912,8 @@ pg_lsclusters; journalctl -u postgresql@17-main -n 30 --no-pager; df -h /var/lib
 systemctl restart postgresql@17-main && sudo -u postgres psql -lqt
 ```
 
-If `pg_lsclusters` lists none, and only on a platform that never had jobs, the run before this one
-ended between the old cluster and the new: `pg_createcluster 17 main --locale=C.UTF-8 --start`.
+If `pg_lsclusters` lists none, a run of an older Makefile may have ended between the old cluster and
+the new. Only on a platform that never had jobs: `pg_createcluster 17 main --locale=C.UTF-8 --start`.
 
 **Fix for the second.** Find out first where the database went: it can have another name in
 the list above. Then rename it back, or make an empty one and put the last dump
@@ -2921,7 +2921,7 @@ into it, with the API stopped. The target finds it there and keeps it:
 
 ```bash
 # PLATFORM DOMU, as root -- Candidate, not run on the deployment yet
-sudo -u postgres createdb -O platform -E UTF8 -T template0 sandbox_platform
+sudo -u postgres createdb -O platform -E UTF8 --locale=C.UTF-8 -T template0 sandbox_platform
 sudo -u postgres pg_restore --single-transaction -d sandbox_platform < DUMP
 ```
 

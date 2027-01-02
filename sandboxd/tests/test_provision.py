@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = (ROOT / "platform/garage/provision.sh").read_text()
 #: What the API has beside the store's two lines
 ENV = "JWT_SIGNING_KEY=the-first\nS3_ACCESS_KEY=old\nS3_SECRET_KEY=old\nRETENTION_DAYS=30\n"
-#: A store that keeps its keys as `garage` lists them. The command $LOST, a pattern, gets no answer
+#: A store that keeps its keys as `garage` lists them. The command $LOST, a pattern, gets no answer, or the part $PART of one
 GARAGE = """#!/bin/bash
 S={state}; shift 2; echo "$*" >> $S/asked
-case "$*" in $LOST) echo "Error: unable to connect" >&2; exit 1;; esac
+case "$*" in $LOST) printf "$PART"; echo "Error: unable to connect" >&2; exit 1;; esac
 case "$*" in
   "key list") echo "ID  Created  Name  Expiration"; cat $S/keys;;
   "key create "*) echo "GK$RANDOM$RANDOM  2027-01-01  $3  never" >> $S/keys;;
@@ -93,9 +93,12 @@ def test_a_new_store_gets_one_key_and_what_an_aborted_run_left_goes(tmp_path):
                                         ("key info objects-api --show-secret", "could not read the secret"),
                                         ("key info objects-api", "could not read the id")])
 @pytest.mark.parametrize("keys", ["", "GK1  2026-12-01  objects-api  never\n"], ids=["new", "in use"])
-def test_a_store_that_does_not_answer_changes_nothing(tmp_path, lost, said, keys):
+@pytest.mark.parametrize("part", ["", "ID  Created  Name  Expiration\\nKey ID: GK\\nSecret key: 0123ab"], ids=["nothing", "a part"])
+def test_a_store_that_does_not_answer_changes_nothing(tmp_path, lost, said, keys, part):
+    """A part of an answer looks like one: six characters of a secret were written over the whole one."""
     store = Store(tmp_path, keys=keys)
-    done = store.provision(LOST=lost)
+    done = store.provision(LOST=lost, PART=part)
+    assert "0123ab" not in done.stdout + done.stderr
     assert done.returncode != 0 and said in done.stderr
     assert "several keys" not in done.stderr
     assert store.api_env.read_text() == ENV

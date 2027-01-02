@@ -405,23 +405,20 @@ web_sandbox:
 	[ -n "$$SHA" ] || { echo "git does not say which commit this checkout is at, so there is nothing to deploy. Nothing was changed on the platform" >&2; exit 1; }
 	$(PLATFORM_CHECK)
 	#
-	# A new cluster takes the place of one that is seen to be empty, and of no
-	# other: Postgres lists its own database `postgres` alone, and the platform has
-	# no api.env, which is written after the database. Until 2027-01-01 a Postgres
-	# that did not answer was taken for a new one: the cluster was dropped, and the
-	# run could end well.
+	# Nothing here drops a database or a cluster. Until 2027-01-01 a new platform got
+	# a cluster of its own, only for its locale, and a Postgres that did not answer
+	# was taken for a new one. createdb gives the one database that locale on any
+	# cluster. A platform that has an api.env, which is written after the database,
+	# gets no empty one in place of one that is gone.
 	ssh root@$(VMIP) 'set -e; export LANG=C.UTF-8 LC_ALL=C.UTF-8; apt update; \
 	apt install -y postgresql postgresql-contrib python3 python3-venv python3-pip ca-certificates curl gnupg git libmagic1t64; \
 	systemctl enable --now postgresql; \
 	useradd -r -m -s /usr/sbin/nologin platform || true; \
-	DBS=$$(su - postgres -c "psql -Atc \"SELECT string_agg(datname, chr(32)) FROM pg_database WHERE NOT datistemplate\"") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
-	case " $$DBS " in *" sandbox_platform "*) echo "sandbox_platform exists: keeping the cluster and the database";; \
-	*) [ "$$DBS" = postgres ] && [ ! -e /etc/sandbox_platform/api.env ] || { echo "This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md. Postgres has: $$DBS" >&2; exit 1; }; \
-	pg_dropcluster --stop 17 main; \
-	pg_createcluster 17 main --locale=C.UTF-8 --start; \
-	systemctl restart postgresql; \
-	su - postgres -c "createuser platform"; \
-	su - postgres -c "createdb -O platform -E UTF8 -T template0 sandbox_platform";; \
+	DBS=$$(su - postgres -c "psql -Atc \"SELECT string_agg(datname, chr(32)) FROM pg_database\"") || { echo "Postgres does not list its databases. Nothing was dropped: repair it and run this again (docs/TROUBLESHOOTING.md)" >&2; exit 1; }; \
+	case " $$DBS " in *" sandbox_platform "*) echo "sandbox_platform exists: keeping it";; \
+	*) [ ! -e /etc/sandbox_platform/api.env ] || { echo "This platform is not new, but Postgres has no database sandbox_platform. Nothing was dropped: see docs/TROUBLESHOOTING.md. Postgres has: $$DBS" >&2; exit 1; }; \
+	su - postgres -c "createuser platform" || true; \
+	su - postgres -c "createdb -O platform -E UTF8 --locale=C.UTF-8 -T template0 sandbox_platform";; \
 	esac; \
 	su - platform -s /bin/bash -c "psql -d sandbox_platform -tAc \"select current_user\""; \
 	apt-get install -y git; \
@@ -535,7 +532,9 @@ web_sandbox:
 	# breath, so on a Makefile-built platform the root key exists nowhere.
 	# The cost: a renewal (leaves last 825 days) is a new CA and a new trust
 	# anchor on Dom0, which `make sandboxd` installs. A ca.key found on the
-	# platform at any later run stops the run and says how to remove it.
+	# platform at any later run stops the run and says how to remove it. What is
+	# in the checkout's tls/ca was never in use: a key there without its
+	# certificate is of a run that failed between the two, and is made again.
 	#
 	# The browser's front on 443 (automation/web-front.conf). Two lines of an
 	# api.env from before it are brought up to date. No client-address header:
@@ -557,7 +556,7 @@ web_sandbox:
 	chmod 600 /etc/sandbox_platform/api.env; \
 	chown platform:platform /etc/sandbox_platform/api.env; \
 	if [ -d /etc/sandbox_platform/tls ]; then echo "/etc/sandbox_platform/tls exists: keeping the certificates"; else \
-	su - platform -s /bin/bash -c "set -e; export CA_ALLOW_HERE=1; [ -f /opt/platform/src/tls/ca/ca.key ] || /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
+	su - platform -s /bin/bash -c "set -e; export CA_ALLOW_HERE=1; [ -s /opt/platform/src/tls/ca/ca.crt ] || rm -f /opt/platform/src/tls/ca/ca.key; [ -f /opt/platform/src/tls/ca/ca.key ] || /opt/platform/src/tls/issue-cert.sh init; /opt/platform/src/tls/issue-cert.sh server sandbox_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server s3bucket_web 127.0.0.1 $(SANDBOX_WEB) $(VMIP); /opt/platform/src/tls/issue-cert.sh server dom0-lab 127.0.0.1 $(SANDBOXDIP)"; \
 	mv /opt/platform/src/tls/ca/ /etc/sandbox_platform/tls; \
 	shred -u /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl 2>/dev/null || rm -f /etc/sandbox_platform/tls/ca.key /etc/sandbox_platform/tls/ca.srl; \
 	openssl x509 -in /etc/sandbox_platform/tls/ca.crt -noout -fingerprint -sha256 -enddate; \

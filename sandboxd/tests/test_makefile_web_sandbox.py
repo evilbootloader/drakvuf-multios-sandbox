@@ -1,8 +1,9 @@
-"""`make web_sandbox` ends at its first failure, and never drops the database of a platform that has one.
+"""`make web_sandbox` ends at its first failure, and never drops a database.
 
 Until 2027-01-01 a Postgres that did not answer was taken for one without a database: the recipe dropped the cluster, made an
 empty one and could end with 0. A store that could not be stopped, or an nginx that could not be reloaded, was passed over the same
-way. The whole recipe runs here, and what it sends is carried out on a platform of stand-ins that remember what they did.
+way. The whole recipe runs here, and what it sends is carried out on a platform of stand-ins that remember what they did. The
+certificates are issued by the real tls/issue-cert.sh, so each of its steps fails once too.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from sandboxd.tests.test_makefile_platform_owner import COMMIT, CONFIRM, MAKEFIL
 #: The services, as a platform has them that runs since yesterday
 SERVICES = ("postgresql", "garage", "sandbox-api", "nginx")
 #: These run for real on the platform. The ones that change something are noted down, and can fail as the stand-ins can
-PLAIN = ("bash", "env", "touch")
+PLAIN = ("bash", "dirname", "env", "touch")
 NOTED = ("chmod", "install", "mkdir", "mv", "rm", "sed")
 #: These only read. They have a list and a number of their own, $UNREAD_AT, because they run at the same time as what feeds them. 2 is
 #: how grep says that it could not look. 1 would be its "no"
@@ -34,7 +35,7 @@ S={state}; line="${{0##*/}} $*"; printf '%s\\n' "${{line//$'\\n'/ }}" >> $S/did
 mapfile -t did < $S/did; [ "${{#did[@]}}" != "$FAIL_AT" ] || {{ echo "${{0##*/}}: failed" >&2; exit 1; }}
 """
 STAND_INS = {
-    **dict.fromkeys(["adduser", "apt", "apt-get", "chown", "createuser", "git", "sha256sum", "sleep"], ""),
+    **dict.fromkeys(["adduser", "apt", "apt-get", "chown", "git", "sha256sum", "sleep"], ""),
     "useradd": "[ ! -e $S/installed ] || { echo 'user exists' >&2; exit 9; }\n",
     "id": "[ -e $S/installed ]\n",
     # Debian's `postgresql` only stands for the cluster's own unit: it is active while that one is not
@@ -46,18 +47,35 @@ STAND_INS = {
                  'esac\n',
     "psql": '[ ! -e $S/no-answer ] || { echo "psql: error: connection to server on socket failed" >&2; exit 2; }\n'
             'case "$*" in\n'
-            '  *pg_database*) shopt -s nullglob; cd $S/databases; all=(postgres *); echo "${all[*]}";;\n'
+            # A database that somebody marked as a template is left out when the question leaves templates out
+            '  *pg_database*) shopt -s nullglob; cd $S/databases; all=(postgres); [[ $* == *datistemplate* ]] || all+=(template1 template0)\n'
+            '    for name in *; do [[ $* == *datistemplate* && $(< $name) == *template* ]] || all+=($name); done; echo "${all[*]}";;\n'
             '  *"-d sandbox_platform"*) [ -e $S/databases/sandbox_platform ];;\n'
             'esac\n',
-    "pg_dropcluster": "rm -f $S/databases/*\n",
+    # Not called by anything. They are here so that a recipe that calls them again loses something
+    "pg_dropcluster": "rm -f $S/databases/* $S/role\n",
     "pg_createcluster": "",
-    "createdb": 'echo empty > "$S/databases/${@: -1}"\n',
+    "createuser": '[ ! -e $S/role ] || { echo "role already exists" >&2; exit 1; }; touch $S/role\n',
+    "createdb": '[ -e $S/role ] && [ ! -e "$S/databases/${@: -1}" ] || { echo "no such role, or the database exists" >&2; exit 1; }\n'
+                'echo empty > "$S/databases/${@: -1}"\n',
     "su": 'exec bash -c "${@: -1}"\n',
     "sudo": 'shift 2; exec env "$@"\n',
     "python3": f'if [ "$1 $2" = "-m venv" ]; then {shutil.which("mkdir")} -p $3/bin; cp $S/python $3/bin/python; cp $S/python $3/bin/pip; fi\n',
     "garage": '[ -e $S/runs/garage ] || { echo "Error: unable to connect to the daemon" >&2; exit 1; }\n'
               'case "$*" in *"node id"*) echo abc@127.0.0.1;; esac\n',
-    "openssl": 'case "$*" in *-issuer*) echo "issuer=CN=DRAKVUF sandbox internal CA";; *rand*) echo 00ff;; esac\n',
+    # A certificate names the number of the key that signed it. As the real one, it reads the files it is given, and signs for a CA
+    # only with that CA's key
+    "openssl": 'case "$*" in *-issuer*) echo "issuer=CN=DRAKVUF sandbox internal CA"; exit;; *rand*) echo 00ff; exit;; esac\n'
+               'what="$1 $2"; while [ $# -gt 0 ]; do case $1 in\n'
+               '  -key|-in|-CA|-CAkey) [ -s "$2" ] || { echo "Could not open $2" >&2; exit 1; }; declare "${1#-}=$2"; shift;;\n'
+               '  -out) out=$2; shift;;\nesac; shift; done\n'
+               'case $what in\n'
+               '  "genrsa "*) echo "key ${#did[@]}" > "$out";;\n'
+               '  "req -x509") echo "CA of $(< "$key")" > "$out";;\n'
+               '  "req -new") echo "request" > "$out";;\n'
+               '  "x509 -req") [ "$(< "$CA")" = "CA of $(< "$CAkey")" ] || { echo "CA certificate and CA private key do not match" >&2; exit 1; }\n'
+               '    echo "signed by $(< "$CAkey")" > "$out";;\n'
+               'esac\n',
     "shred": f'{shutil.which("rm")} -f "${{@:2}}"\n',
     "nginx": "",
     # The download, and the three questions to the web front
@@ -75,11 +93,7 @@ esac
 """
 #: The real one is run in test_provision.py
 PROVISION = "umask 077; [ -e $E/api.env ] || echo S3_SECRET_KEY=x > $E/api.env\n"
-ISSUE_CERT = f"""case $1 in
-  init) [ ! -e $C/ca.key ] || exit 1; {shutil.which("mkdir")} -p $C; echo ca > $C/ca.crt; echo ca > $C/ca.key;;
-  server) [ -e $C/ca.key ] || exit 1; echo $2 > $C/$2.crt; echo $2 > $C/$2.key;;
-esac
-"""
+ISSUE_CERT = (ROOT / "tls/issue-cert.sh").read_text()
 
 
 class Platform(Host):
@@ -106,7 +120,7 @@ class Platform(Host):
             (bin_ / tool).symlink_to(shutil.which(tool))
         self._program(self.state / "python", note + PYTHON)
         self._program(src / "platform/garage/provision.sh", note + f"E={self.etc}\n" + PROVISION)
-        self._program(src / "tls/issue-cert.sh", note + f"C={src}/tls/ca\n" + ISSUE_CERT)
+        self._program(src / "tls/issue-cert.sh", ISSUE_CERT)
         for file in ("platform/garage/objects.conf", "automation/web-front.conf"):
             (src / file).write_text("new\n")
         self._program(self.tmp / "bin/ssh", self.asked + f'n=$(grep -c "^ssh " {self.log})\n'
@@ -121,6 +135,7 @@ class Platform(Host):
 
     def install(self) -> None:
         (self.state / "installed").touch()
+        (self.state / "role").touch()
         (self.state / "databases/sandbox_platform").write_text("jobs\n")
         for service in SERVICES:
             (self.state / "runs" / service).write_text("old\n")
@@ -156,16 +171,20 @@ class Platform(Host):
                 and re.search(r"rpc_secret|admin_token|JWT_SIGNING_KEY=|S3_SECRET_KEY=", file.read_text())]
 
     def files(self) -> dict[str, str]:
-        """What a finished run leaves below /etc: each file's mode and text."""
-        return {str(file.relative_to(self.etc.parent)): f"{file.stat().st_mode & 0o777:o} " + file.read_text().replace(str(self.tmp), "")
+        """What a finished run leaves below /etc: each file's mode and text. A key's number is another one each time."""
+        return {str(file.relative_to(self.etc.parent)): f"{file.stat().st_mode & 0o777:o} " + re.sub(r"key \d+", "key", file.read_text().replace(str(self.tmp), ""))
                 for file in self.etc.parent.rglob("*") if file.is_file()}
+
+    def signed_by(self) -> set[str]:
+        """The keys behind the certificates that are in use, the CA's own included: one, or some of them are refused."""
+        return {re.search(r"key \d+|x", file.read_text())[0] for file in (self.etc / "tls").glob("*.crt")}
 
     def runs(self) -> dict[str, str]:
         return {file.name: file.read_text().strip() for file in (self.state / "runs").iterdir()}
 
 
-def changed_the_cluster(done) -> list[str]:
-    return [line for line in done.carried_out if line.startswith(("pg_dropcluster", "pg_createcluster", "createdb", "createuser"))]
+def changed_postgres(done) -> list[str]:
+    return [line for line in done.carried_out if line.startswith(("pg_dropcluster", "pg_createcluster", "dropdb", "createdb", "createuser"))]
 
 
 @pytest.fixture
@@ -178,7 +197,7 @@ def platform(tmp_path):
 def test_a_run_on_a_platform_in_use_keeps_what_it_has_and_starts_the_services_again(platform):
     done = platform.deploy()
     assert done.returncode == 0, done.stderr[-2000:]
-    assert platform.database() == "jobs" and not changed_the_cluster(done)
+    assert platform.database() == "jobs" and not changed_postgres(done)
     assert platform.runs() == {"postgresql": "old", "garage": "new", "sandbox-api": "new", "nginx": "new"}
     assert platform.keys() == ["JWT_SIGNING_KEY=the-first"]
     assert (platform.etc.parent / "garage.toml").read_text() == "the-first\n"
@@ -186,12 +205,14 @@ def test_a_run_on_a_platform_in_use_keeps_what_it_has_and_starts_the_services_ag
     assert "worker dom0-1 exists already; make sandboxd rotates its token" in done.said
 
 
-def test_a_new_platform_gets_a_cluster_of_its_own_once(tmp_path):
+def test_a_new_platform_gets_its_database_once(tmp_path):
     platform = Platform(tmp_path, installed=False)
     done = platform.deploy()
     assert done.returncode == 0, done.stderr[-2000:]
-    assert [line.split()[0] for line in changed_the_cluster(done)] == ["pg_dropcluster", "pg_createcluster", "createuser", "createdb"]
+    # A cluster that the package made without a locale is SQL_ASCII: the database has to name its own, and template0
+    assert changed_postgres(done) == ["createuser platform", "createdb -O platform -E UTF8 --locale=C.UTF-8 -T template0 sandbox_platform"]
     assert platform.database() == "empty" and set(platform.runs()) == set(SERVICES)
+    assert len(platform.signed_by()) == 1 and not (platform.etc / "tls/ca.key").exists()
     env = (platform.etc / "api.env").read_text()
     assert env.startswith("S3_SECRET_KEY=x\n") and "JWT_SIGNING_KEY=00ff\n" in env, "the template goes behind what provision.sh wrote"
     assert "created worker dom0-1" in done.said
@@ -201,7 +222,7 @@ def test_a_new_platform_gets_a_cluster_of_its_own_once(tmp_path):
     (platform.state / "installed").touch()
     again = platform.deploy()
     assert again.returncode == 0, again.stderr[-2000:]
-    assert platform.database() == "jobs" and not changed_the_cluster(again)
+    assert platform.database() == "jobs" and not changed_postgres(again)
 
 
 def test_an_nginx_that_is_down_is_started(platform):
@@ -221,7 +242,7 @@ def test_a_postgres_that_does_not_answer_is_not_an_empty_one(tmp_path, installed
     before = platform.database(), platform.runs()
     done = platform.deploy()
     assert done.returncode != 0
-    assert not changed_the_cluster(done) and (platform.database(), platform.runs()) == before
+    assert not changed_postgres(done) and (platform.database(), platform.runs()) == before
     assert "pg_database" in done.carried_out[-1], "nothing runs after it"
     assert "connection to server" in done.stderr and "Nothing was dropped" in done.stderr and "TROUBLESHOOTING" in done.stderr
 
@@ -230,26 +251,46 @@ def test_a_postgres_that_does_not_answer_is_not_an_empty_one(tmp_path, installed
     assert platform.database() == ("jobs" if installed else "empty")
 
 
-@pytest.mark.parametrize("left", [(), ("kept_aside",), ("sandbox_platform_old",)], ids=["nothing", "a copy", "one named like it"])
+@pytest.mark.parametrize("left", [{}, {"kept_aside": "jobs"}, {"sandbox_platform_old": "jobs"}, {"kept_aside": "a template with jobs"}],
+                         ids=["nothing", "a copy", "one named like it", "a template"])
 @pytest.mark.parametrize("env", [True, False], ids=["api.env", "no api.env"])
-def test_only_an_empty_cluster_of_a_platform_without_an_api_env_is_replaced(tmp_path, left, env):
-    """Its other databases can be all that is left of it, a copy made before a restore for example. Without an api.env they are
-    somebody else's."""
+def test_a_database_that_is_not_there_costs_no_other_one(tmp_path, left, env):
+    """The others can be all that is left of it, a copy made before a restore for example. A platform that has an api.env had the
+    database, and an empty one in its place would look like a good end."""
     platform = Platform(tmp_path)
-    (platform.state / "databases/sandbox_platform").unlink()
-    for name in left:
-        (platform.state / "databases" / name).write_text("jobs\n")
+    databases = platform.state / "databases"
+    (databases / "sandbox_platform").unlink()
+    for name, holds in left.items():
+        (databases / name).write_text(holds)
     if not env:
         (platform.etc / "api.env").unlink()
     done = platform.deploy()
-    if not left and not env:
-        assert done.returncode == 0 and platform.database() == "empty", done.stderr[-2000:]
+    assert {file.name: file.read_text() for file in databases.iterdir()} == left | ({} if env else {"sandbox_platform": "empty\n"})
+    if not env:
+        assert done.returncode == 0, done.stderr[-2000:]
         return
-    assert done.returncode != 0 and not changed_the_cluster(done)
-    assert [file.name for file in (platform.state / "databases").iterdir()] == list(left)
+    assert done.returncode != 0 and not changed_postgres(done)
     assert "no database sandbox_platform" in done.stderr and "Nothing was dropped" in done.stderr
-    assert done.stderr.count("Postgres has: " + " ".join(["postgres", *left])) == 1
+    assert done.stderr.count("Postgres has: " + " ".join(["postgres", "template1", "template0", *left])) == 1
     assert "pg_database" in done.carried_out[-1], "nothing runs after it"
+
+
+@pytest.mark.parametrize("env", [True, False], ids=["api.env", "no api.env"])
+def test_a_database_that_is_marked_as_a_template_is_there(tmp_path, env):
+    """For an hour on 2027-01-01 the question left templates out, and the cluster of such a one was dropped."""
+    platform = Platform(tmp_path)
+    (platform.state / "databases/sandbox_platform").write_text("a template with jobs")
+    if not env:
+        (platform.etc / "api.env").unlink()
+    done = platform.deploy()
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert platform.database() == "a template with jobs" and not changed_postgres(done)
+
+
+def test_no_target_drops_a_database():
+    """A list of names does not show that a cluster holds nothing: `postgres` itself can have tables."""
+    commands = "\n".join(line for line in MAKEFILE.splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"pg_dropcluster|pg_createcluster|dropdb|\bDROP\b|initdb", commands)
 
 
 def test_what_the_two_refusals_point_to_is_there():
@@ -263,6 +304,7 @@ def test_what_the_two_refusals_point_to_is_there():
 #: The commands whose failure does not end the run, and why that hides nothing
 MAY_FAIL = {
     r"useradd ": "the user is there already. Without it, the next commands that need it fail",
+    r"(su - postgres -c )?createuser ": "the same: a run that failed at createdb has made the role, and createdb does nothing without it",
     r"id garage": "a question: then the user is made",
     r"openssl x509 .*-issuer": "a question: a certificate that cannot be read is kept, as one that is not ours",
     r"grep -q DRAKVUF sandbox internal CA": "the same question",
@@ -293,11 +335,15 @@ def fails_at(tmp: Path, installed: bool, which: str, number: int, whole: dict[st
     if installed:
         if platform.database() != "jobs" or platform.keys() != ["JWT_SIGNING_KEY=the-first"] or (platform.etc.parent / "garage.toml").read_text() != "the-first\n":
             wrong.append("it changed what the platform had")
+        if changed_postgres(done):
+            wrong.append(f"it sent {changed_postgres(done)}")
     # The same again, when what failed is repaired
     again = platform.deploy()
     left = platform.files()
     if again.returncode or {name: text for name, text in left.items() if name in whole} != whole:
         wrong.append(f"the next run ended with {again.returncode}, and other files: {[n for n in whole if left.get(n) != whole[n]]} {again.stderr[-300:]}")
+    elif len(platform.signed_by()) != 1 or list((platform.etc / "tls").glob("ca.key*")) or (platform.repo.parent / "host/opt/platform/src/tls/ca").exists():
+        wrong.append(f"the next run left certificates of {platform.signed_by()}, or a CA key")
     return line, wrong
 
 
@@ -318,6 +364,20 @@ def test_every_command_that_fails_ends_the_run_and_the_next_run_repairs_it(tmp_p
                                "systemctl restart sandbox-api", "systemctl restart nginx", "nginx -t"),
                    "UNREAD_AT": ("grep -q ^JWT_SIGNING_KEY=", "grep -n @[A-Z_]*@", "cat")}[which]:
         assert any(line.startswith(needed) for line, _ in results), needed
+
+
+@pytest.mark.parametrize("crt", [None, "", "CA of key 0\n"], ids=["no certificate", "an empty one", "its certificate"])
+def test_a_key_that_a_run_left_is_made_again_only_without_its_certificate(tmp_path, crt):
+    """issue-cert.sh leaves none since 2027-01-01. An older one did, and every later run failed at the first certificate."""
+    platform = Platform(tmp_path, installed=False)
+    ca = platform.repo.parent / "host/opt/platform/src/tls/ca"
+    ca.mkdir()
+    (ca / "ca.key").write_text("key 0\n")
+    if crt is not None:
+        (ca / "ca.crt").write_text(crt)
+    done = platform.deploy()
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert len(platform.signed_by()) == 1 and ("key 0" in platform.signed_by()) == bool(crt)
 
 
 def test_without_a_commit_nothing_is_deployed(platform):
